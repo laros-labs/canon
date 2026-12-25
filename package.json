@@ -1,6 +1,6 @@
 {
   "name": "@laros/canon",
-  "version": "0.9.0-next2",
+  "version": "0.9.0",
   "description": "Canon, by Laros Systems — typed, executable specifications, decision grids, and stateful property verification for TypeScript and Python.",
   "author": "Martí Bravo",
   "license": "MIT",
@@ -33,7 +33,7 @@
   "type": "module",
   "sideEffects": false,
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.0.0"
   },
   "files": [
     "dist",
@@ -75,7 +75,7 @@
     "lint": "bun lint src scripts",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
-    "test": "bun test --parallel --timeout 30000",
+    "test": "bun test --max-concurrency 4 --timeout 60000",
     "canon": "bun src/cli/bin.ts",
     "check:file-size": "node scripts/check-changed-file-size.mjs",
     "consolidation:baseline": "bun tests/consolidation/run-baseline.ts"

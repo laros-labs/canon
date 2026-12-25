@@ -72,7 +72,7 @@ function canonValToTsLit(val: CanonValue, t: SemType, ctx: CompileContext): stri
     }
     case 'union': {
       const u = unwrapType(t);
-      const argTs = u.kind === 'union' ? (u.variants.get(val.variant) ?? []) : [];
+      const argTs = u.kind === 'union' ? (u.namedVariants?.get(val.variant)?.map(f => f.type) ?? u.variants.get(val.variant) ?? []) : [];
       if (val.args.length === 0) return `{ kind: ${JSON.stringify(val.variant)} as const }`;
       const args = val.args.map((a, i) => canonValToTsLit(a, argTs[i] ?? { kind: 'error' }, ctx));
       return args.some(x => x === null) ? null : `{ kind: ${JSON.stringify(val.variant)} as const, args: [${args.join(', ')}] as const }`;

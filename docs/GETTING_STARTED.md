@@ -93,7 +93,7 @@ gen_dir = "tests/.canon-gen"
 
 [codegen.ts]
 features = ["app", "zod"]
-pub_only = true # emit only pub symbols and their transitive type dependencies
+exports = "pub_only" # emit only pub symbols and their transitive type dependencies
 ```
 
 For multi-package monorepos, declare a root `[workspace]` section with `members`, `exclude`, and `extends = "//"` in member manifests, then target packages with `canon check -p <member>` or `canon codegen -p <member>`.

@@ -48,7 +48,7 @@ def _make_branch_handles(base_handles: HandleTable, pre_state) -> dict:
         existing = lr2s.get(rk) or base_handles.to_spec(kind, real_id)
         if existing is not None:
             raise _RunnerDiagError("E509", f"Real ID {real_id!r} of kind '{kind}' is already bound to '{existing}'.")
-        idx = cursors.get(kind, 0)
+        idx = cursors.get(kind, 1)
         cursors[kind] = idx + 1
         handle = f"{kind}#{idx}"
         ls2r[handle] = real_id

@@ -25,7 +25,9 @@ export function checkRecordWhere(
   const selfType = unwrapType(entry.semType);
   const startIdx = diags.length;
   const ctx = makeBaseContext(area, program, diags, 'refinement', { selfType, onMatchExpr });
-  checkExpr(decl.where, { kind: 'bool' }, ctx);
+  withTypeParams(area, entry.typeParams, () => {
+    checkExpr(decl.where!, { kind: 'bool' }, ctx);
+  });
   for (let i = startIdx; i < diags.length; i++) {
     const d = diags[i]!;
     if (d.code === 'E201') {
@@ -47,7 +49,11 @@ export function checkTypeAliasWhere(
   const selfType = unwrapType(entry.semType);
   const ctx = makeBaseContext(area, program, diags, 'refinement', { selfType, onMatchExpr });
 
-  checkExpr(decl.def.where, { kind: 'bool' }, ctx);
+  withTypeParams(area, entry.typeParams, () => {
+    if (decl.def.kind === 'alias' && decl.def.where !== undefined) {
+      checkExpr(decl.def.where, { kind: 'bool' }, ctx);
+    }
+  });
 
   const baseIsInt =
     selfType.kind === 'int' ||

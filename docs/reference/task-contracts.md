@@ -4,17 +4,19 @@ Task contracts define which workspace changes Canon accepts and how a task prove
 
 ## Commands
 
-| Subcommand            | Behavior                                                                                                                                                |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init [mode] [title]` | Writes a contract scaffold. Accepts `--mode`, `--title`, `--base`, `--area`, `--allow-spec`, `--allow-code`, `--concurrency`, `--draft`, and `--force`. |
-| `status`              | Shows changed paths, changed symbols, and scope diagnostics.                                                                                            |
-| `context`             | Lists existing callables and target exports matched to the scoped types. Use `--all` for the full catalog.                                              |
-| `verify`              | Checks scope, spec preservation, expected changes, repros, reuse, static checks, and tests for selected areas.                                          |
-| `finish`              | Runs verification, removes the contract on success, and prints commit trailers.                                                                         |
+| Subcommand            | Behavior                                                                                                                                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init [mode] [title]` | Writes a contract scaffold. Accepts `--mode`, `--title`, `--base`, `--phase <spec\|code>`, `--blind-spec-reads`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--concurrency`, `--draft`, and `--force`. |
+| `status`              | Shows changed paths, changed symbols, and scope diagnostics.                                                                                                                                                            |
+| `context`             | Lists existing callables and target exports matched to the scoped types. Use `--all` for the full catalog.                                                                                                              |
+| `lock-spec`           | Verifies specs and transitions a feature task from `phase: spec` to `phase: code`.                                                                                                                                      |
+| `verify`              | Checks scope, spec preservation, expected changes, repros, reuse, static checks, and tests for selected areas.                                                                                                          |
+| `finish`              | Runs verification, removes the contract on success, and prints commit trailers.                                                                                                                                         |
+| `abort`               | Removes the active `.canon/task.canon` contract without verifying.                                                                                                                                                      |
 
-Omit `--base` on `init` to use the first resolvable ref among `origin/main`, `main`, and `HEAD`. Use repeatable or comma-separated `--area`, `--allow-spec`, and `--allow-code` values. `--force` replaces an existing scaffold.
+Omit `--base` on `init` to use the first resolvable ref among `origin/main`, `main`, and `HEAD`. Use repeatable or comma-separated `--area`, `--allow-spec`, `--allow-code`, and `--allow-weaken` values. `--force` replaces an existing scaffold.
 
-Every subcommand accepts `--task <path>` and `--config <path>`. The default contract is `.canon/task.canon` in the workspace root. `status`, `context`, `verify`, and `finish` also accept `--json` and `--draft`.
+Every subcommand accepts `--task <path>` and `--config <path>`. The default contract is `.canon/task.canon` in the workspace root. `status`, `context`, `lock-spec`, `verify`, and `finish` also accept `--json` and `--draft`; `abort` accepts `--json`.
 
 ## Modes and scope
 

@@ -1,7 +1,6 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveFieldOptionMode, type CodecFieldOptionMode, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { tsZodWireSchemaPure, zodOptionCombinator } from '../canon_typescript.rules.canon.ts';
@@ -15,7 +14,13 @@ import { emitZodCompositeExpr } from './zod-composite.ts';
 import { buildSetUniqueItemsMetaExpr } from './zod-json-schema-meta.ts';
 import { buildZodRefinedPrimitive } from './zod-refinements.ts';
 import { emitZodTypeTS, namedCodec, namedKeyOf, wrapReadonlyArray, wrapReadonlyTuple } from './zod-type-ts.ts';
-import { emitZodDecimalWireExpr, emitZodTemporalWireExpr, zodIntervalWireCmpExpr, type TsZodDecimalRuntime } from './zod-v09.ts';
+import {
+  emitZodDecimalWireExpr,
+  emitZodTemporalWireExpr,
+  tsMapKeyModeSpec,
+  zodIntervalWireCmpExpr,
+  type TsZodDecimalRuntime,
+} from './zod-v09.ts';
 
 export { emitZodTypeTS, wrapReadonlyArray, wrapReadonlyTuple };
 
@@ -24,6 +29,7 @@ export interface ZodEmitState {
   readonly membersByKey: ReadonlyMap<string, string>;
   readonly recursiveKeys: ReadonlySet<string>;
   readonly domainKeys?: ReadonlySet<string>;
+  readonly availableSchemaKeys?: ReadonlySet<string>;
   readonly meta: AppCodecMeta;
   readonly decimalRuntime?: TsZodDecimalRuntime;
   readonly enumMemberMap?: ReadonlyMap<string, string>;
@@ -192,8 +198,6 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       return opts.int === 'bigint' ? 'z.bigint()' : 'z.int()';
     case 'decimal': {
       if ((opts.decimal ?? 'string') === 'number') state.usesDecimalNumConv = true;
-      if (state.decimalRuntime === 'metior') state.usesDecimalMetior = true;
-      else state.usesDecimalBuiltin = true;
       return emitZodDecimalWireExpr(u, opts);
     }
     case 'interval': {
@@ -277,9 +281,14 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
     case 'map': {
       state.usesMapDupCheck = true;
       const kOpts = codecForType(u.key, state.meta, opts);
-      const keyMode = mapKeyModeSpec(u.key, state.meta, kOpts);
+      const keyMode = tsMapKeyModeSpec(u.key, state.meta, kOpts);
       const checkExpr = keyMode === 'default' ? '_canonUniqueMapKeys' : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
-      return `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}])).check(${checkExpr})`;
+      let expr = `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}]))`;
+      if (u.lenBounds !== undefined) {
+        if (u.lenBounds.min > 0) expr += `.min(${u.lenBounds.min})`;
+        if (u.lenBounds.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.lenBounds.max})`;
+      }
+      return `${expr}.check(${checkExpr})`;
     }
     case 'record':
     case 'union':

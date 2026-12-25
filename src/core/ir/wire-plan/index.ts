@@ -19,8 +19,9 @@ import { unwrapType, type SemType } from '../../types.ts';
 import { needsBoxedOption } from '../canonical.ts';
 import { lowerExecution } from '../plan-execution.ts';
 import type { ClosedDefaultEntry, PlanSourceRef, WirePlan } from '../plan-types.ts';
+import type { Expr } from '../../ast-expr.ts';
 import { checkTaggedUnionCollisions, checkUntaggedUnionShapes } from './checks.ts';
-import { findClosedDefault, resolveFieldDefaultDisposition } from './defaults.ts';
+import { evalClosedDefaultExpr, findClosedDefault, resolveFieldDefaultDisposition } from './defaults.ts';
 import { buildWireShape, resolveIntervalCompareStrategyForType, wireShapeOfVariant } from './shape.ts';
 import type { ResolvedWireEdge, ResolvedWireField, ResolvedWireVariant, WireIntervalDescriptor, WirePlanDiagnostic } from './types.ts';
 
@@ -145,7 +146,34 @@ function resolveFields(
  */
 export function resolveWirePlan(area: AreaEnv, program: ProgramEnv, manifestCodec?: CodecOptions, targetId = 'typescript'): WirePlan {
   const execution = lowerExecution(area, program);
-  const resolvedDefaults = execution.closedDefaults.filter(d => d.ownerKind === 'record' || d.ownerKind === 'union_variant');
+  const resolvedDefaultsList: ClosedDefaultEntry[] = [...execution.closedDefaults];
+  const seenDefaultIds = new Set(resolvedDefaultsList.map(d => d.id));
+  const addRecordDefault = (ownerName: string, fieldName: string, fieldType: SemType, dv: Expr): void => {
+    const id = `${area.areaName}:record:${ownerName}.${fieldName}`;
+    if (seenDefaultIds.has(id)) return;
+    seenDefaultIds.add(id);
+    resolvedDefaultsList.push(evalClosedDefaultExpr(dv, fieldType, area, program, { ownerKind: 'record', ownerName, fieldName }));
+  };
+  for (const decl of area.spec.decls) {
+    if (decl.kind !== 'RecordDecl') continue;
+    const entry = area.types.get(decl.name.name);
+    if (entry === undefined || entry.semType.kind !== 'record') continue;
+    for (const f of decl.fields) {
+      const dv = (f as { readonly defaultValue?: Expr }).defaultValue;
+      const ft = entry.semType.fields.get(f.name.name);
+      if (dv !== undefined && ft !== undefined) addRecordDefault(decl.name.name, f.name.name, ft, dv);
+    }
+  }
+  for (const entry of area.types.values()) {
+    if (entry.semType.kind !== 'record') continue;
+    const fieldDefaults = (entry.semType as { readonly fieldDefaults?: ReadonlyMap<string, Expr> }).fieldDefaults;
+    if (fieldDefaults === undefined) continue;
+    for (const [fieldName, dv] of fieldDefaults) {
+      const ft = entry.semType.fields.get(fieldName);
+      if (ft !== undefined) addRecordDefault(entry.name, fieldName, ft, dv);
+    }
+  }
+  const resolvedDefaults = resolvedDefaultsList.sort((a, b) => compareCodePoints(a.id, b.id));
   const meta = resolveAreaAppCodec(area, manifestCodec, targetId, program);
   const edgeMap = new Map<string, { readonly symbol: string; readonly source: PlanSourceRef }>();
   const edges: ResolvedWireEdge[] = [];

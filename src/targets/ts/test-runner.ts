@@ -190,7 +190,7 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
         .map(a => a.name)
         .filter(name => allowEnv || !(oracle.ACTION_META[name]?.isEnv ?? false))
         .sort(compareCodePoints);
-      const { prefixes: examplePrefixes } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
+      const { prefixes: examplePrefixes, hydrateStates, hydrateTraces } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
       const executeSingleStep = async (m: ModelState, r: RealState, effCall: ActionCallLike): Promise<void> => {
         const stepText = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
         const nextTrace = [...m.trace, stepText];
@@ -367,6 +367,63 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
         }),
         { numRuns, seed },
       );
+
+      if (adapter.hydrate !== undefined && (hydrateTraces.length > 0 || hydrateStates.length > 0)) {
+        const seenHyd = new Set<string>();
+        const hydRuns: { readonly initialState: OracleStateLike; readonly steps: readonly ActionCallLike[] }[] = [];
+        for (const ht of hydrateTraces) {
+          seenHyd.add(oracle.serializeCanonJson(ht.initialState));
+          hydRuns.push(ht);
+        }
+        for (const hs of hydrateStates) {
+          const hk = oracle.serializeCanonJson(hs);
+          if (!seenHyd.has(hk)) {
+            seenHyd.add(hk);
+            hydRuns.push({ initialState: hs, steps: [] });
+          }
+        }
+        for (const hr of hydRuns) {
+          testsRun++;
+          const runIdx = testsRun;
+          progress.onRunStart();
+          const handles = new HandleTable();
+          let driver: unknown;
+          let active = false;
+          let model: ModelState | undefined;
+          try {
+            driver = await adapter.hydrate(hr.initialState, handles.createInitHandles(hr.initialState));
+            active = true;
+            handles.finalizeHydrate(hr.initialState);
+            const mem0 = oracle.initLawMemory(hr.initialState);
+            const initFail = oracle.checkInitialLaws(hr.initialState, mem0, { hits, cov, adapter: adapter.name });
+            if (initFail !== null) {
+              throw new AdapterDiagnosticError(
+                'E506',
+                `Initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
+                { law: initFail.law, ...(initFail.label !== null ? { label: initFail.label } : {}) },
+              );
+            }
+            model = { state: hr.initialState, mem: mem0, handles, trace: [], steps: [], stepsExecuted: 0, queriesExecuted: 0 };
+            for (const rawCall of hr.steps) {
+              const effCall = resolveActionCallForState(rawCall, model.state, area, program, oracle.canonEq);
+              if (!oracle.canRunAction(model.state, effCall)) break;
+              model.stepsExecuted++;
+              await executeSingleStep(model, { driver }, effCall);
+            }
+            progress.onRunOk(runIdx);
+          } catch (err) {
+            progress.onRunFail(runIdx);
+            if (err instanceof AdapterDiagnosticError) {
+              lastDiagnostic = err;
+              const steps = model !== undefined ? [...model.steps, ...(model.pendingStep !== undefined ? [model.pendingStep] : [])] : [];
+              lastFailureTrace = buildFailureCanonicalTrace({ areaName: area.areaName, world: hr.initialState, oracle, steps });
+            } else lastCrash = err instanceof Error ? err.message : String(err);
+            throw err;
+          } finally {
+            if (active && adapter.teardown !== undefined) await adapter.teardown(driver);
+          }
+        }
+      }
     }
   } catch (err) {
     if (lastDiagnostic !== null) {

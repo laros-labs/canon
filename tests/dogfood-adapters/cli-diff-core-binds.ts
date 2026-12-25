@@ -130,10 +130,6 @@ function evalCliDiffCase(c: string): boolean {
         {
           'pkg/canon.toml': '[project]\nspecs_dir = "specs"\n',
           'pkg/specs/wrong_file.canon': 'canon 0.8\narea real_area\nrule BadName(x: Int)->Int because "Case."=x\n',
-          'no-toml/specs/a.canon': 'canon 0.8\narea a\n  owns code "src/a/"\n',
-          'no-toml/specs/b.canon': 'canon 0.8\narea b\n  owns code "src/b/"\n',
-          'no-toml/src/a/index.ts': "import { x } from '../b/index';\nexport { x };\n",
-          'no-toml/src/b/index.ts': 'export const x = 1;\n',
           'canon.toml': '[project]\nspecs_dir = "specs"\n[governance]\nenabled = true\nrequire_decisions = true\n',
           'specs/auth.canon':
             'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
@@ -142,7 +138,17 @@ function evalCliDiffCase(c: string): boolean {
         dir => {
           initGitRepo(dir);
           const fmtRes = runCanonCli(['fmt', '--config', 'pkg/canon.toml'], { cwd: dir });
-          const noTomlChk = runCanonCli(['check', 'specs/a.canon', 'specs/b.canon'], { cwd: join(dir, 'no-toml') });
+          const noTomlChk = withTempWorkspace(
+            'cli-no-toml',
+            {
+              'specs/a.canon': 'canon 0.8\narea a\n  owns code "src/a/"\n',
+              'specs/b.canon': 'canon 0.8\narea b\n  owns code "src/b/"\n',
+              'src/a/index.ts': "import { x } from '../b/index';\nexport { x };\n",
+              'src/b/index.ts': 'export const x = 1;\n',
+            },
+            noTomlDir => runCanonCli(['check', 'specs/a.canon', 'specs/b.canon'], { cwd: noTomlDir }),
+            true,
+          );
           writeFileSync(
             join(dir, 'specs/auth.canon'),
             'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n',

@@ -406,6 +406,14 @@ class DuplicateEffectWriteError(Exception):
     """Raised when a simultaneous WriteBatch writes the same field twice."""
 
 
+class SpecDanglingReferenceError(ValueError):
+    """Raised when a post-state FK references a non-existent or destroyed entity."""
+
+
+class SpecAcyclicConstraintError(ValueError):
+    """Raised when an acyclic self-FK introduces a cycle or exceeds max_hops."""
+
+
 class _UnsetType:
     """Sentinel distinguishing omitted index query fields from explicit None."""
     def __repr__(self) -> str:

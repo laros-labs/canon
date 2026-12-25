@@ -41,6 +41,12 @@ function typeContainsTarget(t: SemType, targetKey: string, seen: Set<string> = n
   }
 }
 
+function dedupeMaxExpr(parts: readonly string[]): string | null {
+  const unique = [...new Set(parts)];
+  if (unique.length === 0) return null;
+  return unique.length === 1 ? unique[0]! : `Math.max(${unique.join(', ')})`;
+}
+
 function emitRecordRestDepthExpr(
   objExpr: string,
   fixedWireKeys: readonly string[],
@@ -101,21 +107,23 @@ function emitDepthChildExpr(
     case 'list':
     case 'set': {
       const inner = emitDepthChildExpr('_el', u.elem, targetKey, depthFn, opts, meta, seen);
-      return inner !== null ? `(Array.isArray(${valExpr}) ? Math.max(cur, ...${valExpr}.map((_el: unknown) => ${inner})) : cur)` : null;
+      return inner !== null
+        ? `((_arr: unknown) => Array.isArray(_arr) ? Math.max(cur, ..._arr.map((_el: unknown) => ${inner})) : cur)(${valExpr})`
+        : null;
     }
     case 'map': {
       const ki = emitDepthChildExpr('(Array.isArray(_pair) ? _pair[0] : undefined)', u.key, targetKey, depthFn, opts, meta, seen);
       const vi = emitDepthChildExpr('(Array.isArray(_pair) ? _pair[1] : undefined)', u.value, targetKey, depthFn, opts, meta, seen);
       const parts = [ki, vi].filter((x): x is string => x !== null);
       return parts.length > 0
-        ? `(Array.isArray(${valExpr}) ? Math.max(cur, ...${valExpr}.map((_pair: unknown) => ${parts.length === 1 ? parts[0]! : `Math.max(${parts.join(', ')})`})) : cur)`
+        ? `((_arr: unknown) => Array.isArray(_arr) ? Math.max(cur, ..._arr.map((_pair: unknown) => ${parts.length === 1 ? parts[0]! : `Math.max(${parts.join(', ')})`})) : cur)(${valExpr})`
         : null;
     }
     case 'tuple': {
       const parts = u.elems
         .map((el, i) => emitDepthChildExpr(`(${valExpr} as readonly unknown[])?.[${i}]`, el, targetKey, depthFn, opts, meta, seen))
         .filter((x): x is string => x !== null);
-      return parts.length > 0 ? `Math.max(${parts.join(', ')})` : null;
+      return dedupeMaxExpr(parts);
     }
     case 'record': {
       const rOpts =
@@ -142,7 +150,7 @@ function emitDepthChildExpr(
         const restExpr = emitRecordRestDepthExpr(valExpr, fixedWireKeys, rest, targetKey, depthFn, rOpts, meta, seen);
         if (restExpr !== null) parts.push(restExpr);
       }
-      return parts.length > 0 ? `Math.max(${parts.join(', ')})` : null;
+      return dedupeMaxExpr(parts);
     }
     case 'union': {
       const uOpts =
@@ -183,7 +191,7 @@ function emitDepthChildExpr(
           });
         }
       }
-      return parts.length > 0 ? `Math.max(${parts.join(', ')})` : null;
+      return dedupeMaxExpr(parts);
     }
     default:
       return null;
@@ -207,18 +215,26 @@ export function emitTypeDepthHelper(
     const rest = u.restField;
     const fixedEntries = [...u.fields.entries()].filter(([fn]) => rest === undefined || fn !== rest.name);
     const fixedWireKeys: string[] = [];
+    const seenLines = new Set<string>();
+    const pushUnique = (stmt: string): void => {
+      if (!seenLines.has(stmt)) {
+        seenLines.add(stmt);
+        out.push(`  ${stmt}`);
+      }
+    };
     for (const [fn, ft] of fixedEntries) {
       const wk = resolveWireFieldName(fn, opts);
       fixedWireKeys.push(wk);
       const expr = emitDepthChildExpr(`o[${JSON.stringify(wk)}]`, ft, targetKey, fnName, opts, meta, new Set([targetKey]));
-      if (expr !== null) out.push(`  m = Math.max(m, ${expr});`);
+      if (expr !== null) pushUnique(`m = Math.max(m, ${expr});`);
     }
     if (rest !== undefined) {
       const restExpr = emitRecordRestDepthExpr('o', fixedWireKeys, rest, targetKey, fnName, opts, meta, new Set([targetKey]));
-      if (restExpr !== null) out.push(`  m = Math.max(m, ${restExpr});`);
+      if (restExpr !== null) pushUnique(`m = Math.max(m, ${restExpr});`);
     }
   } else {
     const isUntagged = opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged';
+    const untaggedChecks = new Set<string>();
     for (const [vn, argTs] of u.variants) {
       const nf = u.namedVariants?.get(vn);
       const { tagField, wireTag } = resolveUnionTagMeta(vn, u.namedVariants !== undefined && u.namedVariants.size > 0, opts);
@@ -246,9 +262,14 @@ export function emitTypeDepthHelper(
         });
       }
       if (checks.length === 0) continue;
-      if (isUntagged) out.push(`  { ${checks.join(' ')} }`);
-      else out.push(`  if (o[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)}) { ${checks.join(' ')} }`);
+      if (isUntagged) {
+        for (const c of checks) untaggedChecks.add(c);
+      } else {
+        const uniqueChecks = [...new Set(checks)];
+        out.push(`  if (o[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)}) { ${uniqueChecks.join(' ')} }`);
+      }
     }
+    for (const c of untaggedChecks) out.push(`  ${c}`);
   }
   out.push('  return m;', '}');
   return out;

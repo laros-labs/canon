@@ -2,6 +2,7 @@
  * Declarative tool/verb sets and adversarial shell/git inspection rules for
  * Canon's pre-tool hook validator (zero `node:` / `bun:` imports).
  */
+import { inspectInlineWriteCalls } from './hook-inline.ts';
 
 import { extractShellHeredocs, hasInlineRuntimeNoVerify, INLINE_RUNTIME_RE, SHELL_INTERPRETERS } from './hook-heredoc.ts';
 import { MAX_SHELL_UNWRAP_DEPTH, splitShellSegments, stripRedirectionsAndCheck, unwrapShellSegment } from './hook-shell.ts';
@@ -239,6 +240,16 @@ function findInlineRuntimeProtectedTarget(
   if (!isJsInlineWrite && !isPyInlineWrite && !isRubyInlineWrite && !isPerlInlineWrite) {
     return null;
   }
+  if (isJsInlineWrite) {
+    const verdict = inspectInlineWriteCalls('js', scriptBody, isProtected);
+    if (verdict === 'safe') return null;
+    if (verdict !== 'dynamic') return verdict.blocked;
+  }
+  if (isPyInlineWrite) {
+    const verdict = inspectInlineWriteCalls('py', scriptBody, isProtected);
+    if (verdict === 'safe') return null;
+    if (verdict !== 'dynamic') return verdict.blocked;
+  }
   const subRe = /['"]([^'"]+)['"]|([^\s()'"`,;]+)/g;
   let m: RegExpExecArray | null;
   while ((m = subRe.exec(scriptBody)) !== null) {
@@ -332,7 +343,37 @@ export function findBashProtectedWriteTarget(command: string, checkers: Protecte
 
     if (verb === 'git') {
       const gitParsed = parseGitCommandTokens(args);
-      if (gitParsed.subcmd !== undefined && /^(?:checkout|restore|rm|mv|reset|clean|apply)$/.test(gitParsed.subcmd)) {
+      if (gitParsed.subcmd === 'checkout' || gitParsed.subcmd === 'restore' || gitParsed.subcmd === 'reset') {
+        let afterDoubleDash = false;
+        let skipNext = false;
+        for (const a of gitParsed.subArgs) {
+          if (!afterDoubleDash && a === '--') {
+            afterDoubleDash = true;
+            continue;
+          }
+          if (afterDoubleDash) {
+            if (checkers.isProtected(a)) return a;
+            continue;
+          }
+          if (skipNext) {
+            skipNext = false;
+            continue;
+          }
+          if (a.startsWith('-')) {
+            if (a === '-b' || a === '-B' || a === '--orphan' || a === '-s' || a === '--source' || a === '--conflict') {
+              skipNext = true;
+            }
+            continue;
+          }
+          if (gitParsed.subcmd === 'restore') {
+            if (checkers.isProtected(a)) return a;
+            continue;
+          }
+          const isBareRevRef =
+            (!a.includes('/') && !a.includes('.')) || /^(?:HEAD(?:[~^]\d*)*|refs\/.+|(?:origin|upstream)\/[^.]+)$/.test(a);
+          if (!isBareRevRef && checkers.isProtected(a)) return a;
+        }
+      } else if (gitParsed.subcmd !== undefined && /^(?:rm|mv|clean|apply)$/.test(gitParsed.subcmd)) {
         for (const a of gitParsed.subArgs) {
           if (!a.startsWith('-') && checkers.isProtected(a)) return a;
         }

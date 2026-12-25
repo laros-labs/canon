@@ -142,11 +142,17 @@ export function buildCodegenTargetOptions(
   usedExplicitOutDir: boolean,
   usedExplicitFiles = false,
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
-  const stripRouting = <T extends { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> }>(
+  const stripRouting = <
+    T extends {
+      readonly out_dir?: string;
+      readonly areas: Readonly<Record<string, string>>;
+      readonly imports?: Readonly<Record<string, string>>;
+    },
+  >(
     cfg: T,
-  ): Omit<T, 'out_dir'> & { readonly areas: Readonly<Record<string, string>> } => {
+  ): Omit<T, 'out_dir'> & { readonly areas: Readonly<Record<string, string>>; readonly imports?: Readonly<Record<string, string>> } => {
     const { out_dir: _drop, ...rest } = cfg;
-    return { ...rest, areas: {} };
+    return { ...rest, areas: {}, ...(rest.imports !== undefined ? { imports: {} } : {}) };
   };
   const needsFallbackDir = (cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> } | undefined): boolean =>
     !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && Object.keys(cfg.areas).length > 0;

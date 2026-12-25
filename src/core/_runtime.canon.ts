@@ -8,6 +8,17 @@ export type CanonResult<T, E> =
 
 export const ok = <T, E = never>(value: T): CanonResult<T, E> => Object.defineProperty({ ok: true as const, value }, CANON_RESULT_BRAND, { value: true });
 
+export function compareBigInt(a: bigint, b: bigint): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function maxOf<T>(xs: readonly T[], def: () => T, cmp: (x: T, y: T) => number): T {
+  if (xs.length === 0) return def();
+  let best = xs[0]!;
+  for (let i = 1; i < xs.length; i++) if (cmp(xs[i]!, best) > 0) best = xs[i]!;
+  return best;
+}
+
 export interface DecodeError { readonly path: string; readonly message: string; }
 
 export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };

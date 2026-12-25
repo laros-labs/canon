@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
+import type { CanonValue } from '../../src/core/eval/values.ts';
+import { evalIrRule } from '../../src/core/evaluator.ts';
+import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { planTransaction } from '../../src/core/ir/plan-transaction.ts';
 import { resolveWirePlan } from '../../src/core/ir/wire-plan/index.ts';
+import { createRuntimeInitialState } from '../../src/core/runtime/state.ts';
+import { runRuntimeAction } from '../../src/core/runtime/step.ts';
 import { generatePythonAppCode } from '../../src/targets/python/app-emitter.ts';
 import { generatePythonPydanticCode } from '../../src/targets/python/pydantic-emitter.ts';
 import { generatePythonStoreFiles } from '../../src/targets/python/store-emitter.ts';
@@ -16,12 +21,93 @@ import {
   renderGeneratedProgram,
   shrinkGeneratedProgram,
   writeFuzzFailureArtifact,
+  type DifferentialRuleProbe,
+  type DifferentialStoreStep,
+  type DifferentialWireProbe,
   type GeneratedProgram,
 } from './program-generator.ts';
 import { checkInlineSpec, runPyGeneratedModule, runTsGeneratedModule } from './observation-runner.ts';
 
+const TEMPORAL_AMBIENT_DTS = `
+declare namespace Temporal {
+  interface Instant {
+    readonly epochMilliseconds: number;
+    readonly epochNanoseconds: bigint;
+    toString(): string;
+  }
+  namespace Instant {
+    function from(s: string): Instant;
+    function fromEpochMilliseconds(ms: number): Instant;
+  }
+  interface Duration {
+    readonly blank: boolean;
+    total(opts: { unit: string }): number;
+    toString(): string;
+  }
+  namespace Duration {
+    function from(v: string | { milliseconds: number }): Duration;
+  }
+}
+`;
+
 function pySnakeName(typeName: string): string {
   return `decode_${typeName.toLowerCase()}`;
+}
+
+function camelActionName(name: string): string {
+  return name.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+function pascalAreaName(areaName: string): string {
+  return areaName
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map(p => p[0]!.toUpperCase() + p.slice(1))
+    .join('');
+}
+
+function formatDecimalMantissa(mantissa: bigint, scale: number): string {
+  const neg = mantissa < 0n;
+  const abs = neg ? -mantissa : mantissa;
+  const digits = abs.toString(10).padStart(scale + 1, '0');
+  const intPart = digits.slice(0, digits.length - scale);
+  const fracPart = scale > 0 ? `.${digits.slice(digits.length - scale)}` : '';
+  return `${neg ? '-' : ''}${intPart}${fracPart}`;
+}
+
+function normalizeCoreValue(v: CanonValue, kind: DifferentialRuleProbe['resultKind'] | DifferentialStoreStep['resultKind']): unknown {
+  if (kind === 'unit') return null;
+  if (kind === 'bool' && v.kind === 'bool') return v.value;
+  if (kind === 'int' && v.kind === 'int') return v.value.toString(10);
+  if (kind === 'string' && v.kind === 'string') return v.value;
+  if (kind === 'decimal' && v.kind === 'decimal') return formatDecimalMantissa(v.mantissa, v.scale);
+  if (kind === 'string_list' && v.kind === 'list') {
+    return v.elements.map(e => (e.kind === 'enum' ? e.member : e.kind === 'string' ? e.value : String(e)));
+  }
+  throw new Error(`Unexpected Core value kind=${v.kind} for expected=${kind}`);
+}
+
+function hydrateCoreArgs(areaName: string, rawArgs: readonly unknown[]): CanonValue[] {
+  const hydrate = (x: unknown): CanonValue => {
+    const obj = x as Record<string, unknown>;
+    if (obj.kind === 'enum') {
+      return { kind: 'enum', area: areaName, name: obj.name as string, member: obj.member as string, ordinal: obj.ordinal as number };
+    }
+    if (obj.kind === 'list') {
+      return { kind: 'list', elements: (obj.elements as readonly unknown[]).map(hydrate) };
+    }
+    if (obj.kind === 'tuple') {
+      return { kind: 'tuple', elements: (obj.elements as readonly unknown[]).map(hydrate) };
+    }
+    if (obj.kind === 'option') {
+      return { kind: 'option', value: obj.value === null ? null : hydrate(obj.value) };
+    }
+    if (obj.kind === 'result') {
+      return { kind: 'result', ok: obj.ok as boolean, value: hydrate(obj.value) };
+    }
+    return x as CanonValue;
+  };
+  return rawArgs.map(hydrate);
 }
 
 function checkProgramPipeline(prog: GeneratedProgram): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
@@ -59,16 +145,261 @@ function checkProgramPipeline(prog: GeneratedProgram): { readonly ok: true } | {
   return { ok: true };
 }
 
-describe('Track T6 — Seeded Differential Fuzzing, Invalid Neighbors & Shrinker', () => {
-  test('seeded batch of programs across all 11 features passes Core, WirePlan, TransactionPlan, TS (app/zod/store), and Python (app/pydantic/store)', () => {
-    const full = generateProgram(42, { features: ALL_GENERATED_FEATURES, maxBlocks: ALL_GENERATED_FEATURES.length });
-    const batch = [full, ...generateProgramBatch(5, 100, { maxBlocks: 5 })];
+interface DifferentialProgramRun {
+  readonly prog: GeneratedProgram;
+  readonly ruleProbes: readonly DifferentialRuleProbe[];
+  readonly wireProbes: readonly DifferentialWireProbe[];
+  readonly storeSteps: readonly DifferentialStoreStep[];
+  readonly coreRuleResults: Readonly<Record<string, unknown>>;
+  readonly coreStoreResults: readonly unknown[];
+}
+
+function runDifferentialBatch(progs: readonly GeneratedProgram[]): void {
+  const tsFiles: Record<string, string> = { 'temporal-ambient.d.ts': TEMPORAL_AMBIENT_DTS };
+  const pyFiles: Record<string, string> = {};
+  const runs: DifferentialProgramRun[] = [];
+
+  for (const prog of progs) {
+    const src = renderGeneratedProgram(prog);
+    const checked = checkInlineSpec(src, `${prog.areaName}.canon`);
+    expect(checked.errors, `seed=${prog.seed}`).toEqual([]);
+    const program = checked.program!;
+    const area = program.areas.get(prog.areaName)!;
+    const irArea = getOrLowerArea(area, program);
+
+    const ruleProbes = prog.blocks.flatMap(b => b.ruleProbes ?? []);
+    const wireProbes = prog.blocks.flatMap(b => b.wireProbes ?? []);
+    const storeSteps = prog.blocks.flatMap(b => b.storeSteps ?? []);
+
+    // Core rule evaluation
+    const coreRuleResults: Record<string, unknown> = {};
+    for (const rp of ruleProbes) {
+      const rule = irArea.rulesByName.get(rp.ruleName)!;
+      const val = evalIrRule(rule, hydrateCoreArgs(prog.areaName, rp.coreArgs), irArea, area, program, 0);
+      coreRuleResults[rp.ruleName] = normalizeCoreValue(val, rp.resultKind);
+    }
+
+    // Core stateful action evaluation
+    const coreStoreResults: unknown[] = [];
+    if (storeSteps.length > 0) {
+      const init = createRuntimeInitialState(area, program);
+      if ('error' in init) throw new Error(`Core init failed for ${prog.areaName}: ${init.error.message}`);
+      let st = init.state;
+      for (const step of storeSteps) {
+        const entry = area.callables.get(step.actionName);
+        if (entry === undefined || entry.kind !== 'action') throw new Error(`Missing Core action ${step.actionName}`);
+        const res = runRuntimeAction(entry, hydrateCoreArgs(prog.areaName, step.coreArgs), st, area, program);
+        if (res.status !== 'ok') throw new Error(`Core action ${step.actionName} failed: ${JSON.stringify(res)}`);
+        st = res.nextState;
+        coreStoreResults.push(normalizeCoreValue(res.value, step.resultKind));
+      }
+    }
+
+    // Emit TS app + zod + store
+    tsFiles[`${prog.areaName}.ts`] = generateTsAppCode(area, program, prog.codec, 'snake', {
+      runtime: 'inline',
+      runtime_roots: [],
+      areas: {},
+      imports: {},
+    });
+    tsFiles[`${prog.areaName}.zod.ts`] = generateTsZodCode({ area, program, options: { codec: prog.codec } });
+    if (storeSteps.length > 0) {
+      for (const f of generateTsStoreProgram(program, { codec: prog.codec, pub_only: false })) {
+        tsFiles[`store_${prog.areaName}/${f.path}`] = f.content;
+      }
+    }
+
+    // Emit Python app + pydantic + store
+    pyFiles[`${prog.areaName}_app.py`] = generatePythonAppCode({ area, program, options: { codec: prog.codec } });
+    pyFiles[`${prog.areaName}_pyd.py`] = generatePythonPydanticCode({ area, program, options: { codec: prog.codec } });
+    if (storeSteps.length > 0) {
+      for (const f of generatePythonStoreFiles(program, { codec: prog.codec, pub_only: false })) {
+        pyFiles[`store_${prog.areaName}/${f.path}`] = f.content;
+      }
+    }
+
+    runs.push({ prog, ruleProbes, wireProbes, storeSteps, coreRuleResults, coreStoreResults });
+  }
+
+  // Build single batched TS driver across all programs
+  const tsImports: string[] = [];
+  const tsBody: string[] = [
+    `function fmtDec(d: { mantissa: bigint; scale: number }): string {`,
+    `  const neg = d.mantissa < 0n; const abs = neg ? -d.mantissa : d.mantissa;`,
+    `  const s = abs.toString(10).padStart(d.scale + 1, '0');`,
+    `  return (neg ? '-' : '') + s.slice(0, s.length - d.scale) + (d.scale > 0 ? '.' + s.slice(s.length - d.scale) : '');`,
+    `}`,
+    `const out: Record<string, { rules: Record<string, unknown>; appWire: Record<string, boolean[]>; zodWire: Record<string, boolean[]>; store: unknown[] }> = {};`,
+    `async function main() {`,
+  ];
+  for (const r of runs) {
+    const a = r.prog.areaName;
+    const pascal = pascalAreaName(a);
+    tsImports.push(`import * as app_${a} from './${a}.ts';`);
+    tsImports.push(`import * as zod_${a} from './${a}.zod.ts';`);
+    if (r.storeSteps.length > 0) {
+      tsImports.push(`import { InMemory${pascal}StorePort } from './store_${a}/${a}.inmemory.canon.ts';`);
+      tsImports.push(`import * as cmd_${a} from './store_${a}/${a}.commands.canon.ts';`);
+    }
+    tsBody.push(`  {`);
+    tsBody.push(`    const rules: Record<string, unknown> = {};`);
+    for (const rp of r.ruleProbes) {
+      const expr = `app_${a}.${rp.tsCallExpr}`;
+      const norm =
+        rp.resultKind === 'int'
+          ? `String(${expr})`
+          : rp.resultKind === 'decimal'
+            ? `typeof (${expr}) === 'string' ? (${expr}) : fmtDec(${expr} as unknown as { mantissa: bigint; scale: number })`
+            : expr;
+      tsBody.push(`    rules[${JSON.stringify(rp.ruleName)}] = ${norm};`);
+    }
+    tsBody.push(`    const appWire: Record<string, boolean[]> = {};`);
+    tsBody.push(`    const zodWire: Record<string, boolean[]> = {};`);
+    for (const wp of r.wireProbes) {
+      const allPayloads = [...wp.validPayloads, ...wp.invalidPayloads];
+      tsBody.push(
+        `    appWire[${JSON.stringify(wp.typeName)}] = ${JSON.stringify(allPayloads)}.map(p => (app_${a} as unknown as Record<string, (v: unknown) => { ok: boolean }>)[${JSON.stringify(`decode${wp.typeName}`)}]!(p).ok);`,
+      );
+      tsBody.push(
+        `    zodWire[${JSON.stringify(wp.typeName)}] = ${JSON.stringify(allPayloads)}.map(p => (zod_${a} as unknown as Record<string, { safeParse: (v: unknown) => { success: boolean } }>)[${JSON.stringify(`${wp.typeName}WireSchema`)}]!.safeParse(p).success);`,
+      );
+    }
+    tsBody.push(`    const store: unknown[] = [];`);
+    if (r.storeSteps.length > 0) {
+      tsBody.push(`    const port = new InMemory${pascal}StorePort();`);
+      for (const st of r.storeSteps) {
+        const callArgs = st.tsArgsExpr.length > 0 ? `port, ${st.tsArgsExpr}` : `port`;
+        const call = `await cmd_${a}.${camelActionName(st.actionName)}(${callArgs})`;
+        const norm = st.resultKind === 'int' ? `String(${call})` : st.resultKind === 'unit' ? `(${call}, null)` : call;
+        tsBody.push(`    store.push(${norm});`);
+      }
+    }
+    tsBody.push(`    out[${JSON.stringify(a)}] = { rules, appWire, zodWire, store };`);
+    tsBody.push(`  }`);
+  }
+  tsBody.push(`  console.log(JSON.stringify(out));`, `}`, `await main();`);
+
+  const tsRun = runTsGeneratedModule(tsFiles, `${tsImports.join('\n')}\n${tsBody.join('\n')}\n`, { linkZod: true });
+  expect(tsRun.tscOk, `TS tsc failed:\n${tsRun.tscOutput}`).toBe(true);
+  expect(tsRun.runStatus, `TS run failed:\n${tsRun.stderr}`).toBe(0);
+  const tsOut = tsRun.parsed as Record<
+    string,
+    { rules: Record<string, unknown>; appWire: Record<string, boolean[]>; zodWire: Record<string, boolean[]>; store: unknown[] }
+  >;
+
+  // Build single batched Python driver across all programs
+  const pyLines: string[] = [
+    `import asyncio, importlib, json, sys`,
+    `from decimal import Decimal`,
+    `from pydantic import TypeAdapter, ValidationError`,
+    `def pyd_ok(mod, tname, payload):`,
+    `    try:`,
+    `        TypeAdapter(getattr(mod, tname)).validate_python(payload)`,
+    `        return True`,
+    `    except ValidationError:`,
+    `        return False`,
+    `async def main():`,
+    `    out = {}`,
+  ];
+  for (const r of runs) {
+    const a = r.prog.areaName;
+    const pascal = pascalAreaName(a);
+    pyLines.push(`    m = importlib.import_module(${JSON.stringify(`${a}_app`)})`);
+    pyLines.push(`    p = importlib.import_module(${JSON.stringify(`${a}_pyd`)})`);
+    pyLines.push(`    rules = {}`);
+    for (const rp of r.ruleProbes) {
+      const norm =
+        rp.resultKind === 'int'
+          ? `str(${rp.pyCallExpr})`
+          : rp.resultKind === 'decimal'
+            ? `str(${rp.pyCallExpr})`
+            : rp.resultKind === 'string_list'
+              ? `list(${rp.pyCallExpr})`
+              : rp.pyCallExpr;
+      pyLines.push(`    rules[${JSON.stringify(rp.ruleName)}] = ${norm}`);
+    }
+    pyLines.push(`    app_wire = {}`);
+    pyLines.push(`    pyd_wire = {}`);
+    for (const wp of r.wireProbes) {
+      const allPayloads = [...wp.validPayloads, ...wp.invalidPayloads];
+      const decFn = pySnakeName(wp.typeName);
+      pyLines.push(
+        `    _ps = json.loads(${JSON.stringify(JSON.stringify(allPayloads))})`,
+        `    app_wire[${JSON.stringify(wp.typeName)}] = [getattr(m, ${JSON.stringify(decFn)})(x).ok for x in _ps]`,
+        `    pyd_wire[${JSON.stringify(wp.typeName)}] = [pyd_ok(p, ${JSON.stringify(wp.typeName)}, x) for x in _ps]`,
+      );
+    }
+    pyLines.push(`    store = []`);
+    if (r.storeSteps.length > 0) {
+      pyLines.push(`    sys.path.insert(0, ${JSON.stringify(`store_${a}`)})`);
+      pyLines.push(`    inm = importlib.import_module(${JSON.stringify(`${a}_inmemory_canon`)})`);
+      pyLines.push(`    cmd = importlib.import_module(${JSON.stringify(`${a}_commands_canon`)})`);
+      pyLines.push(`    port = getattr(inm, ${JSON.stringify(`InMemory${pascal}StorePort`)})()`);
+      for (const st of r.storeSteps) {
+        const callArgs = st.pyArgsExpr.length > 0 ? `port, ${st.pyArgsExpr}` : `port`;
+        const call = `await getattr(cmd, ${JSON.stringify(st.actionName)})(${callArgs})`;
+        const norm = st.resultKind === 'int' ? `str(${call})` : call;
+        pyLines.push(`    store.append(${norm})`);
+      }
+      pyLines.push(`    sys.path.pop(0)`);
+    }
+    pyLines.push(`    out[${JSON.stringify(a)}] = {"rules": rules, "appWire": app_wire, "pydWire": pyd_wire, "store": store}`);
+  }
+  pyLines.push(`    print(json.dumps(out))`, `asyncio.run(main())`);
+
+  const pyRun = runPyGeneratedModule(pyFiles, `${pyLines.join('\n')}\n`, { requireModules: ['pydantic'] });
+  expect(pyRun.compileOk, `Py compile failed:\n${pyRun.compileOutput}`).toBe(true);
+  expect(pyRun.runStatus, `Py run failed:\n${pyRun.stderr}`).toBe(0);
+  const pyOut = pyRun.parsed as Record<
+    string,
+    { rules: Record<string, unknown>; appWire: Record<string, boolean[]>; pydWire: Record<string, boolean[]>; store: unknown[] }
+  >;
+
+  // Cross-target differential assertions: Core == TS == Python
+  for (const r of runs) {
+    const a = r.prog.areaName;
+    const tsRes = tsOut[a]!;
+    const pyRes = pyOut[a]!;
+
+    // 1. Pure rules: Core == TS app == Python app
+    expect(tsRes.rules, `${a}: TS rules vs Core`).toEqual(r.coreRuleResults);
+    expect(pyRes.rules, `${a}: Python rules vs Core`).toEqual(r.coreRuleResults);
+
+    // 2. Wire decoders: expected validity == TS app == TS zod == Python app == Python pydantic
+    for (const wp of r.wireProbes) {
+      const expectedFlags = [...wp.validPayloads.map(() => true), ...wp.invalidPayloads.map(() => false)];
+      expect(tsRes.appWire[wp.typeName], `${a}.${wp.typeName}: TS app`).toEqual(expectedFlags);
+      expect(tsRes.zodWire[wp.typeName], `${a}.${wp.typeName}: TS zod`).toEqual(expectedFlags);
+      expect(pyRes.appWire[wp.typeName], `${a}.${wp.typeName}: Py app`).toEqual(expectedFlags);
+      expect(pyRes.pydWire[wp.typeName], `${a}.${wp.typeName}: Py pydantic`).toEqual(expectedFlags);
+    }
+
+    // 3. Stateful StorePort actions: Core == TS StorePort == Python StorePort
+    expect(tsRes.store, `${a}: TS store vs Core`).toEqual([...r.coreStoreResults]);
+    expect(pyRes.store, `${a}: Python store vs Core`).toEqual([...r.coreStoreResults]);
+  }
+}
+
+describe('Track T6 / Wave 5 — Compositional Differential Fuzzing, Invalid Neighbors & Multi-Level Shrinker', () => {
+  test('24 seeded compositional programs pass Core, WirePlan, TransactionPlan, TS (app/zod/store), and Python (app/pydantic/store)', () => {
+    const fullIso = generateProgram(42, {
+      features: ALL_GENERATED_FEATURES,
+      maxBlocks: ALL_GENERATED_FEATURES.length,
+      temporal: 'iso_string',
+    });
+    const fullTemp = generateProgram(43, {
+      features: ALL_GENERATED_FEATURES,
+      maxBlocks: ALL_GENERATED_FEATURES.length,
+      temporal: 'temporal_api',
+    });
+    const batch = [fullIso, fullTemp, ...generateProgramBatch(22, 100, { maxBlocks: 7 })];
+    expect(batch.length).toBe(24);
 
     const failures: string[] = [];
     for (const prog of batch) {
       const res = checkProgramPipeline(prog);
       if (!res.ok) {
-        const shrunk = shrinkGeneratedProgram(prog, p => !checkProgramPipeline(p).ok, 24);
+        const shrunk = shrinkGeneratedProgram(prog, p => !checkProgramPipeline(p).ok, 32);
         const artPath = writeFuzzFailureArtifact({ seed: prog.seed, label: `batch-seed-${prog.seed}`, error: res.reason, shrunk });
         failures.push(`seed=${prog.seed}: ${res.reason} (artifact=${artPath})`);
       }
@@ -76,37 +407,25 @@ describe('Track T6 — Seeded Differential Fuzzing, Invalid Neighbors & Shrinker
     expect(failures).toEqual([]);
   });
 
-  test('compiled TS app and Python app typecheck/compile cleanly on seeded multi-feature program', () => {
-    const prog = generateProgram(2026, {
-      features: ['enum_set', 'named_union', 'record_defaults', 'decimal_fold', 'interval', 'map'],
-      maxBlocks: 6,
-      areaName: 'fuzz_compile',
-    });
-    const checked = checkInlineSpec(renderGeneratedProgram(prog), `${prog.areaName}.canon`);
-    expect(checked.errors).toEqual([]);
-    const area = checked.program!.areas.get(prog.areaName)!;
-
-    const tsSrc = generateTsAppCode(area, checked.program!, prog.codec, 'snake', {
-      runtime: 'inline',
-      runtime_roots: [],
-      areas: {},
-      imports: {},
-    });
-    const tsRun = runTsGeneratedModule(
-      { [`${prog.areaName}.ts`]: tsSrc },
-      `import * as m from './${prog.areaName}.ts'; console.log(JSON.stringify({ keys: Object.keys(m).length }));`,
-    );
-    expect(tsRun.tscOk, tsRun.tscOutput).toBe(true);
-    expect(tsRun.runStatus, tsRun.stderr).toBe(0);
-
-    const pySrc = generatePythonAppCode({ area, program: checked.program!, options: { codec: prog.codec } });
-    const pyRun = runPyGeneratedModule(
-      { [`${prog.areaName}.py`]: pySrc },
-      `import json, ${prog.areaName} as m; print(json.dumps({"ok": hasattr(m, "DecodeOk")}))`,
-    );
-    expect(pyRun.compileOk, pyRun.compileOutput).toBe(true);
-    expect(pyRun.runStatus, pyRun.stderr).toBe(0);
-    expect(pyRun.parsed).toEqual({ ok: true });
+  test('live differential execution agrees across Core, TS (app+zod+store), and Python (app+pydantic+store) across seeded programs', () => {
+    const progs: GeneratedProgram[] = [
+      generateProgram(2026, {
+        features: ALL_GENERATED_FEATURES,
+        maxBlocks: ALL_GENERATED_FEATURES.length,
+        areaName: 'diff_full_iso',
+        temporal: 'iso_string',
+      }),
+      generateProgram(2027, {
+        features: ['record_rest_where', 'tagged_union', 'untagged_union', 'numeric_enum', 'temporal', 'interval'],
+        maxBlocks: 6,
+        areaName: 'diff_temporal_api',
+        temporal: 'temporal_api',
+      }),
+      generateProgram(3001, { maxBlocks: 6, areaName: 'diff_seed_3001', temporal: 'iso_string' }),
+      generateProgram(3032, { maxBlocks: 6, areaName: 'diff_seed_3032', temporal: 'iso_string' }),
+      generateProgram(3063, { maxBlocks: 6, areaName: 'diff_seed_3063', temporal: 'temporal_api' }),
+    ];
+    runDifferentialBatch(progs);
   });
 
   test('all 7 invalid-neighbor cases are rejected statically (exact error code) or dynamically by TS & Python decoders', () => {
@@ -161,7 +480,7 @@ print(json.dumps({"allRejected": all(not ok for ok in res), "res": res}))`,
       expect((pyRun.parsed as { allRejected: boolean }).allRejected, `${n.kind} Py: ${JSON.stringify(pyRun.parsed)}`).toBe(true);
     }
 
-    // Extra parity guard: leading-zero & negative-zero decimal map keys rejected by TS app, TS zod, and Python app
+    // Leading-zero & negative-zero decimal map keys rejected by TS zod
     const decSpec = `canon 0.9\narea dec_lzero\npub type DecMap = Map<Decimal(6, 2), Int>\n`;
     const decChk = checkInlineSpec(decSpec, 'dec_lzero.canon');
     expect(decChk.errors).toEqual([]);
@@ -194,21 +513,63 @@ console.log(JSON.stringify({ allRejected: res.every(ok => ok === false), res }))
     expect((zodRun.parsed as { allRejected: boolean }).allRejected, `zod: ${JSON.stringify(zodRun.parsed)}`).toBe(true);
   });
 
-  test('shrinker minimizes synthetic failing multi-feature program and writes reproducible artifact', () => {
+  test('multi-level delta-debugging shrinker reduces blocks, decls, record fields, union variants, and action statements', () => {
     const prog = generateProgram(999, { features: ALL_GENERATED_FEATURES, maxBlocks: ALL_GENERATED_FEATURES.length });
     expect(prog.blocks.length).toBe(ALL_GENERATED_FEATURES.length);
 
-    const shrunk = shrinkGeneratedProgram(prog, p => p.blocks.some(b => b.kind === 'decimal_fold'), 32);
-    expect(shrunk.shrunk.blocks.length).toBeLessThanOrEqual(2);
-    expect(shrunk.shrunk.blocks.some(b => b.kind === 'decimal_fold')).toBe(true);
-    expect(shrunk.steps).toBeGreaterThan(0);
+    // 1. Reduce blocks + record fields on synthetic record_rest_where mismatch oracle
+    const recOrig = prog.blocks.find(b => b.kind === 'record_rest_where')!;
+    const recOrigFields = recOrig.decls[0]!.kind === 'record' ? recOrig.decls[0]!.fields.length : 0;
+    const shrunkRec = shrinkGeneratedProgram(prog, p => renderGeneratedProgram(p).includes('where self.low <= self.high'), 96);
+    expect(shrunkRec.shrunk.blocks.length).toBe(1);
+    expect(shrunkRec.shrunk.blocks[0]!.decls.length).toBe(1);
+    const shrunkRecDecl = shrunkRec.shrunk.blocks[0]!.decls[0]!;
+    expect(shrunkRecDecl.kind).toBe('record');
+    if (shrunkRecDecl.kind === 'record') {
+      expect(shrunkRecDecl.fields.length).toBeLessThan(recOrigFields);
+      expect(shrunkRecDecl.fields.length).toBe(2);
+    }
+    // Shrunk program remains valid Canon!
+    expect(checkInlineSpec(shrunkRec.source, `${prog.areaName}.canon`).errors).toEqual([]);
 
-    const artPath = writeFuzzFailureArtifact({ seed: 999, label: 'shrinker-self-test', error: 'synthetic decimal_fold sentinel', shrunk });
+    // 2. Reduce union variants on synthetic tagged_union mismatch oracle
+    const unionOrig = prog.blocks.find(b => b.kind === 'tagged_union')!;
+    const unionOrigVars = unionOrig.decls[0]!.kind === 'union' ? unionOrig.decls[0]!.variants.length : 0;
+    const shrunkUnion = shrinkGeneratedProgram(prog, p => renderGeneratedProgram(p).includes('pos(Int)'), 96);
+    expect(shrunkUnion.shrunk.blocks.length).toBe(1);
+    const shrunkUnionDecl = shrunkUnion.shrunk.blocks[0]!.decls[0]!;
+    expect(shrunkUnionDecl.kind).toBe('union');
+    if (shrunkUnionDecl.kind === 'union') {
+      expect(shrunkUnionDecl.variants.length).toBeLessThan(unionOrigVars);
+      expect(shrunkUnionDecl.variants.length).toBe(2);
+    }
+    expect(checkInlineSpec(shrunkUnion.source, `${prog.areaName}.canon`).errors).toEqual([]);
+
+    // 3. Reduce action statements on synthetic store_actions mismatch oracle
+    const storeOrig = prog.blocks.find(b => b.kind === 'store_actions')!;
+    const createOrig = storeOrig.decls.find(d => d.kind === 'action' && d.header.includes('create_job'))!;
+    const createOrigStmts = createOrig.kind === 'action' ? createOrig.statements.length : 0;
+    const shrunkStore = shrinkGeneratedProgram(prog, p => renderGeneratedProgram(p).includes('create Job'), 96);
+    expect(shrunkStore.shrunk.blocks.length).toBe(1);
+    const createShrunk = shrunkStore.shrunk.blocks[0]!.decls.find(d => d.kind === 'action' && d.header.includes('create_job'))!;
+    expect(createShrunk.kind).toBe('action');
+    if (createShrunk.kind === 'action') {
+      expect(createShrunk.statements.length).toBeLessThan(createOrigStmts);
+    }
+    expect(checkInlineSpec(shrunkStore.source, `${prog.areaName}.canon`).errors).toEqual([]);
+
+    // 4. Artifact writing
+    const artPath = writeFuzzFailureArtifact({
+      seed: 999,
+      label: 'shrinker-self-test',
+      error: 'synthetic record_rest_where sentinel',
+      shrunk: shrunkRec,
+    });
     try {
       expect(existsSync(artPath)).toBe(true);
       const parsed = JSON.parse(readFileSync(artPath, 'utf8')) as { seed: number; keptBlockIds: string[] };
       expect(parsed.seed).toBe(999);
-      expect(parsed.keptBlockIds.length).toBe(shrunk.shrunk.blocks.length);
+      expect(parsed.keptBlockIds.length).toBe(shrunkRec.shrunk.blocks.length);
     } finally {
       rmSync(artPath, { force: true });
     }

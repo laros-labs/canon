@@ -243,7 +243,7 @@ pub record Window {
     const program = compileSpecs([{ file: 'p13_set_enum.canon', source: src }]);
     const emitted = compileTsFamily(program, { features: ['app', 'zod'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
-    expect(zodFile.content).toContain('readonly ("day" | "month")[]');
+    expect(zodFile.content).toContain('readonly z.infer<typeof GranularityWireSchema>[]');
     const res = runTsGeneratedModule(
       toRec(emitted),
       `

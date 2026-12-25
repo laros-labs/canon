@@ -1,4 +1,5 @@
-import { basename, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, relative, resolve } from 'node:path';
 import { format, parseArgs } from 'node:util';
 import { toPosixPath } from '../core/paths.ts';
 import { formatCliUsageError, hasHelpFlag } from './args.ts';
@@ -54,6 +55,37 @@ function extractTruePositionals(args: readonly string[]): readonly string[] {
     }
     if (tok.startsWith('-')) continue;
     out.push(tok);
+  }
+  return out;
+}
+
+function rebaseMemberPositionalArgs(args: readonly string[], origCwd: string, memberDir: string): readonly string[] {
+  const out: string[] = [];
+  let afterDoubleDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (!afterDoubleDash) {
+      if (tok === '--') {
+        afterDoubleDash = true;
+        out.push(tok);
+        continue;
+      }
+      if (VALUE_OPTIONS.has(tok)) {
+        out.push(tok);
+        if (i + 1 < args.length) out.push(args[++i]!);
+        continue;
+      }
+      if (tok.startsWith('-')) {
+        out.push(tok);
+        continue;
+      }
+    }
+    const absFromOrig = resolve(origCwd, tok);
+    if (!existsSync(absFromOrig) && existsSync(resolve(memberDir, tok))) {
+      out.push(tok);
+    } else {
+      out.push(toPosixPath(relative(memberDir, absFromOrig)) || '.');
+    }
   }
   return out;
 }
@@ -252,16 +284,17 @@ export async function maybeDispatchWorkspaceCommand(
   for (const member of filtered.selected) {
     if (!isJson) console.log(`==> ${member.relPath}`);
     const prevCwd = process.cwd();
+    const memberArgs = rebaseMemberPositionalArgs(flagRes.restArgs, prevCwd, member.dir);
     let code: number;
     let memberStdout = '';
     try {
       process.chdir(member.dir);
       if (isJson) {
-        const cap = await captureMemberStdout(() => runSingle(['--config', member.configPath, ...flagRes.restArgs]));
+        const cap = await captureMemberStdout(() => runSingle(['--config', member.configPath, ...memberArgs]));
         code = cap.value;
         memberStdout = cap.stdout;
       } else {
-        code = await runSingle(['--config', member.configPath, ...flagRes.restArgs]);
+        code = await runSingle(['--config', member.configPath, ...memberArgs]);
       }
     } finally {
       process.chdir(prevCwd);

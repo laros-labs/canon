@@ -82,6 +82,12 @@ function hasUnliveEntity(val: unknown, type: SemType, state: OracleStateLike, lo
       const argTs = typeof rec.kind === 'string' && Array.isArray(rec.args) ? u.variants.get(rec.kind) : undefined;
       return argTs !== undefined && rec.args!.some((a, i) => argTs[i] !== undefined && hasUnliveEntity(a, argTs[i]!, state, localArea));
     }
+    case 'result': {
+      if (val === null || typeof val !== 'object' || Array.isArray(val)) return false;
+      const rec = val as Readonly<Record<string, unknown>>;
+      if (typeof rec['ok'] !== 'boolean' || !Object.prototype.hasOwnProperty.call(rec, 'value')) return false;
+      return hasUnliveEntity(rec['value'], rec['ok'] ? u.ok : u.err, state, localArea);
+    }
     default:
       return false;
   }
@@ -218,6 +224,14 @@ function remapValueToLiveEntities(
         return nextVal;
       });
       return changed ? { ...rec, args: nextArgs } : val;
+    }
+    case 'result': {
+      if (val === null || typeof val !== 'object' || Array.isArray(val)) return val;
+      const rec = val as Readonly<Record<string, unknown>>;
+      if (typeof rec['ok'] !== 'boolean' || !Object.prototype.hasOwnProperty.call(rec, 'value')) return val;
+      const sub = rec['ok'] ? u.ok : u.err;
+      const nextV = remapValueToLiveEntities(rec['value'], sub, state, localArea, canonEq);
+      return nextV === rec['value'] ? val : { ...rec, value: nextV };
     }
     default:
       return val;

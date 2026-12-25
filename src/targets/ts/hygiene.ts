@@ -10,7 +10,7 @@ import { findNearTsClonePairs } from './ast-clones.ts';
 import { analyzeTsContractDuplicates } from './contract-dupes.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
-import { createTsSourceCache } from './ts-source-cache.ts';
+import { createTsSourceCache, type TsSourceCache } from './ts-source-cache.ts';
 import {
   extractFunctionSkeletons,
   findExactCloneGroups,
@@ -18,13 +18,30 @@ import {
   type FunctionSkeleton,
 } from './ast-skeleton.ts';
 
-export function analyzeTsHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
+function createBackedSourceCache(parsedCache?: Map<string, ts.SourceFile>): TsSourceCache {
+  if (parsedCache === undefined) return createTsSourceCache();
+  return {
+    get(filePath: string, content: string): ts.SourceFile {
+      const key = toPosixPath(filePath);
+      const cached = parsedCache.get(key);
+      if (cached !== undefined && cached.text === content) {
+        return cached;
+      }
+      const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
+      parsedCache.set(key, sf);
+      return sf;
+    },
+  };
+}
+
+export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<string, ts.SourceFile>): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
   const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
   const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, false);
   const codegenDirs = collectCodegenOutputDirs(ctx.config);
   const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
-  const sourceCache = createTsSourceCache();
+  const sharedParsedCache = parsedCache ?? (ctx as { readonly tsParsedCache?: Map<string, ts.SourceFile> }).tsParsedCache;
+  const sourceCache = createBackedSourceCache(sharedParsedCache);
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
     for (const file of ctx.files) {

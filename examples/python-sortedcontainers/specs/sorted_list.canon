@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area sorted_list
   owns code "adapter.py"

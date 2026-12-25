@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area moving_window
   binds adapter memory = "../adapters/limits_adapters.py"::MovingWindowMemoryAdapter
@@ -36,7 +36,7 @@ action hit(cost: Cost) -> Bool
   let cur = active_used()
   let allowed = cur + cost <= 4
   let act = active_entries()
-  state.entries := if allowed then concat(act, [LogEntry { at_ms: state.now_ms, qty: cost + 0 }]) else act
+  state.entries := if allowed then concat(act, [LogEntry { at_ms: state.now_ms, qty: cost }]) else act
   return allowed
 }
 

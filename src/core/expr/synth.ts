@@ -98,6 +98,9 @@ export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemTy
     }
 
     case 'ref': {
+      if (expr.name.segments.some(s => s.name === '__error__')) {
+        return { kind: 'error' };
+      }
       const pk = pathKeyForExpr(expr);
       if (pk !== null) {
         const narrowed = ctx.narrowedPaths.get(pk);

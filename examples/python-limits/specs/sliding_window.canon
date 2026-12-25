@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area sliding_window
   binds adapter memory = "../adapters/limits_adapters.py"::SlidingWindowMemoryAdapter
@@ -22,6 +22,14 @@ state {
 rule bucket_of(t_ms: Int) -> Int
   because "Each bucket spans 1000 milliseconds."
   = t_ms div 1000
+
+rule remaining_ms() -> Int
+  because "Milliseconds remaining until the current 1000ms bucket ends."
+  = 1000 - (state.now_ms mod 1000)
+
+rule weighted_used() -> Int
+  because "Weighted usage combines the remaining fraction of the previous bucket with the current bucket."
+  = ((state.prev_count * remaining_ms()) div 1000) + state.cur_count
 
 action advance_clock(dt_ms: DtMs)
   because "Advances clock and rolls buckets when crossing 1000ms boundaries."
@@ -48,9 +56,7 @@ action jump_to_bucket_start()
 action hit(cost: Cost) -> Bool
   because "Consumes cost if floor(prev * prev_weight + cur) + cost <= 5."
 {
-  let rem_ms = 1000 - (state.now_ms mod 1000)
-  let weighted_floor = ((state.prev_count * rem_ms) div 1000) + state.cur_count
-  let allowed = weighted_floor + cost <= 5
+  let allowed = weighted_used() + cost <= 5
   state.cur_count := if allowed then state.cur_count + cost else state.cur_count
   return allowed
 }
@@ -58,18 +64,13 @@ action hit(cost: Cost) -> Bool
 action check_test(cost: Cost) -> Bool
   because "Dry-run test matches hit(cost) allowability."
 {
-  let rem_ms = 1000 - (state.now_ms mod 1000)
-  let weighted_floor = ((state.prev_count * rem_ms) div 1000) + state.cur_count
-  return weighted_floor + cost <= 5
+  return weighted_used() + cost <= 5
 }
 
 action stats() -> SlidingStatsCheck
   because "Remaining quota and milliseconds until current bucket ends must match oracle state."
 {
-  let rem_ms = 1000 - (state.now_ms mod 1000)
-  let weighted_floor = ((state.prev_count * rem_ms) div 1000) + state.cur_count
-  let rem = max(0, 5 - weighted_floor)
-  return { remaining: rem, reset_in_ms: rem_ms }
+  return { remaining: max(0, 5 - weighted_used()), reset_in_ms: remaining_ms() }
 }
 
 action clear_limit()

@@ -36,3 +36,65 @@ example "T8 record mixins and numeric enum validation"
   expect check_record_mixin(true, false, false) == mixin_ok and check_record_mixin(false, false, false) == mixin_reject_non_record and check_record_mixin(true, true, false) == mixin_reject_cycle and check_record_mixin(true, false, true) == mixin_reject_duplicate_field
   expect check_numeric_enum_member(false, false, false, false) == num_enum_ok and check_numeric_enum_member(false, true, false, false) == num_enum_reject_value_on_string and check_numeric_enum_member(true, true, false, true) == num_enum_reject_string_codec and check_numeric_enum_member(true, false, false, false) == num_enum_reject_missing_value and check_numeric_enum_member(true, true, true, false) == num_enum_reject_duplicate_value and check_numeric_enum_member(true, true, false, false) == num_enum_ok
 }
+
+-- Dogfood Canon 0.9 structural mixins (...MixIn): refined base record, generic record mixin, and named union variant spreads.
+record SpanMeta {
+  file_id: Int
+  line: Int
+} where self.file_id >= 0 and self.line >= 1
+
+record TaggedPayload<T> {
+  payload: T
+}
+
+record DiagnosticNote {
+  ...SpanMeta
+  ...TaggedPayload<String>
+  severity_rank: Int
+} where self.severity_rank >= 0
+
+record EventMeta {
+  file_id: Int
+  line: Int
+}
+
+type CoreCheckEvent = check_warning { ...EventMeta, code: String } | check_error { ...EventMeta, code: String, fatal: Bool }
+
+rule core_event_line(ev: CoreCheckEvent) -> Int
+  because "Reads the mixed-in line field uniformly across named union variants via field pattern punning."
+  = match ev {
+    | check_warning { let line, .. } => line
+    | check_error { let line, .. } => line
+  }
+
+rule core_event_is_fatal(ev: CoreCheckEvent) -> Bool
+  because "Only check_error variants with fatal = true abort checking."
+  = match ev {
+    | check_warning { .. } => false
+    | check_error { let fatal, .. } => fatal
+  }
+
+law diagnostic_note_mixin_conjoins_refinements [pure]
+  because "DiagnosticNote inherits SpanMeta's where refinement (file_id >= 0, line >= 1), TaggedPayload<String>'s payload, and its own severity_rank >= 0 constraint."
+{
+  for any n: DiagnosticNote:
+    n.file_id >= 0 and n.line >= 1 and n.severity_rank >= 0
+}
+
+law core_event_mixin_preserves_line [pure]
+  because "Both CoreCheckEvent variants inherit EventMeta fields and expose line identically."
+{
+  for any f: Int(min: 0, max: 10), l: Int(min: 1, max: 50), fatal: Bool:
+    core_event_line(check_warning { file_id: f, line: l, code: "W400" }) == l and core_event_line(check_error { file_id: f, line: l, code: "E331", fatal: fatal }) == l and core_event_is_fatal(check_error { file_id: f, line: l, code: "E331", fatal: fatal }) == fatal
+}
+
+example "T8 dogfood record and union structural mixins"
+  because "Exercises refined base mixin, generic payload mixin, and named union variant spreads end-to-end."
+{
+  let note = DiagnosticNote { file_id: 2, line: 14, payload: "E331", severity_rank: 1 }
+  expect note.file_id == 2 and note.line == 14 and note.payload == "E331" and note.severity_rank == 1
+  let warn_ev = check_warning { file_id: 0, line: 7, code: "W415" }
+  let err_ev = check_error { file_id: 1, line: 42, code: "E332", fatal: true }
+  expect core_event_line(warn_ev) == 7 and not core_event_is_fatal(warn_ev)
+  expect core_event_line(err_ev) == 42 and core_event_is_fatal(err_ev)
+}

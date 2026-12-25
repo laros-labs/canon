@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_core
   owns code "src/core/"
@@ -130,7 +130,7 @@ enum LatticeLevel = level_bottom | level_mid | level_high | level_top
 
 record WireFieldSpec {
   field_case: String
-  override_name: Option<String>
+  override_name: String?
 }
 
 pub rule supported_header(keyword: String, major: String, minor: String) -> Bool
@@ -141,9 +141,8 @@ rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Boo
   because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."
   = match role {
     | type_name => pascal_case
-    | local_name => snake_case
+    | local_name, contextual_field => snake_case
     | host_export => true
-    | contextual_field => snake_case
   }
 
 rule partition_errors(members: Set<String>, groups: List<Set<String>>) -> Set<PartitionError>
@@ -186,7 +185,7 @@ grid example_abort_verdict(abort: ExampleAbortKind, draft_mode: Bool, has_extern
   | runtime_eval_abort        | _          | _                   | => fail_example_e401     |
 }
 
-rule example_verdict_severity(v: ExampleStepVerdict) -> Option<DiagnosticSeverity>
+rule example_verdict_severity(v: ExampleStepVerdict) -> DiagnosticSeverity?
   because "W414 draft hole stops and W411 static external-fn skips are warnings, while E401 aborts are errors."
   = match v {
     | example_step_ok => none
@@ -229,7 +228,7 @@ rule canonical_strings(first_str: String, second_str: String) -> List<String>
   because "Canon-constructed string sets use Unicode scalar value order in both the interpreter and generated oracle."
   = [value for value in {first_str, second_str}]
 
-pub rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> Option<String>
+pub rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> String?
   because "A where refinement uses direct sampling for recognized linear Int bounds. Other where predicates use filtering and warn with W309."
   = if int_base and direct_linear_bounds then none else some("W309")
 
@@ -253,14 +252,10 @@ pub grid diagnostic_summary(has_error: Bool, has_warning: Bool) -> CheckOutcome
 grid refined_int_literal_verdict(sample: RefinedIntSample) -> RefinedCheckVerdict
   because "Signed negative integer literals (including parenthesized forms) typecheck against refined_alias targets and enforce bounds at runtime, while raw negated Int variables fail E205."
 {
-  | sample            | => verdict               |
-  | pos_in_bounds     | => refined_ok            |
-  | neg_in_bounds     | => refined_ok            |
-  | paren_neg         | => refined_ok            |
-  | inner_paren_neg   | => refined_ok            |
-  | neg_out_of_bounds | => runtime_disabled_e402 |
-  | pos_out_of_bounds | => runtime_disabled_e402 |
-  | neg_variable      | => type_mismatch_e205    |
+  | sample                                                   | => verdict               |
+  | pos_in_bounds, neg_in_bounds, paren_neg, inner_paren_neg | => refined_ok            |
+  | neg_out_of_bounds, pos_out_of_bounds                     | => runtime_disabled_e402 |
+  | neg_variable                                             | => type_mismatch_e205    |
 }
 
 pub grid clause_matches_target_policy(clause_target: ClauseTargetQualifier, active_target: ActiveTarget) -> Bool

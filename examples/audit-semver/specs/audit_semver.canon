@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area audit_semver
   binds fn live_satisfies(version: String, range: String) -> Bool = "../adapters/semver-binds.ts"::liveSatisfies
@@ -10,13 +10,13 @@ area audit_semver
   binds fn live_is_prerelease(version: String) -> Bool = "../adapters/semver-binds.ts"::liveIsPrerelease
   binds fn live_max_verdict(version: String, range: String) -> PickVerdict = "../adapters/semver-binds.ts"::liveMaxVerdict
   binds fn live_min_verdict(version: String, range: String) -> PickVerdict = "../adapters/semver-binds.ts"::liveMinVerdict
-  binds fn live_coerce(version: String, mode: String) -> Option<String> = "../adapters/semver-binds.ts"::liveCoerce
+  binds fn live_coerce(version: String, mode: String) -> String? = "../adapters/semver-binds.ts"::liveCoerce
   binds fn live_coerce_preserved(version: String) -> Bool = "../adapters/semver-binds.ts"::liveCoercePreserved
-  binds fn live_inc(version: String, release: String, identifier: Option<String>, identifier_base: Option<String>) -> Option<String> = "../adapters/semver-binds.ts"::liveInc
-  binds fn live_truncate(version: String, release_type: String) -> Option<String> = "../adapters/semver-binds.ts"::liveTruncate
-  binds fn live_valid(version: String) -> Option<String> = "../adapters/semver-binds.ts"::liveValid
+  binds fn live_inc(version: String, release: String, identifier: String?, identifier_base: String?) -> String? = "../adapters/semver-binds.ts"::liveInc
+  binds fn live_truncate(version: String, release_type: String) -> String? = "../adapters/semver-binds.ts"::liveTruncate
+  binds fn live_valid(version: String) -> String? = "../adapters/semver-binds.ts"::liveValid
   binds fn live_valid_ok(version: String) -> Bool = "../adapters/semver-binds.ts"::liveValidOk
-  binds fn live_diff(a: String, b: String) -> Option<String> = "../adapters/semver-binds.ts"::liveDiff
+  binds fn live_diff(a: String, b: String) -> String? = "../adapters/semver-binds.ts"::liveDiff
 
 enum UnitCase = sole
 
@@ -95,19 +95,17 @@ enum ComparePairCase = cp_eq | cp_build_a_b | cp_build_vs_plain | cp_plain_vs_bu
 rule compare_pair_left(c: ComparePairCase) -> String
   because "Left version of each comparison case."
   = match c {
-    | cp_eq => "1.2.3"
+    | cp_eq, cp_minor_bump => "1.2.3"
     | cp_build_a_b => "1.2.3+a"
     | cp_build_vs_plain => "1.0.0"
     | cp_plain_vs_build => "1.0.0+a"
     | cp_numeric_not_lexical => "1.0.9"
-    | cp_minor_bump => "1.2.3"
     | cp_major_desc => "2.0.0"
     | cp_patch_bump => "0.0.3"
     | cp_pre_below_release => "1.0.0-rc.1"
-    | cp_larger_set_higher => "1.0.0-alpha"
+    | cp_larger_set_higher, cp_alpha_below_beta => "1.0.0-alpha"
     | cp_numeric_below_alnum => "1.0.0-1"
     | cp_numeric_ordered => "1.0.0-beta.2"
-    | cp_alpha_below_beta => "1.0.0-alpha"
     | cp_beta11_below_rc1 => "1.0.0-beta.11"
   }
 
@@ -133,20 +131,9 @@ rule compare_pair_right(c: ComparePairCase) -> String
 rule compare_pair_expected(c: ComparePairCase) -> Int
   because "Expected sign of compare(left, right) per SemVer 2.0.0 items 9 and 11."
   = match c {
-    | cp_eq => 0
-    | cp_build_a_b => 0
-    | cp_build_vs_plain => 0
-    | cp_plain_vs_build => 0
-    | cp_numeric_not_lexical => -1
-    | cp_minor_bump => -1
+    | cp_eq, cp_build_a_b, cp_build_vs_plain, cp_plain_vs_build => 0
     | cp_major_desc => 1
-    | cp_patch_bump => -1
-    | cp_pre_below_release => -1
-    | cp_larger_set_higher => -1
-    | cp_numeric_below_alnum => -1
-    | cp_numeric_ordered => -1
-    | cp_alpha_below_beta => -1
-    | cp_beta11_below_rc1 => -1
+    | cp_numeric_not_lexical, cp_minor_bump, cp_patch_bump, cp_pre_below_release, cp_larger_set_higher, cp_numeric_below_alnum, cp_numeric_ordered, cp_alpha_below_beta, cp_beta11_below_rc1 => -1
   }
 
 enum OrRangeCase = or_ge_1 | or_caret | or_tilde | or_hyphen | or_pre | or_zero00
@@ -170,10 +157,8 @@ rule sat_example_version(s: SatExampleCase) -> String
     | sx_pre_above => "1.2.3-alpha.7"
     | sx_pre_other_tuple => "3.4.5-alpha.9"
     | sx_release_above_pre => "3.4.5"
-    | sx_tilde_pre_allowed => "1.2.3-beta.4"
-    | sx_tilde_other_tuple_denied => "1.2.4-beta.2"
-    | sx_caret_pre_allowed => "1.2.3-beta.4"
-    | sx_caret_other_tuple_denied => "1.2.4-beta.2"
+    | sx_tilde_pre_allowed, sx_caret_pre_allowed => "1.2.3-beta.4"
+    | sx_tilde_other_tuple_denied, sx_caret_other_tuple_denied => "1.2.4-beta.2"
     | sx_zero00_pr_allowed => "0.0.3-pr.2"
     | sx_star_denies_pre => "1.2.3-alpha"
     | sx_hyphen_denies_pre => "2.3.4-beta.1"
@@ -182,13 +167,9 @@ rule sat_example_version(s: SatExampleCase) -> String
 rule sat_example_range(s: SatExampleCase) -> String
   because "Range under test for each README-documented satisfaction example."
   = match s {
-    | sx_pre_above => ">1.2.3-alpha.3"
-    | sx_pre_other_tuple => ">1.2.3-alpha.3"
-    | sx_release_above_pre => ">1.2.3-alpha.3"
-    | sx_tilde_pre_allowed => "~1.2.3-beta.2"
-    | sx_tilde_other_tuple_denied => "~1.2.3-beta.2"
-    | sx_caret_pre_allowed => "^1.2.3-beta.2"
-    | sx_caret_other_tuple_denied => "^1.2.3-beta.2"
+    | sx_pre_above, sx_pre_other_tuple, sx_release_above_pre => ">1.2.3-alpha.3"
+    | sx_tilde_pre_allowed, sx_tilde_other_tuple_denied => "~1.2.3-beta.2"
+    | sx_caret_pre_allowed, sx_caret_other_tuple_denied => "^1.2.3-beta.2"
     | sx_zero00_pr_allowed => "^0.0.3-beta"
     | sx_star_denies_pre => "*"
     | sx_hyphen_denies_pre => "1.2.3 - 2.3.4"
@@ -197,16 +178,8 @@ rule sat_example_range(s: SatExampleCase) -> String
 rule sat_example_expected(s: SatExampleCase) -> Bool
   because "Expected satisfaction per the README tilde/caret/prerelease notes."
   = match s {
-    | sx_pre_above => true
-    | sx_pre_other_tuple => false
-    | sx_release_above_pre => true
-    | sx_tilde_pre_allowed => true
-    | sx_tilde_other_tuple_denied => false
-    | sx_caret_pre_allowed => true
-    | sx_caret_other_tuple_denied => false
-    | sx_zero00_pr_allowed => true
-    | sx_star_denies_pre => false
-    | sx_hyphen_denies_pre => false
+    | sx_pre_above, sx_release_above_pre, sx_tilde_pre_allowed, sx_caret_pre_allowed, sx_zero00_pr_allowed => true
+    | sx_pre_other_tuple, sx_tilde_other_tuple_denied, sx_caret_other_tuple_denied, sx_star_denies_pre, sx_hyphen_denies_pre => false
   }
 
 law pre_chain_strictly_increasing [pure]

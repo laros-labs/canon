@@ -245,6 +245,16 @@ export const ENUM_SET_ORDER_BASIS_MEMBERS: readonly ["enum_order_declaration", "
 export function decodeEnumSetOrderBasis(raw: unknown): DecodeResult<EnumSetOrderBasis> { return _runDecoder(_dec_EnumSetOrderBasis, raw); }
 export function assertEnumSetOrderBasis(raw: unknown): EnumSetOrderBasis { return _runAsserter("EnumSetOrderBasis", decodeEnumSetOrderBasis, raw); }
 
+export type ObligationStatus = "ob_covered" | "ob_failed" | "ob_budget_exhausted" | "ob_unsupported" | "ob_missing_adapter_capability";
+export const OBLIGATION_STATUS_MEMBERS: readonly ["ob_covered", "ob_failed", "ob_budget_exhausted", "ob_unsupported", "ob_missing_adapter_capability"] = /* @__PURE__ */ Object.freeze(["ob_covered", "ob_failed", "ob_budget_exhausted", "ob_unsupported", "ob_missing_adapter_capability"] as const);
+export function decodeObligationStatus(raw: unknown): DecodeResult<ObligationStatus> { return _runDecoder(_dec_ObligationStatus, raw); }
+export function assertObligationStatus(raw: unknown): ObligationStatus { return _runAsserter("ObligationStatus", decodeObligationStatus, raw); }
+
+export type EvidenceContext = "ctx_model_only" | "ctx_adapter_observed";
+export const EVIDENCE_CONTEXT_MEMBERS: readonly ["ctx_model_only", "ctx_adapter_observed"] = /* @__PURE__ */ Object.freeze(["ctx_model_only", "ctx_adapter_observed"] as const);
+export function decodeEvidenceContext(raw: unknown): DecodeResult<EvidenceContext> { return _runDecoder(_dec_EvidenceContext, raw); }
+export function assertEvidenceContext(raw: unknown): EvidenceContext { return _runAsserter("EvidenceContext", decodeEvidenceContext, raw); }
+
 export type WitnessCacheStatus = "cache_fresh" | "cache_stale_spec" | "cache_stale_inputs" | "cache_invalid";
 export const WITNESS_CACHE_STATUS_MEMBERS: readonly ["cache_fresh", "cache_stale_spec", "cache_stale_inputs", "cache_invalid"] = /* @__PURE__ */ Object.freeze(["cache_fresh", "cache_stale_spec", "cache_stale_inputs", "cache_invalid"] as const);
 export function decodeWitnessCacheStatus(raw: unknown): DecodeResult<WitnessCacheStatus> { return _runDecoder(_dec_WitnessCacheStatus, raw); }
@@ -300,6 +310,8 @@ type _O_SetAlgebraOp = "set_op_intersect" | "set_op_difference";
 type _O_ChooseOutcome = "choose_selected_canonical" | "choose_preserved_witness" | "choose_disabled_no_write" | "choose_reject_invalid_witness" | "choose_reject_missing_binding";
 type _O_ChooseOrderBasis = "order_canonical_entity_key" | "order_scalar_ord";
 type _O_EnumSetOrderBasis = "enum_order_declaration" | "enum_order_scalar_ord";
+type _O_ObligationStatus = "ob_covered" | "ob_failed" | "ob_budget_exhausted" | "ob_unsupported" | "ob_missing_adapter_capability";
+type _O_EvidenceContext = "ctx_model_only" | "ctx_adapter_observed";
 type _O_WitnessCacheStatus = "cache_fresh" | "cache_stale_spec" | "cache_stale_inputs" | "cache_invalid";
 const _mapTo_CheckOutcome: Readonly<Record<string, _O_CheckOutcome>> = { clean: "clean", warnings_only: "warnings_only", errors_present: "errors_present" };
 function _dec_CheckOutcome(raw: unknown, path: string, errs: DecodeError[]): CheckOutcome { return _dEnum(raw, path, errs, _mapTo_CheckOutcome, CHECK_OUTCOME_MEMBERS, "CheckOutcome") as CheckOutcome; }
@@ -397,5 +409,9 @@ const _mapTo_ChooseOrderBasis: Readonly<Record<string, _O_ChooseOrderBasis>> = {
 function _dec_ChooseOrderBasis(raw: unknown, path: string, errs: DecodeError[]): ChooseOrderBasis { return _dEnum(raw, path, errs, _mapTo_ChooseOrderBasis, CHOOSE_ORDER_BASIS_MEMBERS, "ChooseOrderBasis") as ChooseOrderBasis; }
 const _mapTo_EnumSetOrderBasis: Readonly<Record<string, _O_EnumSetOrderBasis>> = { enum_order_declaration: "enum_order_declaration", enum_order_scalar_ord: "enum_order_scalar_ord" };
 function _dec_EnumSetOrderBasis(raw: unknown, path: string, errs: DecodeError[]): EnumSetOrderBasis { return _dEnum(raw, path, errs, _mapTo_EnumSetOrderBasis, ENUM_SET_ORDER_BASIS_MEMBERS, "EnumSetOrderBasis") as EnumSetOrderBasis; }
+const _mapTo_ObligationStatus: Readonly<Record<string, _O_ObligationStatus>> = { ob_covered: "ob_covered", ob_failed: "ob_failed", ob_budget_exhausted: "ob_budget_exhausted", ob_unsupported: "ob_unsupported", ob_missing_adapter_capability: "ob_missing_adapter_capability" };
+function _dec_ObligationStatus(raw: unknown, path: string, errs: DecodeError[]): ObligationStatus { return _dEnum(raw, path, errs, _mapTo_ObligationStatus, OBLIGATION_STATUS_MEMBERS, "ObligationStatus") as ObligationStatus; }
+const _mapTo_EvidenceContext: Readonly<Record<string, _O_EvidenceContext>> = { ctx_model_only: "ctx_model_only", ctx_adapter_observed: "ctx_adapter_observed" };
+function _dec_EvidenceContext(raw: unknown, path: string, errs: DecodeError[]): EvidenceContext { return _dEnum(raw, path, errs, _mapTo_EvidenceContext, EVIDENCE_CONTEXT_MEMBERS, "EvidenceContext") as EvidenceContext; }
 const _mapTo_WitnessCacheStatus: Readonly<Record<string, _O_WitnessCacheStatus>> = { cache_fresh: "cache_fresh", cache_stale_spec: "cache_stale_spec", cache_stale_inputs: "cache_stale_inputs", cache_invalid: "cache_invalid" };
 function _dec_WitnessCacheStatus(raw: unknown, path: string, errs: DecodeError[]): WitnessCacheStatus { return _dEnum(raw, path, errs, _mapTo_WitnessCacheStatus, WITNESS_CACHE_STATUS_MEMBERS, "WitnessCacheStatus") as WitnessCacheStatus; }

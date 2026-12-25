@@ -15,6 +15,7 @@ import {
   type PyCompileContext,
   type PyLocalHandleInfo,
 } from './context.ts';
+import { topoSortPydanticTypes } from './pydantic-types.ts';
 import { compilePyAtomDefaultField, compilePyRefinementExpr, getTransitiveDepsInOrder, pyTuple } from './types-state-pred.ts';
 
 function resolveCompareExpr(t: SemType, ctx: PyCompileContext): string {
@@ -42,7 +43,7 @@ function emitPyTypeDeclarations(
   baseCtx: PyCompileContext,
   compileExpr: (expr: IrExpr, ctx: PyCompileContext) => string,
 ): void {
-  for (const td of orderedTypes) {
+  for (const td of topoSortPydanticTypes(orderedTypes)) {
     const pyName = baseCtx.pyNameByKey.get(td.key) ?? pyIdent(td.tsName);
     const u = unwrapType(td.semType);
     if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
@@ -155,7 +156,7 @@ function emitAreaAtomAndStateInit(
     `    ${prefix}entities: dict[str, dict[EntityHandle, Any]] = {${localEntities.map(e => `${JSON.stringify(e.name)}: {}`).join(', ')}}`,
   );
   lines.push(
-    `    ${prefix}next_id: dict[str, int] = {${localEntities.map(e => `${JSON.stringify(e.name)}: 0`).join(', ')}}\n    ${prefix}bounds: dict[str, int] = {}`,
+    `    ${prefix}next_id: dict[str, int] = {${localEntities.map(e => `${JSON.stringify(e.name)}: 1`).join(', ')}}\n    ${prefix}bounds: dict[str, int] = {}`,
   );
   for (const a of localAtoms) {
     const k = JSON.stringify(a.name);

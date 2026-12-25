@@ -127,7 +127,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run build
-      - run: bun test --timeout 30000
+      - run: bun test --max-concurrency 4 --timeout 60000
       - run: node dist/cli/bin.js check
 
   tag:

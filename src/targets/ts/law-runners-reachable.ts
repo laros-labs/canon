@@ -46,9 +46,67 @@ export function runUnboundReachableOracleLaws(params: {
   const maxSteps = Math.max(1, config.verification.fc_max_steps);
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
   const sampledWorlds = safeSample(worldArb, Math.max(1, numRuns), effSeed);
-  const { states: exampleStates } = collectAreaExampleSeeds(area, program, oracle, true, sampledWorlds);
-  const worlds = [...exampleStates, ...sampledWorlds];
+  const { states: exampleStates, hydrateStates, hydrateTraces } = collectAreaExampleSeeds(area, program, oracle, true, sampledWorlds);
+  const worlds = [...exampleStates, ...hydrateStates, ...sampledWorlds];
   let abortedOnError = false;
+
+  for (const ht of hydrateTraces) {
+    if (abortedOnError) break;
+    addTestRun();
+    let cur = ht.initialState;
+    let mem = oracle.initLawMemory(cur);
+    try {
+      const initFail = oracle.checkInitialLaws(cur, mem, { hits, ...(cov !== undefined ? { cov } : {}) });
+      if (initFail !== null) {
+        const failSpan = findLawSpan(ctx, initFail.law);
+        diagnostics.push(
+          makeDiagnostic(
+            'E506',
+            fileForSpan(area, failSpan),
+            failSpan,
+            `Reachable initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
+            { area: area.areaName },
+          ),
+        );
+        abortedOnError = true;
+        break;
+      }
+      const trace: string[] = [];
+      for (const rawCall of ht.steps) {
+        const effCall = resolveActionCallForState(rawCall, cur, area, program, oracle.canonEq);
+        if (!oracle.canRunAction(cur, effCall)) break;
+        const stepRes = oracle.stepAction(cur, effCall);
+        trace.push(`${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`);
+        const nextMem = oracle.advanceLawMemory(mem, stepRes.nextState);
+        const stepFail = oracle.checkStepLaws(cur, effCall, stepRes.nextState, stepRes.outcome, nextMem, {
+          hits,
+          ...(cov !== undefined ? { cov } : {}),
+        });
+        if (stepFail !== null) {
+          const failSpan = findLawSpan(ctx, stepFail.law);
+          diagnostics.push(
+            makeDiagnostic(
+              'E506',
+              fileForSpan(area, failSpan),
+              failSpan,
+              `Reachable law "${stepFail.law}" failed${stepFail.label ? ` [@${stepFail.label}]` : ''}: ${oracle.serializeCanonJson(stepFail.witness)}. Trace: ${trace.join(' -> ')}`,
+              { area: area.areaName },
+            ),
+          );
+          abortedOnError = true;
+          break;
+        }
+        cur = stepRes.nextState;
+        mem = nextMem;
+      }
+    } catch (err) {
+      if (!isHoleError(err) && !(err instanceof Error && err.name === 'SpecExecutionAbortError')) {
+        crashes.push(err instanceof Error ? err.message : String(err));
+        abortedOnError = true;
+        break;
+      }
+    }
+  }
 
   for (let wIdx = 0; wIdx < worlds.length; wIdx++) {
     const world = worlds[wIdx]!;

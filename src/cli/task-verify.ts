@@ -24,10 +24,10 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { loadTargetPlugin, runTargetAnalysisChecks, shouldRunTargetAnalysis } from './cmd-check.ts';
-import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
 import type { checkInMemorySpecs } from './cmd-diff.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
+import { executeTsAreasTestRun } from './target-select.ts';
 import { verifyAdapterReproEntries, type TaskGitSnapshot } from './task-git.ts';
 import { verifyBindsReproEntries } from './task-repro-binds.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
@@ -117,71 +117,30 @@ async function runVerifyAreasTests(
         continue;
       }
 
-      const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
-      const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
-      const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
-      const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
-      const { runAreaLawTests } = await import('../targets/ts/law-runners.ts');
-      const { runTwinAdapterTests } = await import('../targets/ts/twin-runner.ts');
-      const { runConcurrencyTests } = await import('../targets/ts/concurrency-runner.ts');
-
-      emitWorkspaceBindsBarrel(headChecked.program, outGenDir, workspaceRoot);
-      const boundModuleCache = new Map<string, Record<string, unknown>>();
-
-      for (const area of headChecked.program.areaOrder) {
-        if (!verifyAreaNames.has(area.areaName)) continue;
-        const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, headChecked.program, outGenDir, workspaceRoot, tsConfigPath);
-        const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, undefined, boundModuleCache, {
-          config,
-          program: headChecked.program,
-        });
-        diags.push(...loadedAdapters.diagnostics);
-
-        const areaCtx = {
-          area,
-          program: headChecked.program,
-          config,
-          workspaceRoot,
-          oracle,
-          oraclePath,
-          draft: session.draft,
-          boundAdapters: loadedAdapters.adapters,
-          boundModuleCache,
-        };
-        const lawRes = await runAreaLawTests(areaCtx);
-        if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
-          const set = resolvedW411ByArea.get(area.areaName) ?? new Set<string>();
-          for (const name of lawRes.resolvedW411Examples) set.add(`Example "${name}" skipped`);
-          resolvedW411ByArea.set(area.areaName, set);
-        }
-        diags.push(...lawRes.diagnostics);
-        crashes.push(...lawRes.crashes);
-        totalRuns += lawRes.testsRun;
-
-        for (const bound of loadedAdapters.adapters) {
-          const modelRes = await runAdapterModelTests(areaCtx, bound);
-          diags.push(...modelRes.diagnostics);
-          crashes.push(...modelRes.crashes);
-          totalRuns += modelRes.testsRun;
-
-          if (contract.verify.concurrency) {
-            const concRes = await runConcurrencyTests(areaCtx, bound);
-            diags.push(...concRes.diagnostics);
-            crashes.push(...concRes.crashes);
-            totalRuns += concRes.testsRun;
-          }
-        }
-
-        if (loadedAdapters.adapters.length >= 2) {
-          const primary = loadedAdapters.adapters[0]!;
-          for (let i = 1; i < loadedAdapters.adapters.length; i++) {
-            const twinRes = await runTwinAdapterTests(areaCtx, primary, loadedAdapters.adapters[i]!);
-            diags.push(...twinRes.diagnostics);
-            crashes.push(...twinRes.crashes);
-            totalRuns += twinRes.testsRun;
-          }
-        }
-      }
+      totalRuns += await executeTsAreasTestRun({
+        program: headChecked.program,
+        contents: headChecked.contents,
+        activeAreaNames: verifyAreaNames,
+        config,
+        workspaceRoot,
+        outGenDir,
+        selectedAdapters: [],
+        ...(session.draft ? { draft: true } : {}),
+        ...(contract.verify.concurrency ? { concurrency: true } : {}),
+        witnessCacheDir: resolve(workspaceRoot, '.canon', 'witnesses'),
+        strictImportsOnly: session.hasConfigFile,
+        witnesses: [],
+        allDiags: diags,
+        crashes,
+        onResolvedW411(areaName, resolved) {
+          const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
+          for (const name of resolved) set.add(`Example "${name}" skipped`);
+          resolvedW411ByArea.set(areaName, set);
+        },
+        onTelemetry() {
+          // Task verify does not report concurrency trial telemetry separately.
+        },
+      });
     }
   });
 

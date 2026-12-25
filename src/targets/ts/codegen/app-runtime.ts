@@ -245,13 +245,7 @@ export function emitPublicStatefulApi(
     lines.push('}');
   }
 
-  if (irArea.queries.length === 0) {
-    if (!omitEmptyStubs) {
-      lines.push(
-        `export function run${areaPascal}Query(state: ${areaPascal}State, input: QueryInput): QueryOutcome { void state; void input; throw new Error('Area declares no queries'); }`,
-      );
-    }
-  } else {
+  if (irArea.queries.length > 0) {
     lines.push(`export function run${areaPascal}Query(state: ${areaPascal}State, input: QueryInput): QueryOutcome {`);
     lines.push('  switch (input.query) {');
     for (const iq of irArea.queries) {

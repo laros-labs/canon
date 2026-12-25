@@ -20,8 +20,10 @@ import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { buildVacuousLawW406DiagFromLaw, type LawCoverageObservation } from '../../core/law-coverage.ts';
 import { toPosixPath } from '../../core/paths.ts';
+import { decodeWitness } from '../../core/runtime/witness-decode.ts';
 import type { CanonicalTrace } from '../../core/runtime/witness-replay.ts';
 import { failureWitnessFileName, formatWitnessReplayHint } from '../../core/runtime/witness-trace.ts';
+import type { SemType } from '../../core/types.ts';
 
 export interface RawPyFailedWitness {
   readonly adapter: string;
@@ -219,15 +221,38 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
   const outcomes: ObligationOutcome[] = [];
   const hasPureDecodeErr = allDiags.some(d => d.code === 'E403' && /pure law/i.test(d.message));
 
+  const irLaws = getOrLowerArea(area, program).laws;
+  const expectedVarTypesForLaw = (lawName: string): readonly SemType[] | undefined => {
+    const irLaw = irLaws.find(l => l.name === lawName);
+    if (irLaw === undefined) return undefined;
+    const types: SemType[] = [];
+    for (const q of irLaw.quantifiers) {
+      if (q.kind === 'vars' && q.domainKind === 'type') {
+        for (let i = 0; i < q.names.length; i++) types.push(q.varType);
+      }
+    }
+    return types;
+  };
+
   for (const ob of obligations) {
     let freshCached: CoverageWitnessFile | null = null;
     let witnessPath: string | undefined;
     const cacheAbs = witnessCacheDir !== undefined ? join(witnessCacheDir, witnessFileNameForObligation(ob.id)) : undefined;
+    const varTypes = ob.mode === 'pure' ? expectedVarTypesForLaw(ob.law) : undefined;
 
     if (cacheAbs !== undefined && existsSync(cacheAbs)) {
       try {
         const parsed = parseCoverageWitnessJson(readFileSync(cacheAbs, 'utf8'), cacheAbs);
-        if (checkWitnessCacheFreshness(parsed, ob.guardFingerprint) === 'fresh') {
+        const decoded = decodeWitness({
+          raw: parsed,
+          expectedFingerprint: ob.guardFingerprint,
+          expectedArea: ob.area,
+          expectedLaw: ob.law,
+          ...(varTypes !== undefined ? { expectedVarTypes: varTypes } : {}),
+          areaEnv: area,
+          program,
+        });
+        if (checkWitnessCacheFreshness(parsed, ob.guardFingerprint) === 'fresh' && decoded.disposition === 'witness_replay_ok') {
           freshCached = parsed;
           cacheHits += 1;
           witnessPath = toPosixPath(relative(workspaceRoot, cacheAbs));
@@ -347,10 +372,21 @@ export function buildPythonAreaCoverageReport(opts: PyCoverageReportOptions): Py
             ...(shouldWriteCoverage && covEvidence?.trace !== undefined ? { trace: covEvidence.trace } : {}),
             ...(shouldWriteFailure && failWitness !== undefined ? { trace: failWitness.trace } : {}),
           };
-          writeFileSync(cacheAbs, serializeCoverageWitnessJson(payload), 'utf8');
-          const rel = toPosixPath(relative(workspaceRoot, cacheAbs));
-          witnessPath = rel;
-          writtenWitnessPaths.push(rel);
+          const outCheck = decodeWitness({
+            raw: payload,
+            expectedFingerprint: ob.guardFingerprint,
+            expectedArea: ob.area,
+            expectedLaw: ob.law,
+            ...(shouldWriteCoverage && varTypes !== undefined ? { expectedVarTypes: varTypes } : {}),
+            areaEnv: area,
+            program,
+          });
+          if (outCheck.disposition === 'witness_replay_ok') {
+            writeFileSync(cacheAbs, serializeCoverageWitnessJson(payload), 'utf8');
+            const rel = toPosixPath(relative(workspaceRoot, cacheAbs));
+            witnessPath = rel;
+            writtenWitnessPaths.push(rel);
+          }
         } catch {
           // Best-effort cache persistence; never abort coverage reporting.
         }

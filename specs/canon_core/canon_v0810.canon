@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_core
 
@@ -21,10 +21,9 @@ enum StringFormatSample = sample_valid | sample_empty | sample_garbage
 grid string_format_validation_policy(fmt: StringFormatKind, sample: StringFormatSample) -> Bool
   because "Built-in String format constraints accept valid domain values and reject empty or arbitrary garbage strings."
 {
-  | fmt | sample         | => valid |
-  | _   | sample_valid   | => true  |
-  | _   | sample_empty   | => false |
-  | _   | sample_garbage | => false |
+  | fmt | sample                       | => valid |
+  | _   | sample_valid                 | => true  |
+  | _   | sample_empty, sample_garbage | => false |
 }
 
 example "v0.8.10 step error precedence and string format validation"

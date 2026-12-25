@@ -56,7 +56,7 @@ const SUBCOMMAND_USAGE: Readonly<Record<string, readonly string[]>> = {
     'Options:',
     '  --config <path>      Path to canon.toml',
     '  --out-dir <dir>      Output directory for generated files',
-    '  --target <id>        Target emitter id (ts, python; repeatable or comma-separated)',
+    '  --target <id>        Target emitter id (ts, python, json-schema; repeatable or comma-separated)',
     '  --features <list>    Features to emit (ts: app, zod, store, oracle, adapter; python: app, pydantic, store, oracle, adapter; repeatable or comma-separated)',
     '  -p, --member <name>  Run only matching workspace member(s) (relative path or basename; repeatable)',
     '  --emitter <module>   Load custom emitter module path or specifier',

@@ -345,7 +345,7 @@ function evalTaskV081Case(c: string): boolean {
   switch (c) {
     case 'help_and_init_scaffold': {
       const help = runCanonCli(['task', '--help']);
-      if (help.status !== 0 || !help.stdout.includes('canon task 0.8') || !help.stdout.includes('scope {')) return false;
+      if (help.status !== 0 || !help.stdout.includes('canon task 0.9') || !help.stdout.includes('scope {')) return false;
       return withTempWorkspace(
         'v081-init',
         {

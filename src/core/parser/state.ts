@@ -235,7 +235,16 @@ export class ParserCursor {
   }
 
   expectBecause(): { readonly because: StringNode; readonly decisions?: readonly StringNode[]; readonly endPos: Position } {
-    this.expectKw('because');
+    if (!this.matchKw('because')) {
+      const tok = this.peek();
+      this.errorAt(
+        'E101',
+        tok.span,
+        `Expected keyword "because", got ${this.describeToken(tok)}.`,
+        `Add 'because "rationale"' before '=' or '{'`,
+      );
+      return { because: { value: '__missing_because__', span: tok.span }, endPos: tok.span.start };
+    }
     const because = this.expectString();
     if (!this.matchPunct('[')) {
       return { because, endPos: because.span.end };

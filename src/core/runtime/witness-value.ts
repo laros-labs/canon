@@ -6,7 +6,9 @@
 
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { parseDecimalFixed } from '../eval/decimal.ts';
-import type { CanonValue, StateReaderHooks } from '../eval/values.ts';
+import { makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
+import { needsBoxedOption } from '../ir/canonical.ts';
+import { canonicalSemanticKey, checkUniqueSemanticMapKeys } from '../ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { checkValueMatchesType } from './state.ts';
 import type { RuntimeState } from './types.ts';
@@ -40,7 +42,7 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
 
   if (u.kind === 'option') {
     if (val === null || val === undefined) return { kind: 'option', value: null };
-    if (isPlainObject(val)) {
+    if (needsBoxedOption(u.elem) && isPlainObject(val)) {
       if (val['tag'] === 'none') return { kind: 'option', value: null };
       if (val['tag'] === 'some') {
         if (!Object.hasOwn(val, 'value')) throw new Error('Option "some" payload is missing "value".');
@@ -122,11 +124,24 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
     case 'opaque':
       if (typeof val !== 'string') throw new Error(`Expected opaque ${u.name} string id, got ${typeof val}.`);
       return { kind: 'opaque_val', area: u.area, typeName: u.name, id: val };
-    case 'set':
-    case 'list': {
-      if (!Array.isArray(val)) throw new Error(`Expected ${u.kind} array, got ${typeof val}.`);
+    case 'set': {
+      if (!Array.isArray(val)) throw new Error(`Expected set array, got ${typeof val}.`);
       const elements = val.map(item => revive(item, u.elem));
-      return u.kind === 'set' ? { kind: 'set', elements } : { kind: 'list', elements };
+      const seen = new Map<string, number>();
+      for (let i = 0; i < elements.length; i++) {
+        const sk = canonicalSemanticKey(elements[i]!);
+        const prior = seen.get(sk);
+        if (prior !== undefined) {
+          throw new Error(`Duplicate semantic set element ${sk} at indices [${prior}] and [${i}].`);
+        }
+        seen.set(sk, i);
+      }
+      return makeCanonSet(elements);
+    }
+    case 'list': {
+      if (!Array.isArray(val)) throw new Error(`Expected list array, got ${typeof val}.`);
+      const elements = val.map(item => revive(item, u.elem));
+      return { kind: 'list', elements };
     }
     case 'tuple': {
       if (!Array.isArray(val)) throw new Error(`Expected tuple array, got ${typeof val}.`);
@@ -136,19 +151,24 @@ export function reviveWitnessValueForType(raw: unknown, semType: SemType, area: 
       return { kind: 'tuple', elements: u.elems.map((et, idx) => revive(val[idx], et)) };
     }
     case 'map': {
+      let pairs: (readonly [CanonValue, CanonValue])[];
       if (Array.isArray(val)) {
-        const entries = val.map(pair => {
+        pairs = val.map(pair => {
           if (!Array.isArray(pair) || pair.length !== 2) {
             throw new Error('Expected Map entry to be a [key, value] 2-element array.');
           }
-          return { key: revive(pair[0], u.key), value: revive(pair[1], u.value) };
+          return [revive(pair[0], u.key), revive(pair[1], u.value)] as const;
         });
-        return { kind: 'map', entries };
+      } else if (isPlainObject(val)) {
+        pairs = Object.entries(val).map(([k, v]) => [revive(k, u.key), revive(v, u.value)] as const);
+      } else {
+        throw new Error(`Expected Map entries array or object, got ${typeof val}.`);
       }
-      if (isPlainObject(val)) {
-        return { kind: 'map', entries: Object.entries(val).map(([k, v]) => ({ key: revive(k, u.key), value: revive(v, u.value) })) };
+      const dup = checkUniqueSemanticMapKeys(pairs);
+      if (!dup.ok) {
+        throw new Error(dup.conflict.message);
       }
-      throw new Error(`Expected Map entries array or object, got ${typeof val}.`);
+      return makeCanonMap(pairs.map(([key, value]) => ({ key, value })));
     }
     case 'interval': {
       if (!isPlainObject(val) || !Object.hasOwn(val, 'start') || !Object.hasOwn(val, 'end')) {

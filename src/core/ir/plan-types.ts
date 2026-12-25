@@ -22,6 +22,7 @@ import type { Span } from '../diagnostics.ts';
 import type { CanonValue } from '../eval/values.ts';
 import type { SemType } from '../types.ts';
 import type { ChoosePlan, SetAlgebraPlan, UnionPatternProjectionPlan } from './tx-plan/types.ts';
+import type { IrArea, IrProgram } from './types.ts';
 import type { ResolvedWireEdge, WireIntervalDescriptor, WirePlanDiagnostic } from './wire-plan/types.ts';
 
 export type {
@@ -112,6 +113,8 @@ export interface ExecutionPlan {
   readonly usedOps: readonly PlanOpUsage[];
   readonly hasGhostLeak: boolean;
   readonly missingBindings: readonly PlanSourceRef[];
+  readonly strippedArea?: IrArea;
+  readonly strippedProgram?: IrProgram;
 }
 
 /** Wire-level plan derived from `ExecutionPlan` closed defaults, resolved shapes, and codec edges. */

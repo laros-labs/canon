@@ -3,6 +3,7 @@ import { unwrapType } from '../types.ts';
 import {
   collectAreaGhostStateAndRules,
   collectGhostEntityFieldsFromArea,
+  collectProgramGhostSymbols,
   exprRefsGhost,
   findEffectInEffects,
   findObservableEffectNode,
@@ -214,14 +215,7 @@ export function stripGhostAreaIr(
  * Does NOT mutate the input program or its cached unstripped IR.
  */
 export function stripGhostIr(program: IrProgram): IrProgram {
-  const entityFields = new Map<string, Set<string>>();
-  const stateFields = new Map<string, Set<string>>();
-  const rules = new Map<string, Set<string>>();
-  for (const area of program.areaOrder) {
-    collectGhostEntityFieldsFromArea(area, entityFields);
-    collectAreaGhostStateAndRules(area, stateFields, rules);
-  }
-  const symbols: GhostSymbols = { stateFields, rules, entityFields };
-  const areaOrder = program.areaOrder.map(a => stripGhostAreaIr(a, entityFields, symbols, program));
+  const symbols = collectProgramGhostSymbols(program);
+  const areaOrder = program.areaOrder.map(a => stripGhostAreaIr(a, symbols.entityFields, symbols, program));
   return { areas: new Map(areaOrder.map(a => [a.areaName, a])), areaOrder };
 }

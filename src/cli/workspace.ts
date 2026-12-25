@@ -90,11 +90,15 @@ export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string):
 
   if (flagError !== undefined) return fail(flagError);
 
-  const targetPath = explicitPath !== undefined ? resolve(cwd, explicitPath) : resolve(cwd, 'canon.toml');
+  let targetPath = explicitPath !== undefined ? resolve(cwd, explicitPath) : resolve(cwd, 'canon.toml');
   const configFileName = explicitPath !== undefined ? toPosixPath(explicitPath).split('/').pop() || 'canon.toml' : 'canon.toml';
   if (!existsSync(targetPath)) {
     if (explicitPath !== undefined) return fail(`Config file not found: "${explicitPath}"`);
-    return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, configFileName, workspaceRoot: cwd, restArgs };
+    const ancestorConfig = findNearestAncestorCanonToml(cwd);
+    if (ancestorConfig === null) {
+      return { ok: true, config: DEFAULT_CANON_CONFIG, hasConfigFile: false, configFileName, workspaceRoot: cwd, restArgs };
+    }
+    targetPath = ancestorConfig;
   }
 
   const workspaceRoot = dirname(targetPath);
@@ -289,7 +293,28 @@ export function readGitCanonSpecs(
   return { ok: true, files };
 }
 
-function isInsideNestedCanonWorkspace(absFile: string, rootAbs: string): boolean {
+export function findNearestAncestorCanonToml(cwd: string): string | null {
+  const gitTop = resolveGitTopLevel(cwd);
+  if (gitTop === null) return null;
+  let cur = resolve(cwd);
+  try {
+    cur = realpathSync(cur);
+  } catch {
+    // keep resolved cwd
+  }
+  for (;;) {
+    const relToTop = relative(gitTop, cur);
+    if (relToTop === '..' || relToTop.startsWith('../') || /^[A-Za-z]:/.test(relToTop)) return null;
+    const candidate = join(cur, 'canon.toml');
+    if (existsSync(candidate)) return candidate;
+    if (cur === gitTop) return null;
+    const parent = dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+export function isInsideNestedCanonWorkspace(absFile: string, rootAbs: string): boolean {
   let boundary = resolve(rootAbs);
   try {
     boundary = realpathSync(boundary);

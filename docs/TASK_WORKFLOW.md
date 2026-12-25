@@ -82,7 +82,7 @@ See the [command reference](./reference/task-contracts.md#commands) for all scaf
 All preservation checks (`preserve_laws`, `preserve_invariants`, `preserve_examples`, `no_wildcard_absorptions`, `forbid_reimplementation`) default to `true`, so a bugfix contract only needs to declare what changes:
 
 ```canon
-canon task 0.8
+canon task 0.9
 
 task bugfix "Reset review when new commit is pushed" {
   base: "origin/main"

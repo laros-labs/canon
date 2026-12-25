@@ -1,8 +1,11 @@
+import { PY_AST_BINDS_PY } from './py-ast-binds.ts';
+
 /**
  * Self-contained Python 3.12 AST analyzer script for Canon boundaries, imports,
  * banned calls, foreign enum branching, and `binds` endpoint verification.
  */
-export const PY_AST_BOUNDARIES_SCRIPT: string = String.raw`import ast, fnmatch, json, posixpath, re, sys
+export const PY_AST_BOUNDARIES_SCRIPT: string =
+  String.raw`import ast, fnmatch, json, posixpath, re, sys
 from pathlib import Path
 
 def norm_path(p): return re.sub(r"/+", "/", re.sub(r"^(?:\./)+", "", p.replace("\\", "/")))
@@ -98,18 +101,18 @@ def covers_enum(owned_name, members, sv, av):
     if attr in ms: matched.add(attr); enum_hit = enum_hit or cid == owned_name
     elif cid == owned_name and attr.lower() in ml: matched.add(ml[attr.lower()]); enum_hit = True
   return matched == ms and (len(ms) >= 2 or enum_hit)
-def extract_lit_strs(expr):
-  if isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Name):
-    if expr.value.id == "Annotated" and isinstance(expr.slice, ast.Tuple) and expr.slice.elts: return extract_lit_strs(expr.slice.elts[0])
-    if expr.value.id == "Literal":
-      elts = expr.slice.elts if isinstance(expr.slice, ast.Tuple) else [expr.slice]
-      return [el.value for el in elts if isinstance(el, ast.Constant) and isinstance(el.value, str)]
-  return []
-def check_fn_args(args_node, expected_count):
-  pos = list(args_node.posonlyargs) + list(args_node.args)
-  if pos and pos[0].arg in ("self", "cls"): pos = pos[1:]
-  req, mx = max(0, len(pos) - len(args_node.defaults)), len(pos) + len(args_node.kwonlyargs)
-  return req <= expected_count and (args_node.vararg is not None or expected_count <= mx)
+def _match_pat(expr, sh, al, pats):
+  pts = dotted_callee(expr)
+  if pts and pts[0] not in sh:
+    dot = ".".join([al.get(pts[0], pts[0]), *pts[1:]])
+    return next((p for p in pats if (fnmatch.fnmatchcase(dot, p) if ("*" in p or "?" in p) else dot == p)), None), dot
+  return None, ""
+` +
+  PY_AST_BINDS_PY +
+  String.raw`
+TEST_FW_IMPORTS = {"pytest", "unittest", "hypothesis", "nose", "nose2"}
+TEST_FILE_RE = re.compile(r"^(?:test_.*\.py|.*_test\.py|conftest\.py)$", re.IGNORECASE)
+DYN_IMPORT_PATS = {"__import__", "importlib.import_module", "importlib.util.spec_from_file_location"}
 
 def main():
   pl = json.load(sys.stdin)
@@ -117,6 +120,11 @@ def main():
   files = {norm_path(f["path"]): f["content"] for f in pl.get("files", [])}
   areas, code_areas, bounds = pl.get("areas", []), pl.get("codeAreas", {}), pl.get("boundaries", {})
   sibs, only_in, banned_rules = bounds.get("siblingsIsolated", []), bounds.get("onlyIn", []), bounds.get("bannedCalls", [])
+  shared_set = set(bounds.get("sharedAreas") or [])
+  req_owned = bounds.get("requireOwned") or []
+  test_strict = bool(bounds.get("testLocationStrict"))
+  forbid_imps = bounds.get("forbidImports") or []
+  exempt_gen = {norm_path(p) for p in bounds.get("exemptGenFiles") or []}
   no_cycles, nc_rule = bool(bounds.get("noCycles")), bounds.get("noCyclesRule")
   skip_import_bounds = bool(pl.get("skipImportBoundaries"))
   barrel, barrel_rules, test_pats = bounds.get("barrel"), bounds.get("barrelRules") or [], bounds.get("testPatterns", [])
@@ -125,13 +133,12 @@ def main():
   in_nc = lambda fp: bool(nc_rule is not None or no_cycles) and ((not (nc_rule or {}).get("folders")) or m_scope(fp, nc_rule["folders"])) and not m_scope(fp, (nc_rule or {}).get("except", []))
   barrel_rule_dirs = [(r, {posixpath.dirname(fp) for fp in files if posixpath.basename(fp) == r["file"] and posixpath.dirname(fp) not in ("", ".") and (not r.get("folders") or m_scope(posixpath.dirname(fp), r["folders"]) or m_scope(posixpath.dirname(fp) + "/", r["folders"]))}) for r in barrel_rules]
   enum_allow, allow_imps = bounds.get("enumBranchAllow") or [], bounds.get("allowImports") or []
-  cycle_adj = {}
-  diags, seen, ast_cache = [], set(), {}
-  def emit(code, fp, ln, cl, eln, ecl, msg, area=None):
+  cycle_adj, diags, seen, ast_cache = {}, [], set(), {}
+  def emit(code, fp, ln, cl, eln, ecl, msg, area=None, severity="error"):
     k = (code, fp, ln, cl, msg)
     if k in seen: return
     seen.add(k)
-    d = {"code": code, "severity": "error", "file": fp, "line": max(1, ln), "col": max(1, cl), "endLine": max(1, eln), "endCol": max(1, ecl), "message": msg}
+    d = {"code": code, "severity": severity, "file": fp, "line": max(1, ln), "col": max(1, cl), "endLine": max(1, eln), "endCol": max(1, ecl), "message": msg}
     if area: d["area"] = area
     diags.append(d)
   def read_ws(rel):
@@ -152,7 +159,10 @@ def main():
   for a in areas:
     an = a["areaName"]; canon_areas.add(an)
     pats = list(dict.fromkeys([*a.get("ownsCodePatterns", []), *a.get("codeFolders", []), *code_areas.get(an, [])]))
-    area_prefixes[an] = pats; allowed_map[an] = {an, *a.get("importsAreas", []), *a.get("importsCodeAreas", [])}
+    area_prefixes[an] = pats
+    allowed = {an, *a.get("importsAreas", []), *a.get("importsCodeAreas", [])}
+    if an not in shared_set: allowed.update(shared_set)
+    allowed_map[an] = allowed
     for p in pats: entries.append((owned_spec(p), p, an))
   for an, pats in code_areas.items():
     if an not in canon_areas:
@@ -178,12 +188,30 @@ def main():
     mp = mod.replace(".", "/")
     flat.extend([f"{mp}.py", f"{mp}/__init__.py", f"src/{mp}.py", f"src/{mp}/__init__.py"])
     return resolve_cands(flat)
-  def check_imp(fp, imp_area, spec, res, node, type_only=False):
+  def fallback_rel(from_file, mod, level):
+    if level <= 0: return None
+    parts, up = Path(from_file).parent.parts, level - 1
+    if up > len(parts): return None
+    base = parts[:len(parts) - up] + (tuple(mod.split(".")) if mod else ())
+    return "/".join(base) if base else None
+  def check_imp(fp, imp_area, spec, res, node, type_only=False, in_test=False, rel_fb=None):
     ln, cl, eln, ecl = nspan(node)
+    if test_strict and not in_test and spec.split(".")[0] in TEST_FW_IMPORTS:
+      emit("E521", fp, ln, cl, eln, ecl, f'Test framework import "{spec}" in "{fp}" is forbidden outside [hygiene].test_patterns.')
     matched = [r for r in only_in if any(matches_pkg(spec, p) for p in r.get("packages", []))]
-    if matched and not any(matches_owned(fp, f) for r in matched for f in r.get("folders", [])):
+    if matched and not any(
+      any(matches_owned(fp, f) for f in r.get("folders", [])) and not any(matches_owned(fp, ex) for ex in r.get("except", []))
+      for r in matched
+    ):
       fl = list(dict.fromkeys(f for r in matched for f in r.get("folders", [])))
       emit("E512", fp, ln, cl, eln, ecl, f'Package "{spec}" is restricted to [{", ".join(fl)}] and cannot be imported in "{fp}".')
+    tgt_path = res or rel_fb
+    for fr in forbid_imps:
+      if any(matches_owned(fp, f) for f in fr.get("folders", [])) and not any(matches_owned(fp, ex) for ex in fr.get("except", [])):
+        pkg_hit = any(matches_pkg(spec, p) for p in fr.get("packages", []))
+        tgt_hit = bool(tgt_path) and any(matches_owned(tgt_path, t) for t in fr.get("targets", []))
+        if pkg_hit or tgt_hit:
+          emit("E522", fp, ln, cl, eln, ecl, f'Forbidden import "{spec}" in "{fp}" violates [boundaries].forbid_imports.')
     for ar in allow_imps:
       if m_scope(fp, ar.get("folders", [])) and not m_scope(fp, ar.get("except", [])):
         loc_ok = bool(res) and (not ar.get("local_only") or m_scope(res, ar.get("folders", [])))
@@ -202,7 +230,7 @@ def main():
         emit("E504", fp, ln, cl, eln, ecl, f'Unauthorized cross-area import: "{imp_area}" ("{fp}") cannot import from "{ta}" ("{spec}").', area=imp_area)
     if (no_cycles or nc_rule is not None) and not type_only and res != fp and in_nc(fp) and in_nc(res):
       cycle_adj.setdefault(fp, []).append((res, ln, cl, eln, ecl))
-    if barrel_rule_dirs and res != fp and not any(matches_glob(fp, tp) for tp in test_pats):
+    if barrel_rule_dirs and res != fp and not in_test:
       parts = posixpath.dirname(res).split("/")
       dirs = ["/".join(parts[:i]) for i in range(1, len(parts) + 1) if "/".join(parts[:i]) not in ("", ".")]
       for br, bdirs in barrel_rule_dirs:
@@ -212,170 +240,117 @@ def main():
             emit("E517", fp, ln, cl, eln, ecl, f'Import "{res}" bypasses barrel "{d}/{br["file"]}" from "{fp}".'); break
   def arg_names(a):
     return [x.arg for x in list(a.posonlyargs) + list(a.args) + list(a.kwonlyargs) + ([a.vararg] if a.vararg else []) + ([a.kwarg] if a.kwarg else [])]
-  def scan_banned(node, fp, sh, al, pats):
+  def scan_calls(node, fp, sh, al, pats, dyn_forbid):
     if isinstance(node, ast.Call):
-      pts = dotted_callee(node.func)
-      if pts and pts[0] not in sh:
-        dot = ".".join([al.get(pts[0], pts[0]), *pts[1:]])
-        m = next((p for p in pats if (fnmatch.fnmatchcase(dot, p) if ("*" in p or "?" in p) else dot == p)), None)
-        if m: emit("E513", fp, *nspan(node), f'Banned call "{m}" in "{fp}" violates [boundaries].banned_calls.')
+      m, dot = _match_pat(node.func, sh, al, pats) if pats else (None, "")
+      if m: emit("E513", fp, *nspan(node), f'Banned call "{m}" in "{fp}" violates [boundaries].banned_calls.')
+      if dyn_forbid:
+        dm, ddot = _match_pat(node.func, sh, al, DYN_IMPORT_PATS)
+        if dm: emit("E522", fp, *nspan(node), f'Dynamic import "{ddot}()" in "{fp}" violates [boundaries].allow_imports.')
+      if not m and dotted_callee(node.func) is None:
+        scan_calls(node.func, fp, sh, al, pats, dyn_forbid)
+      for a_ex in node.args: scan_calls(a_ex, fp, sh, al, pats, dyn_forbid)
+      for kw in node.keywords: scan_calls(kw.value, fp, sh, al, pats, dyn_forbid)
+      return
+    if pats and isinstance(node, (ast.Attribute, ast.Name)) and isinstance(node.ctx, ast.Load):
+      m, _ = _match_pat(node, sh, al, pats)
+      if m:
+        emit("E513", fp, *nspan(node), f'Banned call reference "{m}" in "{fp}" violates [boundaries].banned_calls.')
+        return
+      if isinstance(node, ast.Attribute):
+        scan_calls(node.value, fp, sh, al, pats, dyn_forbid)
+      return
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
       if not isinstance(node, ast.Lambda):
-        for x in list(node.decorator_list) + list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]: scan_banned(x, fp, sh, al, pats)
+        for x in list(node.decorator_list) + list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]: scan_calls(x, fp, sh, al, pats, dyn_forbid)
       anms = arg_names(node.args)
       ns, na = set(sh) | set(anms), {k: v for k, v in al.items() if k not in anms}
-      if isinstance(node, ast.Lambda): scan_banned(node.body, fp, ns, na, pats)
+      if isinstance(node, ast.Lambda): scan_calls(node.body, fp, ns, na, pats, dyn_forbid)
       else:
         collect_bindings(node.body, ns, na)
-        for st in node.body: scan_banned(st, fp, ns, na, pats)
+        for st in node.body: scan_calls(st, fp, ns, na, pats, dyn_forbid)
       return
     if isinstance(node, ast.ClassDef):
-      for x in list(node.decorator_list) + list(node.bases): scan_banned(x, fp, sh, al, pats)
+      for x in list(node.decorator_list) + list(node.bases): scan_calls(x, fp, sh, al, pats, dyn_forbid)
       ns, na = set(sh), dict(al); collect_bindings(node.body, ns, na)
-      for st in node.body: scan_banned(st, fp, ns, na, pats)
+      for st in node.body: scan_calls(st, fp, ns, na, pats, dyn_forbid)
       return
     if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
       ns, na = set(sh), dict(al)
       for gen in node.generators:
-        scan_banned(gen.iter, fp, ns, na, pats); target_names(gen.target, ns)
+        scan_calls(gen.iter, fp, ns, na, pats, dyn_forbid); target_names(gen.target, ns)
         for n in ns: na.pop(n, None)
-        for cond in gen.ifs: scan_banned(cond, fp, ns, na, pats)
-      for ch in ([node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]): scan_banned(ch, fp, ns, na, pats)
+        for cond in gen.ifs: scan_calls(cond, fp, ns, na, pats, dyn_forbid)
+      for ch in ([node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]): scan_calls(ch, fp, ns, na, pats, dyn_forbid)
       return
-    for ch in ast.iter_child_nodes(node): scan_banned(ch, fp, sh, al, pats)
+    for ch in ast.iter_child_nodes(node): scan_calls(ch, fp, sh, al, pats, dyn_forbid)
   def is_type_checking_guard(test):
     if isinstance(test, ast.Name): return test.id == "TYPE_CHECKING"
     if isinstance(test, ast.Attribute): return test.attr == "TYPE_CHECKING"
     if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And): return any(is_type_checking_guard(v) for v in test.values)
     return False
-  def walk_imports(node, fp, imp_area, in_tc=False):
+  def walk_imports(node, fp, imp_area, in_test, in_tc=False):
     if isinstance(node, ast.Import):
-      for al in node.names: check_imp(fp, imp_area, al.name, resolve_imp(fp, al.name, 0), node, in_tc)
+      for al in node.names: check_imp(fp, imp_area, al.name, resolve_imp(fp, al.name, 0), node, in_tc, in_test)
       return
     if isinstance(node, ast.ImportFrom):
       spec = node.module or ("." * node.level)
-      for al in node.names: check_imp(fp, imp_area, spec, resolve_imp(fp, node.module, node.level, al.name), node, in_tc)
+      fb = fallback_rel(fp, node.module, node.level)
+      for al in node.names: check_imp(fp, imp_area, spec, resolve_imp(fp, node.module, node.level, al.name), node, in_tc, in_test, fb)
       return
     if isinstance(node, ast.If):
       tc = in_tc or is_type_checking_guard(node.test)
-      for st in node.body: walk_imports(st, fp, imp_area, tc)
-      for st in node.orelse: walk_imports(st, fp, imp_area, in_tc)
+      for st in node.body: walk_imports(st, fp, imp_area, in_test, tc)
+      for st in node.orelse: walk_imports(st, fp, imp_area, in_test, in_tc)
       return
-    for ch in ast.iter_child_nodes(node): walk_imports(ch, fp, imp_area, in_tc)
+    for ch in ast.iter_child_nodes(node): walk_imports(ch, fp, imp_area, in_test, in_tc)
   owned_enums = [(a["areaName"], oe["name"], oe["members"], area_prefixes.get(a["areaName"], [])) for a in areas for oe in a.get("ownsEnums", []) if oe.get("members")]
   if not skip_import_bounds:
     for fp in sorted(files):
       if not fp.endswith(".py"): continue
+      in_test = any(matches_glob(fp, tp) for tp in test_pats)
+      imp_area = owner_of(fp)
+      if req_owned and any(matches_owned(fp, p) for p in req_owned) and not in_test and fp not in exempt_gen and imp_area is None:
+        emit("E519", fp, 1, 1, 1, 1, f'File "{fp}" matches [boundaries].require_owned but is not claimed by any area (owns code / [code_areas]).')
+      if test_strict and not in_test and TEST_FILE_RE.match(posixpath.basename(fp)):
+        emit("E521", fp, 1, 1, 1, 1, f'Test file "{fp}" must reside inside [hygiene].test_patterns (test_location_strict).')
       tree = get_ast(fp)
       if tree is None: continue
-      imp_area = owner_of(fp)
-      walk_imports(tree, fp, imp_area)
-      act_banned = {p for r in banned_rules if any(matches_folder(fp, f) for f in r.get("folders", [])) for p in r.get("patterns", [])}
-      if act_banned:
-        ms, ma = set(), {}; collect_bindings(tree.body, ms, ma)
-        for st in tree.body: scan_banned(st, fp, ms, ma, act_banned)
+      walk_imports(tree, fp, imp_area, in_test)
+      act_banned = {
+        p for r in banned_rules
+        if any(matches_owned(fp, f) for f in r.get("folders", []))
+        and not any(matches_owned(fp, ex) for ex in r.get("except", []))
+        for p in r.get("patterns", [])
+      }
+      dyn_forbid = any(
+        m_scope(fp, ar.get("folders", [])) and not m_scope(fp, ar.get("except", [])) and ar.get("allow_dynamic", True) is False
+        for ar in allow_imps
+      )
+      ms, ma = set(), {}; collect_bindings(tree.body, ms, ma)
+      if act_banned or dyn_forbid:
+        for st in tree.body: scan_calls(st, fp, ms, ma, act_banned, dyn_forbid)
       for oa, en, mems, apats in owned_enums:
         if (imp_area == oa) or (imp_area is None and apats and any(matches_owned(fp, p) for p in apats)): continue
         if any((r.get("enum") == en and (not r.get("area") or r["area"] == oa) and m_scope(fp, r.get("folders", [])) and not m_scope(fp, r.get("except", []))) for r in enum_allow): continue
+        ms_set, ml_map = set(mems), {m.lower(): m for m in mems}
         chained = set()
         for node in ast.walk(tree):
-          if isinstance(node, ast.Match):
+          if isinstance(node, ast.Attribute) and (node.attr in ms_set or node.attr.lower() in ml_map):
+            val = node.value
+            ref_enum = (isinstance(val, ast.Name) and (val.id == en or ma.get(val.id, "").split(".")[-1] == en)) or (isinstance(val, ast.Attribute) and val.attr == en)
+            if ref_enum:
+              emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" ({node.attr}) outside area "{oa}".', area=oa)
+          elif isinstance(node, ast.Match):
             sv, av = set(), []; [extract_pat_vals(c.pattern, sv, av) for c in node.cases]
-            if covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
+            if sv and covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
           elif isinstance(node, ast.If) and id(node) not in chained:
             sv, av, cur = set(), [], node
             while isinstance(cur, ast.If):
               chained.add(id(cur)); extract_cmp_vals(cur.test, sv, av)
               cur = cur.orelse[0] if len(cur.orelse) == 1 and isinstance(cur.orelse[0], ast.If) else None
-            if covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
-  def resolve_bind_file(mod_path, spec_file):
-    mp, cands = mod_path.replace("\\", "/"), []
-    if mp.startswith("./") or mp.startswith("../") or mp.endswith(".py"):
-      rd = posixpath.dirname(norm_path(spec_file))
-      jn = norm_path(posixpath.normpath(posixpath.join(rd, mp) if rd else mp))
-      for base in ([jn] if not jn.startswith("../") else []) + [norm_path(mp)]:
-        cands.extend([base] if base.endswith(".py") else [f"{base}.py", f"{base}/__init__.py"])
-    else:
-      p = mp.replace(".", "/") if "/" not in mp else norm_path(mp)
-      cands.extend([f"{p}.py", f"{p}/__init__.py", f"src/{p}.py", f"src/{p}/__init__.py"])
-    return resolve_cands(cands)
-  def find_export(mod_file, exp_name, visited):
-    if mod_file in visited: return None, False
-    visited.add(mod_file); tree = get_ast(mod_file)
-    if tree is None: return None, False
-    reexp = []
-    for s in tree.body:
-      if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and s.name == exp_name: return s, True
-      if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.target.id == exp_name: return s, True
-      if isinstance(s, ast.Assign) and any(isinstance(t, ast.Name) and t.id == exp_name for t in s.targets): return s, True
-      if hasattr(ast, "TypeAlias") and isinstance(s, ast.TypeAlias) and s.name.id == exp_name: return s, True
-      if isinstance(s, ast.ImportFrom): reexp.extend((s.module, s.level, al.name) for al in s.names if (al.asname or al.name) == exp_name)
-    for mod, lvl, orig in reexp:
-      sub = resolve_imp(mod_file, mod, lvl, orig)
-      if sub:
-        n, ok = find_export(sub, orig, visited)
-        if ok: return n, True
-      elif lvl == 0 and mod: return None, True
-    return None, False
-  for a in areas:
-    an, sf = a["areaName"], norm_path(a["file"])
-    for kind_k, lbl in (("bindsFns", "function"), ("bindsAdapters", "adapter"), ("bindsSchemas", "schema")):
-      for b in a.get(kind_k, []):
-        ln, cl, mp, en = b["line"], b["col"], b["modulePath"], b["exportName"]
-        mf = resolve_bind_file(mp, sf)
-        if not mf: emit("E501", sf, ln, cl, ln, cl, f'Bound {lbl} module "{mp}" not found for "{b["name"]}".', area=an); continue
-        node, found = find_export(mf, en, set())
-        if not found: emit("E501", sf, ln, cl, ln, cl, f'Bound export "{en}" not found in "{mp}".', area=an); continue
-        if kind_k == "bindsFns":
-          val = getattr(node, "value", None) if isinstance(node, (ast.Assign, ast.AnnAssign)) else None
-          if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not check_fn_args(node.args, b["paramCount"]):
-            emit("E502", sf, ln, cl, ln, cl, f'Bound function "{en}" arity mismatches Canon "{b["name"]}" ({b["paramCount"]} params).', area=an)
-          elif isinstance(val, ast.Lambda) and not check_fn_args(val.args, b["paramCount"]):
-            emit("E502", sf, ln, cl, ln, cl, f'Bound function "{en}" arity mismatches Canon "{b["name"]}" ({b["paramCount"]} params).', area=an)
-          elif isinstance(val, (ast.Constant, ast.List, ast.Dict, ast.Set, ast.Tuple)):
-            emit("E502", sf, ln, cl, ln, cl, f'Bound export "{en}" for "binds fn {b["name"]}" is not callable.', area=an)
-        elif kind_k == "bindsAdapters":
-          mems = None
-          if isinstance(node, ast.ClassDef):
-            mems = {st.name for st in node.body if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))} | {t.id for st in node.body if isinstance(st, ast.Assign) for t in st.targets if isinstance(t, ast.Name)} | {st.target.id for st in node.body if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name)}
-          elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(getattr(node, "value", None), ast.Dict):
-            mems = {k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
-          if mems is not None:
-            for req, cap in (("needsProject", "project"), ("needsHydrate", "hydrate")):
-              if b.get(req) and cap not in mems: emit("E510", sf, ln, cl, ln, cl, f'Bound adapter "{en}" for "{b["name"]}" is missing required method "{cap}".', area=an)
-        elif node is not None:
-          sk, exp_raw = b.get("kind", ""), b.get("expectedNames", [])
-          fc, rmap, vmap = b.get("codecFieldCase", "preserve"), b.get("codecRename", {}), b.get("codecVariants", {})
-          if sk in ("enum", "lattice", "subset"):
-            exp = [vmap.get(m, m) for m in exp_raw]
-            if isinstance(node, ast.ClassDef):
-              av, anms = [], []
-              for st in node.body:
-                nm = st.targets[0].id if (isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)) else (st.target.id if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) else None)
-                if nm and not nm.startswith("_"):
-                  anms.append(nm)
-                  if isinstance(st.value, ast.Constant) and isinstance(st.value.value, str): av.append(st.value.value)
-              if anms and not ((len(av) == len(anms) and set(av) == set(exp)) or set(anms) == set(exp)):
-                emit("E502", sf, ln, cl, ln, cl, f'Python schema "{en}" for "{an}::{b["name"]}" mismatches Canon {sk} members.', area=an)
-            else:
-              lits = extract_lit_strs(getattr(node, "value", None))
-              if lits and set(lits) != set(exp): emit("E502", sf, ln, cl, ln, cl, f'Python schema "{en}" for "{an}::{b["name"]}" mismatches Canon {sk} members.', area=an)
-          elif sk == "record":
-            exp = [rmap[f] if f in rmap else (re.sub(r"(?!^)_+([a-zA-Z0-9])", lambda m: m.group(1).upper(), f) if fc == "camel" else f) for f in exp_raw]
-            act = None
-            if isinstance(node, ast.ClassDef):
-              act = []
-              for st in node.body:
-                if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and not st.target.id.startswith("_") and st.target.id != "model_config":
-                  if isinstance(st.annotation, ast.Subscript) and isinstance(st.annotation.value, ast.Name) and st.annotation.value.id == "ClassVar": continue
-                  al_n = next((kw.value.value for kw in st.value.keywords if kw.arg == "alias" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str)), None) if isinstance(st.value, ast.Call) else None
-                  act.append(al_n if (al_n and al_n in exp) else st.target.id)
-            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and len(node.value.args) >= 2 and isinstance(node.value.args[1], ast.Dict):
-              act = [k.value for k in node.value.args[1].keys if isinstance(k, ast.Constant) and isinstance(k.value, str)]
-            if act is not None and set(act) != set(exp):
-              miss, extra = [x for x in exp if x not in act], [x for x in act if x not in exp]
-              emit("E502", sf, ln, cl, ln, cl, f'Python schema "{en}" for "{an}::{b["name"]}" mismatches Canon record fields (missing: {", ".join(miss)}; extra: {", ".join(extra)}).', area=an)
-
+            if sv and covers_enum(en, mems, sv, av): emit("E505", fp, *nspan(node), f'Foreign branching on owned enum "{oa}::{en}" outside area "{oa}".', area=oa)
+  check_binds(areas, resolve_cands, resolve_imp, get_ast, emit)
   if not skip_import_bounds and (no_cycles or nc_rule is not None):
     st, rep, stk = {}, set(), []
     def dfs(u):

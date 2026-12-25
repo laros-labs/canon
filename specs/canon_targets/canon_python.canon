@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_python
   owns code "src/targets/python/"
@@ -40,25 +40,9 @@ enum PyAppCollisionVerdict = py_contract_ok | py_contract_failed
 grid py_wire_decode_policy(c: PyWireCase) -> PyWireVerdict
   because "Python wire decoding validates strict runtime types (no int()/bool()/str() coercion) and exact union variant payload arity before comparison."
 {
-  | c                   | => verdict            |
-  | int_exact           | => decode_ok          |
-  | int_fraction        | => decode_reject_e506 |
-  | int_whole_float     | => decode_reject_e506 |
-  | int_string          | => decode_reject_e506 |
-  | int_bool            | => decode_reject_e506 |
-  | bool_exact          | => decode_ok          |
-  | bool_int            | => decode_reject_e506 |
-  | bool_str            | => decode_reject_e506 |
-  | str_exact           | => decode_ok          |
-  | str_int             | => decode_reject_e506 |
-  | unit_none           | => decode_ok          |
-  | unit_int            | => decode_reject_e506 |
-  | union_ok            | => decode_ok          |
-  | union_extra_arg     | => decode_reject_e506 |
-  | union_missing_arg   | => decode_reject_e506 |
-  | union_omitted_args  | => decode_reject_e506 |
-  | union_nullary_ok    | => decode_ok          |
-  | union_nullary_extra | => decode_reject_e506 |
+  | c                                                                                                                                                                       | => verdict            |
+  | int_exact, bool_exact, str_exact, unit_none, union_ok, union_nullary_ok                                                                                                 | => decode_ok          |
+  | int_fraction, int_whole_float, int_string, int_bool, bool_int, bool_str, str_int, unit_int, union_extra_arg, union_missing_arg, union_omitted_args, union_nullary_extra | => decode_reject_e506 |
 }
 
 law py_wire_decoder_matches_policy [pure]

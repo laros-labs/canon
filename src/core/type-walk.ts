@@ -75,6 +75,13 @@ function walkSemType(t: SemType, decide: (node: SemType) => WalkDecision, option
           return true;
         }
       }
+      if (
+        u.restField !== undefined &&
+        (walkSemType(u.restField.keyType, decide, options, cycleStack) || walkSemType(u.restField.valueType, decide, options, cycleStack))
+      ) {
+        if (key !== undefined) cycleStack.delete(key);
+        return true;
+      }
       if (key !== undefined) cycleStack.delete(key);
       return false;
     }

@@ -1,10 +1,10 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_cli
 
 enum ConjunctOutcome = conj_satisfied | conj_eval_false | conj_short_circuited | conj_no_bindings
 
-enum CheckCodegenVerdict = codegen_skip | codegen_fresh | codegen_stale_e523
+pub enum CheckCodegenVerdict = codegen_skip | codegen_fresh | codegen_stale_e523
 
 pub enum CodegenCustomEmitterVerdict = custom_emitter_skip | custom_emitter_warn_w524
 

@@ -13,7 +13,7 @@ import type { WitnessFileInput } from '../../core/runtime/witness-replay.ts';
 import { clauseMatchesTarget } from '../../core/target.ts';
 import { pyIdent, pyModuleName } from './codegen/context.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
-import { buildPythonStateMeta, canonValToJson, serializeIrValue, serializeSemType } from './py-payload.ts';
+import { buildPythonStateMeta, canonValToJson, serializeIrValue, serializeRuntimeStateForPy, serializeSemType } from './py-payload.ts';
 import { PY_RUNNER_ADAPTER_SCRIPT } from './py-runner-adapter.ts';
 import { PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT } from './py-runner-concurrency-helpers.ts';
 import { PY_RUNNER_CONCURRENCY_SCRIPT } from './py-runner-concurrency.ts';
@@ -240,14 +240,23 @@ export async function runPythonAreaTests(params: {
       }),
     }));
 
-  const seedInfo = reproMode !== undefined ? undefined : verifyExamples(area, program, [], undefined, draft ? { draft: true } : undefined);
-  const exampleTraces = (seedInfo?.exampleActionTraces ?? []).map(tr =>
-    tr.map(step => {
-      const act = irArea.actions.find(a => a.name === step.action);
-      const args = Object.fromEntries(step.argVals.map((av, idx) => [act?.params[idx]?.name ?? `arg${idx}`, canonValToJson(av)]));
-      return { action: step.action, args };
-    }),
-  );
+  const seedInfo =
+    reproMode !== undefined ? undefined : verifyExamples(area, program, [], undefined, { draft: true, seedCollection: true });
+  const serializeStepForPy = (step: {
+    readonly action: string;
+    readonly argVals: readonly import('../../core/eval/values.ts').CanonValue[];
+  }) => {
+    const act = irArea.actions.find(a => a.name === step.action);
+    const args = Object.fromEntries(
+      step.argVals.map((av, idx) => [act?.params[idx]?.name ?? `arg${idx}`, canonValToJson(av, act?.params[idx]?.type)]),
+    );
+    return { action: step.action, args };
+  };
+  const exampleTraces = (seedInfo?.exampleActionTraces ?? []).map(tr => tr.map(serializeStepForPy));
+  const hydrateTraces = (seedInfo?.customSetupExamples ?? []).map(ex => ({
+    initialTrace: serializeRuntimeStateForPy(ex.initialState, area, program),
+    steps: ex.steps.map(serializeStepForPy),
+  }));
 
   const lawSpans: Record<string, Span> = {};
   const lawFiles: Record<string, string> = {};
@@ -286,6 +295,7 @@ export async function runPythonAreaTests(params: {
     adapters,
     externalExamples,
     exampleTraces,
+    hydrateTraces,
     lawSpans,
     lawFiles,
     pureLawsOrder: irArea.laws.filter(l => l.mode === 'pure').map(l => l.name),

@@ -8,6 +8,29 @@ import { formatSemType, ROUNDING_MODE_TYPE, unwrapType, type SemType } from '../
 
 export const MAX_DECIMAL_PRECISION = 38;
 
+export function extractConstBigInt(expr: Expr): bigint | null {
+  if (expr.kind === 'int') {
+    try {
+      return BigInt(expr.value);
+    } catch {
+      return null;
+    }
+  }
+  if (expr.kind === 'unary' && expr.op === '-') {
+    const inner = extractConstBigInt(expr.operand);
+    return inner !== null ? -inner : null;
+  }
+  if (expr.kind === 'paren') return extractConstBigInt(expr.inner);
+  return null;
+}
+
+export function decimalFromIntPrecision(constVal: bigint | null, scale: number): number {
+  if (constVal === null) return Math.min(MAX_DECIMAL_PRECISION, 19 + scale);
+  if (constVal === 0n) return Math.max(1, scale);
+  const digits = (constVal < 0n ? -constVal : constVal).toString().length;
+  return Math.min(MAX_DECIMAL_PRECISION, digits + scale);
+}
+
 export function isValidDecimalParams(precision: number, scale: number): boolean {
   return Number.isInteger(precision) && Number.isInteger(scale) && decimalParamsValid(precision, scale);
 }
@@ -303,7 +326,8 @@ export function checkDecimalOrIntervalBuiltin(
       ops.checkExpr(args[0]!, { kind: 'int' }, ctx);
       const scale = checkScaleArg(args[1]!, ctx, ops);
       if (scale === null) return { kind: 'error' };
-      return { kind: 'decimal', precision: Math.min(MAX_DECIMAL_PRECISION, 19 + scale), scale };
+      const precision = decimalFromIntPrecision(extractConstBigInt(args[0]!), scale);
+      return { kind: 'decimal', precision, scale };
     }
     case 'abs_decimal': {
       if (!expectArity(1)) return { kind: 'error' };

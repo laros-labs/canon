@@ -95,7 +95,7 @@ export function parsePatternAtom(p: ParserCursor, inGrid: boolean): PatternAtom 
   }
   if (p.matchKw('tuple')) {
     p.expectPunct('(');
-    const elements = p.parseDelimited(')', () => parsePattern(p, inGrid), {
+    const elements = p.parseDelimited(')', () => parseSinglePattern(p, inGrid), {
       trailingComma: false,
       allowEmpty: false,
       emptyMessage: 'Tuple pattern requires at least 2 elements.',

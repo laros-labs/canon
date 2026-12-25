@@ -86,7 +86,7 @@ rule bad(n: Int) -> Int
 canon 0.9
 area demo
 
-rule proj(p: ((Int, String), Decimal(6, 2))) -> (String, Decimal(6, 2))
+rule proj(p: ((Int, String), Decimal(6, 2))) -> (String, Decimal(7, 2))
   because "nested tuple projection beside decimal literal"
   = (p.0.1, p.1 + 1.50)
 
@@ -728,10 +728,10 @@ state {
 action add(p: Decimal(8, 2), tag: Int) -> (Decimal(8, 2), List<Int>)
   because "updates both runtime and ghost state"
 {
-  state.total := state.total + p
+  state.total := match fit_decimal(state.total + p, 8, 2) { | ok(let v) => v | err(_) => state.total }
   state.items := concat(state.items, [tag])
   ghost {
-    state.shadow := state.shadow + p
+    state.shadow := match fit_decimal(state.shadow + p, 8, 2) { | ok(let v) => v | err(_) => state.shadow }
   }
   return (-next(state.total), next(state.items) |> list_map(fn(x) => x + 1))
 }

@@ -15,30 +15,144 @@ import { getOrLowerArea } from '../lower.ts';
 import { lowerExpr, type LowerContext } from '../lower-expr.ts';
 import type { ClosedDefaultEntry } from '../plan-types.ts';
 import { toWireOptionMode } from './shape.ts';
-import type { CodecFieldOptionMode, CodecOptions } from '../../config-codec.ts';
+import {
+  resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
+  resolveWireFieldName,
+  type CodecFieldOptionMode,
+  type CodecOptions,
+} from '../../config-codec.ts';
+import { compareCodePoints } from '../../tokens.ts';
 import { unwrapType, type SemType } from '../../types.ts';
 
 export type MapKeyModeSpec =
-  'default' | 'decimal' | 'timestamp' | { readonly tuple: readonly MapKeyModeSpec[] } | { readonly list: MapKeyModeSpec };
+  | 'default'
+  | 'decimal'
+  | 'timestamp'
+  | { readonly tuple: readonly MapKeyModeSpec[] }
+  | { readonly list: MapKeyModeSpec }
+  | { readonly set: MapKeyModeSpec }
+  | { readonly record: Readonly<Record<string, MapKeyModeSpec>> }
+  | { readonly interval: MapKeyModeSpec }
+  | { readonly result: { readonly ok: MapKeyModeSpec; readonly err: MapKeyModeSpec } }
+  | { readonly union: Readonly<Record<string, MapKeyModeSpec>> };
 
-/** Recursively derives a JSON-serializable map-key normalization descriptor (unwrapping `Option`, `Tuple`, `List`/`Set`). */
-export function mapKeyModeSpec(t: SemType, meta: AppCodecMeta, opts: CodecOptions): MapKeyModeSpec {
+function mapRecordFieldsKeyMode(
+  entries: readonly (readonly [string, SemType])[],
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+  visited: Set<string>,
+): MapKeyModeSpec {
+  const mapped: Array<readonly [string, MapKeyModeSpec]> = [];
+  for (const [name, ft] of entries) {
+    const fm = mapKeyModeSpecInner(ft, meta, codecForType(ft, meta, opts), visited);
+    if (fm !== 'default') {
+      mapped.push([resolveWireFieldName(name, opts), fm]);
+    }
+  }
+  if (mapped.length === 0) return 'default';
+  mapped.sort((a, b) => compareCodePoints(a[0], b[0]));
+  const fields: Record<string, MapKeyModeSpec> = {};
+  for (const [k, v] of mapped) fields[k] = v;
+  return { record: fields };
+}
+
+function mapKeyModeSpecInner(t: SemType, meta: AppCodecMeta, opts: CodecOptions, visited: Set<string>): MapKeyModeSpec {
   const u = unwrapType(t);
-  if (u.kind === 'option') return mapKeyModeSpec(u.elem, meta, opts);
+  if (u.kind === 'option') return mapKeyModeSpecInner(u.elem, meta, opts, visited);
   if (u.kind === 'decimal') return 'decimal';
   if (u.kind === 'timestamp') {
     const tOpts = codecForType(u, meta, opts);
     return tOpts.temporal === 'iso_string' || tOpts.temporal === 'temporal_api' ? 'timestamp' : 'default';
   }
   if (u.kind === 'tuple') {
-    const elems = u.elems.map(el => mapKeyModeSpec(el, meta, codecForType(el, meta, opts)));
+    const elems = u.elems.map(el => mapKeyModeSpecInner(el, meta, codecForType(el, meta, opts), visited));
     return elems.some(m => m !== 'default') ? { tuple: elems } : 'default';
   }
-  if (u.kind === 'list' || u.kind === 'set') {
-    const inner = mapKeyModeSpec(u.elem, meta, codecForType(u.elem, meta, opts));
+  if (u.kind === 'list') {
+    const inner = mapKeyModeSpecInner(u.elem, meta, codecForType(u.elem, meta, opts), visited);
     return inner !== 'default' ? { list: inner } : 'default';
   }
+  if (u.kind === 'set') {
+    const inner = mapKeyModeSpecInner(u.elem, meta, codecForType(u.elem, meta, opts), visited);
+    return { set: inner };
+  }
+  if (u.kind === 'interval') {
+    const inner = mapKeyModeSpecInner(u.elem, meta, codecForType(u.elem, meta, opts), visited);
+    return inner !== 'default' ? { interval: inner } : 'default';
+  }
+  if (u.kind === 'result') {
+    const ok = mapKeyModeSpecInner(u.ok, meta, codecForType(u.ok, meta, opts), visited);
+    const err = mapKeyModeSpecInner(u.err, meta, codecForType(u.err, meta, opts), visited);
+    return ok !== 'default' || err !== 'default' ? { result: { ok, err } } : 'default';
+  }
+  if (u.kind === 'record') {
+    const recKey = u.name !== undefined ? `rec:${u.area ?? ''}::${u.name}` : undefined;
+    if (recKey !== undefined) {
+      if (visited.has(recKey)) return 'default';
+      visited.add(recKey);
+    }
+    const rOpts = u.name === undefined ? opts : codecForType(u, meta, opts);
+    const res = mapRecordFieldsKeyMode([...u.fields.entries()], meta, rOpts, visited);
+    if (recKey !== undefined) visited.delete(recKey);
+    return res;
+  }
+  if (u.kind === 'union') {
+    const unionKey = `union:${u.area}::${u.name}`;
+    if (visited.has(unionKey)) return 'default';
+    visited.add(unionKey);
+    const uOpts = codecForType(u, meta, opts);
+    const entries: Array<readonly [string, MapKeyModeSpec]> = [];
+    for (const [vn, argTs] of u.variants) {
+      const nf = u.namedVariants?.get(vn);
+      const vCfg = uOpts.variants?.[vn];
+      const wireTag = String(vCfg?.tag ?? resolveUnionVariantWireTag(vn, uOpts));
+      const vOpts =
+        nf !== undefined
+          ? resolveVariantCodecOptions(
+              uOpts,
+              vn,
+              nf.map(f => f.name),
+            )
+          : vCfg?.fields !== undefined
+            ? resolveVariantCodecOptions(uOpts, vn, vCfg.fields)
+            : resolveVariantCodecOptions(uOpts, vn);
+      let vMode: MapKeyModeSpec = 'default';
+      if (nf !== undefined) {
+        vMode = mapRecordFieldsKeyMode(
+          nf.map(f => [f.name, f.type] as const),
+          meta,
+          vOpts,
+          visited,
+        );
+      } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
+        vMode = mapRecordFieldsKeyMode(
+          argTs.map((at, i) => [vCfg.fields![i] ?? `arg${i}`, at] as const),
+          meta,
+          vOpts,
+          visited,
+        );
+      } else if (argTs.length === 1) {
+        vMode = mapKeyModeSpecInner(argTs[0]!, meta, codecForType(argTs[0]!, meta, vOpts), visited);
+      } else if (argTs.length > 1) {
+        const elems = argTs.map(at => mapKeyModeSpecInner(at, meta, codecForType(at, meta, vOpts), visited));
+        if (elems.some(m => m !== 'default')) vMode = { tuple: elems };
+      }
+      if (vMode !== 'default') entries.push([wireTag, vMode]);
+    }
+    visited.delete(unionKey);
+    if (entries.length === 0) return 'default';
+    entries.sort((a, b) => compareCodePoints(a[0], b[0]));
+    const unionSpec: Record<string, MapKeyModeSpec> = {};
+    for (const [k, v] of entries) unionSpec[k] = v;
+    return { union: unionSpec };
+  }
   return 'default';
+}
+
+/** Recursively derives a JSON-serializable map-key normalization descriptor across compound types. */
+export function mapKeyModeSpec(t: SemType, meta: AppCodecMeta, opts: CodecOptions): MapKeyModeSpec {
+  return mapKeyModeSpecInner(t, meta, opts, new Set());
 }
 
 /** Evaluates a default expression via Core `evalClosedDefaultExpr` using `AppCodecMeta` context. */
@@ -154,19 +268,31 @@ export function canonicalSemanticKey(val: CanonValue, normalizeDecimal = true): 
     case 'opaque':
       return `op:${val.typeLabel}`;
     case 'option':
-      return val.value === null ? 'opt:none' : `opt:some(${canonicalSemanticKey(val.value)})`;
+      return val.value === null ? 'opt:none' : `opt:some(${canonicalSemanticKey(val.value, normalizeDecimal)})`;
     case 'result':
-      return `res:${val.ok ? 'ok' : 'err'}(${canonicalSemanticKey(val.value)})`;
+      return `res:${val.ok ? 'ok' : 'err'}(${canonicalSemanticKey(val.value, normalizeDecimal)})`;
     case 'interval':
-      return `iv:[${canonicalSemanticKey(val.start)},${canonicalSemanticKey(val.end)}]`;
+      return `iv:[${canonicalSemanticKey(val.start, normalizeDecimal)},${canonicalSemanticKey(val.end, normalizeDecimal)}]`;
     case 'list':
-    case 'set':
     case 'tuple':
       return `${val.kind}:[${val.elements.map(el => canonicalSemanticKey(el, normalizeDecimal)).join(',')}]`;
-    case 'map':
-      return `map:[${val.entries.map(e => `${canonicalSemanticKey(e.key)}=>${canonicalSemanticKey(e.value)}`).join(',')}]`;
-    case 'record':
-      return `rec:{${val.fields.map(f => `${JSON.stringify(f.name)}:${canonicalSemanticKey(f.value)}`).join(',')}}`;
+    case 'set': {
+      const sorted = val.elements.map(el => canonicalSemanticKey(el, normalizeDecimal)).sort(compareCodePoints);
+      return `set:[${sorted.join(',')}]`;
+    }
+    case 'map': {
+      const sorted = val.entries
+        .map(e => [canonicalSemanticKey(e.key, normalizeDecimal), canonicalSemanticKey(e.value, normalizeDecimal)] as const)
+        .sort((a, b) => compareCodePoints(a[0], b[0]) || compareCodePoints(a[1], b[1]))
+        .map(([k, v]) => `${k}=>${v}`);
+      return `map:[${sorted.join(',')}]`;
+    }
+    case 'record': {
+      const sorted = [...val.fields]
+        .sort((a, b) => compareCodePoints(a.name, b.name))
+        .map(f => `${JSON.stringify(f.name)}:${canonicalSemanticKey(f.value, normalizeDecimal)}`);
+      return `rec:{${sorted.join(',')}}`;
+    }
     case 'union':
       return `un:${val.variant}(${val.args.map(a => canonicalSemanticKey(a, normalizeDecimal)).join(',')})`;
   }

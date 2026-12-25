@@ -95,6 +95,16 @@ function wrapOutboundValueWithType(
         }
         return out;
       }
+      if (Array.isArray(val)) {
+        return val.map(entry =>
+          Array.isArray(entry) && entry.length === 2
+            ? [
+                wrapOutboundValueWithType(channel, entry[0], u.key, handles, adapterName),
+                wrapOutboundValueWithType(channel, entry[1], u.value, handles, adapterName),
+              ]
+            : translateOutboundProtocolValue(channel, entry, handles, adapterName),
+        );
+      }
       return translateOutboundProtocolValue(channel, val, handles, adapterName);
     case 'union':
       if (typeof val === 'object' && !Array.isArray(val)) {

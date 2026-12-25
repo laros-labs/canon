@@ -100,7 +100,11 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
           const kExpr = compileStoreExpr(expr.target, ctx);
           if (expr.field === info.ent.keyField && !ctx.inNext) return `(${kExpr})`;
           const getter =
-            ctx.inNext && info.depPrefix === '' ? `getAfter${info.ent.pascal}Row` : `get${info.depPrefix}${info.ent.pascal}Row`;
+            info.depPrefix === ''
+              ? ctx.inNext
+                ? `getAfter${info.ent.pascal}Row`
+                : `get${info.ent.pascal}FieldRow`
+              : `get${info.depPrefix}${info.ent.pascal}Row`;
           return `(await _batch.${getter}(${kExpr}))!.${expr.field}`;
         }
       }

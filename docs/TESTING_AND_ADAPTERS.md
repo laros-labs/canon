@@ -107,7 +107,7 @@ When using `[codegen.ts]` with `features = ["adapter"]`, Canon generates `create
 
 For fast stateful twin testing without writing a custom harness first, `[codegen.ts]` / `[codegen.python]` with `features = ["store"]` emit `InMemory<Area>StorePort` (with `key`, `index`, `unique`, `acyclic`, and transaction semantics matching Core) so you can cross-check your production `StorePort` or `SpecAdapter` directly against an in-memory twin.
 
-In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Bun, bound TypeScript modules load natively; under Node.js 22+, they are transpiled in-process while preserving `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`.
+In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Bun, bound TypeScript modules load natively; under Node.js 24+, they are transpiled in-process while preserving `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`.
 
 ### Python 3.12+ (`SpecAdapter` Protocol)
 

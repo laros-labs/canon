@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_cli
 
@@ -15,12 +15,9 @@ enum CacheKeyVerdict = cache_hit | cache_miss
 grid boundary_cache_policy(mutation: BoundaryCacheMutation) -> CacheKeyVerdict
   because "Boundary cache keys ignore pure rule body edits while invalidating on codec options, tsconfig changes, area file moves, and [any] law changes."
 {
-  | mutation            | => verdict    |
-  | pure_rule_body_edit | => cache_hit  |
-  | codec_clause_edit   | => cache_miss |
-  | tsconfig_edit       | => cache_miss |
-  | area_file_move      | => cache_miss |
-  | any_law_edit        | => cache_miss |
+  | mutation                                                       | => verdict    |
+  | pure_rule_body_edit                                            | => cache_hit  |
+  | codec_clause_edit, tsconfig_edit, area_file_move, any_law_edit | => cache_miss |
 }
 
 grid hygiene_cache_case_policy(a: TargetCaseVariant, b: TargetCaseVariant) -> CacheKeyVerdict

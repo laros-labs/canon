@@ -7,6 +7,7 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import type { ProgramEnv } from '../../core/env.ts';
+import { formatDecimal, parseDecimalFixed, type CanonDecimal } from '../../core/eval/decimal.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { compareOracleByType } from './adapter-codec-helpers.ts';
@@ -85,6 +86,20 @@ export function oracleToWireValue(val: unknown, type: SemType, opts: CodecOption
     case 'int':
     case 'duration':
       return typeof val === 'bigint' ? toWireInt(val, opts, label) : val;
+    case 'decimal': {
+      if (typeof val === 'object' && val !== null && 'mantissa' in val && 'scale' in val) {
+        return formatDecimal(val as CanonDecimal);
+      }
+      return val;
+    }
+    case 'interval': {
+      if (val === null || typeof val !== 'object') return val;
+      const iv = val as { readonly start: unknown; readonly end: unknown };
+      return {
+        start: oracleToWireValue(iv.start, u.elem, opts, program, `${label}.start`),
+        end: oracleToWireValue(iv.end, u.elem, opts, program, `${label}.end`),
+      };
+    }
     case 'timestamp': {
       const bv = typeof val === 'bigint' ? val : 0n;
       if (opts.wire === 'bytes') return UTF8_ENCODER.encode(bv.toString());
@@ -154,11 +169,30 @@ export function oracleToWireValue(val: unknown, type: SemType, opts: CodecOption
     }
     case 'union': {
       if (val === null || typeof val !== 'object') return val;
-      const obj = val as { readonly kind?: unknown; readonly args?: readonly unknown[] };
+      const obj = val as Record<string, unknown>;
       const variant = String(obj.kind ?? '');
       const argTs = u.variants.get(variant) ?? [];
+      const namedFields = u.namedVariants?.get(variant);
       const rawArgs = Array.isArray(obj.args) ? obj.args : [];
       const vCfg = opts.variants?.[variant];
+      if (namedFields !== undefined) {
+        const tagField = vCfg?.tag_field ?? 'kind';
+        const tagVal = vCfg?.tag ?? variant;
+        const out: Record<string, unknown> = { [tagField]: tagVal };
+        for (let i = 0; i < namedFields.length; i++) {
+          const nf = namedFields[i]!;
+          const wf = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, opts);
+          const fv = Array.isArray(obj.args) ? rawArgs[i] : obj[nf.name];
+          const uft = unwrapType(nf.type);
+          if (uft.kind === 'option' && !needsBoxedOption(uft.elem) && isOracleNone(fv, uft)) {
+            const fMode = resolveFieldOptionMode(nf.name, wf, opts);
+            if (fMode !== 'omit') out[wf] = fMode === 'undefined' ? undefined : null;
+          } else {
+            out[wf] = oracleToWireValue(fv, nf.type, opts, program, `${label}.${nf.name}`);
+          }
+        }
+        return out;
+      }
       if (vCfg !== undefined) {
         const out: Record<string, unknown> = { [vCfg.tag_field]: vCfg.tag };
         for (let i = 0; i < argTs.length; i++) {
@@ -211,6 +245,32 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
     case 'int':
     case 'duration':
       return fromWireInt(raw, label);
+    case 'decimal': {
+      if (typeof raw === 'string') {
+        try {
+          return parseDecimalFixed(raw, u.precision, u.scale);
+        } catch (err) {
+          throw new AdapterDiagnosticError('E506', `Invalid decimal for ${label}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      throw new AdapterDiagnosticError('E506', `Expected decimal string for ${label}, got ${typeof raw}.`);
+    }
+    case 'interval': {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new AdapterDiagnosticError('E506', `Expected Interval object { start, end } for ${label}.`);
+      }
+      const iv = raw as Record<string, unknown>;
+      if (!Object.prototype.hasOwnProperty.call(iv, 'start') || !Object.prototype.hasOwnProperty.call(iv, 'end')) {
+        throw new AdapterDiagnosticError('E506', `Interval for ${label} requires both "start" and "end" fields.`);
+      }
+      const start = sub(iv.start, u.elem, `${label}.start`);
+      const end = sub(iv.end, u.elem, `${label}.end`);
+      const enumLookup = (en: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>) => resolveEnumMembers(en, program);
+      if (compareOracleByType(start, end, u.elem, enumLookup) > 0) {
+        throw new AdapterDiagnosticError('E506', `Invalid Interval for ${label}: start > end.`);
+      }
+      return { start, end };
+    }
     case 'timestamp': {
       if (opts.wire === 'bytes' && raw instanceof Uint8Array) {
         const s = UTF8_DECODER.decode(raw);
@@ -312,8 +372,10 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
       const enumLookup = (en: Extract<SemType, { kind: 'enum' | 'lattice' | 'subset' }>) => resolveEnumMembers(en, program);
       for (const entry of converted) {
         const idx = deduped.findIndex(([k]) => compareOracleByType(k, entry[0], u.key, enumLookup) === 0);
-        if (idx >= 0) deduped[idx] = entry;
-        else deduped.push(entry);
+        if (idx >= 0) {
+          throw new AdapterDiagnosticError('E506', `Duplicate semantic Map key in ${label}.`);
+        }
+        deduped.push(entry);
       }
       deduped.sort((a, b) => compareOracleByType(a[0], b[0], u.key, enumLookup));
       return deduped;
@@ -349,10 +411,41 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
         throw new AdapterDiagnosticError('E506', `Expected union object for ${label}.`);
       }
       const obj = raw as Record<string, unknown>;
+      const decodeNamedFields = (
+        vn: string,
+        nfs: readonly { readonly name: string; readonly type: SemType }[],
+        vCfg?: NonNullable<CodecOptions['variants']>[string],
+      ): Record<string, unknown> => {
+        if (nfs.length === 0) return { kind: vn };
+        const decodedArgs = nfs.map((nf, i) => {
+          const wk = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, opts);
+          const hasKey = Object.prototype.hasOwnProperty.call(obj, wk);
+          const fv = hasKey ? obj[wk] : undefined;
+          const uft = unwrapType(nf.type);
+          if (uft.kind !== 'option') {
+            if (!hasKey) throw new AdapterDiagnosticError('E506', `Missing required field "${wk}" in union variant "${vn}" (${label}).`);
+          } else if (!needsBoxedOption(uft.elem)) {
+            const fMode = resolveFieldOptionMode(nf.name, wk, opts);
+            if (!hasKey && fMode === 'null') {
+              throw new AdapterDiagnosticError('E506', `Missing option: "null" field "${wk}" in union variant "${vn}" (${label}).`);
+            }
+            if (hasKey && fv === null && (fMode === 'omit' || fMode === 'undefined')) {
+              throw new AdapterDiagnosticError(
+                'E506',
+                `Unexpected null for option: "${fMode}" field "${wk}" in union variant "${vn}" (${label}).`,
+              );
+            }
+          }
+          return sub(fv, nf.type, `${label}.${wk}`);
+        });
+        return { kind: vn, args: decodedArgs };
+      };
       if (opts.variants !== undefined) {
         for (const [vn, argTs] of u.variants) {
           const vCfg = opts.variants[vn];
           if (vCfg !== undefined && obj[vCfg.tag_field] === vCfg.tag) {
+            const nfs = u.namedVariants?.get(vn);
+            if (nfs !== undefined) return decodeNamedFields(vn, nfs, vCfg);
             if (argTs.length === 0) return { kind: vn };
             return {
               kind: vn,
@@ -368,6 +461,8 @@ export function wireToOracleValue(raw: unknown, type: SemType, ctx: WireDecodeCo
       if (typeof kind !== 'string' || !u.variants.has(kind)) {
         throw new AdapterDiagnosticError('E506', `Unknown union variant "${String(kind)}" for ${label}.`);
       }
+      const nfs = u.namedVariants?.get(kind);
+      if (nfs !== undefined) return decodeNamedFields(kind, nfs, opts.variants?.[kind]);
       const argTs = u.variants.get(kind)!;
       if (argTs.length === 0) {
         if (obj.args !== undefined && (!Array.isArray(obj.args) || obj.args.length > 0)) {

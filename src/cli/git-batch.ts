@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { parseCanonConfig, type CanonConfig } from '../core/index.ts';
+import { resolveMemberExtendsConfig } from './workspace-members.ts';
 
 export interface GitStatusChange {
   readonly status: string;
@@ -145,7 +147,12 @@ export function readGitCanonConfig(
   const show = runGit(repoRoot, ['show', `${ref}:${repoRelConfig}`]);
   if (!show.ok) return { ok: false, error: `Failed to read "${repoRelConfig}" at "${ref}": ${show.stderr}` };
   try {
-    return { ok: true, config: parseCanonConfig(show.stdout) };
+    const parsed = parseCanonConfig(show.stdout);
+    const extRes = resolveMemberExtendsConfig(resolve(repoRoot, repoRelConfig), show.stdout, parsed);
+    if (!extRes.ok) {
+      return { ok: false, error: `Invalid "${repoRelConfig}" at "${ref}": ${extRes.error}` };
+    }
+    return { ok: true, config: extRes.config };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: `Invalid "${repoRelConfig}" at "${ref}": ${msg}` };

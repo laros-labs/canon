@@ -1,0 +1,127 @@
+canon 0.9
+
+area v09_showcase
+
+-- Canon 0.9 feature showcase:
+-- ...MixIn structural mixins (record, generic, and named-field union variants with conjoined where),
+-- ..headers catchall records, : Int numeric enums + subsets, T? optionals,
+-- { let field, .. } punning, comma-separated patterns, |> pipes, Decimal(12, 2), and Interval<Duration>.
+pub type Money = Decimal(12, 2)
+
+pub type BasisPoints = Int where self >= 0 and self <= 10000
+
+pub type BackoffWindow = Interval<Duration>
+
+pub enum PriorityTier: Int = low = 1 | standard = 2 | urgent = 3
+  subset ElevatedPriority = standard | urgent
+
+pub type AttemptCount = Int where self >= 1
+
+pub record Identified {
+  trace_id: String(len: 1..64)
+} where len(self.trace_id) > 0
+
+pub record Timestamped<T> {
+  created_at: T
+  updated_at: T
+}
+
+pub record DeliveryMeta {
+  attempt: AttemptCount
+}
+
+pub record Envelope {
+  ...Identified
+  ...Timestamped<Timestamp>
+  amount: Money
+  window: BackoffWindow
+  note: String?
+  ..headers: Map<String, String>(len: 0..8)
+} where self.updated_at >= self.created_at
+
+pub type AlertPayload = email { ...DeliveryMeta, recipient: String(len: 1..128), subject: String(len: 1..120) } | webhook { ...DeliveryMeta, url: String(len: 1..256), retries: Int = 3 } | noop codec with {
+  union_style: "tagged",
+}
+
+pub type QuotaLimit = fixed(Int) | label(String(len: 1..32)) codec with {
+  union_style: "untagged_exclusive",
+}
+
+pub enum RouteAction = fast_lane | queued | hold
+
+pub grid dispatch_lane(tier: PriorityTier, high_value: Bool) -> RouteAction
+  because "Urgent or high-value requests take the fast lane; standard and low requests queue."
+{
+  | tier          | high_value | => lane      |
+  | urgent        | _          | => fast_lane |
+  | low, standard | true       | => fast_lane |
+  | low, standard | false      | => queued    |
+}
+
+pub rule classify_envelope(tier: PriorityTier, amount: Money, window: BackoffWindow) -> RouteAction
+  because "Empty windows hold; otherwise delegate to dispatch_lane."
+  = if interval_is_empty(window) then hold else dispatch_lane(tier, amount >= decimal_from_int(1000, 2))
+
+pub rule apply_fee_bps(amount: Money, bps: BasisPoints) -> Decimal(32, 2)
+  because "Compute fee in basis points with exact half-even decimal division."
+  = div_decimal(amount * decimal_from_int(bps, 0), decimal_from_int(10000, 0), 2, half_even)
+
+pub rule windows_overlap(a: BackoffWindow, b: BackoffWindow) -> Bool
+  because "Detect overlapping duration intervals."
+  = interval_overlaps(a, b)
+
+pub rule alert_channel(payload: AlertPayload) -> String?
+  because "Extract channel target from a tagged union using field pattern punning."
+  = match payload {
+    | email { let recipient, .. } => some(recipient)
+    | webhook { let url, .. } => some(url)
+    | noop => none
+  }
+
+pub rule alert_attempt(payload: AlertPayload) -> Int
+  because "Read the mixed-in DeliveryMeta attempt counter from any active alert variant."
+  = match payload {
+    | email { let attempt, .. } => attempt
+    | webhook { let attempt, .. } => attempt
+    | noop => 0
+  }
+
+pub rule qualifying_trace_ids(envelopes: List<Envelope>, min_amount: Money) -> List<String>
+  because "Filter active envelopes above threshold and project trace IDs via pipes."
+  = list_map(list_filter(envelopes, fn(e) => e.amount >= min_amount and not interval_is_empty(e.window)), fn(e) => e.trace_id)
+
+pub rule quota_is_numeric(limit: QuotaLimit) -> Bool
+  because "Distinguish branches of an untagged exclusive union."
+  = match limit {
+    | fixed(_) => true
+    | label(_) => false
+  }
+
+example "v09 showcase rules work end to end"
+  because "Verify mixins, catchall records, numeric enums, optionals, punning, grids, pipes, Decimal, and Interval."
+{
+  let w1 = interval_of(duration_of(100), duration_of(500))
+  let w2 = interval_of(duration_of(400), duration_of(900))
+  let empty_w = interval_of(duration_of(200), duration_of(200))
+  let t0 = timestamp_of(1000)
+  let t1 = timestamp_of(2000)
+  expect match fit_decimal(decimal_from_int(1250, 2), 12, 2) {
+    | ok(let big_amt) => let env = Envelope { trace_id: "req-1", created_at: t0, updated_at: t1, amount: big_amt, window: w1, note: none, headers: map_of(["x-trace" -> "abc"]) }; classify_envelope(standard, env.amount, env.window) == fast_lane and qualifying_trace_ids([env], big_amt) == ["req-1"]
+    | err(_) => false
+  }
+  expect match fit_decimal(decimal_from_int(50, 2), 12, 2) {
+    | ok(let small_amt) => classify_envelope(urgent, small_amt, empty_w) == hold and classify_envelope(low, small_amt, w1) == queued
+    | err(_) => false
+  }
+  expect match fit_decimal(decimal_from_int(1000, 2), 12, 2) {
+    | ok(let thousand) => apply_fee_bps(thousand, 250) == decimal_from_int(25, 2)
+    | err(_) => false
+  }
+  expect windows_overlap(w1, w2)
+  let mail = email { attempt: 2, recipient: "ops@example.com", subject: "ok" }
+  expect alert_channel(mail) == some("ops@example.com")
+  expect alert_attempt(mail) == 2
+  expect alert_channel(noop) == none
+  expect quota_is_numeric(fixed(100))
+  expect not quota_is_numeric(label("unlimited"))
+}

@@ -21,11 +21,38 @@ function formatRecGenericHeader(kw: string, name: string, isRec?: boolean, typeP
   return `${rec}${kw} ${name}${tp}${dep}`;
 }
 
-export function formatLatticeDecl(d: LatticeDecl): string {
+export function formatLatticeDecl(d: LatticeDecl, cc?: CommentCursor): string {
+  const internal = cc?.takeLeading(d.span.end.offset) ?? [];
   if (d.chains !== undefined) {
-    return `lattice ${d.name.name} { ${d.chains.map(ch => ch.map(r => r.name).join(' < ')).join(', ')} }`;
+    if (internal.length === 0) {
+      return `lattice ${d.name.name} { ${d.chains.map(ch => ch.map(r => r.name).join(' < ')).join(', ')} }`;
+    }
+    const lines = [`lattice ${d.name.name} {`];
+    let ci = 0;
+    for (let i = 0; i < d.chains.length; i++) {
+      const ch = d.chains[i]!;
+      const startOff = ch[0]!.span.start.offset;
+      while (ci < internal.length && internal[ci]!.span.start.offset < startOff) {
+        lines.push(`  ${internal[ci]!.text}`);
+        ci++;
+      }
+      const sep = i < d.chains.length - 1 ? ',' : '';
+      lines.push(`  ${ch.map(r => r.name).join(' < ')}${sep}`);
+    }
+    while (ci < internal.length) {
+      lines.push(`  ${internal[ci]!.text}`);
+      ci++;
+    }
+    lines.push('}');
+    return lines.join('\n');
   }
-  return `lattice ${d.name.name} = ${d.rungs.map(r => r.name).join(' < ')}`;
+  if (internal.length === 0) {
+    return `lattice ${d.name.name} = ${d.rungs.map(r => r.name).join(' < ')}`;
+  }
+  const lines = [`lattice ${d.name.name} =`];
+  for (const c of internal) lines.push(`  ${c.text}`);
+  lines.push(`  ${d.rungs.map(r => r.name).join(' < ')}`);
+  return lines.join('\n');
 }
 
 export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
@@ -36,10 +63,21 @@ export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
       return val !== undefined ? `${v.name} = ${val}` : v.name;
     })
     .join(' | ');
-  const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+  if (d.subDecls.length === 0) {
+    const beforeCodec = d.codecOpts !== undefined ? cc.takeLeading(d.codecOpts.span.start.offset) : [];
+    const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+    const lastLine = d.codecOpts?.span.end.line ?? d.variants[d.variants.length - 1]!.span.end.line;
+    if (beforeCodec.length === 0) {
+      return suffixTrailing(`enum ${d.name.name}${backing} = ${variantText}${codecSuffix}`, cc.takeSameLineTrailing(lastLine));
+    }
+    const lines = [`enum ${d.name.name}${backing} = ${variantText}`];
+    appendComments(lines, beforeCodec, '  ');
+    lines.push(suffixTrailing(`  ${codecSuffix.trimStart()}`, cc.takeSameLineTrailing(lastLine)));
+    return lines.join('\n');
+  }
   const lines: string[] = [
     suffixTrailing(
-      `enum ${d.name.name}${backing} = ${variantText}${d.subDecls.length === 0 ? codecSuffix : ''}`,
+      `enum ${d.name.name}${backing} = ${variantText}`,
       cc.takeSameLineTrailing(d.variants[d.variants.length - 1]!.span.end.line),
     ),
   ];
@@ -64,8 +102,9 @@ export function formatEnumDecl(d: EnumDecl, cc: CommentCursor): string {
       lines.push(suffixTrailing('  }', cc.takeSameLineTrailing(sub.span.end.line)));
     }
   }
-  if (d.subDecls.length > 0 && d.codecOpts !== undefined) {
-    lines.push(codecSuffix.trimStart());
+  if (d.codecOpts !== undefined) {
+    appendComments(lines, cc.takeLeading(d.codecOpts.span.start.offset), '');
+    lines.push(`codec ${formatCodecOpts(d.codecOpts, '', cc)}`);
   }
   return lines.join('\n');
 }
@@ -111,7 +150,7 @@ export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
   }
   const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth);
   if (d.def.kind === 'union') {
-    const vs = d.def.variants.map(v => {
+    const formatVariant = (v: (typeof d.def.variants)[number]): string => {
       if (v.namedFields !== undefined) {
         const ms = (v.mixins ?? []).map(m => `...${formatTypeExpr(m.target)}`);
         const nfs = v.namedFields.map(
@@ -120,14 +159,52 @@ export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
         return `${v.name.name} { ${[...ms, ...nfs].join(', ')} }`;
       }
       return v.payload.length === 0 ? v.name.name : `${v.name.name}(${v.payload.map(p => formatTypeExpr(p)).join(', ')})`;
-    });
-    const unionPrefix = d.def.variants.length === 1 ? '| ' : '';
-    const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
-    return `${head} = ${unionPrefix}${vs.join(' | ')}${codecSuffix}`;
+    };
+    const internal = cc?.takeLeading(d.codecOpts?.span.start.offset ?? d.span.end.offset) ?? [];
+    if (internal.length === 0) {
+      const vs = d.def.variants.map(formatVariant);
+      const unionPrefix = d.def.variants.length === 1 ? '| ' : '';
+      const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+      return `${head} = ${unionPrefix}${vs.join(' | ')}${codecSuffix}`;
+    }
+    const lines = [`${head} =`];
+    let ci = 0;
+    for (const v of d.def.variants) {
+      while (ci < internal.length && internal[ci]!.span.start.offset < v.span.start.offset) {
+        lines.push(`  ${internal[ci]!.text}`);
+        ci++;
+      }
+      const trailing: string[] = [];
+      while (ci < internal.length && internal[ci]!.span.start.line === v.span.end.line) {
+        trailing.push(internal[ci]!.text);
+        ci++;
+      }
+      const line = `  | ${formatVariant(v)}`;
+      lines.push(trailing.length > 0 ? `${line} ${trailing.join(' ')}` : line);
+    }
+    while (ci < internal.length) {
+      lines.push(`  ${internal[ci]!.text}`);
+      ci++;
+    }
+    if (d.codecOpts !== undefined) {
+      lines.push(`  codec ${formatCodecOpts(d.codecOpts, '  ', cc)}`);
+    }
+    return lines.join('\n');
   }
-  const w = d.def.where !== undefined ? ` where ${formatExpr(d.def.where)}` : '';
-  const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
-  return `${head} = ${formatTypeExpr(d.def.base)}${w}${codecSuffix}`;
+  const beforeWhere = d.def.where !== undefined ? (cc?.takeLeading(d.def.where.span.start.offset) ?? []) : [];
+  const whereText = d.def.where !== undefined ? formatExpr(d.def.where, '', cc) : undefined;
+  const beforeCodec = cc?.takeLeading(d.codecOpts?.span.start.offset ?? d.span.end.offset) ?? [];
+  if (beforeWhere.length === 0 && beforeCodec.length === 0) {
+    const w = whereText !== undefined ? ` where ${whereText}` : '';
+    const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
+    return `${head} = ${formatTypeExpr(d.def.base)}${w}${codecSuffix}`;
+  }
+  const lines = [`${head} = ${formatTypeExpr(d.def.base)}`];
+  appendComments(lines, beforeWhere, '  ');
+  if (whereText !== undefined) lines.push(`  where ${whereText}`);
+  appendComments(lines, beforeCodec, '  ');
+  if (d.codecOpts !== undefined) lines.push(`  codec ${formatCodecOpts(d.codecOpts, '  ', cc)}`);
+  return lines.join('\n');
 }
 
 export function formatAtomDecl(d: AtomDecl, cc: CommentCursor): string {

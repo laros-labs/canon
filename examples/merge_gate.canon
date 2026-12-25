@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area merge_gate
 
@@ -19,20 +19,18 @@ atom CommitSha bound 3
 
 entity PullRequest bound 3 {
   var head: CommitSha
-  var status: PullState
-  var checks: ChecksState
-  var review: ReviewState
+  var status: PullState = open
+  var checks: ChecksState = pending
+  var review: ReviewState = unreviewed
 }
 
 grid merge_decision(checks: ChecksState, review: ReviewState) -> Result<Unit, MergeRefusal>
   because "Merging requires both a passing CI run on the current commit and an active approval."
 {
-  | checks  | review            | => decision                |
-  | passing | approved          | => ok(unit)                |
-  | passing | unreviewed        | => err(approval_required)  |
-  | passing | changes_requested | => err(approval_required)  |
-  | pending | _                 | => err(checks_not_passing) |
-  | failing | _                 | => err(checks_not_passing) |
+  | checks           | review                        | => decision                |
+  | passing          | approved                      | => ok(unit)                |
+  | passing          | unreviewed, changes_requested | => err(approval_required)  |
+  | pending, failing | _                             | => err(checks_not_passing) |
 }
 
 action open_pr(commit: CommitSha) -> PullRequest
@@ -40,9 +38,6 @@ action open_pr(commit: CommitSha) -> PullRequest
 {
   let pr = create PullRequest {
     head: commit,
-    status: open,
-    checks: pending,
-    review: unreviewed,
   }
   return pr
 }

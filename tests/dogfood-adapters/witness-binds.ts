@@ -245,7 +245,9 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
       if (r1.status !== 1) return 'witness_failed';
       const diags = JSON.parse(r1.stdout) as { code: string; hint?: string }[];
       const expectedCode = c === 'ts_handle_e509' ? 'E509' : 'E506';
-      const d = diags.find(x => x.code === expectedCode);
+      const d =
+        diags.find(x => x.code === expectedCode && (x.hint?.includes('Witness saved to ') ?? false)) ??
+        diags.find(x => x.code === expectedCode);
       const m = d?.hint?.match(/Witness saved to ([^\s)]+)/);
       if (!m) return 'witness_failed';
       const r2 = runWithEnv(['test', '--replay-witnesses', m[1]!, '--runs', '1', '--json']);

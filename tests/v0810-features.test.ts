@@ -118,7 +118,7 @@ action create_item(label: String) -> Result<Item, Err>
 class _HandleAd:
     name = "missing_handle"
     def init(self, atoms, handles): return {}
-    def step(self, driver, call, handles): return {"action": "create_item", "result": {"ok": True, "value": "Item#0"}}
+    def step(self, driver, call, handles): return {"action": "create_item", "result": {"ok": True, "value": "Item#1"}}
 
 wrong_err_adapter = _ErrAd()
 missing_handle_adapter = _HandleAd()

@@ -89,6 +89,7 @@ export async function runTargetAnalysisChecks(params: {
       config,
       workspaceRoot,
       files: targetFilesFound,
+      tsParsedCache: new Map<string, unknown>(),
       ...(skipImportBoundaries === true ? { skipImportBoundaries: true } : {}),
     };
     try {

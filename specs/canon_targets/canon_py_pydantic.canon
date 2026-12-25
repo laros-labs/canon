@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_python
 
@@ -16,11 +16,9 @@ pub grid py_pydantic_extra_forbid(is_untagged_exclusive: Bool, extra_keys_strict
 pub grid py_pydantic_rejects_explicit_none(opt_mode: PyOptionMode) -> Bool
   because "Under omit or undefined wire option encoding, Pydantic v2 before-validators reject explicit JSON null values."
 {
-  | opt_mode         | => rejects |
-  | py_opt_null      | => false   |
-  | py_opt_omit      | => true    |
-  | py_opt_undefined | => true    |
-  | py_opt_nullish   | => false   |
+  | opt_mode                      | => rejects |
+  | py_opt_null, py_opt_nullish   | => false   |
+  | py_opt_omit, py_opt_undefined | => true    |
 }
 
 example "py-pydantic extra forbid and option null rejection"
@@ -40,21 +38,9 @@ enum PyDurationVector = pdur_pt2h | pdur_pt1h2m3_5s | pdur_neg_pt5s | pdur_p1dt2
 grid py_iso_duration_expected_valid(d: PyDurationVector) -> Bool
   because "Pydantic v2 and py-app enforce the canonical ISO duration grammar (no +, no years/months, no empty P/PT/P1DT, at most 3 fractional seconds digits)."
 {
-  | d               | => valid |
-  | pdur_pt2h       | => true  |
-  | pdur_pt1h2m3_5s | => true  |
-  | pdur_neg_pt5s   | => true  |
-  | pdur_p1dt2h     | => true  |
-  | pdur_pt0s       | => true  |
-  | pdur_empty      | => false |
-  | pdur_bare_p     | => false |
-  | pdur_bare_pt    | => false |
-  | pdur_p1dt       | => false |
-  | pdur_p1y        | => false |
-  | pdur_plus_pt1s  | => false |
-  | pdur_pt1_0000s  | => false |
-  | pdur_pt1_0001s  | => false |
-  | pdur_abc        | => false |
+  | d                                                                                                                    | => valid |
+  | pdur_pt2h, pdur_pt1h2m3_5s, pdur_neg_pt5s, pdur_p1dt2h, pdur_pt0s                                                    | => true  |
+  | pdur_empty, pdur_bare_p, pdur_bare_pt, pdur_p1dt, pdur_p1y, pdur_plus_pt1s, pdur_pt1_0000s, pdur_pt1_0001s, pdur_abc | => false |
 }
 
 enum PyDurationIntervalCase = piv_numeric_2h_10h_ok | piv_numeric_10h_2h_reject | piv_equal_ok | piv_neg_to_pos_ok
@@ -62,11 +48,9 @@ enum PyDurationIntervalCase = piv_numeric_2h_10h_ok | piv_numeric_10h_2h_reject 
 grid py_duration_interval_expected_valid(c: PyDurationIntervalCase) -> Bool
   because "Pydantic v2 Interval<Duration> enforces numeric duration ordering."
 {
-  | c                         | => valid |
-  | piv_numeric_2h_10h_ok     | => true  |
-  | piv_numeric_10h_2h_reject | => false |
-  | piv_equal_ok              | => true  |
-  | piv_neg_to_pos_ok         | => true  |
+  | c                                                      | => valid |
+  | piv_numeric_2h_10h_ok, piv_equal_ok, piv_neg_to_pos_ok | => true  |
+  | piv_numeric_10h_2h_reject                              | => false |
 }
 
 enum PyTaggedUnionShape = pshape_all_positional | pshape_mixed_named_positional | pshape_all_named
@@ -74,10 +58,9 @@ enum PyTaggedUnionShape = pshape_all_positional | pshape_mixed_named_positional 
 grid py_expected_union_discriminator(s: PyTaggedUnionShape) -> String
   because "Python targets use tag when any variant is named and kind when all variants are positional or unit."
 {
-  | s                             | => disc   |
-  | pshape_all_positional         | => "kind" |
-  | pshape_mixed_named_positional | => "tag"  |
-  | pshape_all_named              | => "tag"  |
+  | s                                               | => disc   |
+  | pshape_all_positional                           | => "kind" |
+  | pshape_mixed_named_positional, pshape_all_named | => "tag"  |
 }
 
 enum PyDefaultCase = pdvc_int_add | pdvc_dec_neg | pdvc_dec_scaled | pdvc_bool_not | pdvc_enum_member | pdvc_opt_none
@@ -134,4 +117,43 @@ law live_py_default_equivalence [pure]
 {
   for any d: PyDefaultCase:
     live_py_default_value(d, true) == py_default_expected(d) and live_py_default_value(d, false) == py_default_expected(d)
+}
+
+record PyModelBase {
+  extra_forbid: Bool
+  opt_mode: PyOptionMode
+}
+
+record PyPydanticModelPlan {
+  ...PyModelBase
+  rejects_null: Bool
+}
+
+type PyEmitPlan = py_model_plan { ...PyModelBase, model_name: String } | py_union_plan { ...PyModelBase, discriminator: String }
+
+rule build_py_model_plan(is_untagged_exclusive: Bool, extra_keys_strict: Bool, opt_mode: PyOptionMode) -> PyPydanticModelPlan
+  because "Composes PyPydanticModelPlan from shared PyModelBase fields and option null-rejection policy."
+  = PyPydanticModelPlan { extra_forbid: py_pydantic_extra_forbid(is_untagged_exclusive, extra_keys_strict), opt_mode: opt_mode, rejects_null: py_pydantic_rejects_explicit_none(opt_mode) }
+
+rule py_emit_plan_strict(plan: PyEmitPlan) -> Bool
+  because "Checks shared extra_forbid across PyEmitPlan variants via pattern punning."
+  = match plan {
+    | py_model_plan { let extra_forbid, .. } => extra_forbid
+    | py_union_plan { let extra_forbid, .. } => extra_forbid
+  }
+
+law py_mixin_plan_consistent [pure]
+  because "PyPydanticModelPlan and PyEmitPlan share PyModelBase semantics for extra_forbid and explicit-null rejection."
+{
+  for any ex: Bool, strict: Bool, m: PyOptionMode:
+    build_py_model_plan(ex, strict, m).extra_forbid == py_pydantic_extra_forbid(ex, strict) and build_py_model_plan(ex, strict, m).rejects_null == py_pydantic_rejects_explicit_none(m) and py_emit_plan_strict(py_model_plan { extra_forbid: py_pydantic_extra_forbid(ex, strict), opt_mode: m, model_name: "Order" }) == py_pydantic_extra_forbid(ex, strict)
+}
+
+example "py-pydantic structural mixins share model and union emission options"
+  because "Exercises ...PyModelBase across record and named-field union variants."
+{
+  let p = build_py_model_plan(true, false, py_opt_omit)
+  expect p.extra_forbid and p.rejects_null
+  expect py_emit_plan_strict(py_union_plan { extra_forbid: true, opt_mode: py_opt_null, discriminator: "tag" })
+  expect not py_emit_plan_strict(py_model_plan { extra_forbid: false, opt_mode: py_opt_nullish, model_name: "Note" })
 }

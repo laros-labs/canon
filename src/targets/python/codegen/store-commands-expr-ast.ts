@@ -39,7 +39,13 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
       return ctx.vars.get('self') ?? 'v_self';
     case 'state_field': {
       const v = nextTmp(ctx, ctx.inNext ? '_nst' : '_st');
-      lines.push(ctx.inNext ? `${pad}${v} = _batch.read_after_state(${ctx.stateVar})` : `${pad}${v} = await _batch.read_state()`);
+      lines.push(
+        ctx.inNext
+          ? `${pad}${v} = _batch.read_after_state(${ctx.stateVar})`
+          : ctx.dynamicInNext
+            ? `${pad}${v} = _batch.read_after_state(${ctx.stateVar}) if _in_next else await _batch.read_state()`
+            : `${pad}${v} = await _batch.read_state()`,
+      );
       return `${v}.${pySafeIdent(expr.field)}`;
     }
     case 'field': {
@@ -52,14 +58,26 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
             if (known !== undefined && known.ent.area === ent.area && known.ent.name === ent.name) return `${known.rowVar}.${fAttr}`;
           }
           const keyExpr = compileExprAsync(lines, pad, expr.target, ctx),
+            kVar = nextTmp(ctx, '_fk'),
             rVar = nextTmp(ctx, '_row');
           lines.push(
-            `${pad}${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${keyExpr}, lambda _kv=${keyExpr}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${JSON.stringify(entityKeyStr(ent.area, ent.name))})`,
+            `${pad}${kVar} = ${keyExpr}`,
+            `${pad}${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kVar}, lambda _kv=${kVar}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${JSON.stringify(entityKeyStr(ent.area, ent.name))})`,
           );
-          if (ctx.inNext) {
+          if (ent.isLocal && ctx.inNext) {
             const aVar = nextTmp(ctx, '_arow');
-            lines.push(`${pad}${aVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${keyExpr}, ${rVar})`);
+            lines.push(`${pad}${aVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
             return `${aVar}.${fAttr}`;
+          }
+          if (ent.isLocal && ctx.dynamicInNext) {
+            lines.push(
+              `${pad}if _in_next: ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`,
+              `${pad}elif ${rVar} is None: ${rVar} = _batch.get_created(${JSON.stringify(ent.name)}, ${kVar})`,
+            );
+            return `${rVar}.${fAttr}`;
+          }
+          if (ent.isLocal) {
+            lines.push(`${pad}if ${rVar} is None: ${rVar} = _batch.get_created(${JSON.stringify(ent.name)}, ${kVar})`);
           }
           return `${rVar}.${fAttr}`;
         }
@@ -171,9 +189,15 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
         const ent = lookupEnt(ctx.meta, itemU.area, itemU.name),
           ac = ent?.acyclics.find(a => a.field === step.field);
         if (ent !== undefined && ac !== undefined) {
-          lines.push(
-            `${pad}${resVar} = None if (${startCode}) is None else (await _tx.${ac.methodName}((${startCode},), ${expr.maxHops ?? ac.maxHops})).get(${startCode})`,
-          );
+          const sVar = nextTmp(ctx, '_ts');
+          const mh = expr.maxHops ?? ac.maxHops;
+          const postCall = `await _batch.read_after_terminal(${JSON.stringify(ent.name)}, ${JSON.stringify(pySafeIdent(ent.keyField))}, ${JSON.stringify(pySafeIdent(ac.field))}, ${sVar}, ${mh}, lambda: _tx.list_all_${ent.methodPrefix}())`;
+          const preCall = `(await _tx.${ac.methodName}((${sVar},), ${mh})).get(${sVar})`;
+          lines.push(`${pad}${sVar} = ${startCode}`);
+          if (ent.isLocal && ctx.inNext) lines.push(`${pad}${resVar} = None if ${sVar} is None else ${postCall}`);
+          else if (ent.isLocal && ctx.dynamicInNext)
+            lines.push(`${pad}${resVar} = None if ${sVar} is None else (${postCall} if _in_next else ${preCall})`);
+          else lines.push(`${pad}${resVar} = None if ${sVar} is None else ${preCall}`);
           return resVar;
         }
       }
@@ -217,19 +241,28 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
       return resVar;
     }
     case 'map_of': {
-      const entriesVar = nextTmp(ctx, '_mp');
-      lines.push(`${pad}${entriesVar}: dict[Any, Any] = {}`);
+      const mu = unwrapType(expr.type),
+        om = mu.kind === 'map' ? ordMapForType(mu.key, ctx) : null,
+        omArg = om !== null ? `, ${om}` : '',
+        entriesVar = nextTmp(ctx, '_mp');
+      lines.push(`${pad}${entriesVar}: dict[tuple[Any, ...], tuple[Any, Any]] = {}`);
       if (expr.comp !== undefined) {
         const c = expr.comp,
           { subCtx, bodyPad } = emitIndexedLoop(lines, pad, c.item, c.resolvedAccessPath, c.iter, c.where, ctx, compileExprAsync);
         const mk = compileExprAsync(lines, bodyPad, c.key, subCtx),
-          mv = compileExprAsync(lines, bodyPad, c.value, subCtx);
-        lines.push(`${bodyPad}${entriesVar}[${mk}] = ${mv}`);
+          mv = compileExprAsync(lines, bodyPad, c.value, subCtx),
+          mkVar = nextTmp(ctx, '_mk');
+        lines.push(`${bodyPad}${mkVar} = ${mk}`, `${bodyPad}${entriesVar}[_canon_sem_key(${mkVar}${omArg})] = (${mkVar}, ${mv})`);
       } else {
-        for (const e of expr.entries)
-          lines.push(`${pad}${entriesVar}[${compileExprAsync(lines, pad, e.key, ctx)}] = ${compileExprAsync(lines, pad, e.value, ctx)}`);
+        for (const e of expr.entries) {
+          const mkVar = nextTmp(ctx, '_mk');
+          lines.push(
+            `${pad}${mkVar} = ${compileExprAsync(lines, pad, e.key, ctx)}`,
+            `${pad}${entriesVar}[_canon_sem_key(${mkVar}${omArg})] = (${mkVar}, ${compileExprAsync(lines, pad, e.value, ctx)})`,
+          );
+        }
       }
-      return `tuple((k, ${entriesVar}[k]) for k in sorted(${entriesVar}.keys()))`;
+      return `tuple(${entriesVar}[_sk] for _sk in sorted(${entriesVar}.keys()))`;
     }
     case 'combinator':
       return compileCombinatorAsync(lines, pad, expr, ctx, compileExprAsync);
@@ -255,9 +288,10 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
       }
       if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
         const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx)),
-          resVar = nextTmp(ctx, '_call');
+          resVar = nextTmp(ctx, '_call'),
+          nextKw = ctx.inNext ? ', _in_next=True' : ctx.dynamicInNext ? ', _in_next=_in_next' : '';
         lines.push(
-          `${pad}${resVar} = await ${expr.target.kind === 'query' ? '_query_' : '_rule_'}${toSnake(expr.target.name)}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''})`,
+          `${pad}${resVar} = await ${expr.target.kind === 'query' ? '_query_' : '_rule_'}${toSnake(expr.target.name)}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''}${nextKw})`,
         );
         return resVar;
       }

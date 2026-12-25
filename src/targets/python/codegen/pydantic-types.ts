@@ -28,22 +28,33 @@ export interface PydanticEmitState {
   readonly usedPydanticImports: Set<string>;
   readonly usedTypingImports: Set<string>;
   readonly usedStdlibImports: Set<string>;
-  readonly enumWireByKey: ReadonlyMap<string, ReadonlyMap<string, string>>;
-  readonly globalEnumWireMap: ReadonlyMap<string, string>;
+  readonly enumWireByKey: ReadonlyMap<string, ReadonlyMap<string, string | number>>;
+  readonly globalEnumWireMap: ReadonlyMap<string, string | number>;
   readonly variantModelNamesByKey: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly deferredAdapters: string[];
   readonly maxDepthByKey: ReadonlyMap<string, number>;
   readonly recordFieldAliasByKey?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly recordFieldAttrByKey?: Map<string, ReadonlyMap<string, string>>;
+  readonly recordRestFieldByKey?: Map<string, string>;
+  readonly externalOwnedKeys?: ReadonlySet<string>;
+  readonly externalKeyByLocalName?: ReadonlyMap<string, string>;
+  readonly usedExternalKeys?: Set<string>;
 }
 
 /** Collects referenced type keys within a `SemType` for topological alias ordering. */
-export function collectTypeDeps(t: SemType, out: Set<string>, includeContainers: boolean): void {
+export function collectTypeDeps(t: SemType, out: Set<string>, includeContainers: boolean, visited: Set<SemType> = new Set()): void {
+  if (visited.has(t)) return;
+  visited.add(t);
   if (t.kind === 'refined_alias') {
     out.add(pyTypeKey(t.area, t.name));
-    if (includeContainers) collectTypeDeps(t.base, out, true);
+    if (includeContainers) collectTypeDeps(t.base, out, true, visited);
     return;
   }
   const u = unwrapType(t);
+  if (u !== t) {
+    if (visited.has(u)) return;
+    visited.add(u);
+  }
   if (
     u.kind === 'enum' ||
     u.kind === 'subset' ||
@@ -58,21 +69,25 @@ export function collectTypeDeps(t: SemType, out: Set<string>, includeContainers:
     if (!includeContainers) return;
   }
   if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval')
-    collectTypeDeps(u.elem, out, includeContainers);
-  else if (u.kind === 'tuple') u.elems.forEach(e => collectTypeDeps(e, out, includeContainers));
+    collectTypeDeps(u.elem, out, includeContainers, visited);
+  else if (u.kind === 'tuple') u.elems.forEach(e => collectTypeDeps(e, out, includeContainers, visited));
   else if (u.kind === 'map') {
-    collectTypeDeps(u.key, out, includeContainers);
-    collectTypeDeps(u.value, out, includeContainers);
+    collectTypeDeps(u.key, out, includeContainers, visited);
+    collectTypeDeps(u.value, out, includeContainers, visited);
   } else if (u.kind === 'result') {
-    collectTypeDeps(u.ok, out, includeContainers);
-    collectTypeDeps(u.err, out, includeContainers);
+    collectTypeDeps(u.ok, out, includeContainers, visited);
+    collectTypeDeps(u.err, out, includeContainers, visited);
   } else if (u.kind === 'record' && includeContainers) {
-    for (const ft of u.fields.values()) collectTypeDeps(ft, out, true);
+    for (const ft of u.fields.values()) collectTypeDeps(ft, out, true, visited);
+    if (u.restField !== undefined) {
+      collectTypeDeps(u.restField.keyType, out, true, visited);
+      collectTypeDeps(u.restField.valueType, out, true, visited);
+    }
   } else if (u.kind === 'union' && includeContainers) {
     for (const [vn, argTs] of u.variants) {
       const nf = u.namedVariants?.get(vn);
-      if (nf !== undefined) nf.forEach(f => collectTypeDeps(f.type, out, true));
-      else argTs.forEach(a => collectTypeDeps(a, out, true));
+      if (nf !== undefined) nf.forEach(f => collectTypeDeps(f.type, out, true, visited));
+      else argTs.forEach(a => collectTypeDeps(a, out, true, visited));
     }
   }
 }
@@ -127,13 +142,15 @@ function emitModelFieldsAndValidators(
   leadingFields: readonly { readonly pyName: string; readonly wireKey: string; readonly ann: string; readonly alias?: string }[] = [],
   depthSpec?: { readonly limit: number; readonly classes: readonly string[] },
   fieldAliasMap?: ReadonlyMap<string, string>,
-): void {
+): ReadonlyMap<string, string> {
   const reserved = new Set<string>(['model_config', 'model_fields', 'model_validate', 'model_dump', ...leadingFields.map(f => f.pyName)]);
   const wireKeys = fields.map(f => resolveWireFieldName(f.name, opts));
   const pyAttrs = allocateUniquePyIdents(
     wireKeys.map((wk, i) => (wk === fields[i]!.name ? wk : fields[i]!.name)),
     reserved,
   );
+  const fieldAttrMap = new Map<string, string>();
+  fields.forEach((f, i) => fieldAttrMap.set(f.name, pyAttrs[i]!));
   const needsPopulateByName = pyAttrs.some((a, i) => a !== wireKeys[i]) || leadingFields.some(f => f.alias !== undefined);
   const cfgParts = ['frozen=True', `extra=${pyStr(extraMode)}`];
   if (needsPopulateByName) cfgParts.push('populate_by_name=True');
@@ -176,7 +193,12 @@ function emitModelFieldsAndValidators(
     } else if (isUnboxedOpt && fMode !== 'null') {
       fieldArgs.push('default=None');
     }
-    const ann = fieldAliasMap?.get(f.name) ?? semTypeToPydanticExpr(f.type, fOpts, state);
+    const fieldAlias = fieldAliasMap?.get(f.name);
+    if (fieldAlias !== undefined) {
+      const extKey = state.externalKeyByLocalName?.get(fieldAlias);
+      if (extKey !== undefined) state.usedExternalKeys?.add(extKey);
+    }
+    const ann = fieldAlias ?? semTypeToPydanticExpr(f.type, fOpts, state);
     if (fieldArgs.length > 0) {
       state.usedPydanticImports.add('Field');
       lines.push(`    ${attr}: ${ann} = Field(${fieldArgs.join(', ')})`);
@@ -214,6 +236,7 @@ function emitModelFieldsAndValidators(
       '        return self',
     );
   }
+  return fieldAttrMap;
 }
 
 /** Emits a single Canon type entry as Pydantic v2 models / aliases / validators. */
@@ -243,12 +266,21 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
         baseU.kind === 'enum' || baseU.kind === 'subset' || baseU.kind === 'lattice'
           ? state.enumWireByKey.get(pyTypeKey(baseU.area, baseU.name))
           : undefined;
-      const mergedEnumMap = new Map<string, string>(state.globalEnumWireMap);
+      const mergedEnumMap = new Map<string, string | number>(state.globalEnumWireMap);
       if (baseEnumMap !== undefined) for (const [k, v] of baseEnumMap) mergedEnumMap.set(k, v);
+      const residualCtx =
+        baseU.kind === 'record' && baseU.name === undefined
+          ? { selfDictFields: new Map([...baseU.fields.keys()].map(fn => [fn, resolveWireFieldName(fn, opts)] as const)) }
+          : baseU.kind === 'record' && baseU.area !== undefined && baseU.name !== undefined
+            ? {
+                selfFieldAttrMap: state.recordFieldAttrByKey?.get(pyTypeKey(baseU.area, baseU.name)),
+                selfRestFieldName: state.recordRestFieldByKey?.get(pyTypeKey(baseU.area, baseU.name)),
+              }
+            : undefined;
       const supportedConds: string[] = [];
       let omittedCount = 0;
       for (const r of extracted.residuals) {
-        const c = compilePydanticResidualExpr(r, 'v', state.usedHelpers, mergedEnumMap);
+        const c = compilePydanticResidualExpr(r, 'v', state.usedHelpers, mergedEnumMap, residualCtx);
         if (c !== null) supportedConds.push(c);
         else omittedCount += 1;
       }
@@ -329,16 +361,40 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
       .map(([name, type]) => ({ name, type }));
     const depthSpec = maxDepth !== undefined ? { limit: maxDepth, classes: [pyName] } : undefined;
     const extraMode = rest !== undefined ? 'allow' : modelExtraConfig(false, opts);
-    emitModelFieldsAndValidators(lines, pyName, fields, opts, state, extraMode, [], depthSpec, state.recordFieldAliasByKey?.get(td.key));
+    const fieldAttrMap = emitModelFieldsAndValidators(
+      lines,
+      pyName,
+      fields,
+      opts,
+      state,
+      extraMode,
+      [],
+      depthSpec,
+      state.recordFieldAliasByKey?.get(td.key),
+    );
+    state.recordFieldAttrByKey?.set(td.key, fieldAttrMap);
+    if (rest !== undefined) state.recordRestFieldByKey?.set(td.key, rest.name);
     if (rest !== undefined) {
       const kPy = semTypeToPydanticExpr(rest.keyType, codecForType(rest.keyType, state.meta, opts), state);
       const vPy = semTypeToPydanticExpr(rest.valueType, codecForType(rest.valueType, state.meta, opts), state);
       state.usedPydanticImports.add('model_validator');
       state.usedPydanticImports.add('TypeAdapter');
+      const boundChecks: string[] = [];
+      if (rest.lenBounds !== undefined && rest.lenBounds.min > 0) {
+        boundChecks.push(
+          `        if len(_extra) < ${rest.lenBounds.min}: raise ValueError(f"Expected at least ${rest.lenBounds.min} extra field(s), got {len(_extra)}")`,
+        );
+      }
+      if (rest.lenBounds !== undefined && rest.lenBounds.max < Number.MAX_SAFE_INTEGER) {
+        boundChecks.push(
+          `        if len(_extra) > ${rest.lenBounds.max}: raise ValueError(f"Expected at most ${rest.lenBounds.max} extra field(s), got {len(_extra)}")`,
+        );
+      }
       lines.push(
         '    @model_validator(mode="after")',
         `    def _check_rest_fields(self) -> ${pyName}:`,
         '        _extra = self.model_extra or {}',
+        ...boundChecks,
         '        if _extra:',
         `            _kad = TypeAdapter(${kPy})`,
         `            _vad = TypeAdapter(${vPy})`,
@@ -351,7 +407,12 @@ export function emitPydanticTypeDecl(lines: string[], td: OrderedTypeEntry, pyNa
         '        return self',
       );
     }
-    if (u.where !== undefined) emitPydanticRecordWhereValidator(lines, pyName, u.where, td.origName, state);
+    if (u.where !== undefined) {
+      emitPydanticRecordWhereValidator(lines, pyName, u.where, td.origName, state, {
+        selfFieldAttrMap: fieldAttrMap,
+        ...(rest !== undefined ? { selfRestFieldName: rest.name } : {}),
+      });
+    }
     lines.push('');
     return;
   }

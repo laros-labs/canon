@@ -1,6 +1,6 @@
 import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import type { SemType } from '../types.ts';
+import { unwrapType, type SemType } from '../types.ts';
 import { getOrLowerArea, lowerProgram } from './lower.ts';
 import { lowerExpr } from './lower-expr.ts';
 import { createIrWalker } from './name-walk.ts';
@@ -255,6 +255,13 @@ export function buildNameTables(
           { kind: 'bool' },
         );
         walkExpr(whereIr, ownerArea.areaName);
+      } else {
+        const ru = unwrapType(td.semType);
+        if (ru.kind === 'record' && ru.where !== undefined) {
+          const ownerArea = program.areas.get(td.areaName) ?? area;
+          const whereIr = lowerExpr(ru.where, { area: ownerArea, program, vars: new Map(), selfType: ru }, { kind: 'bool' });
+          walkExpr(whereIr, ownerArea.areaName);
+        }
       }
     }
   }

@@ -2,138 +2,58 @@
  * Type-to-JSON-Schema Draft 2020-12 lowering pass (including exact depth-unrolled recursion).
  */
 
-import { codecForTypeEntry, type AppCodecMeta } from '../../core/app-codec.ts';
 import {
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
+  resolveVariantCodecOptions,
   resolveWireFieldName,
   resolveWireMemberName,
-  type CodecOptions,
 } from '../../core/config-codec.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { resolveJsonSchemaRecursion } from '../canon_targets.rules.canon.ts';
-import type { JsonSchemaRecursionMode, JsonSchemaStrictMode } from '../canon_targets.types.canon.ts';
+import type { JsonSchemaRecursionMode } from '../canon_targets.types.canon.ts';
 import { finalizeWithResiduals, lowerPredicateToJsonSchema, mergeJsonSchemaFragments, type JsonSchemaObj } from './predicates.ts';
+import {
+  addPatternConstraint,
+  additionalPropertiesForCodec,
+  alphabetPattern,
+  decimalSchemaForCodec,
+  formatToJsonSchema,
+  isFieldRequired,
+  makeEnumWireFn,
+  makeFieldWireFn,
+  optionSchemaForType,
+  resolveRefinedAliasCodec,
+  resolveTypeCodec,
+  temporalSchemaForCodec,
+  withCodec,
+  type JsonSchemaEmitContext,
+} from './types-wire.ts';
 
-export interface JsonSchemaEmitContext {
-  readonly area: AreaEnv;
-  readonly program: ProgramEnv;
-  readonly codec: CodecOptions;
-  readonly meta: AppCodecMeta;
-  readonly mode: JsonSchemaStrictMode;
-  readonly explicitCyclic: boolean;
-  readonly defs: Record<string, JsonSchemaObj>;
-  readonly emittedDefs: Set<string>;
-  readonly visiting: Set<string>;
-}
-
-function typeCodec(t: SemType, ctx: JsonSchemaEmitContext): CodecOptions {
-  if ('area' in t && 'name' in t && typeof t.area === 'string' && typeof t.name === 'string') {
-    return codecForTypeEntry(t.area, t.name, ctx.meta, ctx.codec);
-  }
-  return ctx.codec;
-}
-
-function isFieldRequired(name: string, wireName: string, type: SemType, opts: CodecOptions, hasDefault = false): boolean {
-  if (hasDefault) return false;
-  const optMode = resolveFieldOptionMode(name, wireName, opts);
-  return unwrapType(type).kind !== 'option' || (optMode !== 'omit' && optMode !== 'undefined');
-}
-
-function addPatternConstraint(s: JsonSchemaObj, pat: string): void {
-  if (s.pattern === undefined) s.pattern = pat;
-  else if (s.pattern !== pat) {
-    const prev = Array.isArray(s.allOf) ? (s.allOf as JsonSchemaObj[]) : [];
-    s.allOf = [...prev, { pattern: pat }];
-  }
-}
-
-function decimalRegex(precision: number, scale: number): string {
-  const intDigits = Math.max(1, precision - scale);
-  return scale === 0 ? `^-?\\d{1,${intDigits}}$` : `^-?\\d{1,${intDigits}}(?:\\.\\d{1,${scale}})?$`;
-}
-
-function alphabetPattern(alphabet: string): string | undefined {
-  switch (alphabet) {
-    case 'digits':
-      return '^[0-9]*$';
-    case 'hex':
-      return '^[0-9a-fA-F]*$';
-    case 'ascii_printable':
-      return '^[\\x20-\\x7e]*$';
-    default:
-      return undefined;
-  }
-}
-
-function formatToJsonSchema(format: string): JsonSchemaObj {
-  switch (format) {
-    case 'email':
-      return { format: 'email' };
-    case 'uuid':
-      return { format: 'uuid' };
-    case 'iso_date':
-      return { format: 'date' };
-    case 'slug':
-      return { pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' };
-    default:
-      return {};
-  }
-}
-
-function makeFieldWireFn(opts: CodecOptions): (field: string) => string {
-  return (field: string) => resolveWireFieldName(field, opts);
-}
-
-function makeEnumWireFn(ctx: JsonSchemaEmitContext): (enumArea: string, enumName: string, member: string) => string | number {
-  return (enumArea: string, enumName: string, member: string) => {
-    const area = ctx.program.areas.get(enumArea);
-    if (area !== undefined) {
-      if (enumName.length > 0) {
-        const td = area.types.get(enumName);
-        if (td !== undefined) {
-          const u = unwrapType(td.semType);
-          if ((u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') && u.intValues !== undefined && u.intValues.has(member)) {
-            return u.intValues.get(member)!;
-          }
-          return resolveWireMemberName(member, codecForTypeEntry(enumArea, enumName, ctx.meta, ctx.codec));
-        }
-      } else {
-        for (const td of area.types.values()) {
-          const u = unwrapType(td.semType);
-          if ((u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') && u.members.includes(member)) {
-            if (u.intValues !== undefined && u.intValues.has(member)) return u.intValues.get(member)!;
-            return resolveWireMemberName(member, codecForTypeEntry(u.area, u.name, ctx.meta, ctx.codec));
-          }
-        }
-      }
-    }
-    return resolveWireMemberName(member, ctx.codec);
-  };
-}
+export type { JsonSchemaEmitContext };
 
 function lowerRecordBody(
   t: Extract<SemType, { kind: 'record' }>,
   ctx: JsonSchemaEmitContext,
   recCtx?: { readonly defName: string; readonly depth: number; readonly mode: JsonSchemaRecursionMode },
 ): JsonSchemaObj {
-  const opts = typeCodec(t, ctx);
+  const opts = resolveTypeCodec(t, ctx);
+  const fieldCtx = withCodec(ctx, opts);
   const properties: Record<string, JsonSchemaObj> = {};
   const required: string[] = [];
   const restName = t.restField?.name;
   for (const [fn, ft] of t.fields) {
     if (fn === restName) continue;
     const wk = resolveWireFieldName(fn, opts);
-    properties[wk] = lowerTypeToJsonSchema(ft, ctx, recCtx);
+    properties[wk] = lowerTypeToJsonSchema(ft, fieldCtx, recCtx);
     if (isFieldRequired(fn, wk, ft, opts)) required.push(wk);
   }
   let schema: JsonSchemaObj = { type: 'object', properties };
   if (required.length > 0) schema.required = required;
   if (t.restField !== undefined) {
     const fixedKeys = Object.keys(properties);
-    const keySchema = lowerTypeToJsonSchema(t.restField.keyType, ctx, recCtx);
-    schema.additionalProperties = lowerTypeToJsonSchema(t.restField.valueType, ctx, recCtx);
+    const keySchema = lowerTypeToJsonSchema(t.restField.keyType, fieldCtx, recCtx);
+    schema.additionalProperties = lowerTypeToJsonSchema(t.restField.valueType, fieldCtx, recCtx);
     schema.propertyNames = fixedKeys.length > 0 ? { anyOf: [{ enum: fixedKeys }, keySchema] } : keySchema;
     if (t.restField.lenBounds !== undefined) {
       schema.minProperties = required.length + t.restField.lenBounds.min;
@@ -142,7 +62,7 @@ function lowerRecordBody(
       }
     }
   } else {
-    schema.additionalProperties = false;
+    schema.additionalProperties = additionalPropertiesForCodec(opts);
   }
   if (t.where !== undefined) {
     const pred = lowerPredicateToJsonSchema(t.where, {
@@ -167,33 +87,37 @@ function lowerUnionBody(
   ctx: JsonSchemaEmitContext,
   recCtx?: { readonly defName: string; readonly depth: number; readonly mode: JsonSchemaRecursionMode },
 ): JsonSchemaObj {
-  const opts = typeCodec(t, ctx);
+  const opts = resolveTypeCodec(t, ctx);
   const isUntagged = opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged';
   const hasNamed = t.namedVariants !== undefined && t.namedVariants.size > 0;
   const branches: JsonSchemaObj[] = [];
   for (const [vn, argTs] of t.variants) {
     const namedFields = t.namedVariants?.get(vn);
+    const vCfg = opts.variants?.[vn];
+    const configuredFields = namedFields === undefined && vCfg?.fields !== undefined ? vCfg.fields : undefined;
+    const vOpts = resolveVariantCodecOptions(opts, vn, namedFields !== undefined ? namedFields.map(f => f.name) : configuredFields);
+    const vCtx = withCodec(ctx, vOpts);
     const tagValue = resolveUnionVariantWireTag(vn, opts);
     if (isUntagged) {
       if (namedFields !== undefined) {
         const props: Record<string, JsonSchemaObj> = {};
         const req: string[] = [];
         for (const f of namedFields) {
-          const wk = resolveWireFieldName(f.name, opts);
-          props[wk] = lowerTypeToJsonSchema(f.type, ctx, recCtx);
-          if (isFieldRequired(f.name, wk, f.type, opts, f.defaultValue !== undefined)) req.push(wk);
+          const wk = resolveWireFieldName(f.name, vOpts);
+          props[wk] = lowerTypeToJsonSchema(f.type, vCtx, recCtx);
+          if (isFieldRequired(f.name, wk, f.type, vOpts, f.defaultValue !== undefined)) req.push(wk);
         }
-        const br: JsonSchemaObj = { type: 'object', properties: props, additionalProperties: false };
+        const br: JsonSchemaObj = { type: 'object', properties: props, additionalProperties: additionalPropertiesForCodec(vOpts) };
         if (req.length > 0) br.required = req;
         branches.push(br);
       } else if (argTs.length === 1) {
-        branches.push(lowerTypeToJsonSchema(argTs[0]!, ctx, recCtx));
+        branches.push(lowerTypeToJsonSchema(argTs[0]!, vCtx, recCtx));
       } else if (argTs.length === 0) {
         branches.push({ const: tagValue });
       } else {
         branches.push({
           type: 'array',
-          prefixItems: argTs.map(a => lowerTypeToJsonSchema(a, ctx, recCtx)),
+          prefixItems: argTs.map(a => lowerTypeToJsonSchema(a, vCtx, recCtx)),
           items: false,
           minItems: argTs.length,
           maxItems: argTs.length,
@@ -201,35 +125,35 @@ function lowerUnionBody(
       }
       continue;
     }
-    const vCfg = opts.variants?.[vn];
     const useNewTag = vCfg !== undefined || hasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
     const tagField = (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind');
     const props: Record<string, JsonSchemaObj> = { [tagField]: { const: tagValue } };
     const req: string[] = [tagField];
     if (namedFields !== undefined) {
       for (const f of namedFields) {
-        const wk = resolveWireFieldName(f.name, opts);
-        props[wk] = lowerTypeToJsonSchema(f.type, ctx, recCtx);
-        if (isFieldRequired(f.name, wk, f.type, opts, f.defaultValue !== undefined)) req.push(wk);
+        const wk = resolveWireFieldName(f.name, vOpts);
+        props[wk] = lowerTypeToJsonSchema(f.type, vCtx, recCtx);
+        if (isFieldRequired(f.name, wk, f.type, vOpts, f.defaultValue !== undefined)) req.push(wk);
       }
-    } else if (vCfg?.fields !== undefined && vCfg.fields.length === argTs.length) {
+    } else if (configuredFields !== undefined && configuredFields.length === argTs.length) {
       for (let i = 0; i < argTs.length; i++) {
-        const fk = vCfg.fields[i]!;
-        props[fk] = lowerTypeToJsonSchema(argTs[i]!, ctx, recCtx);
-        if (isFieldRequired(fk, fk, argTs[i]!, opts)) req.push(fk);
+        const rawField = configuredFields[i]!;
+        const fk = resolveWireFieldName(rawField, vOpts);
+        props[fk] = lowerTypeToJsonSchema(argTs[i]!, vCtx, recCtx);
+        if (isFieldRequired(rawField, fk, argTs[i]!, vOpts)) req.push(fk);
       }
     } else if (argTs.length > 0) {
       const ck = opts.content_field ?? 'args';
       props[ck] = {
         type: 'array',
-        prefixItems: argTs.map(a => lowerTypeToJsonSchema(a, ctx, recCtx)),
+        prefixItems: argTs.map(a => lowerTypeToJsonSchema(a, vCtx, recCtx)),
         items: false,
         minItems: argTs.length,
         maxItems: argTs.length,
       };
       req.push(ck);
     }
-    branches.push({ type: 'object', properties: props, required: req, additionalProperties: false });
+    branches.push({ type: 'object', properties: props, required: req, additionalProperties: additionalPropertiesForCodec(vOpts) });
   }
   return branches.length === 0
     ? { not: {} }
@@ -289,14 +213,15 @@ export function lowerTypeToJsonSchema(
   if (t.kind === 'refined_alias') {
     if (!ctx.emittedDefs.has(t.name) && !ctx.visiting.has(t.name)) {
       ctx.visiting.add(t.name);
-      let baseSchema = lowerTypeToJsonSchema(t.base, ctx, recCtx);
+      const aliasOpts = resolveRefinedAliasCodec(t, ctx);
+      let baseSchema = lowerTypeToJsonSchema(t.base, withCodec(ctx, aliasOpts), recCtx);
       const pred = lowerPredicateToJsonSchema(t.where, {
         area: ctx.area,
         program: ctx.program,
         mode: ctx.mode,
-        selfType: t.base,
-        fieldWireName: makeFieldWireFn(ctx.codec),
-        fieldOptionMode: (f, wk) => resolveFieldOptionMode(f, wk, ctx.codec),
+        selfType: unwrapType(t.base),
+        fieldWireName: makeFieldWireFn(aliasOpts),
+        fieldOptionMode: (f, wk) => resolveFieldOptionMode(f, wk, aliasOpts),
         enumWireValue: makeEnumWireFn(ctx),
       });
       if (pred.schema !== null) baseSchema = mergeJsonSchemaFragments(baseSchema, pred.schema);
@@ -315,15 +240,10 @@ export function lowerTypeToJsonSchema(
     case 'int':
       return { type: 'integer' };
     case 'decimal':
-      return { type: 'string', pattern: decimalRegex(u.precision, u.scale) };
-    case 'timestamp': {
-      const isIso = ctx.codec.temporal === 'iso_string' || ctx.codec.temporal === 'temporal_api';
-      return isIso ? { type: 'string', format: 'date-time' } : ctx.codec.wire === 'string' ? { type: 'string' } : { type: 'integer' };
-    }
-    case 'duration': {
-      const isIso = ctx.codec.temporal === 'iso_string' || ctx.codec.temporal === 'temporal_api';
-      return isIso ? { type: 'string', format: 'duration' } : ctx.codec.wire === 'string' ? { type: 'string' } : { type: 'integer' };
-    }
+      return decimalSchemaForCodec(u.precision, u.scale, ctx.codec);
+    case 'timestamp':
+    case 'duration':
+      return temporalSchemaForCodec(u.kind, ctx.codec);
     case 'string':
     case 'opaque':
     case 'entity':
@@ -357,7 +277,7 @@ export function lowerTypeToJsonSchema(
     case 'enum':
     case 'subset':
     case 'lattice': {
-      const enumOpts = typeCodec(u, ctx);
+      const enumOpts = resolveTypeCodec(u, ctx);
       const schema: JsonSchemaObj =
         u.intValues !== undefined
           ? { type: 'integer', enum: u.members.map(m => u.intValues!.get(m)!) }
@@ -409,10 +329,9 @@ export function lowerTypeToJsonSchema(
     }
     case 'option': {
       const inner = lowerTypeToJsonSchema(u.elem, ctx, recCtx);
-      if (recCtx !== undefined && recCtx.mode === 'js_rec_unroll' && recCtx.depth === 0 && JSON.stringify(inner) === '{"not":{}}') {
-        return { type: 'null' };
-      }
-      return { anyOf: [inner, { type: 'null' }] };
+      const isDepthZeroEmpty =
+        recCtx !== undefined && recCtx.mode === 'js_rec_unroll' && recCtx.depth === 0 && JSON.stringify(inner) === '{"not":{}}';
+      return optionSchemaForType(u.elem, inner, isDepthZeroEmpty);
     }
     case 'result':
       return {

@@ -97,6 +97,7 @@ function emitPyUntaggedUnionHelpers(
   oracleCtx: PyCompileContext,
   meta: AppCodecMeta,
   opts: CodecOptions,
+  exclusive: boolean,
 ): void {
   const variants = [...u.variants.entries()];
   const tryNames = variants.map(([vn, argTs], idx) => {
@@ -150,18 +151,29 @@ function emitPyUntaggedUnionHelpers(
   };
   lines.push(`def _dec_${wName}(raw: Any, path: str, errs: list[DecodeError]) -> ${wName}:`);
   matchLoop('raw', 'path');
-  lines.push(
-    '    if len(_matches) == 1: return _matches[0][1]',
-    `    if len(_matches) > 1: errs.append(DecodeError(path, f'Ambiguous untagged exclusive union ${wName}: matched ' + ', '.join(_m[0] for _m in _matches))); return None`,
-    `    errs.append(DecodeError(path, ${JSON.stringify(`No variant matched untagged exclusive union ${wName}`)}))`,
-    '    return None',
-    `def _to_i_${wName}(v: ${wName}) -> ${oName}:`,
-  );
-  matchLoop('v', "''");
-  lines.push(
-    `    if len(_matches) != 1: raise ValueError(f'Invalid or ambiguous variant for ${wName}: {v}')`,
-    '    _vn, _dv = _matches[0]',
-  );
+  if (exclusive) {
+    lines.push(
+      '    if len(_matches) == 1: return _matches[0][1]',
+      `    if len(_matches) > 1: errs.append(DecodeError(path, f'Ambiguous untagged exclusive union ${wName}: matched ' + ', '.join(_m[0] for _m in _matches))); return None`,
+      `    errs.append(DecodeError(path, ${JSON.stringify(`No variant matched untagged exclusive union ${wName}`)}))`,
+      '    return None',
+      `def _to_i_${wName}(v: ${wName}) -> ${oName}:`,
+    );
+    matchLoop('v', "''");
+    lines.push(
+      `    if len(_matches) != 1: raise ValueError(f'Invalid or ambiguous variant for ${wName}: {v}')`,
+      '    _vn, _dv = _matches[0]',
+    );
+  } else {
+    lines.push(
+      '    if len(_matches) >= 1: return _matches[0][1]',
+      `    errs.append(DecodeError(path, ${JSON.stringify(`No variant matched untagged union ${wName}`)}))`,
+      '    return None',
+      `def _to_i_${wName}(v: ${wName}) -> ${oName}:`,
+    );
+    matchLoop('v', "''");
+    lines.push(`    if len(_matches) == 0: raise ValueError(f'Invalid variant for ${wName}: {v}')`, '    _vn, _dv = _matches[0]');
+  }
   for (const [vn, argTs] of variants) {
     const nfList = u.namedVariants?.get(vn);
     if (nfList !== undefined) {
@@ -231,7 +243,7 @@ function emitPyUntaggedUnionHelpers(
   lines.push(`    raise ValueError(f'Unknown variant for ${wName}: {v}')`);
 }
 
-/** Emits Python wire decoder and `_to_i_`/`_from_i_` helpers for tagged and `untagged_exclusive` unions. */
+/** Emits Python wire decoder and `_to_i_`/`_from_i_` helpers for tagged, `untagged`, and `untagged_exclusive` unions. */
 export function emitPyUnionHelpers(
   lines: string[],
   wName: string,
@@ -242,8 +254,8 @@ export function emitPyUnionHelpers(
   meta: AppCodecMeta,
   opts: CodecOptions,
 ): void {
-  if (opts.union_style === 'untagged_exclusive') {
-    emitPyUntaggedUnionHelpers(lines, wName, oName, u, wireCtx, oracleCtx, meta, opts);
+  if (opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged') {
+    emitPyUntaggedUnionHelpers(lines, wName, oName, u, wireCtx, oracleCtx, meta, opts, opts.union_style === 'untagged_exclusive');
     return;
   }
   const variants = [...u.variants.entries()];

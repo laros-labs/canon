@@ -112,7 +112,7 @@ export function compileRestRecordFromInternalExpr(
   const kExpr = compileConvert('_ek', rest.keyType, wireCtx, meta, kOpts, 'from', oracleCtx);
   const vExpr = compileConvert('_ev', rest.valueType, wireCtx, meta, vOpts, 'from', oracleCtx);
   const extra = extraStmts.length > 0 ? ` ${extraStmts.join(' ')}` : '';
-  return `(() => { const _out: Record<string, unknown> = { ${fixedFromProps.join(', ')} };${extra} for (const [_ek, _ev] of (${valExpr}).${rest.name}) { _out[${kExpr}] = ${vExpr}; } return _out as unknown as ${wType}; })()`;
+  return `(() => { const _out: Record<string, unknown> = { ${fixedFromProps.join(', ')} };${extra} for (const [_ek, _ev] of (${valExpr}).${rest.name}) { Object.defineProperty(_out, ${kExpr}, { value: ${vExpr}, enumerable: true, configurable: true, writable: true }); } return _out as unknown as ${wType}; })()`;
 }
 
 /** Emits a flat wire decoder body validating fixed keys and every extra key/value pair against `rest`. */
@@ -143,5 +143,5 @@ export function compileRestRecordDecodeBody(
       ? ` if (_rc > ${lb.max}) ${errsVar}.push({ path: ${pathVar}, message: \`Catchall entry count \${_rc} exceeds maximum ${lb.max}\` });`
       : '';
   const hasBounds = minChk.length > 0 || maxChk.length > 0;
-  return `const _out: Record<string, unknown> = { ${fixedDecFields.join(', ')} }; const _fx = new Set<string>(${fixedSet});${hasBounds ? ' let _rc = 0;' : ''} for (const _rk of Object.keys(${objVar})) { if (_fx.has(_rk)) continue;${hasBounds ? ' _rc++;' : ''} const _dk = ${decK}; const _dv = ${decV}; _out[_dk] = _dv; }${minChk}${maxChk}`;
+  return `const _out: Record<string, unknown> = { ${fixedDecFields.join(', ')} }; const _fx = new Set<string>(${fixedSet});${hasBounds ? ' let _rc = 0;' : ''} for (const _rk of Object.keys(${objVar})) { if (_fx.has(_rk)) continue;${hasBounds ? ' _rc++;' : ''} const _dk = ${decK}; const _dv = ${decV}; Object.defineProperty(_out, _dk, { value: _dv, enumerable: true, configurable: true, writable: true }); }${minChk}${maxChk}`;
 }

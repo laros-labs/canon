@@ -2,9 +2,9 @@ canon 0.9
 
 fragment area canon_core
 
-enum ObligationStatus = ob_covered | ob_failed | ob_budget_exhausted | ob_unsupported | ob_missing_adapter_capability
+pub enum ObligationStatus = ob_covered | ob_failed | ob_budget_exhausted | ob_unsupported | ob_missing_adapter_capability
 
-enum EvidenceContext = ctx_model_only | ctx_adapter_observed
+pub enum EvidenceContext = ctx_model_only | ctx_adapter_observed
 
 enum StateOrigin = origin_constructed | origin_reached
 
@@ -18,7 +18,7 @@ pub rule obligation_counts_as_covered(guard_hit: Bool, consequence_ok: Bool, str
   because "A conditional law obligation counts as covered only when the guard was hit, the consequence held, and stripping the guard step prevents the hit."
   = guard_hit and consequence_ok and not stripped_still_hits
 
-grid obligation_status_from_run(supported: Bool, has_adapter_cap: Bool, run_failed: Bool, guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> ObligationStatus
+pub grid obligation_status_from_run(supported: Bool, has_adapter_cap: Bool, run_failed: Bool, guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> ObligationStatus
   because "Classifies a law obligation run into one of the five explicit Track 4 statuses without conflating budget exhaustion or missing capabilities with coverage or impossibility."
 {
   | supported | has_adapter_cap | run_failed | guard_hit | consequence_ok | stripped_still_hits | => status                        |
@@ -31,7 +31,7 @@ grid obligation_status_from_run(supported: Bool, has_adapter_cap: Bool, run_fail
   | true      | true            | false      | false     | _              | _                   | => ob_budget_exhausted           |
 }
 
-rule evidence_contexts_disjoint(a: EvidenceContext, b: EvidenceContext) -> Bool
+pub rule evidence_contexts_disjoint(a: EvidenceContext, b: EvidenceContext) -> Bool
   because "Model-only coverage and adapter-observed coverage are distinct evidence contexts and must never be conflated."
   = a != b
 
@@ -54,8 +54,7 @@ pub grid task_repro_kind_valid(is_example: Bool, has_law: Bool, has_witness: Boo
   | true       | true    | _           | => false |
   | true       | false   | true        | => false |
   | false      | true    | false       | => false |
-  | false      | false   | true        | => false |
-  | false      | false   | false       | => false |
+  | false      | false   | _           | => false |
 }
 
 law covered_requires_minimal_guard_hit [pure]

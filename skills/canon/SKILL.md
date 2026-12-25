@@ -27,7 +27,7 @@ canon exports [--file <path>]... [--area <name>]... [--json] # Barrel/area expor
 canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
 canon task <init|status|context|lock-spec|verify|finish|abort> # Scoped task contract workflow
-canon hook pre-tool [--format claude|antigravity]
+canon hook pre-tool [--decision <id>] [--format claude|antigravity] [--spec-lock-mode deny|ask]
 canon docs [--full | --list | --skill | --review | <page>] # Print offline LLMS.md, full docs/, single page, SKILL.md, or review checklist
 canon skill [print|install [--global] [--dir <path>]]
 ```
@@ -68,8 +68,8 @@ area billing
 ```
 
 - **Codec precedence**: `binds ... with` > `type codec with` > `area codec with` > `[codec]` in `canon.toml`.
-- **`*WireSchema` vs `*Codec`**: Use `*WireSchema` to validate raw wire JSON into `app` rules (`z.toJSONSchema()`-safe); use `*Codec` at `store`/domain boundaries.
-- **Python strict wire decoding**: Set `[codec] int = "number"` for JSON/Python `int`. Both Python runners and Pydantic `IntEnum` validators reject `bool`, `float`, and `str` for `Int` and numeric enums.
+- **`*WireSchema` vs `*Codec` & `[codegen.ts]` options**: Use `*WireSchema` to validate raw wire JSON into `app` rules (`z.toJSONSchema()`-safe); use `*Codec` at `store`/domain boundaries. Configure `wire_only = true`, `zod_codecs = "inline" | "split" | "none"`, and `zod_codec_file_suffix` (default `".zod-codec.canon.ts"`). Cross-area modular Zod imports use `[codegen.ts.areas]` & `[codegen.ts.imports]`; generated Zod schemas emit `/* @__PURE__ */` tree-shaking wrappers and deduplicated `_depth_*` recursion helpers.
+- **Python strict wire decoding & `[codegen.python]` options**: Set `[codec] int = "number"` for JSON/Python `int`. Both Python runners and Pydantic `IntEnum` validators reject `bool`, `float`, and `str` for `Int` and numeric enums. Configure `wire_only = true`, `[codegen.python.areas]`, and `[codegen.python.imports]` for cross-area modular Pydantic imports (preserving nominal class identity across areas via same-dir package/script dual imports and cross-dir relative/fallback imports), unreferenced private type pruning, and lazy `TypeAdapter` initialization.
 - **Adapters & handles (`E506` / `E509` / `E510`)**:
   - Prefer `create<Area>SpecAdapter` (`--features adapter`): `hooks.init(worldSeed, atoms, handles, imported)`, `hooks.hydrate(driver, state, handles)`, `GhostWitnesses<Driver, RawAudit>` receiving `(driver, handles)`, and generic `toSpec<K>`.
   - `E506` (outcome mismatch) reports before `E509` (created handles). Call `handles.created(kind, realId)` in creation order; bind local entities with `handles.bind(h, realId)` in `hydrate`.
@@ -87,7 +87,7 @@ When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
    canon task init feature "Short description" --area <area> --allow-spec "+rule <area>" --allow-code "owns(<area>), tests/"
    canon task init feature "Spec first" --area <area> --phase spec --blind-spec-reads
    ```
-   Syntax reminder: `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header`. Use `--allow-weaken` for intentional contract weakening, `canon task lock-spec` to freeze specs (`phase: code`), and `canon task abort` to drop an active contract.
+   Syntax reminder: `init` accepts `--mode`, `--title`, `--base`, `--phase <spec|code>`, `--blind-spec-reads`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--concurrency`, `--draft`, and `--force`. `--allow-spec` uses `+rule area`, `+example area`, `area::symbol`, `+area::symbol`, or `area::area_header`. Use `--allow-weaken` for intentional contract weakening, `canon task lock-spec` to freeze specs (`phase: code`), and `canon task abort` to drop an active contract.
 3. **Separate adapter authoring from implementation**: Keep stateful `SpecAdapter` files outside the implementation agent's `allow_code` scope (blind-to-code adapter pattern).
 4. **Reuse before writing new helpers**: Run `canon task context` first (`E709` / `W515` catch duplicate reimplementations).
 5. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `canon task verify`, then `canon task finish`.

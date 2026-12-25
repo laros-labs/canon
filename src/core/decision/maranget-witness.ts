@@ -49,21 +49,65 @@ function defaultMatrix(matrix: readonly (readonly MPat[])[]): MPat[][] {
   return out;
 }
 
+function isWildPat(pat: MPat): boolean {
+  return pat.kind === 'wild' || (pat.kind === 'or' && pat.items.some(isWildPat));
+}
+
+function swapCol<T>(arr: readonly T[], idx: number): T[] {
+  const out = [...arr];
+  const tmp = out[0]!;
+  out[0] = out[idx]!;
+  out[idx] = tmp;
+  return out;
+}
+
+function chooseBestCol(matrix: readonly (readonly MPat[])[], colCount: number, vec?: readonly MPat[]): number {
+  if (colCount <= 1) return 0;
+  let bestIdx = 0;
+  let bestVecRank = vec !== undefined ? (vec[0]!.kind === 'ctor' ? 0 : vec[0]!.kind === 'or' ? 1 : 2) : 0;
+  let bestWilds = 0;
+  for (let r = 0; r < matrix.length; r++) {
+    if (isWildPat(matrix[r]![0]!)) bestWilds += 1;
+  }
+  for (let c = 1; c < colCount; c++) {
+    const vecRank = vec !== undefined ? (vec[c]!.kind === 'ctor' ? 0 : vec[c]!.kind === 'or' ? 1 : 2) : 0;
+    if (vecRank > bestVecRank) continue;
+    let wilds = 0;
+    for (let r = 0; r < matrix.length; r++) {
+      if (isWildPat(matrix[r]![c]!)) wilds += 1;
+    }
+    if (vecRank < bestVecRank || wilds < bestWilds) {
+      bestIdx = c;
+      bestVecRank = vecRank;
+      bestWilds = wilds;
+    }
+  }
+  return bestIdx;
+}
+
 export function findUsefulWitness(
   matrix: readonly (readonly MPat[])[],
   vec: readonly MPat[],
   colTypes: readonly MType[],
 ): CanonValue[] | null {
   if (colTypes.length === 0) return matrix.length === 0 ? [] : null;
-  const col0Type = colTypes[0]!;
-  const head = vec[0]!;
-  const restVec = vec.slice(1);
-  const restCols = colTypes.slice(1);
+  if (matrix.some(row => row.every(isWildPat))) return null;
+
+  const bestColIdx = chooseBestCol(matrix, colTypes.length, vec);
+  const workMatrix = bestColIdx === 0 ? matrix : matrix.map(row => swapCol(row, bestColIdx));
+  const workVec = bestColIdx === 0 ? vec : swapCol(vec, bestColIdx);
+  const workCols = bestColIdx === 0 ? colTypes : swapCol(colTypes, bestColIdx);
+  const restore = (w: CanonValue[] | null): CanonValue[] | null => (w === null || bestColIdx === 0 ? w : swapCol(w, bestColIdx));
+
+  const col0Type = workCols[0]!;
+  const head = workVec[0]!;
+  const restVec = workVec.slice(1);
+  const restCols = workCols.slice(1);
 
   if (head.kind === 'or') {
     for (const item of head.items) {
-      const w = findUsefulWitness(matrix, [item, ...restVec], colTypes);
-      if (w !== null) return w;
+      const w = findUsefulWitness(workMatrix, [item, ...restVec], workCols);
+      if (w !== null) return restore(w);
     }
     return null;
   }
@@ -72,16 +116,16 @@ export function findUsefulWitness(
   if (head.kind === 'ctor') {
     const spec = ctors.find(c => c.tag === head.tag);
     if (spec === undefined) return null;
-    const subMat = specializeMatrix(matrix, head.tag, spec.argTypes.length);
+    const subMat = specializeMatrix(workMatrix, head.tag, spec.argTypes.length);
     const w = findUsefulWitness(subMat, [...head.args, ...restVec], [...spec.argTypes, ...restCols]);
     if (w === null) return null;
     const headVal = buildMWitness(col0Type, spec.tag, w.slice(0, spec.argTypes.length));
-    return [headVal, ...w.slice(spec.argTypes.length)];
+    return restore([headVal, ...w.slice(spec.argTypes.length)]);
   }
 
   // head is wild
   const present = new Set<string>();
-  for (const row of matrix) {
+  for (const row of workMatrix) {
     for (const h of expandCol0(row[0]!)) {
       if (h.kind === 'ctor') present.add(h.tag);
     }
@@ -90,40 +134,42 @@ export function findUsefulWitness(
   if (ctors.length > 0 && ctors.every(c => present.has(c.tag))) {
     for (const spec of ctors) {
       const wilds: MPat[] = Array.from({ length: spec.argTypes.length }, () => ({ kind: 'wild' as const }));
-      const subMat = specializeMatrix(matrix, spec.tag, spec.argTypes.length);
+      const subMat = specializeMatrix(workMatrix, spec.tag, spec.argTypes.length);
       const w = findUsefulWitness(subMat, [...wilds, ...restVec], [...spec.argTypes, ...restCols]);
       if (w !== null) {
         const headVal = buildMWitness(col0Type, spec.tag, w.slice(0, spec.argTypes.length));
-        return [headVal, ...w.slice(spec.argTypes.length)];
+        return restore([headVal, ...w.slice(spec.argTypes.length)]);
       }
     }
     return null;
   }
 
-  const defMat = defaultMatrix(matrix);
+  const defMat = defaultMatrix(workMatrix);
   const restW = findUsefulWitness(defMat, restVec, restCols);
   if (restW === null) return null;
   const missing = ctors.find(c => !present.has(c.tag));
   const headVal =
     missing !== undefined ? buildMWitness(col0Type, missing.tag, missing.argTypes.map(defaultMWitness)) : defaultMWitness(col0Type);
-  return [headVal, ...restW];
+  return restore([headVal, ...restW]);
 }
 
 function collectUncoveredSymbolic(
   matrix: readonly (readonly MPat[])[],
   colTypes: readonly MType[],
   maxSamples: number,
-  ctorArgDepth: number,
+  isCtorArg: readonly boolean[],
   hasFixedPrefix: boolean,
 ): (CanonValue | null)[][] {
   if (colTypes.length === 0) return matrix.length === 0 ? [[]] : [];
+  if (matrix.some(row => row.every(isWildPat))) return [];
   if (hasFixedPrefix && matrix.length === 0) {
-    return [colTypes.map((mt, idx) => (idx < ctorArgDepth ? defaultMWitness(mt) : null))];
+    return [colTypes.map((mt, idx) => (isCtorArg[idx] ? defaultMWitness(mt) : null))];
   }
+
   const col0Type = colTypes[0]!;
   const ctors = mTypeCtors(col0Type);
   const restCols = colTypes.slice(1);
-  const restArgDepth = Math.max(0, ctorArgDepth - 1);
+  const restIsCtorArg = isCtorArg.slice(1);
   const present = new Set<string>();
   for (const row of matrix) {
     for (const h of expandCol0(row[0]!)) {
@@ -137,11 +183,12 @@ function collectUncoveredSymbolic(
       if (results.length >= maxSamples) break;
       const subMat = specializeMatrix(matrix, spec.tag, spec.argTypes.length);
       const subCols = [...spec.argTypes, ...restCols];
+      const subIsCtorArg = [...spec.argTypes.map(() => true), ...restIsCtorArg];
       const subWitnesses = collectUncoveredSymbolic(
         subMat,
         subCols,
         maxSamples - results.length,
-        spec.argTypes.length + restArgDepth,
+        subIsCtorArg,
         hasFixedPrefix || spec.argTypes.length === 0,
       );
       for (const sw of subWitnesses) {
@@ -154,16 +201,33 @@ function collectUncoveredSymbolic(
   }
 
   const defMat = defaultMatrix(matrix);
-  const restWitnesses = collectUncoveredSymbolic(defMat, restCols, maxSamples, restArgDepth, true);
+  const restWitnesses = collectUncoveredSymbolic(defMat, restCols, maxSamples, restIsCtorArg, true);
   if (restWitnesses.length === 0) return [];
   const missingCtors = ctors.filter(c => !present.has(c.tag));
-  for (const rw of restWitnesses) {
-    for (const mc of missingCtors) {
-      if (results.length >= maxSamples) break;
-      const headVal = buildMWitness(col0Type, mc.tag, mc.argTypes.map(defaultMWitness));
-      results.push([headVal, ...rw]);
+  if (missingCtors.length === 0) return [];
+  const sampleGoal = Math.min(maxSamples, missingCtors.length);
+  const emittedPairs = new Set<string>();
+  for (let s = 0; s < sampleGoal && results.length < maxSamples; s++) {
+    const idx = Math.min(missingCtors.length - 1, Math.floor((s * missingCtors.length) / sampleGoal));
+    const rwIdx = s % restWitnesses.length;
+    const key = `${idx}:${rwIdx}`;
+    if (emittedPairs.has(key)) continue;
+    emittedPairs.add(key);
+    const mc = missingCtors[idx]!;
+    const headVal = buildMWitness(col0Type, mc.tag, mc.argTypes.map(defaultMWitness));
+    results.push([headVal, ...restWitnesses[rwIdx]!]);
+  }
+  if (results.length < maxSamples && restWitnesses.length > 1) {
+    for (let rwIdx = 0; rwIdx < restWitnesses.length && results.length < maxSamples; rwIdx++) {
+      for (let idx = 0; idx < missingCtors.length && results.length < maxSamples; idx++) {
+        const key = `${idx}:${rwIdx}`;
+        if (emittedPairs.has(key)) continue;
+        emittedPairs.add(key);
+        const mc = missingCtors[idx]!;
+        const headVal = buildMWitness(col0Type, mc.tag, mc.argTypes.map(defaultMWitness));
+        results.push([headVal, ...restWitnesses[rwIdx]!]);
+      }
     }
-    if (results.length >= maxSamples) break;
   }
   return results;
 }
@@ -173,9 +237,13 @@ export function collectUncoveredWitnesses(
   colTypes: readonly MType[],
   maxSamples: number = MAX_WITNESS_SAMPLES,
 ): CanonValue[][] {
-  return collectUncoveredSymbolic(matrix, colTypes, maxSamples, colTypes.length, false).map(row =>
-    row.map((v, i) => v ?? defaultMWitness(colTypes[i]!)),
-  );
+  return collectUncoveredSymbolic(
+    matrix,
+    colTypes,
+    maxSamples,
+    colTypes.map(() => true),
+    false,
+  ).map(row => row.map((v, i) => v ?? defaultMWitness(colTypes[i]!)));
 }
 
 export function intersectMPat(a: MPat, b: MPat, mt: MType): MPat | null {
@@ -223,7 +291,13 @@ export function checkGridWithMaranget(
 
   const declFile = fileForSpan(area, decl.span);
   // Exhaustiveness (E302)
-  const uncovered = collectUncoveredSymbolic(matrix, mTypes, MAX_WITNESS_SAMPLES + 1, 0, false);
+  const uncovered = collectUncoveredSymbolic(
+    matrix,
+    mTypes,
+    MAX_WITNESS_SAMPLES + 1,
+    mTypes.map(() => false),
+    false,
+  );
   if (uncovered.length > 0) {
     const shown = uncovered
       .slice(0, MAX_WITNESS_SAMPLES)

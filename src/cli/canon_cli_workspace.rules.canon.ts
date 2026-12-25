@@ -4,11 +4,11 @@ import { _toSafeNum } from "./_runtime.canon.ts";
 import type { ConfigSectionKey, ExtendsSource, MemberExtendsVerdict, MemberFilterVerdict, MemberSelectVerdict, TestCliExitCode, WorkspaceValidationVerdict } from "./canon_cli_workspace.types.canon.ts";
 
 export function configSectionInherits(section: ConfigSectionKey): boolean {
-  return section !== "sec_specs_dir" as const && section !== "sec_gen_dir" as const && section !== "sec_codegen" as const;
+  return (section as string) !== "sec_specs_dir" as const && (section as string) !== "sec_gen_dir" as const && (section as string) !== "sec_codegen" as const;
 }
 export function multiMemberExitCode(selection_valid: boolean, all_members_passed: boolean, has_usage_error: boolean): number { return _toSafeNum(fn_multi_member_exit_code(selection_valid, all_members_passed, has_usage_error)); }
 export function resolveMemberExtends(source: ExtendsSource, target_exists: boolean, has_cycle: boolean): MemberExtendsVerdict {
-  return source === "ext_absent" as const || source === "ext_false" as const ? "ext_opt_out" as const : !target_exists ? "ext_reject_missing_target" as const : has_cycle ? "ext_reject_cycle" as const : "ext_inherit" as const;
+  return (source as string) === "ext_absent" as const || (source as string) === "ext_false" as const ? "ext_opt_out" as const : !target_exists ? "ext_reject_missing_target" as const : has_cycle ? "ext_reject_cycle" as const : "ext_inherit" as const;
 }
 export function selectWorkspaceMembers(has_filter: boolean, matches_rel_posix_path: boolean, matches_basename: boolean): MemberSelectVerdict {
   return !has_filter ? "select_all" as const : matches_rel_posix_path || matches_basename ? "select_ok" as const : "select_reject_no_match" as const;

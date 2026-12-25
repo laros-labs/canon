@@ -461,6 +461,13 @@ function emitSinglePyAction(
       .filter((x): x is string => x !== null);
     if (rfChecks.length > 0)
       lines.push(`    for _row in next_state.entities[${JSON.stringify(e.name)}].values():`, ...rfChecks.map(rc => `        ${rc}`));
+    if (hasEntityMut) {
+      for (const ac of e.sem.acyclics ?? []) {
+        lines.push(
+          `    _assert_acyclic(next_state.entities[${JSON.stringify(e.name)}], ${JSON.stringify(e.name)}, ${JSON.stringify(ac.field)}, ${JSON.stringify(pyFieldForType(ac.field, e.sem))}, ${ac.maxHops})`,
+        );
+      }
+    }
   }
   lines.push(
     '    _next_ctx = EvalCtx(state=next_state)',
@@ -505,6 +512,19 @@ def _assert_no_dangling(val: Any, shape: Any, state: AreaOracleState, path: str)
         if a == ${localArea} and h not in state.entities[e]: raise SpecDanglingReferenceError(f'Dangling entity reference {h} at {path}')
         return True
     _walk_entity_handles(val, shape, _ok)
+def _assert_acyclic(pool: dict[Any, Any], ent_name: str, field_name: str, py_field: str, max_hops: int) -> None:
+    for _start, _row in pool.items():
+        _visited = {_start}
+        _cur = getattr(_row, py_field, None)
+        _hops = 0
+        while _cur is not None and _cur is not CANON_NONE:
+            _nxt = _cur.value if isinstance(_cur, CanonSome) else _cur
+            _hops += 1
+            if _nxt in _visited: raise SpecExecutionAbortError(f'Cycle detected on acyclic field "{ent_name}.{field_name}" starting at {_start}.')
+            if _hops > max_hops: raise SpecExecutionAbortError(f'Acyclic chain on "{ent_name}.{field_name}" starting at {_start} exceeds max_hops ({max_hops}).')
+            _visited.add(_nxt)
+            _nrow = pool.get(_nxt)
+            _cur = getattr(_nrow, py_field, None) if _nrow is not None else None
 @dataclass(frozen=True)
 class ActionCall: action: str; args: dict[str, Any]
 @dataclass(frozen=True)

@@ -8,6 +8,10 @@ export type QueryHandles = Pick<StepHandles, "toReal" | "toSpec">;
 export interface AdapterCapabilities { readonly concurrency: boolean; readonly hydrate: boolean; readonly query: boolean; }
 export interface ReplayRunResult<ActionOutcome = unknown, Projected = unknown> { readonly outcomes: readonly ActionOutcome[]; readonly projection: Projected; }
 export interface ReplayTwiceResult<ActionOutcome = unknown, Projected = unknown> { readonly matches: boolean; readonly first: ReplayRunResult<ActionOutcome, Projected>; readonly second: ReplayRunResult<ActionOutcome, Projected>; }
+export type TaskScopeMeta = { readonly area_count: number; readonly strict: boolean };
+export type TaskRunSummary = { readonly area_count: number; readonly strict: boolean; readonly passed: boolean };
+export type TaskEventMeta = { readonly step_id: number };
+export type TaskPhaseEvent = { readonly kind: "phase_locked"; readonly step_id: number; readonly area_name: string } | { readonly kind: "phase_verified"; readonly step_id: number; readonly gates_passed: number };
 export interface CanonTaskAtoms {  }
 export interface CanonTaskPhysicalState { readonly active_present: boolean; readonly checks_green: boolean; readonly mode: "bugfix" | "feature" | "refactor"; readonly phase: "draft_contract" | "repro_proven_red" | "verified_green" | "finished_cleaned"; readonly repro_red: boolean }
 export type CanonTaskStateRow = CanonTaskPhysicalState;

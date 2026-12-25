@@ -143,12 +143,18 @@ function compileScalarShapeCheck(
     case 'interval':
       return `typeof ${valExpr} === 'object' && ${valExpr} !== null && !Array.isArray(${valExpr}) && ${tsHasOwnProp(valExpr, 'start')} && ${tsHasOwnProp(valExpr, 'end')}`;
     case 'duration':
-      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return `typeof ${valExpr} === 'string'`;
+      if (opts.temporal === 'temporal_api') {
+        return `((_v: unknown) => typeof _v === 'string' || (typeof _v === 'object' && _v !== null && 'blank' in _v))(${valExpr})`;
+      }
+      if (opts.temporal === 'iso_string') return `typeof ${valExpr} === 'string'`;
       return (opts.duration_int ?? opts.int) === 'bigint'
         ? `typeof ${valExpr} === 'bigint'`
         : `typeof ${valExpr} === 'number' && Number.isSafeInteger(${valExpr})`;
     case 'timestamp':
-      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return `typeof ${valExpr} === 'string'`;
+      if (opts.temporal === 'temporal_api') {
+        return `((_v: unknown) => typeof _v === 'string' || (typeof _v === 'object' && _v !== null && 'epochNanoseconds' in _v))(${valExpr})`;
+      }
+      if (opts.temporal === 'iso_string') return `typeof ${valExpr} === 'string'`;
       if (opts.wire === 'bytes') return `${valExpr} instanceof Uint8Array`;
       if (opts.wire === 'string') return `typeof ${valExpr} === 'string'`;
       return (opts.timestamp_int ?? opts.int) === 'bigint'

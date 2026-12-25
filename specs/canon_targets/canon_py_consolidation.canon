@@ -31,18 +31,10 @@ enum PyDecimalBoundCase = py_dec_from_int_zero_s38 | py_dec_from_int_one_s38 | p
 grid expected_py_decimal_bound(v: PyDecimalBoundCase) -> DecimalBoundOutcome
   because "Emitted Python decimal_from_int and div_decimal enforce exact Decimal(38, S) bounds matching Core."
 {
-  | v                             | => outcome         |
-  | py_dec_from_int_zero_s38      | => dec_fits        |
-  | py_dec_from_int_one_s38       | => dec_overflow    |
-  | py_dec_from_int_neg1_s38      | => dec_overflow    |
-  | py_dec_from_int_max_fit_s36   | => dec_fits        |
-  | py_dec_from_int_over_fit_s36  | => dec_overflow    |
-  | py_dec_div_one_one_s38        | => dec_overflow    |
-  | py_dec_div_neg1_one_s38       | => dec_overflow    |
-  | py_dec_div_zero_one_s38       | => dec_fits        |
-  | py_dec_div_rounding_carry_s38 | => dec_overflow    |
-  | py_dec_div_max_fit_s38        | => dec_fits        |
-  | py_dec_div_by_zero            | => dec_div_by_zero |
+  | v                                                                                                                                                               | => outcome         |
+  | py_dec_from_int_zero_s38, py_dec_from_int_max_fit_s36, py_dec_div_zero_one_s38, py_dec_div_max_fit_s38                                                          | => dec_fits        |
+  | py_dec_from_int_one_s38, py_dec_from_int_neg1_s38, py_dec_from_int_over_fit_s36, py_dec_div_one_one_s38, py_dec_div_neg1_one_s38, py_dec_div_rounding_carry_s38 | => dec_overflow    |
+  | py_dec_div_by_zero                                                                                                                                              | => dec_div_by_zero |
 }
 
 law live_f04_py_decimal_bounds_match [pure]

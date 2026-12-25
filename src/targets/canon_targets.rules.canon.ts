@@ -5,7 +5,7 @@ import type { _O_JsonSchemaRecursionMode, JsonSchemaRecursionMode, JsonSchemaRes
 
 export function effectiveFcSeed(cli_seed: (number | null), adapter_seed: (number | null), global_seed: (number | null)): number { return _toSafeNum(fn_effective_fc_seed(cli_seed === null ? null : _fromSafeNum(cli_seed), adapter_seed === null ? null : _fromSafeNum(adapter_seed), global_seed === null ? null : _fromSafeNum(global_seed))); }
 export function jsonSchemaResidualAction(mode: JsonSchemaStrictMode, has_residual: boolean): JsonSchemaResidualAction {
-  return !has_residual ? "js_residual_none" as const : mode === "js_mode_strict" as const ? "js_residual_error_e338" as const : "js_residual_emit_x_meta" as const;
+  return !has_residual ? "js_residual_none" as const : (mode as string) === "js_mode_strict" as const ? "js_residual_error_e338" as const : "js_residual_emit_x_meta" as const;
 }
 export function resolveJsonSchemaRecursion(explicit_cyclic: boolean, max_depth: number): JsonSchemaRecursionMode { return fn_resolve_json_schema_recursion(explicit_cyclic, _fromSafeNum(max_depth)); }
 

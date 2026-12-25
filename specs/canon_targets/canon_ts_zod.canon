@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_typescript
 
@@ -52,21 +52,9 @@ enum IsoDurationVector = dur_pt2h | dur_pt1h2m3_5s | dur_neg_pt5s | dur_p1dt2h |
 grid iso_duration_expected_valid(d: IsoDurationVector) -> Bool
   because "Canonical ISO duration grammar accepts optional leading '-', P + days and/or T + H/M/S (up to 3 fractional digits), rejecting empty, bare P/PT/P1DT, years/months, leading '+', and >3 fractional digits."
 {
-  | d              | => valid |
-  | dur_pt2h       | => true  |
-  | dur_pt1h2m3_5s | => true  |
-  | dur_neg_pt5s   | => true  |
-  | dur_p1dt2h     | => true  |
-  | dur_pt0s       | => true  |
-  | dur_empty      | => false |
-  | dur_bare_p     | => false |
-  | dur_bare_pt    | => false |
-  | dur_p1dt       | => false |
-  | dur_p1y        | => false |
-  | dur_plus_pt1s  | => false |
-  | dur_pt1_0000s  | => false |
-  | dur_pt1_0001s  | => false |
-  | dur_abc        | => false |
+  | d                                                                                                           | => valid |
+  | dur_pt2h, dur_pt1h2m3_5s, dur_neg_pt5s, dur_p1dt2h, dur_pt0s                                                | => true  |
+  | dur_empty, dur_bare_p, dur_bare_pt, dur_p1dt, dur_p1y, dur_plus_pt1s, dur_pt1_0000s, dur_pt1_0001s, dur_abc | => false |
 }
 
 enum DurationIntervalCase = iv_numeric_2h_10h_ok | iv_numeric_10h_2h_reject | iv_equal_ok | iv_neg_to_pos_ok
@@ -74,11 +62,9 @@ enum DurationIntervalCase = iv_numeric_2h_10h_ok | iv_numeric_10h_2h_reject | iv
 grid duration_interval_expected_valid(c: DurationIntervalCase) -> Bool
   because "Interval<Duration> enforces numeric duration ordering (PT2H < PT10H), rejecting reversed ranges like PT10H..PT2H."
 {
-  | c                        | => valid |
-  | iv_numeric_2h_10h_ok     | => true  |
-  | iv_numeric_10h_2h_reject | => false |
-  | iv_equal_ok              | => true  |
-  | iv_neg_to_pos_ok         | => true  |
+  | c                                                   | => valid |
+  | iv_numeric_2h_10h_ok, iv_equal_ok, iv_neg_to_pos_ok | => true  |
+  | iv_numeric_10h_2h_reject                            | => false |
 }
 
 enum Gate5WireTarget = wt_ts_app | wt_ts_zod | wt_py_app | wt_py_pydantic
@@ -106,10 +92,9 @@ enum TaggedUnionShape = shape_all_positional | shape_mixed_named_positional | sh
 grid expected_union_discriminator(s: TaggedUnionShape) -> String
   because "A tagged union uses tag as its default discriminator when any variant is named, and kind when all variants are positional or unit."
 {
-  | s                            | => disc   |
-  | shape_all_positional         | => "kind" |
-  | shape_mixed_named_positional | => "tag"  |
-  | shape_all_named              | => "tag"  |
+  | s                                             | => disc   |
+  | shape_all_positional                          | => "kind" |
+  | shape_mixed_named_positional, shape_all_named | => "tag"  |
 }
 
 law live_zod_option_and_wire_purity [pure]
@@ -158,4 +143,55 @@ law live_gate7_default_equivalence [pure]
 {
   for any d: Gate7DefaultCase, t: Gate7DefaultTarget:
     live_gate7_default_value(d, t) == gate7_default_expected(d)
+}
+
+record SchemaEmitBase {
+  strict_extra: Bool
+  transform_free: Bool
+  max_depth: Int
+} where self.max_depth >= 1
+
+record TaggedMeta<T> {
+  schema_tag: T
+}
+
+record TsZodEmitConfig {
+  ...SchemaEmitBase
+  ...TaggedMeta<String>
+  opt_mode: ZodOptionMode
+} where len(self.schema_tag) > 0
+
+record EmitSummary {
+  schema_name: String
+  is_pure_wire: Bool
+}
+
+type SchemaEmitOutcome = zod_emitted { ...EmitSummary, combinator: ZodOptionCombinator } | schema_rejected { ...EmitSummary, reason: String }
+
+rule plan_zod_emit_outcome(cfg: TsZodEmitConfig) -> SchemaEmitOutcome
+  because "Pure transform-free Zod emit configs produce a zod_emitted outcome with the mapped option combinator; impure configs are rejected."
+  = if ts_zod_wire_schema_pure(not cfg.transform_free) then zod_emitted { schema_name: cfg.schema_tag, is_pure_wire: true, combinator: zod_option_combinator(cfg.opt_mode) } else schema_rejected { schema_name: cfg.schema_tag, is_pure_wire: false, reason: "impure_transform" }
+
+rule schema_emit_is_pure(o: SchemaEmitOutcome) -> Bool
+  because "Extracts shared wire purity from SchemaEmitOutcome variants via pattern punning."
+  = match o {
+    | zod_emitted { let is_pure_wire, .. } => is_pure_wire
+    | schema_rejected { let is_pure_wire, .. } => is_pure_wire
+  }
+
+law zod_mixin_emit_outcome_sound [pure]
+  because "TsZodEmitConfig flattens SchemaEmitBase and TaggedMeta<String>, and plan_zod_emit_outcome preserves wire purity across both union variants."
+{
+  for any m: ZodOptionMode, strict: Bool, pure_wire: Bool:
+    schema_emit_is_pure(plan_zod_emit_outcome(TsZodEmitConfig { strict_extra: strict, transform_free: pure_wire, max_depth: 4, schema_tag: "OrderWire", opt_mode: m })) == pure_wire
+}
+
+example "ts-zod structural mixins flatten record and union variant fields"
+  because "Exercises ...SchemaEmitBase, generic ...TaggedMeta<String>, and ...EmitSummary inside named union variants."
+{
+  let cfg = TsZodEmitConfig { strict_extra: true, transform_free: true, max_depth: 8, schema_tag: "UserWire", opt_mode: zod_opt_omit }
+  expect plan_zod_emit_outcome(cfg) == zod_emitted { schema_name: "UserWire", is_pure_wire: true, combinator: zod_exact_optional }
+  expect schema_emit_is_pure(plan_zod_emit_outcome(cfg))
+  let impure = TsZodEmitConfig { strict_extra: true, transform_free: false, max_depth: 2, schema_tag: "BadWire", opt_mode: zod_opt_null }
+  expect not schema_emit_is_pure(plan_zod_emit_outcome(impure))
 }

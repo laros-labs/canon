@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_targets
   imports only canon_core, canon_task
@@ -108,25 +108,21 @@ grid hygiene_line_budget(kind: HygieneFileKind, has_limit: Bool, exceeds_limit: 
   | in CheckedFile | true      | true          | => file_too_long_w514 |
 }
 
-rule boundary_severity(d: BoundaryDiagnostic) -> Option<DiagnosticSeverity>
+rule boundary_severity(d: BoundaryDiagnostic) -> DiagnosticSeverity?
   because "Every non-ok target boundary violation is reported as an error."
   = match d {
     | boundary_ok => none
-    | area_violation_e504 => some(error)
-    | enum_branch_e505 => some(error)
-    | sibling_violation_e511 => some(error)
-    | restricted_pkg_e512 => some(error)
-    | banned_call_e513 => some(error)
+    | area_violation_e504, enum_branch_e505, sibling_violation_e511, restricted_pkg_e512, banned_call_e513 => some(error)
   }
 
-rule hygiene_severity(v: HygieneVerdict) -> Option<DiagnosticSeverity>
+rule hygiene_severity(v: HygieneVerdict) -> DiagnosticSeverity?
   because "File-size budget breaches are non-fatal W514 warnings."
   = match v {
     | hygiene_ok => none
     | file_too_long_w514 => some(warning)
   }
 
-rule schema_binding_verdict(module_found: Bool, export_found: Bool, expected: Set<String>, inspected: Option<Set<String>>) -> SchemaCheckResult by priority
+rule schema_binding_verdict(module_found: Bool, export_found: Bool, expected: Set<String>, inspected: Set<String>?) -> SchemaCheckResult by priority
   because "Missing endpoints emit E501. Inspectable enum members and record fields must match exactly or emit E502."
 {
   when not module_found or not export_found => missing_binding_e501
@@ -135,7 +131,7 @@ rule schema_binding_verdict(module_found: Bool, export_found: Bool, expected: Se
   otherwise => shape_mismatch_e502
 }
 
-rule schema_diagnostic(verdict: SchemaCheckResult) -> Option<String>
+rule schema_diagnostic(verdict: SchemaCheckResult) -> String?
   because "The static target inspector reports missing endpoints and proven shape mismatches."
   = match verdict {
     | schema_ok, schema_uninspected => none
@@ -172,7 +168,7 @@ grid adapter_capability_verdict(needs_project: Bool, has_project: Bool, needs_hy
   | true          | true        | true          | true        | => capability_ok           |
 }
 
-pub rule effective_fc_seed(cli_seed: Option<Int>, adapter_seed: Option<Int>, global_seed: Option<Int>) -> Int
+pub rule effective_fc_seed(cli_seed: Int?, adapter_seed: Int?, global_seed: Int?) -> Int
   because "Runner fast-check seeding follows CLI --seed > adapter fc_seed > manifest fc_seed > default 42."
   = unwrap_or(cli_seed, unwrap_or(adapter_seed, unwrap_or(global_seed, 42)))
 
@@ -180,7 +176,7 @@ rule prefers_first_owner(first_len: Int, first_kind: OwnsPatternKind, second_len
   because "Boundary analysis assigns each file to the most specific owns code pattern."
   = owns_specificity_score(first_len, first_kind) > owns_specificity_score(second_len, second_kind)
 
-rule clone_finding_severity(exceeds_min_nodes: Bool, allowlisted: Bool, forbid_reimplementation: Bool) -> Option<DiagnosticSeverity>
+rule clone_finding_severity(exceeds_min_nodes: Bool, allowlisted: Bool, forbid_reimplementation: Bool) -> DiagnosticSeverity?
   because "Structural clones over min_clone_nodes not suppressed by clone_allowlist emit W515 normally and E709 when forbid_reimplementation is enabled."
   = if not exceeds_min_nodes or allowlisted then none else some(duplicate_severity(duplicate_promotion_verdict(forbid_reimplementation)))
 
@@ -215,35 +211,28 @@ grid concurrency_pool_policy(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdi
 grid no_cycles_boundary_policy(target: BoundaryTarget, shape: ImportGraphShape, no_cycles: Bool) -> StructuralBoundaryVerdict
   because "With boundaries.no_cycles = true, runtime import cycles emit E516 across TS and Python while acyclic graphs and type-only imports remain clean."
 {
-  | target | shape           | no_cycles | => verdict        |
-  | _      | _               | false     | => boundary_clean |
-  | _      | acyclic         | true      | => boundary_clean |
-  | _      | type_only_cycle | true      | => boundary_clean |
-  | _      | runtime_cycle   | true      | => error_e516     |
+  | target | shape                    | no_cycles | => verdict        |
+  | _      | _                        | false     | => boundary_clean |
+  | _      | acyclic, type_only_cycle | true      | => boundary_clean |
+  | _      | runtime_cycle            | true      | => error_e516     |
 }
 
 grid barrel_boundary_policy(target: BoundaryTarget, importer: ImporterScope, import_path: ImportPathKind, barrel_configured: Bool) -> StructuralBoundaryVerdict
   because "When boundaries.barrel is configured, cross-area production imports bypassing the barrel module emit E517 while same-area, barrel, and test imports stay allowed."
 {
-  | target | importer        | import_path   | barrel_configured | => verdict        |
-  | _      | _               | _             | false             | => boundary_clean |
-  | _      | _               | barrel_entry  | true              | => boundary_clean |
-  | _      | same_area       | deep_internal | true              | => boundary_clean |
-  | _      | cross_area_test | deep_internal | true              | => boundary_clean |
-  | _      | cross_area_src  | deep_internal | true              | => error_e517     |
+  | target | importer                   | import_path   | barrel_configured | => verdict        |
+  | _      | _                          | _             | false             | => boundary_clean |
+  | _      | _                          | barrel_entry  | true              | => boundary_clean |
+  | _      | same_area, cross_area_test | deep_internal | true              | => boundary_clean |
+  | _      | cross_area_src             | deep_internal | true              | => error_e517     |
 }
 
 grid codegen_target_resolution_policy(target_input: CodegenTargetInput) -> CodegenTargetVerdict
   because "Codegen target normalization resolves only canonical ts and python targets case-insensitively and rejects legacy names and unknown targets."
 {
-  | target_input   | => verdict              |
-  | lower_ts       | => resolves_ok          |
-  | upper_ts       | => resolves_ok          |
-  | lower_python   | => resolves_ok          |
-  | upper_python   | => resolves_ok          |
-  | mixed_ts_app   | => error_unknown_target |
-  | upper_py_app   | => error_unknown_target |
-  | unknown_target | => error_unknown_target |
+  | target_input                                   | => verdict              |
+  | lower_ts, upper_ts, lower_python, upper_python | => resolves_ok          |
+  | mixed_ts_app, upper_py_app, unknown_target     | => error_unknown_target |
 }
 
 grid app_contract_emitter_policy(target: AppEmitterTarget, is_stateful: Bool) -> AppContractVerdict

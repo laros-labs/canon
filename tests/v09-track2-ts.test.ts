@@ -555,7 +555,7 @@ rule round_all(x: Decimal(10, 3)) -> (Score, Score, Score, Score, Score, Score)
     round_decimal(x, 2, trunc)
   )
 
-rule div_check(a: Score, b: Score) -> Score
+rule div_check(a: Score, b: Score) -> Decimal(13, 2)
   because "exact division"
   = div_decimal(a, b, 2, half_even)
 
@@ -563,7 +563,7 @@ rule fit_check(x: Decimal(10, 3)) -> Result<Score, String>
   because "fit decimal precision and scale"
   = fit_decimal(x, 10, 2)
 
-rule dec_arith(a: Score, b: Score) -> Score
+rule dec_arith(a: Score, b: Score) -> Decimal(12, 2)
   because "neg + sub + add + mul + abs"
   = abs_decimal(a - b) + (-(-a))
 
@@ -666,7 +666,7 @@ area metior_demo
 
 type Money = Decimal(12, 2)
 
-pub rule calc(a: Money, b: Money) -> (Money, Money, Money, Money, Money)
+pub rule calc(a: Money, b: Money) -> (Decimal(13, 2), Decimal(23, 2), Decimal(23, 2), Decimal(23, 2), Decimal(15, 2))
   because "exercise Metior native and bridged rounding"
   = (
     a + b,

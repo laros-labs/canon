@@ -88,6 +88,10 @@ export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOption
     const k = typeKey(t.area, t.name);
     const n = state.tsNameByKey.get(k);
     if (n !== undefined) {
+      if (state.availableSchemaKeys?.has(k)) {
+        if (mode === 'wire') return state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
+        return state.domainKeys?.has(k) ? `${n}Domain` : state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
+      }
       const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
       return keepRef ? `${n}${sfx}` : emitZodTypeTS(t.base, state, opts, mode, false);
     }
@@ -96,8 +100,13 @@ export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOption
   const u = unwrapType(t);
   const k = !skipNamedRef ? namedKeyOf(u) : undefined;
   if (k !== undefined && state.tsNameByKey.has(k)) {
+    const n = state.tsNameByKey.get(k)!;
+    if (state.availableSchemaKeys?.has(k)) {
+      if (mode === 'wire') return state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
+      return state.domainKeys?.has(k) ? `${n}Domain` : state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
+    }
     const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
-    return keepRef ? `${state.tsNameByKey.get(k)!}${sfx}` : emitZodTypeTS(u, state, opts, mode, true);
+    return keepRef ? `${n}${sfx}` : emitZodTypeTS(u, state, opts, mode, true);
   }
   switch (u.kind) {
     case 'unit':
@@ -111,6 +120,10 @@ export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOption
     case 'int':
       return opts.int === 'bigint' ? 'bigint' : 'number';
     case 'decimal':
+      if (mode === 'domain') {
+        if (state.decimalRuntime === 'metior') state.usesDecimalMetior = true;
+        else state.usesDecimalBuiltin = true;
+      }
       return emitZodDecimalTS(u, opts, mode, state.decimalRuntime ?? 'builtin');
     case 'interval':
       return `Readonly<{ start: ${rec(u.elem)}; end: ${rec(u.elem)} }>`;

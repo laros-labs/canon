@@ -148,6 +148,35 @@ function isDecimalExpr(e: Expr, baseType: SemType): boolean {
   return false;
 }
 
+function inferResidualExprType(e: Expr, baseType: SemType): SemType | undefined {
+  const u = unwrapParen(e);
+  if (u.kind === 'self') return baseType;
+  if (u.kind === 'field') {
+    const tgt = inferResidualExprType(u.target, baseType);
+    const tu = tgt !== undefined ? unwrapType(tgt) : undefined;
+    if (tu?.kind === 'record') return tu.fields.get(u.field.name);
+  }
+  if (u.kind === 'tuple_proj') {
+    const tgt = inferResidualExprType(u.target, baseType);
+    const tu = tgt !== undefined ? unwrapType(tgt) : undefined;
+    if (tu?.kind === 'tuple') return tu.elems[u.index];
+  }
+  return undefined;
+}
+
+function findNumericEnumMemberValue(seg: string, meta: AppCodecMeta): number | undefined {
+  const areas = meta.program !== undefined ? [...meta.program.areas.values()] : meta.area !== undefined ? [meta.area] : [];
+  for (const a of areas) {
+    for (const entry of a.types.values()) {
+      const tu = unwrapType(entry.semType);
+      if ((tu.kind === 'enum' || tu.kind === 'subset') && tu.intValues !== undefined && tu.intValues.has(seg)) {
+        return tu.intValues.get(seg);
+      }
+    }
+  }
+  return undefined;
+}
+
 function compileResidualExpr(
   expr: Expr,
   baseType: SemType,
@@ -156,11 +185,12 @@ function compileResidualExpr(
   selfExpr: string,
   enumMemberMap?: ReadonlyMap<string, string>,
   flags?: { usesDecimalCmpStr: boolean },
+  hintType?: SemType,
 ): string | null {
   const u = unwrapParen(expr);
   const big = isBigIntBase(baseType, opts);
   const decStr = (opts.decimal ?? 'string') !== 'number';
-  const rec = (e: Expr, bt: SemType = baseType) => compileResidualExpr(e, bt, opts, meta, selfExpr, enumMemberMap, flags);
+  const rec = (e: Expr, ht?: SemType) => compileResidualExpr(e, baseType, opts, meta, selfExpr, enumMemberMap, flags, ht);
 
   switch (u.kind) {
     case 'self':
@@ -179,18 +209,29 @@ function compileResidualExpr(
       return 'undefined';
     case 'ref': {
       const seg = u.name.segments[u.name.segments.length - 1]?.name ?? '';
-      const bt = unwrapType(baseType);
+      const rawTarget = hintType !== undefined ? unwrapType(hintType) : unwrapType(baseType);
+      const bt = rawTarget.kind === 'option' ? unwrapType(rawTarget.elem) : rawTarget;
       if (bt.kind === 'enum' || bt.kind === 'lattice' || bt.kind === 'subset') {
+        if (bt.intValues !== undefined && bt.intValues.has(seg)) {
+          return String(bt.intValues.get(seg)!);
+        }
         const ownerBase = meta.byAreaName?.get(bt.area) ?? meta.areaCodec;
         return JSON.stringify(resolveWireMemberName(seg, codecForType(bt, meta, ownerBase)));
       }
+      const numVal = findNumericEnumMemberValue(seg, meta);
+      if (numVal !== undefined) return String(numVal);
       if (enumMemberMap?.has(seg)) return JSON.stringify(enumMemberMap.get(seg)!);
       return JSON.stringify(seg);
     }
     case 'field': {
       const tgt = rec(u.target);
       if (tgt === null) return null;
-      const tU = unwrapType(baseType);
+      const tU = unwrapType(inferResidualExprType(u.target, baseType) ?? baseType);
+      if (tU.kind === 'record' && tU.restField !== undefined && u.field.name === tU.restField.name) {
+        const rOpts = codecForType(tU, meta, meta.byAreaName?.get(tU.area ?? '') ?? meta.areaCodec);
+        const fixedWireKeys = [...tU.fields.keys()].filter(fn => fn !== tU.restField!.name).map(fn => resolveWireFieldName(fn, rOpts));
+        return `Object.entries(${tgt} as Record<string, unknown>).filter(([_k]) => !${JSON.stringify(fixedWireKeys)}.includes(_k))`;
+      }
       const fOpts = tU.kind === 'record' ? codecForType(tU, meta, meta.byAreaName?.get(tU.area ?? '') ?? meta.areaCodec) : opts;
       const wk = resolveWireFieldName(u.field.name, fOpts);
       return tsPropAccess(tgt, wk);
@@ -210,8 +251,10 @@ function compileResidualExpr(
       return `(-(${op}))`;
     }
     case 'binary': {
-      const l = rec(u.left);
-      const r = rec(u.right);
+      const lt = inferResidualExprType(u.left, baseType);
+      const rt = inferResidualExprType(u.right, baseType);
+      const l = rec(u.left, rt);
+      const r = rec(u.right, u.op === 'in' || u.op === 'not in' ? lt : lt);
       if (l === null || r === null) return null;
       switch (u.op) {
         case 'and':
@@ -275,7 +318,7 @@ function compileResidualExpr(
           : u.callee.kind === 'ref' && u.callee.name.segments.length === 1
             ? u.callee.name.segments[0]!.name
             : '';
-      const a0 = u.args[0] !== undefined ? rec(u.args[0]) : null;
+      const a0 = u.args[0] !== undefined ? rec(u.args[0], name === 'some' ? hintType : undefined) : null;
       const a1 = u.args[1] !== undefined ? rec(u.args[1]) : null;
       if (a0 === null) return null;
       if (name === 'some' && u.args.length === 1) return a0;
@@ -295,7 +338,7 @@ function compileResidualExpr(
     case 'list_lit':
     case 'set_lit':
     case 'tuple_lit': {
-      const items = u.elements.map(el => rec(el));
+      const items = u.elements.map(el => rec(el, hintType));
       return items.every((x): x is string => x !== null) ? `[${items.join(', ')}]` : null;
     }
     default:

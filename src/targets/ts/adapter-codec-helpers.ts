@@ -1,3 +1,4 @@
+import { cmpDecimal, type CanonDecimal } from '../../core/eval/decimal.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 
@@ -58,15 +59,36 @@ export function compareOracleByType(
     }
     return 0;
   }
+  if (u.kind === 'decimal' && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
+    return cmpDecimal(a as CanonDecimal, b as CanonDecimal);
+  }
+  if (u.kind === 'interval' && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
+    const ia = a as { readonly start: unknown; readonly end: unknown };
+    const ib = b as { readonly start: unknown; readonly end: unknown };
+    const sc = compareOracleByType(ia.start, ib.start, u.elem, enumMembersOf);
+    return sc !== 0 ? sc : compareOracleByType(ia.end, ib.end, u.elem, enumMembersOf);
+  }
   if (u.kind === 'union' && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
-    const ua = a as { kind: string; args?: readonly unknown[] },
-      ub = b as { kind: string; args?: readonly unknown[] };
+    const ua = a as Record<string, unknown>,
+      ub = b as Record<string, unknown>;
     const variants = [...u.variants.keys()];
-    const ko = variants.indexOf(ua.kind) - variants.indexOf(ub.kind);
+    const ka = String(ua.kind);
+    const kb = String(ub.kind);
+    const ko = variants.indexOf(ka) - variants.indexOf(kb);
     if (ko !== 0) return ko;
-    const ats = u.variants.get(ua.kind) ?? [];
+    const nf = u.namedVariants?.get(ka);
+    if (nf !== undefined && !Array.isArray(ua.args) && !Array.isArray(ub.args)) {
+      for (const f of nf) {
+        const c = compareOracleByType(ua[f.name], ub[f.name], f.type, enumMembersOf);
+        if (c !== 0) return c;
+      }
+      return 0;
+    }
+    const ats = u.variants.get(ka) ?? [];
+    const aArgs = ua.args as readonly unknown[] | undefined;
+    const bArgs = ub.args as readonly unknown[] | undefined;
     for (let i = 0; i < ats.length; i++) {
-      const c = compareOracleByType(ua.args?.[i], ub.args?.[i], ats[i]!, enumMembersOf);
+      const c = compareOracleByType(aArgs?.[i], bArgs?.[i], ats[i]!, enumMembersOf);
       if (c !== 0) return c;
     }
     return 0;

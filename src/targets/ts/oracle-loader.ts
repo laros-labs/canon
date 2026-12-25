@@ -15,7 +15,13 @@ import type { LoadedBoundAdapter } from './runner-types.ts';
 import { patchGeneratedOracleFastCheckImport } from './bundled-globals.ts';
 import { isRunningUnderBun } from './config.ts';
 
+export interface LoadedAreaOracle {
+  readonly oraclePath: string;
+  readonly oracle: OracleModuleLike;
+}
+
 let loadNonce = 0;
+const AREA_ORACLE_CACHE = new WeakMap<ProgramEnv, Map<string, Promise<LoadedAreaOracle>>>();
 
 function collectTransitiveOracleAreas(target: AreaEnv, program: ProgramEnv): AreaEnv[] {
   const needed = new Set<string>(target.transitiveReadsAreas);
@@ -41,44 +47,55 @@ function collectTransitiveOracleAreas(target: AreaEnv, program: ProgramEnv): Are
 /**
  * Generates `<outDir>/<area>.oracle.gen.ts` (and upstream `use`/`reads` dependency oracles)
  * and dynamically imports the compiled oracle module.
- * Falls back cleanly when importing from an isolated temporary directory without `node_modules/fast-check`.
+ * Memoized per `ProgramEnv` object identity so repeated loads of shared areas avoid regenerating
+ * and re-importing from fresh temporary directories while fresh `ProgramEnv` instances stay isolated.
  */
-export async function writeAndLoadAreaOracle(
+export function writeAndLoadAreaOracle(
   area: AreaEnv,
   program: ProgramEnv,
   outDir: string,
   workspaceRoot?: string,
   tsconfigRel: string | readonly string[] = 'tsconfig.json',
-): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> {
+): Promise<LoadedAreaOracle> {
   const absOutDir = resolve(outDir);
-  mkdirSync(absOutDir, { recursive: true });
-  const transitiveAreas = collectTransitiveOracleAreas(area, program);
-  const generatedCodes = new Map<string, string>();
-  for (const depArea of transitiveAreas) {
-    const depPath = join(absOutDir, `${depArea.areaName}.oracle.gen.ts`);
-    const depCode = generateOracleCode(depArea, program);
-    generatedCodes.set(depArea.areaName, depCode);
-    writeFileSync(depPath, depCode, 'utf8');
+  const tsConfigKey = Array.isArray(tsconfigRel) ? tsconfigRel.join('\0') : tsconfigRel;
+  const cacheKey = `${area.areaName}\0${absOutDir}\0${workspaceRoot ?? ''}\0${tsConfigKey}`;
+  let perProgram = AREA_ORACLE_CACHE.get(program);
+  if (perProgram === undefined) {
+    perProgram = new Map();
+    AREA_ORACLE_CACHE.set(program, perProgram);
   }
-  const oraclePath = join(absOutDir, `${area.areaName}.oracle.gen.ts`);
-  const code = generatedCodes.get(area.areaName) ?? generateOracleCode(area, program);
+  const cached = perProgram.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const pending = (async (): Promise<LoadedAreaOracle> => {
+    mkdirSync(absOutDir, { recursive: true });
+    const transitiveAreas = collectTransitiveOracleAreas(area, program);
+    const generatedCodes = new Map<string, string>();
+    for (const depArea of transitiveAreas) {
+      const depPath = join(absOutDir, `${depArea.areaName}.oracle.gen.ts`);
+      const depCode = generateOracleCode(depArea, program);
+      generatedCodes.set(depArea.areaName, depCode);
+      writeFileSync(depPath, depCode, 'utf8');
+    }
+    const oraclePath = join(absOutDir, `${area.areaName}.oracle.gen.ts`);
+    const code = generatedCodes.get(area.areaName) ?? generateOracleCode(area, program);
 
-  if (!isRunningUnderBun()) {
-    const wsRoot = workspaceRoot ?? dirname(absOutDir);
-    const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
-    const { transpileAndLoadTsSource } = await import('./ts-node-loader.ts');
-    const resolver = createTsConfigResolver(wsRoot, tsconfigRel);
-    const mod = (await transpileAndLoadTsSource(
-      code,
-      oraclePath,
-      wsRoot,
-      resolver.primaryOptions,
-      resolver,
-    )) as unknown as OracleModuleLike;
-    return { oraclePath, oracle: mod };
-  }
+    if (!isRunningUnderBun()) {
+      const wsRoot = workspaceRoot ?? dirname(absOutDir);
+      const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
+      const { transpileAndLoadTsSource } = await import('./ts-node-loader.ts');
+      const resolver = createTsConfigResolver(wsRoot, tsconfigRel);
+      const mod = (await transpileAndLoadTsSource(
+        code,
+        oraclePath,
+        wsRoot,
+        resolver.primaryOptions,
+        resolver,
+      )) as unknown as OracleModuleLike;
+      return { oraclePath, oracle: mod };
+    }
 
-  const loadPatchedOracleFromTmp = async (nonce: string): Promise<{ readonly oraclePath: string; readonly oracle: OracleModuleLike }> => {
+    const nonce = `${process.pid}-${Date.now()}-${++loadNonce}`;
     const tmpDir = mkdtempSync(join(tmpdir(), `canon-oracle-load-${process.pid}-`));
     for (const [depName, depCode] of generatedCodes) {
       writeFileSync(join(tmpDir, `${depName}.oracle.gen.ts`), patchGeneratedOracleFastCheckImport(depCode), 'utf8');
@@ -90,10 +107,12 @@ export async function writeAndLoadAreaOracle(
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  };
-
-  const nonce = `${process.pid}-${Date.now()}-${++loadNonce}`;
-  return await loadPatchedOracleFromTmp(nonce);
+  })().catch(err => {
+    perProgram.delete(cacheKey);
+    throw err;
+  });
+  perProgram.set(cacheKey, pending);
+  return pending;
 }
 
 /**

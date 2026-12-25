@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_typescript
 
@@ -130,14 +130,12 @@ pub grid ts_app_export_filter_active(exports_pub_only: Bool, area_has_pub: Bool)
 pub grid ts_app_unused_pub_policy(mode: UnusedPubMode, area_ignored: Bool, has_caller: Bool) -> UnusedPubVerdict
   because "Unused pub declarations trigger W518 or E518 unless unused_pub is off, the area is opted out, or a caller under caller_roots imports the symbol."
 {
-  | mode             | area_ignored | has_caller | => verdict         |
-  | unused_pub_off   | _            | _          | => unused_pub_ok   |
-  | unused_pub_warn  | true         | _          | => unused_pub_ok   |
-  | unused_pub_warn  | false        | true       | => unused_pub_ok   |
-  | unused_pub_warn  | false        | false      | => unused_pub_w518 |
-  | unused_pub_error | true         | _          | => unused_pub_ok   |
-  | unused_pub_error | false        | true       | => unused_pub_ok   |
-  | unused_pub_error | false        | false      | => unused_pub_e518 |
+  | mode                              | area_ignored | has_caller | => verdict         |
+  | unused_pub_off                    | _            | _          | => unused_pub_ok   |
+  | unused_pub_warn, unused_pub_error | true         | _          | => unused_pub_ok   |
+  | unused_pub_warn, unused_pub_error | false        | true       | => unused_pub_ok   |
+  | unused_pub_warn                   | false        | false      | => unused_pub_w518 |
+  | unused_pub_error                  | false        | false      | => unused_pub_e518 |
 }
 
 pub grid ts_app_identity_codec_policy(dir: CodecDir, is_branded_handle: Bool, requires_sorting: Bool, representation_matches: Bool) -> Bool

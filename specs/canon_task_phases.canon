@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_task
 
@@ -17,36 +17,32 @@ enum TaskAbortVerdict = abort_allowed | abort_rejected_non_task | abort_blocked_
 grid two_phase_access_verdict(phase: TaskAuthoringPhase, blind_spec_reads: Bool, access: ToolAccessKind) -> PhaseAccessVerdict
   because "Two-phase feature tasks lock owned code (and optionally blind code reads) during spec_phase, then freeze specs during code_phase."
 {
-  | phase      | blind_spec_reads | access          | => verdict                |
-  | spec_phase | true             | read_owned_code | => phase_deny_blind_read  |
-  | spec_phase | false            | read_owned_code | => phase_allow            |
-  | spec_phase | _                | edit_code       | => phase_deny_code_locked |
-  | spec_phase | _                | edit_spec       | => phase_allow            |
-  | code_phase | _                | read_owned_code | => phase_allow            |
-  | code_phase | _                | edit_code       | => phase_allow            |
-  | code_phase | _                | edit_spec       | => phase_deny_spec_locked |
+  | phase      | blind_spec_reads | access                     | => verdict                |
+  | spec_phase | true             | read_owned_code            | => phase_deny_blind_read  |
+  | spec_phase | false            | read_owned_code            | => phase_allow            |
+  | spec_phase | _                | edit_code                  | => phase_deny_code_locked |
+  | spec_phase | _                | edit_spec                  | => phase_allow            |
+  | code_phase | _                | read_owned_code, edit_code | => phase_allow            |
+  | code_phase | _                | edit_spec                  | => phase_deny_spec_locked |
 }
 
 grid cross_area_move_verdict(move_kind: CrossAreaMoveKind, is_allow_weaken: Bool) -> AntiWeakeningVerdict
   because "AST-identical cross-area symbol moves preserve existing domain contracts across file splits without requiring allow_weaken, while modified moves still require explicit exemption."
 {
-  | move_kind          | is_allow_weaken | => verdict                  |
-  | identical_ast_move | _               | => diff_allowed             |
-  | modified_ast_move  | true            | => diff_allowed             |
-  | modified_ast_move  | false           | => weakening_violation_e705 |
-  | unmoved_removal    | true            | => diff_allowed             |
-  | unmoved_removal    | false           | => weakening_violation_e705 |
+  | move_kind                          | is_allow_weaken | => verdict                  |
+  | identical_ast_move                 | _               | => diff_allowed             |
+  | modified_ast_move, unmoved_removal | true            | => diff_allowed             |
+  | modified_ast_move, unmoved_removal | false           | => weakening_violation_e705 |
 }
 
 grid task_abort_policy(target_kind: TaskAbortTarget, via_hook: Bool, unlocked: Bool) -> TaskAbortVerdict
   because "Pre-tool hooks block task abort while locked, while CLI abort validates both filename and canon task header before deleting."
 {
-  | target_kind         | via_hook | unlocked | => verdict                 |
-  | _                   | true     | false    | => abort_blocked_locked    |
-  | _                   | true     | true     | => abort_allowed           |
-  | valid_task_file     | false    | _        | => abort_allowed           |
-  | malformed_task_file | false    | _        | => abort_rejected_non_task |
-  | non_task_manifest   | false    | _        | => abort_rejected_non_task |
+  | target_kind                            | via_hook | unlocked | => verdict                 |
+  | _                                      | true     | false    | => abort_blocked_locked    |
+  | _                                      | true     | true     | => abort_allowed           |
+  | valid_task_file                        | false    | _        | => abort_allowed           |
+  | malformed_task_file, non_task_manifest | false    | _        | => abort_rejected_non_task |
 }
 
 law live_two_phase_access_matches [pure]
@@ -92,4 +88,51 @@ example "cross area move matrix"
   expect cross_area_move_verdict(unmoved_removal, false) == weakening_violation_e705
   expect task_abort_policy(non_task_manifest, false, true) == abort_rejected_non_task
   expect task_abort_policy(valid_task_file, true, false) == abort_blocked_locked
+}
+
+-- Dogfood Canon 0.9 structural mixins (...MixIn) for task phase records and events.
+record TaskScopeMeta {
+  area_count: Int
+  strict: Bool
+} where self.area_count >= 1
+
+record TaskRunSummary {
+  ...TaskScopeMeta
+  passed: Bool
+}
+
+record TaskEventMeta {
+  step_id: Int
+}
+
+type TaskPhaseEvent = phase_locked { ...TaskEventMeta, area_name: String } | phase_verified { ...TaskEventMeta, gates_passed: Int }
+
+rule task_event_step(ev: TaskPhaseEvent) -> Int
+  because "Extracts the mixed-in step_id field from any TaskPhaseEvent variant."
+  = match ev {
+    | phase_locked { let step_id, .. } => step_id
+    | phase_verified { let step_id, .. } => step_id
+  }
+
+law task_run_summary_inherits_scope_refinement [pure]
+  because "TaskRunSummary inherits TaskScopeMeta's area_count >= 1 refinement via ...TaskScopeMeta."
+{
+  for any s: TaskRunSummary:
+    s.area_count >= 1
+}
+
+law task_phase_event_mixin_preserves_step [pure]
+  because "Both TaskPhaseEvent variants expose the mixed-in step_id field identically."
+{
+  for any sid: Int(min: 1, max: 20), gates: Int(min: 0, max: 10):
+    task_event_step(phase_locked { step_id: sid, area_name: "canon_task" }) == sid and task_event_step(phase_verified { step_id: sid, gates_passed: gates }) == sid
+}
+
+example "task phase structural mixins"
+  because "Exercises record-to-record ...TaskScopeMeta and union variant ...TaskEventMeta spreads."
+{
+  let summary = TaskRunSummary { area_count: 2, strict: true, passed: true }
+  expect summary.area_count == 2 and summary.strict and summary.passed
+  expect task_event_step(phase_locked { step_id: 1, area_name: "canon_core" }) == 1
+  expect task_event_step(phase_verified { step_id: 2, gates_passed: 7 }) == 2
 }

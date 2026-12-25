@@ -15,19 +15,18 @@ import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-table
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { unwrapType } from '../../core/types.ts';
 import { PY_KEYWORDS, pyTypeKey } from './codegen/context.ts';
+import {
+  buildPydanticPeerCatalog,
+  collectPubTypeNames,
+  collectRecordFieldAliasKeys,
+  computePydanticEmittedKeys,
+  emitPydanticCrossAreaImports,
+  PYDANTIC_RESERVED_NAMES,
+  type PydanticPeerCatalog,
+} from './codegen/pydantic-modular.ts';
 import { emitPydanticHelpersBlock } from './codegen/pydantic-refinements.ts';
 import { emitPydanticTypeDecl, pascalVariantSuffix, topoSortPydanticTypes, type PydanticEmitState } from './codegen/pydantic-types.ts';
 import { collectNamedFieldAliasMap } from './codegen/pydantic-v09.ts';
-
-function collectPubTypeNames(area: AreaEnv): ReadonlySet<string> {
-  const pub = new Set<string>();
-  for (const d of area.spec.decls) {
-    if ((d.kind === 'TypeDecl' || d.kind === 'RecordDecl' || d.kind === 'EnumDecl' || d.kind === 'LatticeDecl') && d.isPub === true) {
-      pub.add(d.name.name);
-    }
-  }
-  return pub;
-}
 
 function collectMaxDepthByKey(area: AreaEnv, program: ProgramEnv): ReadonlyMap<string, number> {
   const out = new Map<string, number>();
@@ -84,6 +83,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   const baseMeta = resolveAreaAppCodec(area, manifestCodec, 'python', program);
   const meta = applyPydanticEnumOverrides(baseMeta, area, program, cfg);
 
+  const peerCatalog = ctx.options?.pydanticPeerCatalog as PydanticPeerCatalog | undefined;
   const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea, PY_KEYWORDS);
   const ordered = topoSortPydanticTypes(tables.orderedTypes);
@@ -91,60 +91,83 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   const enforcePubOnly = cfg?.pub_only === true || (cfg?.pub_only === undefined && pubNames.size > 0);
 
   const nameByKey = new Map<string, string>();
+  const exportedKeys = new Set<string>();
   const exportedSymbols: string[] = [];
-  const enumWireByKey = new Map<string, ReadonlyMap<string, string>>();
-  const usedNames = new Set<string>([
-    'BaseModel',
-    'ConfigDict',
-    'Field',
-    'AfterValidator',
-    'BeforeValidator',
-    'WrapValidator',
-    'TypeAdapter',
-    'model_validator',
-    'PydanticCustomError',
-  ]);
+  const externalOwnedKeys = new Set<string>();
+  const externalOwnerByKey = new Map<string, { readonly areaName: string; readonly ownerSym: string }>();
+  const externalKeyByLocalName = new Map<string, string>();
+  const enumWireByKey = new Map<string, ReadonlyMap<string, string | number>>();
+  const usedNames = new Set<string>(PYDANTIC_RESERVED_NAMES);
 
-  for (const td of ordered) {
-    const isLocal = td.areaName === area.areaName;
-    const isExported = isLocal && (!enforcePubOnly || pubNames.has(td.origName));
-    const baseName = isExported ? td.tsName : `_${td.tsName.replace(/^_+/, '')}`;
-    let finalName = baseName;
+  const allocName = (base: string): string => {
+    let finalName = base;
     while (usedNames.has(finalName)) finalName = `${finalName}_`;
     usedNames.add(finalName);
+    return finalName;
+  };
+
+  for (const td of ordered) {
+    if (td.areaName !== area.areaName) continue;
+    if (enforcePubOnly && !pubNames.has(td.origName)) continue;
+    const finalName = allocName(td.tsName);
     nameByKey.set(td.key, finalName);
-    if (isExported) {
-      exportedSymbols.push(finalName);
-      const u = unwrapType(td.semType);
-      if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
-        const memConst = `${finalName
-          .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-          .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-          .replace(/[^A-Za-z0-9]+/g, '_')
-          .replace(/^_+|_+$/g, '')
-          .toUpperCase()}_MEMBERS`;
-        exportedSymbols.push(memConst);
+    exportedKeys.add(td.key);
+    exportedSymbols.push(finalName);
+    const u = unwrapType(td.semType);
+    if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
+      const memConst = `${finalName
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        .replace(/[^A-Za-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .toUpperCase()}_MEMBERS`;
+      exportedSymbols.push(memConst);
+    }
+  }
+
+  for (const td of ordered) {
+    if (!nameByKey.has(td.key)) {
+      const owner = peerCatalog !== undefined && td.areaName !== area.areaName ? peerCatalog.byArea.get(td.areaName) : undefined;
+      if (owner !== undefined && owner.exportedKeys.has(td.key)) {
+        const ownerSym = owner.ownerPyNameByKey.get(td.key)!;
+        const finalName = allocName(`_${ownerSym.replace(/^_+/, '')}`);
+        nameByKey.set(td.key, finalName);
+        externalOwnedKeys.add(td.key);
+        externalOwnerByKey.set(td.key, { areaName: td.areaName, ownerSym });
+        externalKeyByLocalName.set(finalName, td.key);
+      } else {
+        nameByKey.set(td.key, allocName(`_${td.tsName.replace(/^_+/, '')}`));
       }
     }
     const u = unwrapType(td.semType);
     if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
       const opts = codecForTypeEntry(td.areaName, td.origName, meta);
-      const m = new Map<string, string>();
+      const m = new Map<string, string | number>();
       for (const mem of u.members) {
-        m.set(mem, opts.enum_variants?.[mem] ?? mem);
+        if (u.intValues !== undefined) {
+          m.set(mem, u.intValues.get(mem)!);
+        } else {
+          m.set(mem, opts.enum_variants?.[mem] ?? mem);
+        }
       }
       enumWireByKey.set(td.key, m);
     }
   }
 
+  const emittedKeys =
+    (enforcePubOnly || cfg?.wire_only === true) && exportedKeys.size > 0
+      ? computePydanticEmittedKeys(ordered, exportedKeys, externalOwnedKeys, collectRecordFieldAliasKeys(area, program))
+      : undefined;
+
   // Reserve collision-free variant model names and export those belonging to pub unions.
   const variantModelNamesByKey = new Map<string, Map<string, string>>();
   for (const td of ordered) {
+    if (externalOwnedKeys.has(td.key) || (emittedKeys !== undefined && !emittedKeys.has(td.key))) continue;
     const u = unwrapType(td.semType);
     if (td.isAlias || u.kind !== 'union') continue;
     const pyName = nameByKey.get(td.key)!;
     const opts = codecForTypeEntry(td.areaName, td.origName, meta);
-    const isUntagged = opts.union_style === 'untagged_exclusive';
+    const isUntagged = opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged';
     const isLocalPub = td.areaName === area.areaName && (!enforcePubOnly || pubNames.has(td.origName));
     const vMap = new Map<string, string>();
     for (const vn of u.variants.keys()) {
@@ -158,7 +181,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     variantModelNamesByKey.set(td.key, vMap);
   }
 
-  const globalEnumWire = new Map<string, string>();
+  const globalEnumWire = new Map<string, string | number>();
   const ambiguousEnumMems = new Set<string>();
   for (const m of enumWireByKey.values()) {
     for (const [k, v] of m) {
@@ -173,6 +196,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     }
   }
 
+  const usedExternalKeys = new Set<string>();
   const state: PydanticEmitState = {
     meta,
     nameByKey,
@@ -187,10 +211,16 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     deferredAdapters: [],
     maxDepthByKey: collectMaxDepthByKey(area, program),
     recordFieldAliasByKey: collectNamedFieldAliasMap(area, program, nameByKey),
+    recordFieldAttrByKey: new Map(),
+    recordRestFieldByKey: new Map(),
+    externalOwnedKeys,
+    externalKeyByLocalName,
+    usedExternalKeys,
   };
 
   const bodyLines: string[] = [];
   for (const td of ordered) {
+    if (externalOwnedKeys.has(td.key) || (emittedKeys !== undefined && !emittedKeys.has(td.key))) continue;
     const pyName = nameByKey.get(td.key)!;
     emitPydanticTypeDecl(bodyLines, td as OrderedTypeEntry, pyName, state);
   }
@@ -220,6 +250,17 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   }
   if (state.usedPydanticImports.has('PydanticCustomError')) {
     headerLines.push('from pydantic_core import PydanticCustomError');
+  }
+  if (peerCatalog !== undefined && usedExternalKeys.size > 0) {
+    const crossImports = emitPydanticCrossAreaImports(
+      area.areaName,
+      usedExternalKeys,
+      nameByKey,
+      externalOwnerByKey,
+      peerCatalog,
+      cfg?.imports,
+    );
+    if (crossImports.length > 0) headerLines.push('', ...crossImports);
   }
   headerLines.push('');
 
@@ -255,10 +296,22 @@ export const pythonPydanticEmitter: CanonEmitter = {
     const suffix = cfg?.pydantic_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
     const defaultDir = cfg?.out_dir ?? fallbackOutDir;
+    const irProgram = stripGhostIr(lowerProgram(program));
+    const peerCatalog = buildPydanticPeerCatalog(
+      program,
+      irProgram,
+      areaName => cfg?.areas?.[areaName] ?? defaultDir,
+      areaName => areaPyFileName(areaName, suffix),
+      cfg?.pub_only,
+    );
+    const emitOptions: Readonly<Record<string, unknown>> = { ...options, pydanticPeerCatalog: peerCatalog };
     return program.areaOrder.map(area => {
       const dir = cfg?.areas?.[area.areaName] ?? defaultDir;
       const file = areaPyFileName(area.areaName, suffix);
-      return { path: dir.length > 0 ? `${dir}/${file}` : file, content: generatePythonPydanticCode({ area, program, options }) };
+      return {
+        path: dir.length > 0 ? `${dir}/${file}` : file,
+        content: generatePythonPydanticCode({ area, program, options: emitOptions }),
+      };
     });
   },
 };

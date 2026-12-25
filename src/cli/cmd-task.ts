@@ -68,7 +68,7 @@ function loadTaskSession(
   }
 
   const effectiveDraft = effectiveTaskDraft(parsed.ast.verify.draft === true, parsedFlags.values.draft === true);
-  const opts = { strictImportsOnly: cfgRes.hasConfigFile, draft: effectiveDraft };
+  const opts = { strictImportsOnly: cfgRes.hasConfigFile, draft: effectiveDraft, manifestCodec: cfgRes.config.codec };
   return {
     ok: true,
     all: parsedFlags.values.all === true,

@@ -2,21 +2,53 @@
  * Pydantic v2 type expression renderer (split from `pydantic-types.ts` to stay ≤ 400L).
  */
 
-import { codecForType, wireEnumMembers } from '../../../core/app-codec.ts';
+import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { pyTypeKey } from './context.ts';
+import { allocateUniquePyIdents, pyTypeKey } from './context.ts';
 import { formatFieldConstraintArgs, pyStr, STRING_FORMAT_PATTERNS } from './pydantic-refinements.ts';
 import type { PydanticEmitState } from './pydantic-types.ts';
 import { emitPydanticDecimalType, emitPydanticDurationType, emitPydanticIntervalType, emitPydanticTimestampType } from './pydantic-v09.ts';
 
 function typeRefName(t: SemType, state: PydanticEmitState): string | undefined {
   if ('area' in t && typeof t.area === 'string' && 'name' in t && typeof t.name === 'string') {
-    return state.nameByKey.get(pyTypeKey(t.area, t.name));
+    const key = pyTypeKey(t.area, t.name);
+    const resolved = state.nameByKey.get(key);
+    if (resolved !== undefined && state.externalOwnedKeys?.has(key)) {
+      state.usedExternalKeys?.add(key);
+    }
+    return resolved;
   }
   return undefined;
+}
+
+function pydanticMapKeyMode(t: SemType, meta: AppCodecMeta, opts: CodecOptions, seen: Set<SemType> = new Set()): unknown {
+  if (seen.has(t)) return 'default';
+  seen.add(t);
+  const u = unwrapType(t);
+  if (u.kind === 'record') {
+    const rOpts = codecForType(u, meta, opts);
+    const names = [...u.fields.keys()].filter(fn => u.restField === undefined || fn !== u.restField.name);
+    const attrs = allocateUniquePyIdents(names, new Set(['model_config', 'model_fields', 'model_validate', 'model_dump']));
+    const fields: Record<string, unknown> = {};
+    names.forEach((fn, i) => {
+      const ft = u.fields.get(fn)!;
+      const m = pydanticMapKeyMode(ft, meta, codecForType(ft, meta, rOpts), seen);
+      if (m !== 'default') fields[attrs[i]!] = m;
+    });
+    return Object.keys(fields).length > 0 ? { fields } : 'default';
+  }
+  if (u.kind === 'tuple') {
+    const elems = u.elems.map(el => pydanticMapKeyMode(el, meta, codecForType(el, meta, opts), seen));
+    return elems.some(m => m !== 'default') ? { tuple: elems } : 'default';
+  }
+  if (u.kind === 'list' || u.kind === 'set') {
+    const inner = pydanticMapKeyMode(u.elem, meta, codecForType(u.elem, meta, opts), seen);
+    return inner !== 'default' ? { list: inner } : 'default';
+  }
+  return mapKeyModeSpec(t, meta, opts);
 }
 
 /** Converts a Canon `SemType` into a Pydantic v2 / Python 3.12+ type annotation string. */
@@ -218,7 +250,7 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
       const kOpts = codecForType(u.key, state.meta, opts);
       const kPy = semTypeToPydanticExpr(u.key, kOpts, state);
       const vPy = semTypeToPydanticExpr(u.value, codecForType(u.value, state.meta, opts), state);
-      const keyMode = mapKeyModeSpec(u.key, state.meta, kOpts);
+      const keyMode = pydanticMapKeyMode(u.key, state.meta, kOpts);
       const modeJson = JSON.stringify(keyMode);
       const needsTs = modeJson.includes('"timestamp"');
       const needsDec = modeJson.includes('"decimal"');
@@ -236,7 +268,17 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
         keyMode === 'default'
           ? 'AfterValidator(_check_unique_map_keys)'
           : `AfterValidator(lambda _es: _check_unique_map_keys(_es, ${modeJson}))`;
-      return `Annotated[list[Annotated[tuple[${kPy}, ${vPy}], BeforeValidator(_coerce_list_to_tuple)]], ${dupCheck}]`;
+      const lenArgs = formatFieldConstraintArgs({
+        min_length: u.lenBounds !== undefined && u.lenBounds.min > 0 ? u.lenBounds.min : undefined,
+        max_length: u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? u.lenBounds.max : undefined,
+      });
+      const metas: string[] = [];
+      if (lenArgs.length > 0) {
+        state.usedPydanticImports.add('Field');
+        metas.push(`Field(${lenArgs.join(', ')})`);
+      }
+      metas.push(dupCheck);
+      return `Annotated[list[Annotated[tuple[${kPy}, ${vPy}], BeforeValidator(_coerce_list_to_tuple)]], ${metas.join(', ')}]`;
     }
     case 'result': {
       const okPy = semTypeToPydanticExpr(u.ok, codecForType(u.ok, state.meta, opts), state);

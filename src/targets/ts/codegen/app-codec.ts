@@ -1,8 +1,8 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
+import { tsMapKeyModeSpec } from './zod-v09.ts';
 import { isIdentityCodec } from './app-codec-identity.ts';
 import {
   compileRestRecordDecodeBody,
@@ -384,9 +384,16 @@ export function compileDecodeValueExpr(
     }
     case 'map': {
       const kOpts = codecForType(u.key, meta, opts);
-      const keyMode = mapKeyModeSpec(u.key, meta, kOpts);
-      const modeArg = keyMode === 'default' ? '' : `, ${JSON.stringify(keyMode)}`;
-      return `_dMap(${rawExpr}, ${pathExpr}, ${errsVar}, (_rk, _rp) => ${subDec('_rk', u.key, '_rp', kOpts)}, (_rv, _rp) => ${subDec('_rv', u.value, '_rp')}${modeArg})`;
+      const keyMode = tsMapKeyModeSpec(u.key, meta, kOpts);
+      const hasBounds = u.lenBounds !== undefined && (u.lenBounds.min > 0 || u.lenBounds.max < Number.MAX_SAFE_INTEGER);
+      const minL = u.lenBounds !== undefined ? u.lenBounds.min : 0;
+      const maxL = u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? u.lenBounds.max : 'Infinity';
+      const extraArgs = hasBounds
+        ? `, ${JSON.stringify(keyMode)}, ${minL}, ${maxL}`
+        : keyMode === 'default'
+          ? ''
+          : `, ${JSON.stringify(keyMode)}`;
+      return `_dMap(${rawExpr}, ${pathExpr}, ${errsVar}, (_rk, _rp) => ${subDec('_rk', u.key, '_rp', kOpts)}, (_rv, _rp) => ${subDec('_rv', u.value, '_rp')}${extraArgs})`;
     }
     default:
       return rawExpr;

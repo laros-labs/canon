@@ -146,7 +146,7 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list, cov:
             diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Reachable initial law '{ln}' failed: {_to_json_safe(_get(f0, 'witness'))}", area)); return ran
         prefix = traces[r] if r < len(traces) else []
         for si in range(max_steps):
-            call = (om.ActionCall(action=prefix[si]["action"], args=prefix[si].get("args") or {}) if hasattr(om, "ActionCall") else prefix[si]) if si < len(prefix) else None
+            call = _decode_example_call(om, prefix[si], payload) if si < len(prefix) else None
             if call is None or not om.can_run_action(cur, call): call = _sample_action_call(om, cur, rng, payload, True)
             if call is None: break
             try: sr = om.step_action(cur, call)
@@ -164,6 +164,27 @@ def _run_unbound_reachable_laws(om, payload: dict, hits: dict, diags: list, cov:
                         if _oracle_trace_fails(om, s0, cand): cur_tr, ch = cand, True; break
                 ln = _get(lf, "law")
                 diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Reachable law '{ln}' failed at step {si} (trace={_to_json_safe(cur_tr)}): {_to_json_safe(_get(lf, 'witness'))}", area)); return ran
+            cur = nxt
+    for ht in (payload.get("hydrateTraces") or []):
+        ran += 1
+        tr = _revive_json(ht.get("initialTrace") or {})
+        s0 = _apply_witness_initial_state(om, om.create_initial_state(tr.get("bounds")), tr, payload)
+        mem, cur, raw_calls = om.init_law_memory(s0), s0, []
+        if (f0 := om.check_initial_laws(s0, mem, {"hits": hits, "cov": cov})) is not None:
+            ln = _get(f0, "law")
+            diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Reachable initial law '{ln}' failed: {_to_json_safe(_get(f0, 'witness'))}", area)); return ran
+        for si, raw_st in enumerate(ht.get("steps") or []):
+            call = _decode_example_call(om, raw_st, payload)
+            if call is None or not om.can_run_action(cur, call): break
+            try: sr = om.step_action(cur, call)
+            except Exception as exc:
+                if type(exc).__name__ == "SpecExecutionAbortError": break
+                diags.append(_diag("E506", sf, span, f"Oracle action '{_get(call, 'action')}' aborted: {exc}", area)); return ran
+            raw_calls.append(call)
+            nxt = _get(sr, "next_state", "nextState"); mem = om.advance_law_memory(cur, mem, call, nxt, _get(sr, "outcome"))
+            if (lf := om.check_step_laws(cur, call, nxt, _get(sr, "outcome"), mem, {"hits": hits, "cov": cov})) is not None:
+                ln = _get(lf, "law")
+                diags.append(_diag("E506", l_files.get(ln, sf), l_spans.get(ln, span), f"Reachable law '{ln}' failed at hydrate step {si} (trace={_to_json_safe(raw_calls)}): {_to_json_safe(_get(lf, 'witness'))}", area)); return ran
             cur = nxt
     for cl in (getattr(om, "CONDITIONAL_LAWS", ()) or ()):
         if _get(cl, "mode") == "reachable" and not (_get(cl, "adapters") or []) and hits.get(_get(cl, "name"), 0) == 0:

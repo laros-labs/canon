@@ -8,16 +8,17 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 
 ## Syntax
 
-| Code   | Meaning                                                          |
-| ------ | ---------------------------------------------------------------- |
-| `E101` | Unexpected token (including header clauses on a `fragment area`) |
-| `E102` | Unterminated string                                              |
-| `E103` | Unsupported spec version                                         |
-| `E104` | Reserved keyword                                                 |
-| `E105` | Area file mismatch                                               |
-| `E106` | Malformed grid columns                                           |
-| `E107` | Binder in grid pattern                                           |
-| `E108` | Invalid identifier case                                          |
+| Code   | Meaning                                                           |
+| ------ | ----------------------------------------------------------------- |
+| `E101` | Unexpected token (including header clauses on a `fragment area`)  |
+| `E102` | Unterminated string                                               |
+| `E103` | Unsupported spec version                                          |
+| `E104` | Reserved keyword                                                  |
+| `E105` | Area file mismatch                                                |
+| `E106` | Malformed grid columns                                            |
+| `E107` | Binder in grid pattern                                            |
+| `E108` | Invalid identifier case                                           |
+| `E109` | Right-hand side of `\|>` pipe is not a call expression (`f(...)`) |
 
 ## Names and types
 
@@ -96,24 +97,31 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 
 ## State and verification
 
-| Code   | Meaning                                                                                 |
-| ------ | --------------------------------------------------------------------------------------- |
-| `E401` | Example failed                                                                          |
-| `E402` | Example called an action whose requirements failed                                      |
-| `E403` | Generated Python law failed or could not decode a value                                 |
-| `E404` | Required construct outside the static Alloy subset                                      |
-| `E405` | Dead action                                                                             |
-| `W406` | Vacuous law                                                                             |
-| `E407` | Dangling entity reference                                                               |
-| `E408` | Assume references mutable state                                                         |
-| `E410` | Atom bound exceeded during verification                                                 |
-| `W411` | Example requires an external function during testing                                    |
-| `W412` | Possibly dead action                                                                    |
-| `W413` | Law outside the static Alloy subset                                                     |
-| `W414` | Draft statement hole hit                                                                |
-| `W415` | Cartesian law quantifier product                                                        |
-| `E426` | Unindexed `instances(...)` scan in a `StorePort` spec (use an index or `scan_all(...)`) |
-| `W431` | Explicit full scan `scan_all(...)` in `StorePort` code                                  |
+| Code   | Meaning                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E401` | Example failed                                                                                                                                                                     |
+| `E402` | Example called an action whose requirements failed                                                                                                                                 |
+| `E403` | Generated Python law failed or could not decode a value                                                                                                                            |
+| `E404` | Required construct outside the static Alloy subset                                                                                                                                 |
+| `E405` | Dead action                                                                                                                                                                        |
+| `W406` | Vacuous law                                                                                                                                                                        |
+| `E407` | Dangling entity reference                                                                                                                                                          |
+| `E408` | Assume references mutable state                                                                                                                                                    |
+| `E410` | Atom bound exceeded during verification                                                                                                                                            |
+| `W411` | Example requires an external function during testing                                                                                                                               |
+| `W412` | Possibly dead action                                                                                                                                                               |
+| `W413` | Law outside the static Alloy subset                                                                                                                                                |
+| `W414` | Draft statement hole hit                                                                                                                                                           |
+| `W415` | Cartesian law quantifier product                                                                                                                                                   |
+| `E420` | Entity declares more than one `key` field                                                                                                                                          |
+| `E421` | Invalid `StorePort` entity annotation (`key`, `index`, `unique`, or `acyclic` references an unknown or `ghost` field, invalid key type, duplicate index name, or empty field list) |
+| `E422` | Attempt to mutate an immutable entity `key` field                                                                                                                                  |
+| `E423` | `StorePort` area touches an unkeyed entity                                                                                                                                         |
+| `E424` | Invalid `next_seq(state.<field>)` usage (outside actions/effects, in a combinator lambda, or targeting a foreign, unknown, `ghost`, non-`var`, or non-`Int` state field)           |
+| `E425` | Invalid `acyclic` declaration (field is not optional self-entity `E?`, or `max_hops` is outside `1..64`)                                                                           |
+| `E426` | Unindexed `instances(...)` scan in a `StorePort` spec (use an index or `scan_all(...)`)                                                                                            |
+| `E427` | Executable `terminal(...)` does not directly traverse an `acyclic` field                                                                                                           |
+| `W431` | Explicit full scan `scan_all(...)` in `StorePort` code                                                                                                                             |
 
 ## Bindings and boundaries
 

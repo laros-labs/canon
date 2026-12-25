@@ -4,35 +4,21 @@ import { join } from 'node:path';
 import {
   buildCanonicalTraceFromExample,
   clauseMatchesTarget,
-  collectBoundSchemaTargets,
   collectCalledBindsFnEndpointKeys,
-  collectExampleEvaluatedValues,
-  collectMatchingSchemaValues,
   evaluateTransplantedBaseRepro,
   exampleUsesBoundSchema,
   exampleUsesExternalBindsFnForTarget,
-  extractRawCodecOpts,
   getOrLowerArea,
   makeDiagnostic,
-  mergeCodecOptions,
-  parseAstCodecOpts,
-  resolveFieldOptionMode,
-  resolveWireFieldName,
-  resolveWireMemberName,
-  unwrapType,
   verifySingleExample,
   type AreaEnv,
-  type BoundSchemaTarget,
   type CanonConfig,
-  type CanonValue,
-  type CodecOptions,
   type Diagnostic,
   type ExampleDecl,
   type IrArea,
   type IrExample,
   type ProgramEnv,
   type ReproEntry,
-  type SemType,
   type SourceFileInput,
   type TaskContractFile,
 } from '../core/index.ts';
@@ -42,8 +28,7 @@ import { resolvePythonExecutable, resolvePythonTargetConfig } from '../targets/p
 import { runPythonAreaTests } from '../targets/python/test-runner.ts';
 import { ensureCachedBaseWorktree } from './task-git.ts';
 import { isBindsReproCandidate } from './task-repro-binds.ts';
-
-type BindsSchemaClause = BoundSchemaTarget['clause'];
+import { collectExampleSchemaTargets, groupExampleSchemaWireSamples } from './task-repro-python-wire.ts';
 
 export type PythonReproParams =
   | {
@@ -97,127 +82,6 @@ function emitAllPythonOracles(program: ProgramEnv, targetAreaName: string, outGe
     }
   }
   return { oracleCode, oracleFileName };
-}
-
-function canonValToPyWire(v: CanonValue, type: SemType, opts: CodecOptions): unknown {
-  const u = unwrapType(type);
-  switch (v.kind) {
-    case 'unit':
-      return null;
-    case 'bool':
-    case 'string':
-      return v.value;
-    case 'int':
-      return { $int: v.value.toString() };
-    case 'timestamp':
-      return opts.wire === 'string' ? v.ticks.toString() : { $int: v.ticks.toString() };
-    case 'duration':
-      return { $int: v.ticks.toString() };
-    case 'enum':
-    case 'lattice':
-      return resolveWireMemberName(v.member, opts);
-    case 'handle':
-      return `${v.entityKind}#${v.id}`;
-    case 'opaque_val':
-      return v.id;
-    case 'opaque':
-      return v.typeLabel;
-    case 'option':
-      return v.value === null ? null : canonValToPyWire(v.value, u.kind === 'option' ? u.elem : type, opts);
-    case 'result':
-      return { ok: v.ok, value: canonValToPyWire(v.value, u.kind === 'result' ? (v.ok ? u.ok : u.err) : type, opts) };
-    case 'set':
-    case 'list':
-      return v.elements.map(e => canonValToPyWire(e, u.kind === 'list' || u.kind === 'set' ? u.elem : type, opts));
-    case 'tuple':
-      return v.elements.map((e, i) => canonValToPyWire(e, u.kind === 'tuple' ? (u.elems[i] ?? type) : type, opts));
-    case 'map':
-      return {
-        $map: v.entries.map(e => [
-          canonValToPyWire(e.key, u.kind === 'map' ? u.key : type, opts),
-          canonValToPyWire(e.value, u.kind === 'map' ? u.value : type, opts),
-        ]),
-      };
-    case 'union': {
-      const ats = u.kind === 'union' ? (u.variants.get(v.variant) ?? []) : [];
-      const args = v.args.map((a, i) => canonValToPyWire(a, ats[i] ?? type, opts));
-      return args.length > 0 ? { kind: v.variant, args } : { kind: v.variant };
-    }
-    case 'record': {
-      const out: Record<string, unknown> = {};
-      for (const f of v.fields) {
-        const ft = u.kind === 'record' ? (u.fields.get(f.name) ?? type) : type;
-        const wf = resolveWireFieldName(f.name, opts);
-        if (
-          unwrapType(ft).kind === 'option' &&
-          f.value.kind === 'option' &&
-          f.value.value === null &&
-          ['omit', 'undefined'].includes(resolveFieldOptionMode(f.name, wf, opts))
-        )
-          continue;
-        out[wf] = canonValToPyWire(f.value, ft, opts);
-      }
-      return out;
-    }
-  }
-}
-
-function groupExampleSchemaWireSamples(
-  irEx: IrExample,
-  irArea: IrArea,
-  area: AreaEnv,
-  program: ProgramEnv,
-  config: CanonConfig,
-  fallbackProgram?: ProgramEnv,
-) {
-  const evaluated = collectExampleEvaluatedValues(irEx, irArea, area, program);
-  if (!evaluated.ok) return evaluated;
-  const byArea = new Map<
-    string,
-    { readonly area: AreaEnv; readonly bySchema: Record<string, unknown[]>; readonly extraClauses: BindsSchemaClause[] }
-  >();
-  for (const item of evaluated.values) {
-    for (const target of collectBoundSchemaTargets(item.type, program, fallbackProgram, 'python')) {
-      const matches: { readonly val: CanonValue; readonly type: SemType }[] = [];
-      collectMatchingSchemaValues(item.val, item.type, target.ownerArea.areaName, target.typeName, matches);
-      if (matches.length === 0) continue;
-      const opts = mergeCodecOptions(
-        config.codec,
-        parseAstCodecOpts(extractRawCodecOpts(target.ownerArea.header.clauses.find(c => c.kind === 'codec'))),
-        parseAstCodecOpts(extractRawCodecOpts(target.clause)),
-      );
-      let b = byArea.get(target.ownerArea.areaName);
-      if (b === undefined) {
-        b = { area: target.ownerArea, bySchema: {}, extraClauses: [] };
-        byArea.set(target.ownerArea.areaName, b);
-      }
-      if (!target.ownerArea.header.clauses.includes(target.clause) && !b.extraClauses.includes(target.clause))
-        b.extraClauses.push(target.clause);
-      b.bySchema[target.typeName] = [...(b.bySchema[target.typeName] ?? []), ...matches.map(m => canonValToPyWire(m.val, m.type, opts))];
-    }
-  }
-  return { ok: true as const, byArea };
-}
-
-function collectExampleSchemaTargets(irEx: IrExample, program: ProgramEnv, fallbackProgram?: ProgramEnv): BoundSchemaTarget[] {
-  const seen = new Set<string>();
-  const out: BoundSchemaTarget[] = [];
-  const addType = (t: SemType | undefined) => {
-    if (t === undefined) return;
-    for (const target of collectBoundSchemaTargets(t, program, fallbackProgram, 'python')) {
-      const k = `${target.ownerArea.areaName}::${target.typeName}`;
-      if (!seen.has(k)) {
-        seen.add(k);
-        out.push(target);
-      }
-    }
-  };
-  for (const g of irEx.givens) if (g.kind !== 'create') addType(g.type);
-  for (const st of irEx.stmts) {
-    if (st.kind === 'let') addType(st.declaredType ?? st.type);
-    else if (st.kind === 'step' && st.bind !== undefined) addType(st.bind.type);
-  }
-  return out;
 }
 
 async function runPyBindsCheck(

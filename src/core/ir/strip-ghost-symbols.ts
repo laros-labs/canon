@@ -1,5 +1,5 @@
 import { forEachSemType, unwrapType, type SemType } from '../types.ts';
-import type { IrArea, IrEffect, IrExpr, IrPat, IrProgram, IrRuleBody } from './types.ts';
+import type { IrArea, IrEffect, IrExpr, IrPat, IrPreEffect, IrProgram, IrRuleBody } from './types.ts';
 import { visitIrExpr } from './visit.ts';
 
 export interface GhostSymbols {
@@ -88,7 +88,19 @@ export function findObservableEffectNode(
   let found: IrExpr | null = null;
   visitIrExpr(expr, node => {
     if (found !== null) return false;
-    if (node.kind === 'builtin' && node.name === 'next_seq') {
+    if (node.kind === 'builtin' && (node.name === 'next_seq' || node.name === 'div_decimal')) {
+      found = node;
+      return false;
+    }
+    if (node.kind === 'binary' && (node.op === 'div' || node.op === 'mod')) {
+      found = node;
+      return false;
+    }
+    if (node.kind === 'call' && node.target.kind === 'binds_fn') {
+      found = node;
+      return false;
+    }
+    if (node.kind === 'call' && node.target.kind === 'builtin' && (node.target.name === 'next_seq' || node.target.name === 'div_decimal')) {
       found = node;
       return false;
     }
@@ -333,30 +345,35 @@ function collectGhostEntityFieldsFromEffects(effects: readonly IrEffect[], out: 
   }
 }
 
+function collectGhostEntityFieldsFromPreEffects(preEffects: readonly IrPreEffect[], out: Map<string, Set<string>>): void {
+  for (const pe of preEffects) {
+    if (pe.kind === 'create' || pe.kind === 'create_each') {
+      collectGhostEntityFieldsFromType(pe.entityType, out);
+      if (pe.kind === 'create_each') collectGhostEntityFieldsFromType(pe.itemType, out);
+      for (const f of pe.fields) collectGhostEntityFieldsFromType(f.fieldType, out);
+    } else if (pe.kind === 'let_expr') {
+      collectGhostEntityFieldsFromType(pe.type, out);
+    } else if (pe.kind === 'choose') {
+      collectGhostEntityFieldsFromType(pe.itemType, out);
+      if (pe.domain.kind === 'type') collectGhostEntityFieldsFromType(pe.domain.domainType, out);
+    }
+  }
+}
+
 export function collectGhostEntityFieldsFromArea(area: IrArea, out: Map<string, Set<string>>): void {
   for (const sf of area.stateFields) collectGhostEntityFieldsFromType(sf.type, out);
   for (const act of area.actions) {
     for (const p of act.params) collectGhostEntityFieldsFromType(p.type, out);
     collectGhostEntityFieldsFromType(act.returnType, out);
     collectGhostEntityFieldsFromType(act.errorType, out);
-    for (const pe of act.preEffects) {
-      if (pe.kind === 'create' || pe.kind === 'create_each') {
-        collectGhostEntityFieldsFromType(pe.entityType, out);
-        if (pe.kind === 'create_each') collectGhostEntityFieldsFromType(pe.itemType, out);
-        for (const f of pe.fields) collectGhostEntityFieldsFromType(f.fieldType, out);
-      } else if (pe.kind === 'let_expr') {
-        collectGhostEntityFieldsFromType(pe.type, out);
-      } else if (pe.kind === 'choose') {
-        collectGhostEntityFieldsFromType(pe.itemType, out);
-        if (pe.domain.kind === 'type') collectGhostEntityFieldsFromType(pe.domain.domainType, out);
-      }
-    }
+    collectGhostEntityFieldsFromPreEffects(act.preEffects, out);
     collectGhostEntityFieldsFromEffects(act.effects, out);
   }
   for (const q of area.queries) {
     for (const p of q.params) collectGhostEntityFieldsFromType(p.type, out);
     collectGhostEntityFieldsFromType(q.returnType, out);
     collectGhostEntityFieldsFromType(q.errorType, out);
+    collectGhostEntityFieldsFromPreEffects(q.preEffects, out);
   }
   for (const r of area.rules) {
     for (const p of r.params) collectGhostEntityFieldsFromType(p.type, out);
@@ -371,4 +388,15 @@ export function collectAreaGhostStateAndRules(area: IrArea, stateFields: Map<str
   const gr = new Set<string>();
   for (const r of area.rules) if (r.isGhost) gr.add(r.name);
   if (gr.size > 0) rules.set(area.areaName, gr);
+}
+
+export function collectProgramGhostSymbols(program: IrProgram): GhostSymbols {
+  const entityFields = new Map<string, Set<string>>();
+  const stateFields = new Map<string, Set<string>>();
+  const rules = new Map<string, Set<string>>();
+  for (const area of program.areaOrder) {
+    collectGhostEntityFieldsFromArea(area, entityFields);
+    collectAreaGhostStateAndRules(area, stateFields, rules);
+  }
+  return { stateFields, rules, entityFields };
 }

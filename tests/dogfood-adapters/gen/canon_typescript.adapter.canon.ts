@@ -9,6 +9,13 @@ export interface AdapterCapabilities { readonly concurrency: boolean; readonly h
 export interface ReplayRunResult<ActionOutcome = unknown, Projected = unknown> { readonly outcomes: readonly ActionOutcome[]; readonly projection: Projected; }
 export interface ReplayTwiceResult<ActionOutcome = unknown, Projected = unknown> { readonly matches: boolean; readonly first: ReplayRunResult<ActionOutcome, Projected>; readonly second: ReplayRunResult<ActionOutcome, Projected>; }
 export type BoundedSeed = number;
+export type FolderScope = { readonly in_folders: boolean; readonly in_except: boolean };
+export type RelativeExtRule = { readonly in_folders: boolean; readonly in_except: boolean; readonly is_relative: boolean; readonly has_allowed_ext: boolean };
+export type ScopedBoundaryCheck = { readonly kind: "ext_check"; readonly in_folders: boolean; readonly in_except: boolean; readonly is_relative: boolean; readonly has_allowed_ext: boolean } | { readonly kind: "forbid_check"; readonly in_folders: boolean; readonly in_except: boolean; readonly matches_forbidden: boolean };
+export type SchemaEmitBase = { readonly strict_extra: boolean; readonly transform_free: boolean; readonly max_depth: number };
+export type TsZodEmitConfig = { readonly strict_extra: boolean; readonly transform_free: boolean; readonly max_depth: number; readonly schema_tag: string; readonly opt_mode: "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish" };
+export type EmitSummary = { readonly schema_name: string; readonly is_pure_wire: boolean };
+export type SchemaEmitOutcome = { readonly kind: "zod_emitted"; readonly schema_name: string; readonly is_pure_wire: boolean; readonly combinator: "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish" } | { readonly kind: "schema_rejected"; readonly schema_name: string; readonly is_pure_wire: boolean; readonly reason: string };
 export interface CloneFilePhysicalRow { readonly identical: boolean; readonly in_allowlist_pair: boolean }
 export type CloneFileOracleRow = CloneFilePhysicalRow;
 export interface CanonTypescriptAtoms {  }

@@ -628,7 +628,7 @@ rule dummy() -> Int because "Keep area valid." = 1
     // Zero .transform( anywhere in emitted *WireSchema
     expect(out).not.toContain('.transform(');
     expect(out).toContain('export const STATUS_MEMBERS = ["open", "paid", "void"] as const;');
-    expect(out).toContain('export const EvenPosWireSchema = PositiveIntWireSchema.multipleOf(2);');
+    expect(out).toContain('export const EvenPosWireSchema = /* @__PURE__ */ (() => PositiveIntWireSchema.multipleOf(2))();');
     expect(out).toContain('z.uuid()');
     expect(out).toContain('z.email()');
     expect(out).toContain('z.iso.date()');

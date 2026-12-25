@@ -1,4 +1,4 @@
-import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { extractLinearIntBounds, extractRecordFieldLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import type { IrAction } from '../../../core/ir/types.ts';
 import { resolveStringSamplePool } from '../../../core/string-formats.ts';
@@ -172,8 +172,29 @@ export function compileTypeArbitrary(t: SemType, ctx: CompileContext, stateVarFo
       if (recKey !== undefined && t.isRec) {
         return compileRecRecordArbitrary(t, ctx, sVar, (sub, c, sv, rs) => compileTypeArbitrary(sub, c, sv, rs), recScope);
       }
-      const entries = [...t.fields.entries()].map(([fn, ft]) => `${fn}: ${rec(ft)}`).join(', ');
-      return `fc.record({ ${entries} })`;
+      const fieldBounds = t.where !== undefined ? extractRecordFieldLinearIntBounds(t.where, ctx.area, ctx.program) : undefined;
+      const entries = [...t.fields.entries()]
+        .map(([fn, ft]) => {
+          const b = fieldBounds?.get(fn);
+          if (b !== undefined && unwrapType(ft).kind === 'int') {
+            if (b.min > b.max) {
+              return `${fn}: fc.constant(0n).map((): bigint => { throw new Error('Unsatisfiable record field refinement'); })`;
+            }
+            return `${fn}: fc.bigInt({ min: ${b.min}n, max: ${b.max}n })`;
+          }
+          return `${fn}: ${rec(ft)}`;
+        })
+        .join(', ');
+      const recArb = `fc.record({ ${entries} })`;
+      if (t.where === undefined) return recArb;
+      if (recKey !== undefined && t.name !== undefined) {
+        const tsName = ctx.tsNameByKey.get(recKey) ?? sanitizeIdent(t.name);
+        return `$canonFilter(${recArb}, wf_${tsName})`;
+      }
+      const ownerArea = t.area !== undefined ? (ctx.program.areas.get(t.area) ?? ctx.area) : ctx.area;
+      const whereIr = lowerExpr(t.where, { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t }, { kind: 'bool' });
+      const pred = compileIrExpr(whereIr, cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t }));
+      return `$canonFilter(${recArb}, (v_self) => ${pred})`;
     }
     case 'union': {
       if (t.isRec) {

@@ -5,7 +5,15 @@ import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { PY_ISO_DUR_RX } from '../shared/temporal.ts';
 import { compilePyDefaultWireExpr, pyLit, rewritePyOracleLinesSafe } from './app-codec-defaults.ts';
-import { pyCompareFnExprForType, pyFieldForType, pyFieldIdent, pyIdent, pyTypeKey, type PyCompileContext } from './context.ts';
+import {
+  allocateUniquePyIdents,
+  pyCompareFnExprForType,
+  pyFieldForType,
+  pyFieldIdent,
+  pyIdent,
+  pyTypeKey,
+  type PyCompileContext,
+} from './context.ts';
 
 export { compilePyDefaultWireExpr, pyLit, rewritePyOracleLinesSafe, pyFieldIdent as pyWireIdent };
 
@@ -215,6 +223,35 @@ export function compilePyCodecConvertExpr(
   }
 }
 
+function appMapKeyMode(t: SemType, meta: AppCodecMeta, opts: CodecOptions, seen: Set<SemType> = new Set()): unknown {
+  if (seen.has(t)) return 'default';
+  seen.add(t);
+  const u = unwrapType(t);
+  if (u.kind === 'record') {
+    const rOpts = codecForType(u, meta, opts);
+    const entries = [...u.fields.entries()];
+    const attrs = allocateUniquePyIdents(entries.map(([fn]) => resolveWireFieldName(fn, rOpts)));
+    const fields: Record<string, unknown> = {};
+    entries.forEach(([fn, ft], i) => {
+      const m = appMapKeyMode(ft, meta, codecForType(ft, meta, rOpts), seen);
+      if (m !== 'default') {
+        fields[attrs[i]!] = m;
+        fields[resolveWireFieldName(fn, rOpts)] = m;
+      }
+    });
+    return Object.keys(fields).length > 0 ? { fields } : 'default';
+  }
+  if (u.kind === 'tuple') {
+    const elems = u.elems.map(el => appMapKeyMode(el, meta, codecForType(el, meta, opts), seen));
+    return elems.some(m => m !== 'default') ? { tuple: elems } : 'default';
+  }
+  if (u.kind === 'list' || u.kind === 'set') {
+    const inner = appMapKeyMode(u.elem, meta, codecForType(u.elem, meta, opts), seen);
+    return inner !== 'default' ? { list: inner } : 'default';
+  }
+  return mapKeyModeSpec(t, meta, opts);
+}
+
 /** Compiles a Python wire decoder expression validating `rawExpr` of type `t`. */
 export function compilePyDecodeValueExpr(
   rawExpr: string,
@@ -255,6 +292,8 @@ export function compilePyDecodeValueExpr(
       if (eu.kind === 'decimal') {
         cmpExpr = '(lambda _x, _y: -1 if _x < _y else (1 if _x > _y else 0))';
         toDomainExpr = 'lambda _x: _x if isinstance(_x, _Decimal) else _Decimal(_x)';
+      } else if ((eu.kind === 'enum' || eu.kind === 'subset' || eu.kind === 'lattice') && eu.intValues !== undefined) {
+        cmpExpr = '(lambda _x, _y: int(_x) - int(_y))';
       } else if (eu.kind === 'enum' || eu.kind === 'subset' || eu.kind === 'lattice') {
         const wireMems = wireEnumMembers(eu, eOpts);
         const rankDict = `{${wireMems.map((m, i) => `${JSON.stringify(m)}: ${i}`).join(', ')}}`;
@@ -345,9 +384,11 @@ export function compilePyDecodeValueExpr(
     }
     case 'map': {
       const kOpts = codecForType(u.key, meta, opts);
-      const keyMode = mapKeyModeSpec(u.key, meta, kOpts);
-      const modeArg = keyMode === 'default' ? '' : `, ${JSON.stringify(keyMode)}`;
-      return `_d_map(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rk, _rp: ${subDec('_rk', u.key, '_rp', kOpts)}, lambda _rv, _rp: ${subDec('_rv', u.value, '_rp')}${modeArg})`;
+      const keyMode = appMapKeyMode(u.key, meta, kOpts);
+      const minL = u.lenBounds !== undefined ? u.lenBounds.min : 0;
+      const maxL = u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? String(u.lenBounds.max) : 'None';
+      const tailArgs = keyMode === 'default' && minL === 0 && maxL === 'None' ? '' : `, ${JSON.stringify(keyMode)}, ${minL}, ${maxL}`;
+      return `_d_map(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rk, _rp: ${subDec('_rk', u.key, '_rp', kOpts)}, lambda _rv, _rp: ${subDec('_rv', u.value, '_rp')}${tailArgs})`;
     }
     default:
       return rawExpr;

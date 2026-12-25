@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area routing
   owns code "src/scheduler/routing/"
@@ -35,7 +35,7 @@ record TaskSpec {
 }
 
 entity JobSlot bound 3 {
-  static tier: Priority
+  tier: Priority
   var label: String
 }
 
@@ -85,10 +85,8 @@ rule active_slots() -> Set<JobSlot>
 action dispatch_batch(available: Set<Pool>, workload: Workload, tasks: List<TaskSpec>) -> SchedulePlan ! RejectCode
   because "Evaluates the pool schedule once and increments batch and dispatch counters on assignment."
 {
-  let req_list = [t.priority for t in tasks where t.blocking]
-  let blocking_prios = (if dedicated in req_list then {dedicated} else {}) union (if standard in req_list then {standard} else {}) union (if low in req_list then {low} else {})
-  let opt_list = [t.priority for t in tasks where not t.blocking]
-  let optional_prios = (if dedicated in opt_list then {dedicated} else {}) union (if standard in opt_list then {standard} else {}) union (if low in opt_list then {low} else {})
+  let blocking_prios = {t.priority for t in tasks where t.blocking}
+  let optional_prios = {t.priority for t in tasks where not t.blocking}
   let plan = select_pool(available, blocking_prios, optional_prios, workload)
   refuse when plan == rejected(empty_batch) => empty_batch
   refuse when plan == rejected(no_capacity) => no_capacity

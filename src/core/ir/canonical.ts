@@ -197,6 +197,83 @@ export function extractLinearIntBounds(
 }
 
 /**
+ * Extracts per-field linear integer bounds (`self.<field> op K`) from a record
+ * `where` predicate (including conjoined mixin refinements) so TS and Python
+ * generators sample bounded fields directly without exhausting filter budgets.
+ */
+export function extractRecordFieldLinearIntBounds(
+  expr: Expr | undefined,
+  area: AreaEnv,
+  program: ProgramEnv,
+): ReadonlyMap<string, { readonly min: bigint; readonly max: bigint }> {
+  void area;
+  void program;
+  const out = new Map<string, { readonly min: bigint; readonly max: bigint }>();
+  if (expr === undefined) return out;
+  const conjuncts: Expr[] = [];
+  flattenAndConjuncts(expr, conjuncts);
+  const raw = new Map<string, { lb?: bigint; ub?: bigint }>();
+  const get = (f: string) => {
+    let cur = raw.get(f);
+    if (cur === undefined) {
+      cur = {};
+      raw.set(f, cur);
+    }
+    return cur;
+  };
+  const tightenLb = (f: string, v: bigint) => {
+    const b = get(f);
+    b.lb = b.lb === undefined || v > b.lb ? v : b.lb;
+  };
+  const tightenUb = (f: string, v: bigint) => {
+    const b = get(f);
+    b.ub = b.ub === undefined || v < b.ub ? v : b.ub;
+  };
+  for (const c of conjuncts) {
+    if (c.kind !== 'binary' || (c.op !== '<=' && c.op !== '<' && c.op !== '>=' && c.op !== '>' && c.op !== '==')) continue;
+    const lu = unwrapParens(c.left);
+    const lf = lu.kind === 'field' && isSelfExpr(lu.target) ? lu.field.name : null;
+    if (lf !== null) {
+      const k = extractConstBoundInt(c.right);
+      if (k === null) continue;
+      const bk = BigInt(k);
+      if (c.op === '>=') tightenLb(lf, bk);
+      else if (c.op === '>') tightenLb(lf, bk + 1n);
+      else if (c.op === '<=') tightenUb(lf, bk);
+      else if (c.op === '<') tightenUb(lf, bk - 1n);
+      else {
+        tightenLb(lf, bk);
+        tightenUb(lf, bk);
+      }
+      continue;
+    }
+    const ru = unwrapParens(c.right);
+    const rf = ru.kind === 'field' && isSelfExpr(ru.target) ? ru.field.name : null;
+    if (rf !== null) {
+      const k = extractConstBoundInt(c.left);
+      if (k === null) continue;
+      const bk = BigInt(k);
+      if (c.op === '<=') tightenLb(rf, bk);
+      else if (c.op === '<') tightenLb(rf, bk + 1n);
+      else if (c.op === '>=') tightenUb(rf, bk);
+      else if (c.op === '>') tightenUb(rf, bk - 1n);
+      else {
+        tightenLb(rf, bk);
+        tightenUb(rf, bk);
+      }
+    }
+  }
+  const DEFAULT_SPAN = 2000n;
+  for (const [f, b] of raw) {
+    if (b.lb === undefined && b.ub === undefined) continue;
+    const min = b.lb !== undefined ? b.lb : b.ub! - DEFAULT_SPAN;
+    const max = b.ub !== undefined ? b.ub : b.lb! + DEFAULT_SPAN;
+    out.set(f, { min, max });
+  }
+  return out;
+}
+
+/**
  * Returns `true` when `expr` is purely a conjunction of direct `self op K`
  * integer comparisons that fast-check can sample without filter fallback.
  */

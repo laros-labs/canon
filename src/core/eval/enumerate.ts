@@ -1,9 +1,42 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import { formatSemType, GRID_MAX_CARDINALITY, GRID_SET_ELEM_MAX_CARDINALITY, unwrapType, type SemType } from '../types.ts';
+import {
+  formatSemType,
+  getRecordWhereClauses,
+  GRID_MAX_CARDINALITY,
+  GRID_SET_ELEM_MAX_CARDINALITY,
+  unwrapType,
+  type SemType,
+} from '../types.ts';
 import { evalPureExpr } from './ir-exec.ts';
 import { compareCanonValues, makeCanonMap, makeCanonSet, type CanonValue } from './values.ts';
 
 export type EnumerateOptions = { readonly allowOpaqueLeaf?: boolean; readonly maxSize?: number; readonly maxSetElem?: number };
+
+/** Returns true if `v` is an opaque placeholder or recursively contains one. */
+export function containsOpaqueValue(v: CanonValue): boolean {
+  switch (v.kind) {
+    case 'opaque':
+      return true;
+    case 'union':
+      return v.args.some(containsOpaqueValue);
+    case 'tuple':
+    case 'list':
+    case 'set':
+      return v.elements.some(containsOpaqueValue);
+    case 'record':
+      return v.fields.some(f => containsOpaqueValue(f.value));
+    case 'option':
+      return v.value !== null && containsOpaqueValue(v.value);
+    case 'result':
+      return containsOpaqueValue(v.value);
+    case 'map':
+      return v.entries.some(e => containsOpaqueValue(e.key) || containsOpaqueValue(e.value));
+    case 'interval':
+      return containsOpaqueValue(v.start) || containsOpaqueValue(v.end);
+    default:
+      return false;
+  }
+}
 
 /**
  * Enumerates all canonical values of a finite `SemType` in exact `<_canon` order.
@@ -127,7 +160,38 @@ export function enumerateFiniteValues(
         acc = next;
       }
       if (key !== undefined) visited.delete(key);
-      return acc.map((fields): CanonValue => ({ kind: 'record', ...(t.name !== undefined ? { typeName: t.name } : {}), fields }));
+      const records = acc.map((fields): CanonValue => ({ kind: 'record', ...(t.name !== undefined ? { typeName: t.name } : {}), fields }));
+      const whereClauses = getRecordWhereClauses(t);
+      if (t.where === undefined && (whereClauses === undefined || whereClauses.length === 0)) return records;
+      const ownerArea = (t.area !== undefined ? program.areas.get(t.area) : undefined) ?? area;
+      const filtered: CanonValue[] = [];
+      for (const v of records) {
+        if (containsOpaqueValue(v)) {
+          filtered.push(v);
+          continue;
+        }
+        try {
+          let okAll = true;
+          if (t.where !== undefined) {
+            const ok = evalPureExpr(t.where, new Map(), ownerArea, program, v);
+            if (ok.kind !== 'bool' || !ok.value) okAll = false;
+          }
+          if (okAll && whereClauses !== undefined) {
+            for (const wc of whereClauses) {
+              const clauseArea = program.areas.get(wc.ownerArea) ?? ownerArea;
+              const ok = evalPureExpr(wc.expr, new Map(), clauseArea, program, v);
+              if (ok.kind !== 'bool' || !ok.value) {
+                okAll = false;
+                break;
+              }
+            }
+          }
+          if (okAll) filtered.push(v);
+        } catch {
+          return null;
+        }
+      }
+      return filtered;
     }
     case 'tuple': {
       let acc: CanonValue[][] = [[]];
@@ -187,7 +251,7 @@ export function enumerateFiniteValues(
       const filtered: CanonValue[] = [];
       const ownerArea = program.areas.get(t.area) ?? area;
       for (const v of baseVals) {
-        if (v.kind === 'opaque') {
+        if (containsOpaqueValue(v)) {
           filtered.push(v);
           continue;
         }

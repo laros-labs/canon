@@ -3,6 +3,7 @@ import type { EffectKind, ErasedContextKind, GhostEffectVerdict, GhostSink, Tain
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env-state.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
+import { addPatBinders } from '../ir/strip-ghost-symbols.ts';
 import type { IrEffect, IrExpr, IrRuleBody } from '../ir/types.ts';
 import { unwrapType } from '../types.ts';
 
@@ -10,6 +11,15 @@ export type GhostTaintLevel = TaintLevel;
 export { taintJoin };
 
 export const GHOST_SINK_CHECK = (level: TaintLevel, sink: GhostSink): boolean => !ghostSinkAllowed(level, sink);
+
+const withoutTaint = (
+  localTaint: ReadonlyMap<string, GhostTaintLevel>,
+  ...names: readonly (string | undefined)[]
+): ReadonlyMap<string, GhostTaintLevel> => {
+  const drop = new Set(names.filter((n): n is string => n !== undefined));
+  if (drop.size === 0 || ![...drop].some(n => localTaint.has(n))) return localTaint;
+  return new Map([...localTaint].filter(([k]) => !drop.has(k)));
+};
 
 export function isGhostAreaSymbol(
   kind: 'state' | 'rule',
@@ -101,9 +111,10 @@ export function irExprTaint(
     }
     case 'map_of': {
       if (expr.comp !== undefined) {
-        let t = taintJoin(rec(expr.comp.iter), rec(expr.comp.key));
-        t = taintJoin(t, rec(expr.comp.value));
-        if (expr.comp.where !== undefined) t = taintJoin(t, rec(expr.comp.where));
+        const inner = withoutTaint(localTaint, expr.comp.item);
+        let t = taintJoin(rec(expr.comp.iter), rec(expr.comp.key, inner));
+        t = taintJoin(t, rec(expr.comp.value, inner));
+        if (expr.comp.where !== undefined) t = taintJoin(t, rec(expr.comp.where, inner));
         return t;
       }
       let t: GhostTaintLevel = 'runtime';
@@ -112,17 +123,18 @@ export function irExprTaint(
     }
     case 'set_comp':
     case 'list_comp': {
-      let t = taintJoin(rec(expr.iter), rec(expr.expr));
-      if (expr.where !== undefined) t = taintJoin(t, rec(expr.where));
+      const inner = withoutTaint(localTaint, expr.item);
+      let t = taintJoin(rec(expr.iter), rec(expr.expr, inner));
+      if (expr.where !== undefined) t = taintJoin(t, rec(expr.where, inner));
       return t;
     }
     case 'closure':
-      return taintJoin(rec(expr.roots), rec(expr.step));
+      return taintJoin(rec(expr.roots), rec(expr.step, withoutTaint(localTaint, expr.item)));
     case 'terminal':
-      return taintJoin(rec(expr.start), rec(expr.step));
+      return taintJoin(rec(expr.start), rec(expr.step, withoutTaint(localTaint, expr.item)));
     case 'join_over':
     case 'quantified':
-      return taintJoin(rec(expr.iter), rec(expr.body));
+      return taintJoin(rec(expr.iter), rec(expr.body, withoutTaint(localTaint, expr.item)));
     case 'unary':
       return rec(expr.operand);
     case 'binary':
@@ -137,7 +149,11 @@ export function irExprTaint(
     }
     case 'match': {
       let t = rec(expr.scrutinee);
-      for (const arm of expr.arms) t = taintJoin(t, rec(arm.expr));
+      for (const arm of expr.arms) {
+        const bound = new Set<string>();
+        addPatBinders(arm.pattern, bound);
+        t = taintJoin(t, rec(arm.expr, withoutTaint(localTaint, ...bound)));
+      }
       return t;
     }
     case 'builtin': {
@@ -156,10 +172,11 @@ export function irExprTaint(
     case 'combinator': {
       let t = rec(expr.list);
       if (expr.init !== undefined) t = taintJoin(t, rec(expr.init));
+      const inner = withoutTaint(localTaint, expr.itemParam, expr.accParam);
       if (expr.sortKeys !== undefined) {
-        for (const sk of expr.sortKeys) t = taintJoin(t, rec(sk.expr));
+        for (const sk of expr.sortKeys) t = taintJoin(t, rec(sk.expr, inner));
       } else {
-        t = taintJoin(t, rec(expr.body));
+        t = taintJoin(t, rec(expr.body, inner));
       }
       return t;
     }
@@ -229,6 +246,9 @@ export function findObservableEffect(
     case 'unary':
       return rec(expr.operand);
     case 'binary':
+      if (expr.op === 'div' || expr.op === 'mod') {
+        return { kind: 'effect_direct_observable', span: expr.span, detail: `fallible "${expr.op}" operation` };
+      }
       return joinEffect(rec(expr.left), rec(expr.right));
     case 'if':
       return joinEffect(rec(expr.cond), joinEffect(rec(expr.thenExpr), rec(expr.elseExpr)));
@@ -284,11 +304,23 @@ export function findObservableEffect(
       if (expr.name === 'next_seq') {
         return { kind: 'effect_direct_observable', span: expr.span, detail: 'next_seq(...)' };
       }
+      if (expr.name === 'div_decimal') {
+        return { kind: 'effect_direct_observable', span: expr.span, detail: 'fallible div_decimal(...)' };
+      }
       let hit: ObservableEffectHit | null = null;
       for (const a of expr.args) hit = joinEffect(hit, rec(a));
       return hit;
     }
     case 'call': {
+      if (expr.target.kind === 'binds_fn') {
+        return { kind: 'effect_direct_observable', span: expr.span, detail: `binds_fn call "${expr.target.name}"` };
+      }
+      if (expr.target.kind === 'builtin' && expr.target.name === 'next_seq') {
+        return { kind: 'effect_direct_observable', span: expr.span, detail: 'next_seq(...)' };
+      }
+      if (expr.target.kind === 'builtin' && expr.target.name === 'div_decimal') {
+        return { kind: 'effect_direct_observable', span: expr.span, detail: 'fallible div_decimal(...)' };
+      }
       let hit: ObservableEffectHit | null = null;
       for (const a of expr.args) hit = joinEffect(hit, rec(a));
       if (hit !== null) return hit;

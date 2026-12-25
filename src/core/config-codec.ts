@@ -64,7 +64,7 @@ export interface CodecOptions {
 
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = { field_case: 'preserve', option: 'null', int: 'number' };
 
-const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int', 'decimal', 'temporal']);
+const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int', 'decimal', 'temporal', 'json_schema', 'json_schema_recursion']);
 
 /** Parses the optional `[codec]` table from `canon.toml`. */
 export function parseManifestCodecConfig(rawVal: TomlValue | undefined): ManifestCodecConfig {
@@ -97,12 +97,22 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
   if (temporal !== undefined && temporal !== 'iso_string' && temporal !== 'epoch_ms' && temporal !== 'temporal_api') {
     throw new CanonConfigError('Invalid "codec.temporal": expected "iso_string", "epoch_ms", or "temporal_api".');
   }
+  const jsonSchema = rawVal.json_schema;
+  if (jsonSchema !== undefined && jsonSchema !== 'best_effort' && jsonSchema !== 'strict') {
+    throw new CanonConfigError('Invalid "codec.json_schema": expected "best_effort" or "strict".');
+  }
+  const jsonSchemaRecursion = rawVal.json_schema_recursion;
+  if (jsonSchemaRecursion !== undefined && jsonSchemaRecursion !== 'unroll' && jsonSchemaRecursion !== 'cyclic_ref') {
+    throw new CanonConfigError('Invalid "codec.json_schema_recursion": expected "unroll" or "cyclic_ref".');
+  }
   return {
     field_case: fieldCase,
     option,
     int: intMode,
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
+    ...(jsonSchema !== undefined ? { json_schema: jsonSchema } : {}),
+    ...(jsonSchemaRecursion !== undefined ? { json_schema_recursion: jsonSchemaRecursion } : {}),
   };
 }
 

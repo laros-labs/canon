@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area fixed_window
   binds adapter memory = "../adapters/limits_adapters.py"::FixedWindowMemoryAdapter
@@ -33,7 +33,7 @@ action hit(cost: Cost) -> Bool
   let cur = active_used()
   let allowed = cur + cost <= 5
   let active_now = is_active()
-  state.has_window := if allowed and not active_now then true else state.has_window
+  state.has_window := (allowed and not active_now) or state.has_window
   state.window_end_ms := if allowed and not active_now then state.now_ms + 1000 else state.window_end_ms
   state.used := if allowed then cur + cost else state.used
   return allowed

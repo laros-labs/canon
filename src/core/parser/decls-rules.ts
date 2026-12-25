@@ -138,14 +138,21 @@ export function parseGridDecl(p: ParserCursor): GridDecl {
   const headerSpan = makeSpan(headerStart, headerEnd);
 
   if (headerParams.length !== params.length) {
-    p.errorAt('E106', headerSpan, `Grid header has ${headerParams.length} parameter column(s), but grid declares ${params.length}.`);
+    p.errorAt(
+      'E106',
+      headerSpan,
+      `Grid header has ${headerParams.length} parameter column(s), but grid declares ${params.length}.`,
+      'Format grid header as: | col1 | col2 => out |',
+    );
   } else {
     for (let i = 0; i < params.length; i++) {
+      if (headerParams[i]!.name === '__error__') continue;
       if (headerParams[i]!.name !== params[i]!.name.name) {
         p.errorAt(
           'E106',
           headerParams[i]!.span,
           `Grid header column ${i + 1} is "${headerParams[i]!.name}", expected "${params[i]!.name.name}".`,
+          'Format grid header as: | col1 | col2 => out |',
         );
       }
     }

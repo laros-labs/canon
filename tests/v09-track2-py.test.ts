@@ -287,7 +287,7 @@ rule r_mode(x: Decimal(10, 2), mode: RoundingMode) -> Decimal(10, 1)
   because "Round x to scale 1 with given mode"
   = round_decimal(x, 1, mode)
 
-rule d_mode(a: Decimal(10, 2), b: Decimal(10, 2), mode: RoundingMode) -> Decimal(10, 2)
+rule d_mode(a: Decimal(10, 2), b: Decimal(10, 2), mode: RoundingMode) -> Decimal(13, 2)
   because "Divide a by b to scale 2 with given mode"
   = div_decimal(a, b, 2, mode)
 
@@ -299,7 +299,7 @@ rule abs_neg(x: Decimal(8, 2)) -> (Decimal(8, 2), Decimal(8, 2))
   because "Abs and unary negation"
   = (abs_decimal(x), -x)
 
-rule wide_prod(a: Decimal(19, 0), b: Decimal(19, 0)) -> Decimal(19, 0)
+rule wide_prod(a: Decimal(19, 0), b: Decimal(19, 0)) -> Decimal(38, 0)
   because "Exact 19x19 product then divide back without premature rounding"
   = div_decimal(a * b, a, 0, trunc)
 `;

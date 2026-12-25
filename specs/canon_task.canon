@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_task
   owns code "src/core/task/"
@@ -252,26 +252,17 @@ example "effective task draft combines contract verify flag and CLI flag"
 grid task_parse_policy(c: TaskParseCase) -> TaskParseVerdict
   because "Task contract parsing, formatting, CLI fmt, and symbol resolution accept valid contracts and reject malformed modes/versions/refs with E703."
 {
-  | c                    | => verdict         |
-  | full_roundtrip       | => task_parse_ok   |
-  | on_binds_roundtrip   | => task_parse_ok   |
-  | fmt_cli_ok           | => task_parse_ok   |
-  | bad_version_07       | => task_parse_e703 |
-  | bugfix_no_repro      | => task_parse_e703 |
-  | refactor_allow_spec  | => task_parse_e703 |
-  | refactor_repro       | => task_parse_e703 |
-  | bad_decision_id      | => task_parse_e703 |
-  | dup_base             | => task_parse_e703 |
-  | unknown_refs_resolve | => task_parse_e703 |
+  | c                                                                                                                     | => verdict         |
+  | full_roundtrip, on_binds_roundtrip, fmt_cli_ok                                                                        | => task_parse_ok   |
+  | bad_version_07, bugfix_no_repro, refactor_allow_spec, refactor_repro, bad_decision_id, dup_base, unknown_refs_resolve | => task_parse_e703 |
 }
 
 grid task_diff_policy(c: TaskDiffCase) -> TaskDiffVerdict
   because "Task spec and code diff verification permits frictionless use and allow_weaken while blocking E704/E705/E706 violations."
 {
   | c                                         | => verdict             |
-  | frictionless_use_ok                       | => task_diff_ok        |
+  | frictionless_use_ok, allow_weaken_exempts | => task_diff_ok        |
   | weakened_law_example_w307_e705            | => task_diff_e705      |
-  | allow_weaken_exempts                      | => task_diff_ok        |
   | disallowed_sym_and_missing_must_e704_e706 | => task_diff_e704_e706 |
   | code_scope_violation_e704                 | => task_code_e704      |
 }
@@ -279,31 +270,20 @@ grid task_diff_policy(c: TaskDiffCase) -> TaskDiffVerdict
 grid task_hook_policy(c: TaskHookCase) -> TaskHookVerdict
   because "Task-aware pre-tool hook enforces self-locks, code scopes, Bash guards, and in-memory spec weakening checks."
 {
-  | c                             | => verdict              |
-  | self_lock_task_file           | => hook_self_locked     |
-  | self_lock_canon_toml          | => hook_self_locked     |
-  | allowed_code_edit             | => hook_allow           |
-  | disallowed_code_edit          | => hook_scope_violation |
-  | in_memory_allowed_spec_edit   | => hook_allow           |
-  | in_memory_weaken_law_edit     | => hook_weaken_blocked  |
-  | target_replacement_allowed    | => hook_allow           |
-  | target_replacement_weaken_law | => hook_weaken_blocked  |
-  | bash_readonly_ok              | => hook_allow           |
-  | bash_spec_redir_block         | => hook_scope_violation |
-  | bash_out_of_scope_block       | => hook_scope_violation |
+  | c                                                                                            | => verdict              |
+  | self_lock_task_file, self_lock_canon_toml                                                    | => hook_self_locked     |
+  | allowed_code_edit, in_memory_allowed_spec_edit, target_replacement_allowed, bash_readonly_ok | => hook_allow           |
+  | disallowed_code_edit, bash_spec_redir_block, bash_out_of_scope_block                         | => hook_scope_violation |
+  | in_memory_weaken_law_edit, target_replacement_weaken_law                                     | => hook_weaken_blocked  |
 }
 
 grid alloy_lint_policy(c: AlloyLintCase) -> AlloyLintVerdict
   because "Alloy pre-linter rejects state rec and oracle-only invariants/inductive laws (E404), slices non-inductive laws (W413), and passes pure/set-comp/map_of laws."
 {
-  | c                          | => verdict          |
-  | state_rec_e404             | => alloy_lint_e404  |
-  | invariant_oracle_only_e404 | => alloy_lint_e404  |
-  | inductive_oracle_only_e404 | => alloy_lint_e404  |
-  | non_inductive_w413         | => alloy_lint_w413  |
-  | pure_law_ok                | => alloy_lint_clean |
-  | set_comp_bag_sum_ok        | => alloy_lint_clean |
-  | set_backed_map_of_ok       | => alloy_lint_clean |
+  | c                                                                      | => verdict          |
+  | state_rec_e404, invariant_oracle_only_e404, inductive_oracle_only_e404 | => alloy_lint_e404  |
+  | non_inductive_w413                                                     | => alloy_lint_w413  |
+  | pure_law_ok, set_comp_bag_sum_ok, set_backed_map_of_ok                 | => alloy_lint_clean |
 }
 
 law live_task_parse_parity [pure]

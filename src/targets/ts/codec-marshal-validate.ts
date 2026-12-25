@@ -12,8 +12,9 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import { makeCanonSet, type CanonValue } from '../../core/eval/values.ts';
+import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
+import { evalClosedDefaultExpr } from '../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../core/types.ts';
 
 export type EnumMetaResolver = (
@@ -69,93 +70,14 @@ export function evalDefaultExprToCanon(
   type: SemType,
   area: AreaEnv,
   program: ProgramEnv,
-  resolveEnumMeta: EnumMetaResolver,
+  ownerName = 'default',
+  fieldName = 'value',
 ): CanonValue {
-  let e = expr;
-  while (e.kind === 'paren') e = e.inner;
-  const u = unwrapType(type);
-  switch (e.kind) {
-    case 'bool':
-      return { kind: 'bool', value: e.value };
-    case 'int':
-      return { kind: 'int', value: BigInt(e.value) };
-    case 'string':
-      return { kind: 'string', value: e.value };
-    case 'unit':
-      return { kind: 'unit' };
-    case 'none':
-      return { kind: 'option', value: null };
-    case 'unary': {
-      let op = e.operand;
-      while (op.kind === 'paren') op = op.inner;
-      if (e.op === '-' && op.kind === 'int') return { kind: 'int', value: -BigInt(op.value) };
-      if (e.op === 'not' && op.kind === 'bool') return { kind: 'bool', value: !op.value };
-      return { kind: 'unit' };
-    }
-    case 'ref': {
-      const seg = e.name.segments[e.name.segments.length - 1]?.name ?? '';
-      const target = u.kind === 'option' ? unwrapType(u.elem) : u;
-      if (target.kind === 'enum' || target.kind === 'subset' || target.kind === 'lattice') {
-        const meta = resolveEnumMeta(target, area, program);
-        const ord = Math.max(0, meta.members.indexOf(seg));
-        const intValue = meta.intValues?.get(seg);
-        return meta.isLattice
-          ? { kind: 'lattice', area: meta.area, name: meta.name, member: seg, ordinal: ord }
-          : { kind: 'enum', area: meta.area, name: meta.name, member: seg, ordinal: ord, ...(intValue !== undefined ? { intValue } : {}) };
-      }
-      if (target.kind === 'union')
-        return {
-          kind: 'union',
-          typeName: target.name,
-          variant: seg,
-          ordinal: Math.max(0, [...target.variants.keys()].indexOf(seg)),
-          args: [],
-        };
-      return { kind: 'string', value: seg };
-    }
-    case 'list_lit':
-      return {
-        kind: 'list',
-        elements: e.elements.map(el =>
-          evalDefaultExprToCanon(el, u.kind === 'list' ? u.elem : { kind: 'unit' }, area, program, resolveEnumMeta),
-        ),
-      };
-    case 'set_lit':
-      return makeCanonSet(
-        e.elements.map(el => evalDefaultExprToCanon(el, u.kind === 'set' ? u.elem : { kind: 'unit' }, area, program, resolveEnumMeta)),
-      );
-    case 'tuple_lit':
-      return {
-        kind: 'tuple',
-        elements: e.elements.map((el, i) =>
-          evalDefaultExprToCanon(el, (u.kind === 'tuple' ? u.elems[i] : undefined) ?? { kind: 'unit' }, area, program, resolveEnumMeta),
-        ),
-      };
-    case 'record_lit': {
-      const fMap = u.kind === 'record' ? u.fields : undefined;
-      return {
-        kind: 'record',
-        ...(u.kind === 'record' && u.name !== undefined ? { typeName: u.name } : {}),
-        fields: e.fields.map(f => ({
-          name: f.name.name,
-          value: evalDefaultExprToCanon(f.value, fMap?.get(f.name.name) ?? { kind: 'unit' }, area, program, resolveEnumMeta),
-        })),
-      };
-    }
-    case 'named_variant_lit': {
-      const vn = e.name.segments[e.name.segments.length - 1]?.name ?? '';
-      const target = u.kind === 'option' ? unwrapType(u.elem) : u;
-      if (target.kind !== 'union') return { kind: 'unit' };
-      const initMap = new Map(e.fields.map(f => [f.name.name, f.value] as const));
-      const args = (target.namedVariants?.get(vn) ?? []).map(nf => {
-        const valExpr = initMap.get(nf.name) ?? nf.defaultValue;
-        return valExpr !== undefined ? evalDefaultExprToCanon(valExpr, nf.type, area, program, resolveEnumMeta) : { kind: 'unit' as const };
-      });
-      return { kind: 'union', typeName: target.name, variant: vn, ordinal: Math.max(0, [...target.variants.keys()].indexOf(vn)), args };
-    }
-    default:
-      return { kind: 'unit' };
+  const entry = evalClosedDefaultExpr(expr, type, area, program, { ownerKind: 'union_variant', ownerName, fieldName });
+  if (entry.status !== 'ok' || entry.value === undefined) {
+    throw new Error(`Non-closed default on ${ownerName}.${fieldName}: ${entry.error ?? 'cannot evaluate at compile time'}`);
   }
+  return entry.value;
 }
 
 export function matchUntaggedVariant(
@@ -167,7 +89,7 @@ export function matchUntaggedVariant(
   area: AreaEnv,
   program: ProgramEnv,
   wireToCanonValue: WireToCanonFn,
-  resolveEnumMeta: EnumMetaResolver,
+  _resolveEnumMeta?: EnumMetaResolver,
 ): CanonValue | undefined {
   const matches: CanonValue[] = [];
   const extraStrict = (opts.extra_keys ?? 'reject') === 'reject';
@@ -191,7 +113,7 @@ export function matchUntaggedVariant(
         const hasDef = nf.defaultValue !== undefined;
         if (!present) {
           if (hasDef && !wireReqDefs) {
-            args.push(evalDefaultExprToCanon(nf.defaultValue!, nf.type, area, program, resolveEnumMeta));
+            args.push(evalDefaultExprToCanon(nf.defaultValue!, nf.type, area, program, `${typeName}.${vn}`, nf.name));
           } else if (isOpt && (fMode === 'omit' || fMode === 'undefined' || fMode === 'nullish')) {
             args.push({ kind: 'option', value: null });
           } else {

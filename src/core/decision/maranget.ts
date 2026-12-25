@@ -2,7 +2,14 @@ import type { Pattern, TypeRef } from '../ast.ts';
 import { resolveConstructor, resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues, makeCanonSet, matchPattern, type CanonValue } from '../evaluator.ts';
 import { compareCodePoints } from '../tokens.ts';
-import { formatSemType, GRID_MAX_CARDINALITY, GRID_SET_ELEM_MAX_CARDINALITY, unwrapType, type SemType } from '../types.ts';
+import {
+  formatSemType,
+  getRecordWhereClauses,
+  GRID_MAX_CARDINALITY,
+  GRID_SET_ELEM_MAX_CARDINALITY,
+  unwrapType,
+  type SemType,
+} from '../types.ts';
 
 export type MType =
   | { readonly kind: 'bool' }
@@ -87,6 +94,15 @@ export function compileMType(
     }
     case 'record': {
       if (t.isRec) return null;
+      const whereClauses = getRecordWhereClauses(t);
+      if (t.where !== undefined || (whereClauses !== undefined && whereClauses.length > 0)) {
+        const vals = enumerateFiniteValues(t, area, program, {
+          allowOpaqueLeaf: options.allowOpaqueLeaf,
+          maxSize: GRID_MAX_CARDINALITY,
+          maxSetElem,
+        });
+        if (vals !== null) return { kind: 'discrete', values: vals };
+      }
       const key = t.name !== undefined ? `rec:${t.area ?? ''}::${t.name}` : undefined;
       if (key !== undefined) {
         if (visited.has(key)) return null;

@@ -13,22 +13,17 @@ enum TaskReproSyntaxVerdict = repro_syntax_ok | repro_syntax_e703 | repro_syntax
 grid witness_repro_validity_policy(c: WitnessDomainCase) -> WitnessReproVerdict
   because "Release Gate #6: law-witness repro accepts only domain-valid witnesses matching the target law that fail on base and pass on HEAD."
 {
-  | c                        | => verdict        |
-  | valid_red_to_green       | => repro_ready    |
-  | invalid_email_empty      | => repro_rejected |
-  | out_of_range_refined_int | => repro_rejected |
-  | wrong_area_or_law        | => repro_rejected |
+  | c                                                                | => verdict        |
+  | valid_red_to_green                                               | => repro_ready    |
+  | invalid_email_empty, out_of_range_refined_int, wrong_area_or_law | => repro_rejected |
 }
 
 grid task_repro_syntax_policy(c: TaskReproSyntaxCase) -> TaskReproSyntaxVerdict
   because "Task repro entries accept either an authored example or a law paired with a witness file, rejecting half-specified or mixed forms with E703."
 {
-  | c                              | => verdict           |
-  | example_only_valid             | => repro_syntax_ok   |
-  | law_and_witness_valid          | => repro_syntax_ok   |
-  | law_only_rejected              | => repro_syntax_e703 |
-  | witness_only_rejected          | => repro_syntax_e703 |
-  | mixed_example_and_law_rejected | => repro_syntax_e703 |
+  | c                                                                        | => verdict           |
+  | example_only_valid, law_and_witness_valid                                | => repro_syntax_ok   |
+  | law_only_rejected, witness_only_rejected, mixed_example_and_law_rejected | => repro_syntax_e703 |
 }
 
 law live_law_witness_repro_gate6 [pure]

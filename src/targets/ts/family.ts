@@ -14,6 +14,8 @@ import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
+import type { WirePlan } from '../../core/ir/plan-types.ts';
+import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
 import { tsAdapterEmitter } from './adapter-emitter.ts';
 import { tsAppEmitter } from './app-emitter.ts';
@@ -58,6 +60,7 @@ const APP_ONLY_KEYS: readonly string[] = [
 const ZOD_SHARED_KEYS: readonly string[] = [
   'out_dir',
   'areas',
+  'imports',
   'int',
   'bigint_types',
   'bigint_areas',
@@ -65,6 +68,9 @@ const ZOD_SHARED_KEYS: readonly string[] = [
   'enum_prefixes',
   'decimal_runtime',
   'pub_only',
+  'wire_only',
+  'zod_codecs',
+  'zod_codec_file_suffix',
   'json_schema_ids',
   'one_of',
 ];
@@ -159,7 +165,9 @@ export function compileTsFamily(
 
   const defaultFeatures = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
   const areaOverrides = normalizeTsAreaFeatures(opts.area_features ?? rawCodegen?.area_features);
+  const codec = opts.codec as CodecOptions | undefined;
   const areasByFeature = new Map<TsFeature, Set<string>>();
+  const wirePlans = new Map<string, WirePlan>();
   for (const area of program.areaOrder) {
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
     const caps = buildTargetCapabilities(
@@ -169,11 +177,16 @@ export function compileTsFamily(
     const { validation } = lowerAndValidateExecution(area, program, caps);
     if (
       validation.diagnostics.some(
-        d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING',
+        d =>
+          d.code === 'PLAN_UNSUPPORTED_OP' ||
+          d.code === 'PLAN_GHOST_LEAK' ||
+          d.code === 'PLAN_MISSING_BINDING' ||
+          d.code === 'PLAN_INVALID_DEFAULT',
       )
     ) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
+    wirePlans.set(area.areaName, resolveWirePlan(area, program, codec, 'ts'));
     for (const f of areaFeatures) {
       let set = areasByFeature.get(f);
       if (set === undefined) {
@@ -184,7 +197,6 @@ export function compileTsFamily(
     }
   }
   const features = CANONICAL_TS_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
-  const codec = opts.codec;
   const defaultOutDir = typeof opts.defaultOutDir === 'string' ? opts.defaultOutDir : '';
   const skipRuntimeShake = opts.skipRuntimeShake === true;
 
@@ -206,6 +218,7 @@ export function compileTsFamily(
         const appOpts: Record<string, unknown> = {
           defaultOutDir,
           skipRuntimeShake,
+          wirePlans,
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(appCodegen).length > 0 ? { codegen: appCodegen } : {}),
         };
@@ -219,6 +232,7 @@ export function compileTsFamily(
         }
         const zodOpts: Record<string, unknown> = {
           defaultOutDir,
+          wirePlans,
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(zodCodegen).length > 0 ? { codegen: zodCodegen } : {}),
         };

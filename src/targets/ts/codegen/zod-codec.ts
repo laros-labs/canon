@@ -11,14 +11,13 @@ import {
   type CodecOptions,
 } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { compileUntaggedShapeCheckExpr, isNoneDefaultExpr, resolveUnionTagMeta, wireVariantTagLiteral } from './app-codec-wire.ts';
 import { compileTsClosedDefaultExpr } from './default-value.ts';
 import { tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
 import { typeKey } from './names.ts';
 import { emitZodTypeTS, wrapReadonlyArray, type ZodEmitState } from './zod-types.ts';
-import { emitZodDecimalCodecExpr, emitZodTemporalCodecExpr } from './zod-v09.ts';
+import { emitZodDecimalCodecExpr, emitZodTemporalCodecExpr, tsMapKeyModeSpec } from './zod-v09.ts';
 
 export function wireDiffersFromDomain(t: SemType, meta: AppCodecMeta, opts: CodecOptions, seen: Set<string> = new Set()): boolean {
   if (t.kind === 'refined_alias') {
@@ -117,6 +116,9 @@ export function emitCodecConvertExpr(
     );
   switch (u.kind) {
     case 'decimal':
+      if ((opts.decimal ?? 'string') === 'number') state.usesDecimalNumConv = true;
+      if (state.decimalRuntime === 'metior') state.usesDecimalMetior = true;
+      else state.usesDecimalBuiltin = true;
       return emitZodDecimalCodecExpr(val, u, opts, dir, state.decimalRuntime ?? 'builtin');
     case 'timestamp':
     case 'duration': {
@@ -126,35 +128,35 @@ export function emitCodecConvertExpr(
     case 'interval': {
       const elOpts = codecForType(u.elem, state.meta, opts);
       const elT = emitZodTypeTS(u.elem, state, elOpts, dir === 'decode' ? 'wire' : 'domain');
-      return `((_iv: { start: ${elT}; end: ${elT} }) => ({ start: ${emitCodecConvertExpr('_iv.start', u.elem, state, elOpts, dir)}, end: ${emitCodecConvertExpr('_iv.end', u.elem, state, elOpts, dir)} }))(${val} as { start: ${elT}; end: ${elT} })`;
+      return `((_iv) => ({ start: ${emitCodecConvertExpr('_iv.start', u.elem, state, elOpts, dir)}, end: ${emitCodecConvertExpr('_iv.end', u.elem, state, elOpts, dir)} }))(${val} as { start: ${elT}; end: ${elT} })`;
     }
     case 'set': {
       const elT = emitZodTypeTS(u.elem, state, codecForType(u.elem, state.meta, opts), dir === 'decode' ? 'wire' : 'domain');
       return dir === 'decode'
-        ? `new Set((${val} as ${wrapReadonlyArray(elT)}).map((_x: ${elT}) => ${rec('_x', u.elem)}))`
-        : `[...(${val} as ReadonlySet<${elT}>)].map((_x: ${elT}) => ${rec('_x', u.elem)})`;
+        ? `new Set((${val} as ${wrapReadonlyArray(elT)}).map((_x) => ${rec('_x', u.elem)}))`
+        : `[...(${val} as ReadonlySet<${elT}>)].map((_x) => ${rec('_x', u.elem)})`;
     }
     case 'list': {
       const elT = emitZodTypeTS(u.elem, state, codecForType(u.elem, state.meta, opts), dir === 'decode' ? 'wire' : 'domain');
-      return `(${val} as ${wrapReadonlyArray(elT)}).map((_x: ${elT}) => ${rec('_x', u.elem)})`;
+      return `(${val} as ${wrapReadonlyArray(elT)}).map((_x) => ${rec('_x', u.elem)})`;
     }
     case 'option': {
       const elT = emitZodTypeTS(u.elem, state, codecForType(u.elem, state.meta, opts), dir === 'decode' ? 'wire' : 'domain');
       return needsBoxedOption(u.elem)
-        ? `((_b: { readonly tag: "none" } | { readonly tag: "some"; readonly value: ${elT} }) => _b.tag === "none" ? _b : { tag: "some" as const, value: ${rec('_b.value', u.elem)} })(${val} as { readonly tag: "none" } | { readonly tag: "some"; readonly value: ${elT} })`
-        : `((_o: ${elT} | null | undefined) => _o === null || _o === undefined ? _o : ${rec('_o', u.elem)})(${val} as ${elT} | null | undefined)`;
+        ? `((_b) => _b.tag === "none" ? _b : { tag: "some" as const, value: ${rec('_b.value', u.elem)} })(${val} as { readonly tag: "none" } | { readonly tag: "some"; readonly value: ${elT} })`
+        : `((_o) => _o === null || _o === undefined ? _o : ${rec('_o', u.elem)})(${val} as ${elT} | null | undefined)`;
     }
     case 'tuple': {
       const mode = dir === 'decode' ? 'wire' : 'domain';
       const elTs = u.elems.map(el => emitZodTypeTS(el, state, codecForType(el, state.meta, opts), mode));
-      return `((_t: readonly [${elTs.join(', ')}]) => [${u.elems.map((el, i) => rec(`_t[${i}]`, el)).join(', ')}] as const)(${val} as readonly [${elTs.join(', ')}])`;
+      return `((_t) => [${u.elems.map((el, i) => rec(`_t[${i}]`, el)).join(', ')}] as const)(${val} as readonly [${elTs.join(', ')}])`;
     }
     case 'result': {
       const mode = dir === 'decode' ? 'wire' : 'domain';
       const okT = emitZodTypeTS(u.ok, state, codecForType(u.ok, state.meta, opts), mode);
       const errT = emitZodTypeTS(u.err, state, codecForType(u.err, state.meta, opts), mode);
       const rT = `({ readonly ok: true; readonly value: ${okT} } | { readonly ok: false; readonly value: ${errT} })`;
-      return `((_res: ${rT}) => _res.ok ? { ok: true as const, value: ${rec('_res.value', u.ok)} } : { ok: false as const, value: ${rec('_res.value', u.err)} })(${val} as ${rT})`;
+      return `((_res) => _res.ok ? { ok: true as const, value: ${rec('_res.value', u.ok)} } : { ok: false as const, value: ${rec('_res.value', u.err)} })(${val} as ${rT})`;
     }
     case 'map': {
       state.usesMapDupCheck = true;
@@ -162,11 +164,11 @@ export function emitCodecConvertExpr(
       const kOpts = codecForType(u.key, state.meta, opts);
       const kT = emitZodTypeTS(u.key, state, kOpts, mode);
       const vT = emitZodTypeTS(u.value, state, codecForType(u.value, state.meta, opts), mode);
-      const keyMode = mapKeyModeSpec(u.key, state.meta, kOpts);
+      const keyMode = tsMapKeyModeSpec(u.key, state.meta, kOpts);
       const modeArg = keyMode === 'default' ? '' : `, ${JSON.stringify(keyMode)}`;
       return dir === 'decode'
-        ? `_canonBuildMap((${val} as readonly (readonly [${kT}, ${vT}])[]).map(([_k, _v]: readonly [${kT}, ${vT}]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const)${modeArg})`
-        : `[...(${val} as ReadonlyMap<${kT}, ${vT}>).entries()].map(([_k, _v]: readonly [${kT}, ${vT}]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const)`;
+        ? `_canonBuildMap((${val} as readonly (readonly [${kT}, ${vT}])[]).map(([_k, _v]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const)${modeArg})`
+        : `[...(${val} as ReadonlyMap<${kT}, ${vT}>).entries()].map(([_k, _v]) => [${rec('_k', u.key)}, ${rec('_v', u.value)}] as const)`;
     }
     case 'record': {
       const rOpts =
@@ -188,7 +190,7 @@ export function emitCodecConvertExpr(
         codecForType(rest.valueType, state.meta, rOpts),
         dir === 'decode' ? 'wire' : 'domain',
       );
-      return `((_r) => { const _out: Record<string, unknown> = { ${fields.join(', ')} }; const _fx = new Set<string>(${fixedSet}); for (const [_ek, _ev] of Object.entries(_r as Record<string, unknown>)) { if (!_fx.has(_ek)) _out[_ek] = ${rec(`(_ev as ${restValT})`, rest.valueType)}; } return _out; })(${val})`;
+      return `((_r) => { const _out: Record<string, unknown> = { ${fields.join(', ')} }; const _fx = new Set<string>(${fixedSet}); for (const [_ek, _ev] of Object.entries(_r as Record<string, unknown>)) { if (!_fx.has(_ek)) Object.defineProperty(_out, _ek, { value: ${rec(`(_ev as ${restValT})`, rest.valueType)}, enumerable: true, configurable: true, writable: true }); } return _out; })(${val})`;
     }
     case 'union': {
       const isUntagged = opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged';

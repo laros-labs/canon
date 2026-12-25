@@ -340,8 +340,21 @@ function emitRecordHelpers(
     `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} {`,
     '  const obj = _dObj(raw, path, errs);',
   ];
+  const extraKeys = opts.extra_keys ?? 'reject';
   if (fields.length === 0 && rest === undefined) {
-    decLines.push(`  void obj; return {} as ${wName}; }`);
+    decLines.push(`  if (obj === null) return {} as ${wName};`);
+    if (extraKeys === 'reject') {
+      decLines.push('  for (const _uk of Object.keys(obj)) errs.push({ path: _jp(path, _uk), message: `Unknown property "${_uk}"` });');
+      decLines.push(`  return {} as ${wName};`, '}');
+    } else if (extraKeys === 'passthrough') {
+      decLines.push('  const _out: Record<string, unknown> = {};');
+      decLines.push(
+        '  for (const _uk of Object.keys(obj)) Object.defineProperty(_out, _uk, { value: obj[_uk], enumerable: true, configurable: true, writable: true });',
+      );
+      decLines.push(`  return _out as unknown as ${wName};`, '}');
+    } else {
+      decLines.push(`  return {} as ${wName};`, '}');
+    }
   } else {
     decLines.push(`  if (obj === null) return {} as ${wName};`);
     if (u.where !== undefined) decLines.push('  const before = errs.length;');
@@ -378,24 +391,38 @@ function emitRecordHelpers(
         );
       }
       decLines.push('  return _rv;', '}');
-    } else if (omitStmts.length > 0) {
-      decLines.push(`  const _out: Record<string, unknown> = { ${decFields.join(', ')} };`);
-      for (const s of omitStmts) decLines.push(`  ${s}`);
-      decLines.push(`  const _rv = _out as unknown as ${wName};`);
-      if (u.where !== undefined) {
+    } else {
+      if (extraKeys === 'reject') {
+        decLines.push(
+          `  const _fx = new Set<string>(${JSON.stringify(fixedWireKeys)});`,
+          '  for (const _uk of Object.keys(obj)) { if (!_fx.has(_uk)) errs.push({ path: _jp(path, _uk), message: `Unknown property "${_uk}"` }); }',
+        );
+      }
+      if (omitStmts.length > 0 || extraKeys === 'passthrough') {
+        decLines.push(`  const _out: Record<string, unknown> = { ${decFields.join(', ')} };`);
+        for (const s of omitStmts) decLines.push(`  ${s}`);
+        if (extraKeys === 'passthrough') {
+          decLines.push(
+            `  const _fx = new Set<string>(${JSON.stringify(fixedWireKeys)});`,
+            '  for (const _uk of Object.keys(obj)) { if (!_fx.has(_uk)) Object.defineProperty(_out, _uk, { value: obj[_uk], enumerable: true, configurable: true, writable: true }); }',
+          );
+        }
+        decLines.push(`  const _rv = _out as unknown as ${wName};`);
+        if (u.where !== undefined) {
+          decLines.push(
+            `  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`,
+          );
+        }
+        decLines.push('  return _rv;', '}');
+      } else if (u.where !== undefined) {
+        decLines.push(`  const _rv: ${wName} = { ${decFields.join(', ')} };`);
         decLines.push(
           `  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`,
         );
+        decLines.push('  return _rv;', '}');
+      } else {
+        decLines.push(`  return { ${decFields.join(', ')} };`, '}');
       }
-      decLines.push('  return _rv;', '}');
-    } else if (u.where !== undefined) {
-      decLines.push(`  const _rv: ${wName} = { ${decFields.join(', ')} };`);
-      decLines.push(
-        `  if (errs.length === before && !wf_${oName}(_toI_${wName}(_rv))) errs.push({ path, message: ${JSON.stringify(`Record invariant failed for ${wName}`)} });`,
-      );
-      decLines.push('  return _rv;', '}');
-    } else {
-      decLines.push(`  return { ${decFields.join(', ')} };`, '}');
     }
   }
   blocks.push({ name: `_dec_${wName}`, lines: decLines });

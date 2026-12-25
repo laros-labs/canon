@@ -9,19 +9,11 @@ pub enum TargetFeature = feat_app | feat_zod | feat_pydantic | feat_store | feat
 pub grid target_feature_allowed(family: TargetFamily, feat: TargetFeature) -> Bool
   because "Option A unifies public codegen into ts and python target families with composable features, rejecting framework-mismatched schema emitters."
 {
-  | family     | feat          | => allowed |
-  | fam_ts     | feat_app      | => true    |
-  | fam_ts     | feat_zod      | => true    |
-  | fam_ts     | feat_pydantic | => false   |
-  | fam_ts     | feat_store    | => true    |
-  | fam_ts     | feat_oracle   | => true    |
-  | fam_ts     | feat_adapter  | => true    |
-  | fam_python | feat_app      | => true    |
-  | fam_python | feat_zod      | => false   |
-  | fam_python | feat_pydantic | => true    |
-  | fam_python | feat_store    | => true    |
-  | fam_python | feat_oracle   | => true    |
-  | fam_python | feat_adapter  | => true    |
+  | family     | feat                                                           | => allowed |
+  | fam_ts     | feat_app, feat_zod, feat_store, feat_oracle, feat_adapter      | => true    |
+  | fam_ts     | feat_pydantic                                                  | => false   |
+  | fam_python | feat_app, feat_pydantic, feat_store, feat_oracle, feat_adapter | => true    |
+  | fam_python | feat_zod                                                       | => false   |
 }
 
 pub enum PlanLayer = layer_execution | layer_wire | layer_transaction | layer_validation | layer_witness
@@ -120,26 +112,10 @@ pub enum BranchErasureAction = branch_keep | branch_erase_pure | branch_reject_e
 pub grid ghost_effect_policy(ctx: ErasedContextKind, effect: EffectKind) -> GhostEffectVerdict
   because "Direct and transitive observable effects (such as next_seq) are rejected with E320 in every erased or ghost context before erasure; pure ghost expressions erase cleanly and runtime expressions are kept."
 {
-  | ctx                     | effect                       | => verdict                  |
-  | runtime_context         | _                            | => ghost_effect_ok_keep     |
-  | erased_ghost_branch     | effect_pure                  | => ghost_effect_ok_erase    |
-  | erased_ghost_condition  | effect_pure                  | => ghost_effect_ok_erase    |
-  | erased_ghost_init       | effect_pure                  | => ghost_effect_ok_erase    |
-  | erased_ghost_iterator   | effect_pure                  | => ghost_effect_ok_erase    |
-  | erased_ghost_arg        | effect_pure                  | => ghost_effect_ok_erase    |
-  | erased_ghost_assignment | effect_pure                  | => ghost_effect_ok_erase    |
-  | erased_ghost_branch     | effect_direct_observable     | => ghost_effect_reject_e320 |
-  | erased_ghost_branch     | effect_transitive_observable | => ghost_effect_reject_e320 |
-  | erased_ghost_condition  | effect_direct_observable     | => ghost_effect_reject_e320 |
-  | erased_ghost_condition  | effect_transitive_observable | => ghost_effect_reject_e320 |
-  | erased_ghost_init       | effect_direct_observable     | => ghost_effect_reject_e320 |
-  | erased_ghost_init       | effect_transitive_observable | => ghost_effect_reject_e320 |
-  | erased_ghost_iterator   | effect_direct_observable     | => ghost_effect_reject_e320 |
-  | erased_ghost_iterator   | effect_transitive_observable | => ghost_effect_reject_e320 |
-  | erased_ghost_arg        | effect_direct_observable     | => ghost_effect_reject_e320 |
-  | erased_ghost_arg        | effect_transitive_observable | => ghost_effect_reject_e320 |
-  | erased_ghost_assignment | effect_direct_observable     | => ghost_effect_reject_e320 |
-  | erased_ghost_assignment | effect_transitive_observable | => ghost_effect_reject_e320 |
+  | ctx                                                                                                                              | effect                                                 | => verdict                  |
+  | runtime_context                                                                                                                  | _                                                      | => ghost_effect_ok_keep     |
+  | erased_ghost_branch, erased_ghost_condition, erased_ghost_init, erased_ghost_iterator, erased_ghost_arg, erased_ghost_assignment | effect_pure                                            | => ghost_effect_ok_erase    |
+  | erased_ghost_branch, erased_ghost_condition, erased_ghost_init, erased_ghost_iterator, erased_ghost_arg, erased_ghost_assignment | effect_direct_observable, effect_transitive_observable | => ghost_effect_reject_e320 |
 }
 
 pub grid ghost_branch_erasure_policy(all_branches_ghost: Bool, has_observable_effect: Bool) -> BranchErasureAction
@@ -170,18 +146,10 @@ pub rule decimal_div_result_fits(p: Int, s: Int, den_is_zero: Bool, rounded_is_z
 grid expected_decimal_bound_vector(v: DecimalBoundVector) -> DecimalBoundOutcome
   because "Expected exact Decimal(38, S) outcomes covering zero, 1, -1, max fitting mantissa, overflow-by-one, rounding carry, and division by zero."
 {
-  | v                          | => outcome         |
-  | dec_from_int_zero_s38      | => dec_fits        |
-  | dec_from_int_one_s38       | => dec_overflow    |
-  | dec_from_int_neg1_s38      | => dec_overflow    |
-  | dec_from_int_max_fit_s36   | => dec_fits        |
-  | dec_from_int_over_fit_s36  | => dec_overflow    |
-  | dec_div_one_one_s38        | => dec_overflow    |
-  | dec_div_neg1_one_s38       | => dec_overflow    |
-  | dec_div_zero_one_s38       | => dec_fits        |
-  | dec_div_rounding_carry_s38 | => dec_overflow    |
-  | dec_div_max_fit_s38        | => dec_fits        |
-  | dec_div_by_zero_vec        | => dec_div_by_zero |
+  | v                                                                                                                                             | => outcome         |
+  | dec_from_int_zero_s38, dec_from_int_max_fit_s36, dec_div_zero_one_s38, dec_div_max_fit_s38                                                    | => dec_fits        |
+  | dec_from_int_one_s38, dec_from_int_neg1_s38, dec_from_int_over_fit_s36, dec_div_one_one_s38, dec_div_neg1_one_s38, dec_div_rounding_carry_s38 | => dec_overflow    |
+  | dec_div_by_zero_vec                                                                                                                           | => dec_div_by_zero |
 }
 
 pub enum FoldClosureVerdict = fold_closed_ok | fold_reject_e329 | fold_reject_scale_mismatch
@@ -195,14 +163,9 @@ pub rule decimal_fold_closed(p_acc: Int, s_acc: Int, p_body: Int, s_body: Int) -
 grid fold_body_shape_expected(shape: FoldBodyShape) -> FoldClosureVerdict
   because "Unbounded addition, multiplication, widening round_decimal, and wider fit_decimal reject with E329; closed fit_decimal, non-widening selection, and Decimal(38, S) sum aggregate pass."
 {
-  | shape                        | => verdict          |
-  | fold_body_unbounded_add      | => fold_reject_e329 |
-  | fold_body_unbounded_mul      | => fold_reject_e329 |
-  | fold_body_round_still_widens | => fold_reject_e329 |
-  | fold_body_fit_closed         | => fold_closed_ok   |
-  | fold_body_fit_wider          | => fold_reject_e329 |
-  | fold_body_max_select         | => fold_closed_ok   |
-  | fold_body_sum_aggregate      | => fold_closed_ok   |
+  | shape                                                                                               | => verdict          |
+  | fold_body_unbounded_add, fold_body_unbounded_mul, fold_body_round_still_widens, fold_body_fit_wider | => fold_reject_e329 |
+  | fold_body_fit_closed, fold_body_max_select, fold_body_sum_aggregate                                 | => fold_closed_ok   |
 }
 
 pub enum FoldAccRecheckVerdict = fold_recheck_ok | fold_recheck_reject_arg_type | fold_recheck_reject_not_closed

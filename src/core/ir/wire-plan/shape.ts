@@ -71,6 +71,19 @@ export function toDecimalWireMode(mode: CodecOptions['decimal']): DecimalWireMod
   return mode === 'number' ? 'dec_wire_number' : 'dec_wire_string';
 }
 
+/** Builds a regex source matching canonical fixed-scale `Decimal(P, S)` wire strings (exact precision). */
+export function decimalFixedWireRegexSource(precision: number, scale: number, allowOptionalFraction = false): string {
+  if (scale === 0) {
+    return precision === 1 ? '^-?[0-9]$' : `^-?(?:0|[1-9][0-9]{0,${precision - 1}})$`;
+  }
+  const intDigits = precision - scale;
+  if (intDigits <= 0) {
+    return allowOptionalFraction ? `^-?0(?:\\.[0-9]{1,${scale}})?$` : `^-?0\\.[0-9]{${scale}}$`;
+  }
+  const intPart = intDigits === 1 ? '[0-9]' : `(?:0|[1-9][0-9]{0,${intDigits - 1}})`;
+  return allowOptionalFraction ? `^-?${intPart}(?:\\.[0-9]{1,${scale}})?$` : `^-?${intPart}\\.[0-9]{${scale}}$`;
+}
+
 /** Resolves effective scalar wire kind respecting owner-level and variant/field-level overrides (F11). */
 export function resolveScalarWireKind(
   u: SemType,

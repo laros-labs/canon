@@ -8,7 +8,8 @@
  * Zero Node/Bun/TypeScript imports.
  */
 
-import { obligationCountsAsCovered } from './canon_core.rules.canon.ts';
+import { evidenceContextsDisjoint, obligationCountsAsCovered, obligationStatusFromRun } from './canon_core.rules.canon.ts';
+import type { EvidenceContext as SpecEvidenceContext, ObligationStatus as SpecObligationStatus } from './canon_core.types.canon.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
 import type { IrLaw } from './ir/types.ts';
@@ -20,6 +21,38 @@ export type ObligationStatus = 'covered' | 'failed' | 'budget_exhausted' | 'unsu
 export type EvidenceContext = 'model_only' | 'adapter_observed';
 
 export type StateOrigin = 'constructed' | 'reached';
+
+export function toSpecEvidenceContext(context: EvidenceContext): SpecEvidenceContext {
+  return context === 'model_only' ? 'ctx_model_only' : 'ctx_adapter_observed';
+}
+
+export function areEvidenceContextsDisjoint(a: EvidenceContext, b: EvidenceContext): boolean {
+  return evidenceContextsDisjoint(toSpecEvidenceContext(a), toSpecEvidenceContext(b));
+}
+
+export function fromSpecObligationStatus(status: SpecObligationStatus): ObligationStatus {
+  return status.slice(3) as ObligationStatus;
+}
+
+export function classifyObligationStatus(params: {
+  readonly supported: boolean;
+  readonly hasAdapterCap: boolean;
+  readonly runFailed: boolean;
+  readonly guardHit: boolean;
+  readonly consequenceOk: boolean;
+  readonly strippedStillHits: boolean;
+}): ObligationStatus {
+  return fromSpecObligationStatus(
+    obligationStatusFromRun(
+      params.supported,
+      params.hasAdapterCap,
+      params.runFailed,
+      params.guardHit,
+      params.consequenceOk,
+      params.strippedStillHits,
+    ),
+  );
+}
 
 export interface LawObligation {
   readonly id: string;
@@ -161,7 +194,7 @@ export function buildCoverageReport(outcomes: readonly ObligationOutcome[]): Cov
       case 'covered':
         if (obligationCountsAsCovered(o.guardHits > 0, true, false)) {
           covered += 1;
-          if (o.context === 'model_only') modelOnlyCovered += 1;
+          if (!areEvidenceContextsDisjoint(o.context, 'model_only')) modelOnlyCovered += 1;
           else adapterObservedCovered += 1;
         } else {
           budgetExhausted += 1;

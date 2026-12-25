@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_core
 
@@ -17,16 +17,14 @@ pub enum TaggedDiscriminator = disc_tag | disc_kind
 pub grid wire_key_required(is_optional: Bool, opt_mode: WireOptionMode, has_default: Bool, wire_require_defaults: Bool) -> Bool
   because "A wire object key is required unless it has a default (without wire_require_defaults) or is an optional field under omit, undefined, or nullish encoding."
 {
-  | is_optional | opt_mode      | has_default | wire_require_defaults | => required |
-  | false       | _             | false       | _                     | => true     |
-  | false       | _             | true        | false                 | => false    |
-  | false       | _             | true        | true                  | => true     |
-  | true        | opt_null      | false       | _                     | => true     |
-  | true        | opt_null      | true        | false                 | => false    |
-  | true        | opt_null      | true        | true                  | => true     |
-  | true        | opt_omit      | _           | _                     | => false    |
-  | true        | opt_undefined | _           | _                     | => false    |
-  | true        | opt_nullish   | _           | _                     | => false    |
+  | is_optional | opt_mode                             | has_default | wire_require_defaults | => required |
+  | false       | _                                    | false       | _                     | => true     |
+  | false       | _                                    | true        | false                 | => false    |
+  | false       | _                                    | true        | true                  | => true     |
+  | true        | opt_null                             | false       | _                     | => true     |
+  | true        | opt_null                             | true        | false                 | => false    |
+  | true        | opt_null                             | true        | true                  | => true     |
+  | true        | opt_omit, opt_undefined, opt_nullish | _           | _                     | => false    |
 }
 
 pub grid untagged_object_disjoint(a_req_sub_b_all: Bool, b_req_sub_a_all: Bool, extra_keys_strict: Bool, a_has_excl_req: Bool, b_has_excl_req: Bool) -> UntaggedDisjointVerdict
@@ -56,13 +54,12 @@ pub grid union_with_update_allowed(is_union: Bool) -> Bool
 pub grid temporal_wire_kind(is_timestamp: Bool, mode: TemporalWireMode, legacy_wire_string: Bool) -> WirePrimitiveKind
   because "Timestamp and Duration encode as String under iso_string or temporal_api (and legacy Timestamp wire: string when temporal is omitted), and as Number under epoch_ms or default omission."
 {
-  | is_timestamp | mode                  | legacy_wire_string | => kind       |
-  | _            | temporal_iso_string   | _                  | => wpk_string |
-  | _            | temporal_temporal_api | _                  | => wpk_string |
-  | _            | temporal_epoch_ms     | _                  | => wpk_number |
-  | true         | temporal_omitted      | true               | => wpk_string |
-  | true         | temporal_omitted      | false              | => wpk_number |
-  | false        | temporal_omitted      | _                  | => wpk_number |
+  | is_timestamp | mode                                       | legacy_wire_string | => kind       |
+  | _            | temporal_iso_string, temporal_temporal_api | _                  | => wpk_string |
+  | _            | temporal_epoch_ms                          | _                  | => wpk_number |
+  | true         | temporal_omitted                           | true               | => wpk_string |
+  | true         | temporal_omitted                           | false              | => wpk_number |
+  | false        | temporal_omitted                           | _                  | => wpk_number |
 }
 
 pub grid decimal_wire_kind(mode: DecimalWireMode) -> WirePrimitiveKind
@@ -200,19 +197,12 @@ pub enum WireShapeOverlap = wso_disjoint | wso_overlap_e312
 pub grid wire_scalar_domain(s: WireScalarKind) -> WireScalarDomain
   because "Maps each resolved scalar wire encoding to its disjoint wire domain so untagged union overlap checks (F11) inspect effective encodings."
 {
-  | s              | => domain     |
-  | ws_string      | => wsd_string |
-  | ws_decimal_str | => wsd_string |
-  | ws_ts_iso      | => wsd_string |
-  | ws_dur_iso     | => wsd_string |
-  | ws_int         | => wsd_number |
-  | ws_float       | => wsd_number |
-  | ws_decimal_num | => wsd_number |
-  | ws_ts_epoch    | => wsd_number |
-  | ws_dur_ms      | => wsd_number |
-  | ws_bool        | => wsd_bool   |
-  | ws_bytes       | => wsd_bytes  |
-  | ws_unit        | => wsd_unit   |
+  | s                                                        | => domain     |
+  | ws_string, ws_decimal_str, ws_ts_iso, ws_dur_iso         | => wsd_string |
+  | ws_int, ws_float, ws_decimal_num, ws_ts_epoch, ws_dur_ms | => wsd_number |
+  | ws_bool                                                  | => wsd_bool   |
+  | ws_bytes                                                 | => wsd_bytes  |
+  | ws_unit                                                  | => wsd_unit   |
 }
 
 pub rule wire_scalars_overlap(a: WireScalarKind, b: WireScalarKind) -> WireShapeOverlap
@@ -247,8 +237,7 @@ pub grid map_key_insert_decision(already_seen: Bool, values_equal: Bool) -> MapK
 {
   | already_seen | values_equal | => verdict              |
   | false        | _            | => map_insert_ok        |
-  | true         | false        | => map_reject_duplicate |
-  | true         | true         | => map_reject_duplicate |
+  | true         | _            | => map_reject_duplicate |
 }
 
 pub enum DefaultPresence = def_absent | def_explicit_value | def_explicit_null
@@ -270,20 +259,18 @@ pub enum IntervalBoundVerdict = ib_accept | ib_reject_reversed
 pub grid wire_interval_compare_strategy(kind: IntervalOrderKind) -> IntervalCompareStrategy
   because "F16: Wire intervals compare durations numerically and timestamps by decoded instant, never lexicographically."
 {
-  | kind                 | => strategy              |
-  | io_numeric           | => cmp_numeric           |
-  | io_duration_iso      | => cmp_duration_ms       |
-  | io_timestamp_instant | => cmp_timestamp_instant |
-  | io_timestamp_bytes   | => cmp_timestamp_instant |
+  | kind                                     | => strategy              |
+  | io_numeric                               | => cmp_numeric           |
+  | io_duration_iso                          | => cmp_duration_ms       |
+  | io_timestamp_instant, io_timestamp_bytes | => cmp_timestamp_instant |
 }
 
 pub grid interval_bound_verdict(rel: IntervalBoundRelation) -> IntervalBoundVerdict
   because "Intervals permit lo <= hi and reject reversed bounds (lo > hi)."
 {
-  | rel   | => verdict            |
-  | ib_lt | => ib_accept          |
-  | ib_eq | => ib_accept          |
-  | ib_gt | => ib_reject_reversed |
+  | rel          | => verdict            |
+  | ib_lt, ib_eq | => ib_accept          |
+  | ib_gt        | => ib_reject_reversed |
 }
 
 enum CoreMapKeyCase = cmk_distinct | cmk_dup_diff_val | cmk_dup_same_val | cmk_dup_decimal_scale | cmk_dup_timestamp_offset

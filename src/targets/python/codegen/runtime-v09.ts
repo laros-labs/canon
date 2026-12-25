@@ -78,11 +78,13 @@ def _canon_mul_decimal(a: _Decimal, b: _Decimal) -> _Decimal:
     with _localcontext(_CANON_DEC_CTX):
         return _canon_check_dec_overflow(_canon_norm_dec(a * b))
 
-def _canon_decimal_from_int(n: int, scale: int) -> _Decimal:
+def _canon_decimal_from_int(n: int, scale: int, max_precision: int = 38) -> _Decimal:
     if isinstance(scale, bool) or not isinstance(scale, int) or scale < 0 or scale > 38:
         raise ValueError(f'Invalid decimal scale {scale}; expected 0..38.')
-    if abs(int(n)) * (10 ** scale) >= _CANON_DEC_MAX_MANT:
-        raise ValueError(f'Decimal from_int overflow: result exceeds precision 38 at scale {scale}.')
+    if isinstance(max_precision, bool) or not isinstance(max_precision, int) or max_precision < 1 or max_precision > 38:
+        raise ValueError(f'Invalid decimal max_precision {max_precision}; expected 1..38.')
+    if scale > max_precision or abs(int(n)) * (10 ** scale) >= (10 ** max_precision):
+        raise ValueError(f'Decimal from_int overflow: result exceeds precision {max_precision} at scale {scale}.')
     with _localcontext(_CANON_DEC_CTX):
         return _canon_norm_dec(_Decimal(int(n)).quantize(_Decimal(1).scaleb(-scale)))
 def _canon_dec_from_mantissa(m: int, scale: int) -> _Decimal:

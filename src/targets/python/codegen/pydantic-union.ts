@@ -27,10 +27,10 @@ export interface EmitUnionDeps {
     leadingFields?: readonly { readonly pyName: string; readonly wireKey: string; readonly ann: string; readonly alias?: string }[],
     depthSpec?: { readonly limit: number; readonly classes: readonly string[] },
     fieldAliasMap?: ReadonlyMap<string, string>,
-  ) => void;
+  ) => ReadonlyMap<string, string> | void;
 }
 
-/** Emits tagged or untagged exclusive Pydantic v2 models and discriminator union alias. */
+/** Emits tagged or untagged Pydantic v2 models and discriminator union alias. */
 export function emitPydanticUnionDecl(
   lines: string[],
   typeKey: string,
@@ -42,7 +42,8 @@ export function emitPydanticUnionDecl(
   maxDepth?: number,
 ): void {
   const variants = [...u.variants.entries()];
-  const isUntagged = opts.union_style === 'untagged_exclusive';
+  const isUntaggedExclusive = opts.union_style === 'untagged_exclusive';
+  const isUntagged = isUntaggedExclusive || opts.union_style === 'untagged';
   const branchTypes: string[] = [];
   const vNameMap = state.variantModelNamesByKey.get(typeKey);
   const vModelFor = (vn: string) => vNameMap?.get(vn) ?? `${pyName}_${pascalVariantSuffix(vn)}`;
@@ -69,7 +70,7 @@ export function emitPydanticUnionDecl(
           nf.map(f => ({ name: f.name, type: f.type, defaultExpr: f.defaultValue })),
           vOpts,
           state,
-          deps.modelExtraConfig(true, vOpts),
+          deps.modelExtraConfig(isUntaggedExclusive, vOpts),
           [],
           unionDepthSpec,
         );
@@ -99,27 +100,51 @@ export function emitPydanticUnionDecl(
     state.usedPydanticImports.add('PydanticCustomError');
     const cleanName = pyName.replace(/^_+/, '');
     const adapterVar = `_ADAPTERS_${cleanName}`;
+    const getAdaptersFn = `_get_adapters_${cleanName}`;
     const valFn = `_validate_${cleanName}`;
-    lines.push(
-      `def ${valFn}(value: Any, handler: Any, info: Any) -> Any:`,
-      '    _matches: list[tuple[str, Any]] = []',
-      `    for _vname, _adapter, _lit in ${adapterVar}:`,
-      '        if _lit is not None:',
-      '            if type(value) is type(_lit) and value == _lit: _matches.append((_vname, value))',
-      '            continue',
-      '        try: _matches.append((_vname, _adapter.validate_python(value, strict=True)))',
-      '        except Exception: pass',
-      '    if len(_matches) == 1: return _matches[0][1]',
-      `    if len(_matches) > 1: raise PydanticCustomError("untagged_union_ambiguous", "Ambiguous untagged exclusive union ${pyName}: matched {matched}", {"matched": ", ".join(_m[0] for _m in _matches)})`,
-      `    raise PydanticCustomError("untagged_union_no_match", "No variant matched untagged exclusive union ${pyName}", {})`,
-      `type ${pyName} = Annotated[${branchTypes.join(' | ')}, WrapValidator(${valFn})]`,
-    );
+    if (isUntaggedExclusive) {
+      lines.push(
+        `def ${valFn}(value: Any, handler: Any, info: Any) -> Any:`,
+        '    _matches: list[tuple[str, Any]] = []',
+        `    for _vname, _adapter, _lit in ${getAdaptersFn}():`,
+        '        if _lit is not None:',
+        '            if type(value) is type(_lit) and value == _lit: _matches.append((_vname, value))',
+        '            continue',
+        '        try: _matches.append((_vname, _adapter.validate_python(value, strict=True)))',
+        '        except Exception: pass',
+        '    if len(_matches) == 1: return _matches[0][1]',
+        `    if len(_matches) > 1: raise PydanticCustomError("untagged_union_ambiguous", "Ambiguous untagged exclusive union ${pyName}: matched {matched}", {"matched": ", ".join(_m[0] for _m in _matches)})`,
+        `    raise PydanticCustomError("untagged_union_no_match", "No variant matched untagged exclusive union ${pyName}", {})`,
+        `type ${pyName} = Annotated[${branchTypes.join(' | ')}, WrapValidator(${valFn})]`,
+      );
+    } else {
+      lines.push(
+        `def ${valFn}(value: Any, handler: Any, info: Any) -> Any:`,
+        '    _matches: list[tuple[str, Any]] = []',
+        `    for _vname, _adapter, _lit in ${getAdaptersFn}():`,
+        '        if _lit is not None:',
+        '            if type(value) is type(_lit) and value == _lit: _matches.append((_vname, value))',
+        '            continue',
+        '        try: _matches.append((_vname, _adapter.validate_python(value, strict=True)))',
+        '        except Exception: pass',
+        '    if len(_matches) >= 1: return _matches[0][1]',
+        `    raise PydanticCustomError("untagged_union_no_match", "No variant matched untagged union ${pyName}", {})`,
+        `type ${pyName} = Annotated[${branchTypes.join(' | ')}, WrapValidator(${valFn})]`,
+      );
+    }
     const items = candidateMeta.map(c => {
       const litVal =
         c.isLiteral !== undefined ? (typeof c.isLiteral === 'boolean' ? (c.isLiteral ? 'True' : 'False') : pyStr(c.isLiteral)) : 'None';
       return `(${pyStr(c.name)}, TypeAdapter(${c.typeExpr}), ${litVal})`;
     });
-    state.deferredAdapters.push(`${adapterVar}: tuple[tuple[str, Any, Any], ...] = (${items.join(', ')}${items.length === 1 ? ',' : ''})`);
+    state.deferredAdapters.push(
+      `${adapterVar}: tuple[tuple[str, Any, Any], ...] | None = None`,
+      `def ${getAdaptersFn}() -> tuple[tuple[str, Any, Any], ...]:`,
+      `    global ${adapterVar}`,
+      `    if ${adapterVar} is None:`,
+      `        ${adapterVar} = (${items.join(', ')}${items.length === 1 ? ',' : ''})`,
+      `    return ${adapterVar}`,
+    );
     return;
   }
 

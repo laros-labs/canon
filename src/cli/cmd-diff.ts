@@ -141,9 +141,13 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const headPaths = discoverCanonFiles(workspaceRoot, cfgRes.config.project.specs_dir);
   const headFiles: SourceFileInput[] = headPaths.map(p => ({ path: p, content: readFileSync(resolve(workspaceRoot, p), 'utf8') }));
 
-  const checkOpts: CheckOptions = { strictImportsOnly: cfgRes.hasConfigFile };
-  const baseChecked = checkInMemorySpecs(baseSpecs, checkOpts);
-  const headChecked = checkInMemorySpecs(headFiles, checkOpts);
+  const baseCheckOpts: CheckOptions = {
+    strictImportsOnly: cfgRes.hasConfigFile,
+    manifestCodec: baseConfigRes.ok ? baseConfigRes.config.codec : cfgRes.config.codec,
+  };
+  const headCheckOpts: CheckOptions = { strictImportsOnly: cfgRes.hasConfigFile, manifestCodec: cfgRes.config.codec };
+  const baseChecked = checkInMemorySpecs(baseSpecs, baseCheckOpts);
+  const headChecked = checkInMemorySpecs(headFiles, headCheckOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
 
   const baselineErrors: Diagnostic[] = [];

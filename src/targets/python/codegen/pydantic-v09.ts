@@ -5,7 +5,7 @@ import type { CodecOptions } from '../../../core/config-codec.ts';
 import { flipComparisonOp as flipOp, isSelfExpr, unwrapParen } from '../../../core/refinement-atoms.ts';
 import type { PydanticEmitState } from './pydantic-types.ts';
 import { pyTypeKey } from './context.ts';
-import { compilePydanticResidualExpr, pyStr } from './pydantic-refinements.ts';
+import { compilePydanticResidualExpr, pyStr, type PydanticResidualContext } from './pydantic-refinements.ts';
 
 export interface DecimalWhereConstraints {
   ge?: string;
@@ -135,6 +135,14 @@ export function emitPydanticIntervalType(elemPy: string, state: PydanticEmitStat
     return '_CanonIntervalTimestampStr';
   }
   if (eu !== undefined && (eu.kind === 'enum' || eu.kind === 'subset' || eu.kind === 'lattice')) {
+    if (eu.intValues !== undefined) {
+      const intMems = eu.members.map(m => eu.intValues!.get(m)!);
+      const key = `interval_enum_int:${eu.area}::${eu.name}:${intMems.join(',')}`;
+      const clsName = `_CanonInterval_${(state.nameByKey.get(pyTypeKey(eu.area, eu.name)) ?? eu.name).replace(/[^A-Za-z0-9_]/g, '_')}`;
+      const payload = JSON.stringify({ clsName, elemPy, isInt: true });
+      state.usedHelpers.add(`interval_enum:${key}|${payload}`);
+      return clsName;
+    }
     const wireMems = wireEnumMembers(eu, opts !== undefined ? codecForType(eu, state.meta, opts) : state.meta.areaCodec);
     const key = `interval_enum:${eu.area}::${eu.name}:${wireMems.join(',')}`;
     const clsName = `_CanonInterval_${(state.nameByKey.get(pyTypeKey(eu.area, eu.name)) ?? eu.name).replace(/[^A-Za-z0-9_]/g, '_')}`;
@@ -152,7 +160,11 @@ export function emitPydanticIntervalType(elemPy: string, state: PydanticEmitStat
 export function emitPydanticTimestampType(opts: CodecOptions, state: PydanticEmitState): string {
   if (opts.temporal === 'temporal_api') {
     state.usedStdlibImports.add('datetime_utc');
-    return 'datetime';
+    state.usedTypingImports.add('Annotated');
+    state.usedTypingImports.add('Any');
+    state.usedPydanticImports.add('BeforeValidator');
+    state.usedHelpers.add('iso_datetime');
+    return 'Annotated[datetime, BeforeValidator(_canon_parse_iso_dt)]';
   }
   if (opts.temporal === 'epoch_ms') return 'int';
   if (opts.temporal === 'iso_string') {
@@ -193,8 +205,9 @@ export function emitPydanticRecordWhereValidator(
   whereExpr: Expr,
   origName: string,
   state: PydanticEmitState,
+  residualCtx?: PydanticResidualContext,
 ): void {
-  const cond = compilePydanticResidualExpr(whereExpr, 'self', state.usedHelpers, state.globalEnumWireMap);
+  const cond = compilePydanticResidualExpr(whereExpr, 'self', state.usedHelpers, state.globalEnumWireMap, residualCtx);
   if (cond === null) {
     lines.push(`    # NOTE: unsupported record where clause omitted for ${origName}`);
     return;

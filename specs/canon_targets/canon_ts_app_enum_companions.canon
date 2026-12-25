@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_typescript
 
@@ -9,8 +9,7 @@ pub type EnumCompanionSet = { members: Bool, ordinal: Bool, bounds: Bool, ops: B
 pub rule ts_app_enum_companion_set(kind: EnumLikeKind) -> EnumCompanionSet
   because "Enums and subsets expose a public wire member tuple; lattices also expose ordinal lookup, bounds, and join/meet/leq operations. Internal MEMBERS__O_* holds canonical oracle names and can appear after public lines in monolithic files (TDZ), so decoder reuse of the public wire tuple avoids duplicating wire literals."
   = match kind {
-    | enum_like_enum => { members: true, ordinal: false, bounds: false, ops: false }
-    | enum_like_subset => { members: true, ordinal: false, bounds: false, ops: false }
+    | enum_like_enum, enum_like_subset => { members: true, ordinal: false, bounds: false, ops: false }
     | enum_like_lattice => { members: true, ordinal: true, bounds: true, ops: true }
   }
 
@@ -41,13 +40,9 @@ pub enum PubSurfaceKind = pub_rule_kind | pub_grid_kind | pub_action_kind | pub_
 pub grid ts_app_unused_pub_subject(kind: PubSurfaceKind) -> Bool
   because "W518/E518 judges callable, query, and type pub declarations; mechanically generated type companions are never independent subjects."
 {
-  | kind                | => subject |
-  | pub_rule_kind       | => true    |
-  | pub_grid_kind       | => true    |
-  | pub_action_kind     | => true    |
-  | pub_query_kind      | => true    |
-  | pub_type_kind       | => true    |
-  | type_companion_kind | => false   |
+  | kind                                                                         | => subject |
+  | pub_rule_kind, pub_grid_kind, pub_action_kind, pub_query_kind, pub_type_kind | => true    |
+  | type_companion_kind                                                          | => false   |
 }
 
 enum TsAppEnumCompanionCase = members_wire_literals_in_declaration_order | members_respect_enum_variants_and_prefix_strip | subset_members_inherit_parent_wire_map | members_zod_enum_compatible_and_frozen | lattice_ops_match_declared_semantics | lattice_ops_with_explicit_wire_mapping | companions_split_monolithic_and_custom_suffix | companions_follow_pub_only_visibility | companions_imported_types_and_fragments | companion_name_collisions_resolved | public_declarations_hide_oracle_identifiers | companions_never_trigger_unused_pub | decoder_reuses_public_members

@@ -73,10 +73,13 @@ export function checkGenericExpandingCycles(area: AreaEnv, program: ProgramEnv, 
       const d = entry.decl;
       if (d.kind === 'RecordDecl') {
         for (const f of d.fields) collectGenericCallEdges(f.type, a, program, paramSet, list);
+        for (const m of d.mixins ?? []) collectGenericCallEdges(m.target, a, program, paramSet, list);
+        if (d.restField !== undefined) collectGenericCallEdges(d.restField.type, a, program, paramSet, list);
       } else if (d.kind === 'TypeDecl') {
         if (d.def.kind === 'alias') collectGenericCallEdges(d.def.base, a, program, paramSet, list);
         else if (d.def.kind === 'union') {
           for (const v of d.def.variants) {
+            for (const m of v.mixins ?? []) collectGenericCallEdges(m.target, a, program, paramSet, list);
             for (const p of v.namedFields !== undefined ? v.namedFields.map(nf => nf.type) : v.payload) {
               collectGenericCallEdges(p, a, program, paramSet, list);
             }
@@ -141,10 +144,11 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
     case 'type_param':
     case 'option':
     case 'set':
-    case 'map':
     case 'state':
     case 'any_result':
       return true;
+    case 'map':
+      return (t.lenBounds?.min ?? 0) === 0 || (canInhabitAtDepth1(t.key, visiting) && canInhabitAtDepth1(t.value, visiting));
     case 'interval':
       return canInhabitAtDepth1(t.elem, visiting);
     case 'list':
@@ -161,7 +165,11 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
         if (visiting.has(key)) return false;
         visiting.add(key);
       }
-      const ok = [...t.fields.values()].every(ft => canInhabitAtDepth1(ft, visiting));
+      const restOk =
+        t.restField === undefined ||
+        (t.restField.lenBounds?.min ?? 0) === 0 ||
+        (canInhabitAtDepth1(t.restField.keyType, visiting) && canInhabitAtDepth1(t.restField.valueType, visiting));
+      const ok = restOk && [...t.fields.values()].every(ft => canInhabitAtDepth1(ft, visiting));
       if (key !== undefined) visiting.delete(key);
       return ok;
     }

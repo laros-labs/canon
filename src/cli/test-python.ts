@@ -60,15 +60,20 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     onTelemetry,
   } = params;
 
-  const { generatePythonOracleCode } = await import('../targets/python/emitter.ts');
+  const { compilePythonFamily } = await import('../targets/python/family.ts');
   const { pyModuleName } = await import('../targets/python/codegen/context.ts');
   const { runPythonAreaTests } = await import('../targets/python/test-runner.ts');
 
   mkdirSync(outGenDir, { recursive: true });
+  const emittedOracleFiles = compilePythonFamily(program, { features: ['oracle'] });
+  const emittedByPath = new Map(emittedOracleFiles.map(f => [f.path, f.content] as const));
   const generatedCodes = new Map<string, { readonly fileName: string; readonly code: string }>();
   for (const area of program.areaOrder) {
     const fileName = `${pyModuleName(area.areaName)}.py`;
-    const code = generatePythonOracleCode(area, program);
+    const code = emittedByPath.get(fileName);
+    if (code === undefined) {
+      throw new Error(`Python oracle compilation omitted expected module "${fileName}" for area "${area.areaName}".`);
+    }
     generatedCodes.set(area.areaName, { fileName, code });
     writeFileSync(join(outGenDir, fileName), code, 'utf8');
   }

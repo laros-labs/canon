@@ -6,6 +6,7 @@
  */
 
 import {
+  DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX,
   PY_FEATURE_NAMES,
   TS_FEATURE_NAMES,
   parsePythonFamilyCodegenConfig,
@@ -20,6 +21,7 @@ import {
   type TsDecimalRuntime,
   type TsFamilyCodegenConfig,
   type TsFeatureName,
+  type TsZodCodecsMode,
 } from './config-codegen-family.ts';
 import {
   DEFAULT_PY_ADAPTER_FILE_SUFFIX,
@@ -57,6 +59,7 @@ export {
   DEFAULT_TS_STORE_FILE_SUFFIX,
   DEFAULT_TS_STORE_PUB_ONLY,
   DEFAULT_TS_ZOD_FILE_SUFFIX,
+  DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX,
   DEFAULT_TS_ZOD_PUB_ONLY,
   PY_FEATURE_NAMES,
   TS_FEATURE_NAMES,
@@ -72,6 +75,7 @@ export {
   type TsDecimalRuntime,
   type TsFamilyCodegenConfig,
   type TsFeatureName,
+  type TsZodCodecsMode,
 };
 
 export interface CodegenConfig {

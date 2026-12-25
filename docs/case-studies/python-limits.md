@@ -9,7 +9,7 @@ Each strategy was modeled from its docstrings and `doc/source/strategies.rst` as
 Here is the standalone excerpt of the fixed-window contract (quota `5` per `1000ms`, matching `examples/python-limits/specs/fixed_window.canon`):
 
 ```canon
-canon 0.8
+canon 0.9
 
 area fixed_window
 
@@ -41,7 +41,7 @@ action hit(cost: Cost) -> Bool
   let cur = active_used()
   let allowed = cur + cost <= 5
   let active_now = is_active()
-  state.has_window := if allowed and not active_now then true else state.has_window
+  state.has_window := (allowed and not active_now) or state.has_window
   state.window_end_ms := if allowed and not active_now then state.now_ms + 1000 else state.window_end_ms
   state.used := if allowed then cur + cost else state.used
   return allowed
@@ -209,7 +209,7 @@ with (
 
 ## Run the harness
 
-You can run `canon check` directly on the standalone `fixed_window` snippet above and execute the four standalone Python scripts for Bugs 1 to 4 with only `limits` installed. To run the full three-strategy `canon test` suite from a Canon checkout containing the [Python limits harness](../../examples/python-limits/canon.toml), use Bun (or Node.js 22+) and Python 3.12 or later:
+You can run `canon check` directly on the standalone `fixed_window` snippet above and execute the four standalone Python scripts for Bugs 1 to 4 with only `limits` installed. To run the full three-strategy `canon test` suite from a Canon checkout containing the [Python limits harness](../../examples/python-limits/canon.toml), use Bun (or Node.js 24+) and Python 3.12 or later:
 
 ```bash
 cd examples/python-limits

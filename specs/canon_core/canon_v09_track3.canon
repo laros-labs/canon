@@ -29,30 +29,23 @@ enum ExactSetPattern = set_empty | set_a | set_a_b | set_b
 grid store_prefix_covers(c0: ClauseMatchKind, c1: ClauseMatchKind, is_explicit_scan_all: Bool) -> Bool
   because "A 2-column index prefix covers a predicate when column 0 is eq/in and column 1 is eq/in/range with at most one in clause, or when scan_all opts out."
 {
-  | c0          | c1          | is_explicit_scan_all | => covered |
-  | _           | _           | true                 | => true    |
-  | match_none  | _           | false                | => false   |
-  | match_range | _           | false                | => true    |
-  | match_eq    | match_none  | false                | => true    |
-  | match_eq    | match_eq    | false                | => true    |
-  | match_eq    | match_in    | false                | => true    |
-  | match_eq    | match_range | false                | => true    |
-  | match_in    | match_none  | false                | => true    |
-  | match_in    | match_eq    | false                | => true    |
-  | match_in    | match_in    | false                | => false   |
-  | match_in    | match_range | false                | => true    |
+  | c0                    | c1                                | is_explicit_scan_all | => covered |
+  | _                     | _                                 | true                 | => true    |
+  | match_none            | _                                 | false                | => false   |
+  | match_eq, match_range | _                                 | false                | => true    |
+  | match_in              | match_none, match_eq, match_range | false                | => true    |
+  | match_in              | match_in                          | false                | => false   |
 }
 
 grid store_index_tie_break(kind: IndexKind, has_eq_prefix: Bool, has_in_only: Bool) -> AccessPlanVerdict
   because "Deterministic index tie-break ranks key > unique > index, dispatching exact key equality to by_key and key membership to by_keys."
 {
-  | kind          | has_eq_prefix | has_in_only | => verdict       |
-  | idx_key       | true          | false       | => plan_by_key   |
-  | idx_key       | false         | true        | => plan_by_keys  |
-  | idx_key       | true          | true        | => plan_by_index |
-  | idx_key       | false         | false       | => plan_by_index |
-  | idx_unique    | _             | _           | => plan_by_index |
-  | idx_secondary | _             | _           | => plan_by_index |
+  | kind                      | has_eq_prefix | has_in_only | => verdict       |
+  | idx_key                   | true          | false       | => plan_by_key   |
+  | idx_key                   | false         | true        | => plan_by_keys  |
+  | idx_key                   | true          | true        | => plan_by_index |
+  | idx_key                   | false         | false       | => plan_by_index |
+  | idx_unique, idx_secondary | _             | _           | => plan_by_index |
 }
 
 pub rule store_index_rank(kind: IndexKind) -> Int
@@ -74,28 +67,11 @@ pub rule acyclic_max_hops_valid(hops: Int) -> AcyclicCheckVerdict
 grid next_seq_validity(ctx: NextSeqContext, target: NextSeqTargetKind, in_ghost_pc: Bool) -> NextSeqVerdict
   because "next_seq is valid only on non-ghost var Int state fields inside runtime action or effect contexts outside combinator lambdas."
 {
-  | ctx                   | target         | in_ghost_pc | => verdict              |
-  | seq_action_pre        | seq_var_int    | false       | => next_seq_ok          |
-  | seq_action_effect     | seq_var_int    | false       | => next_seq_ok          |
-  | seq_effect            | seq_var_int    | false       | => next_seq_ok          |
-  | seq_action_pre        | seq_var_int    | true        | => next_seq_ghost_e320  |
-  | seq_action_effect     | seq_var_int    | true        | => next_seq_ghost_e320  |
-  | seq_effect            | seq_var_int    | true        | => next_seq_ghost_e320  |
-  | seq_action_pre        | seq_static_int | _           | => next_seq_reject_e424 |
-  | seq_action_pre        | seq_ghost_int  | _           | => next_seq_reject_e424 |
-  | seq_action_pre        | seq_non_int    | _           | => next_seq_reject_e424 |
-  | seq_action_effect     | seq_static_int | _           | => next_seq_reject_e424 |
-  | seq_action_effect     | seq_ghost_int  | _           | => next_seq_reject_e424 |
-  | seq_action_effect     | seq_non_int    | _           | => next_seq_reject_e424 |
-  | seq_effect            | seq_static_int | _           | => next_seq_reject_e424 |
-  | seq_effect            | seq_ghost_int  | _           | => next_seq_reject_e424 |
-  | seq_effect            | seq_non_int    | _           | => next_seq_reject_e424 |
-  | seq_rule              | _              | _           | => next_seq_reject_e424 |
-  | seq_query             | _              | _           | => next_seq_reject_e424 |
-  | seq_invariant         | _              | _           | => next_seq_reject_e424 |
-  | seq_law               | _              | _           | => next_seq_reject_e424 |
-  | seq_example           | _              | _           | => next_seq_reject_e424 |
-  | seq_combinator_lambda | _              | _           | => next_seq_reject_e424 |
+  | ctx                                                                             | target                                     | in_ghost_pc | => verdict              |
+  | seq_action_pre, seq_action_effect, seq_effect                                   | seq_var_int                                | false       | => next_seq_ok          |
+  | seq_action_pre, seq_action_effect, seq_effect                                   | seq_var_int                                | true        | => next_seq_ghost_e320  |
+  | seq_action_pre, seq_action_effect, seq_effect                                   | seq_static_int, seq_ghost_int, seq_non_int | _           | => next_seq_reject_e424 |
+  | seq_rule, seq_query, seq_invariant, seq_law, seq_example, seq_combinator_lambda | _                                          | _           | => next_seq_reject_e424 |
 }
 
 law key_outranks_unique_and_index [pure]

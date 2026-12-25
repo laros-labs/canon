@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_cli_workspace
   imports only canon_cli, canon_core, canon_registry, canon_targets
@@ -33,8 +33,8 @@ type SlotIndex = Int where self >= 0 and self <= 1
 atom WorkerPid bound 3
 
 entity LockLease bound 2 {
-  static slot: SlotIndex
-  static owner: WorkerPid
+  slot: SlotIndex
+  owner: WorkerPid
   var stale: Bool
 }
 
@@ -47,12 +47,12 @@ state {
 
 -- The bounded batch models files after CLI path resolution and deduplication.
 entity FmtTarget bound 3 {
-  static position: Int
+  position: Int
   var status: FmtFileState
   var written: Bool
 }
 
-rule cli_test_seed(flag_seed: Option<Int>, adapter_seed: Option<Int>, manifest_seed: Option<Int>) -> Int
+rule cli_test_seed(flag_seed: Int?, adapter_seed: Int?, manifest_seed: Int?) -> Int
   because "CLI test invocations forward --seed into target runner seed resolution."
   = effective_fc_seed(flag_seed, adapter_seed, manifest_seed)
 

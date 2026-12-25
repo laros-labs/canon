@@ -48,6 +48,13 @@ function remapTypedValue(val: unknown, semType: SemType | undefined, remap: Read
         for (const [k, v] of val.entries()) out.set(remapTypedValue(k, u.key, remap), remapTypedValue(v, u.value, remap));
         return out;
       }
+      if (Array.isArray(val)) {
+        return val.map(entry =>
+          Array.isArray(entry) && entry.length === 2
+            ? [remapTypedValue(entry[0], u.key, remap), remapTypedValue(entry[1], u.value, remap)]
+            : entry,
+        );
+      }
       return val;
     case 'record': {
       if (val === null || typeof val !== 'object') return val;

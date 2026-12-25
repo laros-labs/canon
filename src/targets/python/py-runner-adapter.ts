@@ -79,7 +79,7 @@ class HandleTable:
             rk = _rk(k, rid)
             if (ex := lr2s.get(rk) or self._r2s.get(rk)) is not None:
                 raise _RunnerDiagError("E509", f"Real ID {rid!r} of kind '{k}' already bound to '{ex}'.")
-            idx = cursors.get(k, 0); cursors[k] = idx + 1; h = f"{k}#{idx}"
+            idx = cursors.get(k, 1); cursors[k] = idx + 1; h = f"{k}#{idx}"
             ls2r[h], lr2s[rk] = rid, h; observed.append((k, h, rid)); return h
         def _chose(name: str, val): witnesses[name] = val; return val
         def _verify_and_commit(created_q):
@@ -201,6 +201,13 @@ def _exec_verified_step(om, ad: _AdapterProxy, driver, state, handles: HandleTab
             raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' projected state mismatch after '{aname}': expected {exp_p!r}, got {_to_json_safe(proj)!r}.")
     return sr
 
+def _decode_example_call(om, raw_step: dict, payload: dict):
+    an = raw_step.get("action") or ""
+    a_ptypes = dict((payload.get("actionArgTypes") or {}).get(an) or [])
+    try: a_args = _decode_witness_map(_revive_json(raw_step.get("args") or {}), a_ptypes, om)
+    except _RunnerDiagError: return None
+    return om.ActionCall(action=an, args=a_args) if hasattr(om, "ActionCall") else {"action": an, "args": a_args}
+
 def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags: list, stats: dict | None = None, failed_witnesses: list | None = None, cov: dict | None = None) -> int:
     area, sf, span, ws = payload["areaName"], payload["specFile"], payload["areaSpan"], payload["workspaceRoot"]
     codec, ver = payload["codec"], payload["verification"]
@@ -233,8 +240,8 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags:
             for step_i in range(max_steps):
                 if not has_runnable: break
                 if step_i < len(prefix):
-                    pcall = om.ActionCall(action=prefix[step_i]["action"], args=prefix[step_i].get("args") or {}) if hasattr(om, "ActionCall") else prefix[step_i]
-                    call = pcall if om.can_run_action(cur, pcall) else _sample_action_call(om, cur, rng, payload, ad.supports_env)
+                    pcall = _decode_example_call(om, prefix[step_i], payload)
+                    call = pcall if (pcall is not None and om.can_run_action(cur, pcall)) else _sample_action_call(om, cur, rng, payload, ad.supports_env)
                 else: call = _sample_action_call(om, cur, rng, payload, ad.supports_env)
                 if call is None: break
                 step_w = {}
@@ -267,6 +274,50 @@ def _run_adapter_model_tests(om, ad_cfg: dict, payload: dict, hits: dict, diags:
                 try: _invoke_maybe_async(ad.teardown, driver)
                 except Exception: pass
             prog.done(ran, run_failed)
+    hydrate_traces = payload.get("hydrateTraces") or []
+    if callable(ad.hydrate) and hydrate_traces and not any(d.get("severity") == "error" for d in diags):
+        for hi, ht in enumerate(hydrate_traces):
+            ran += 1; prog.start(); run_failed = False
+            tr = _revive_json(ht.get("initialTrace") or {})
+            s0 = _apply_witness_initial_state(om, om.create_initial_state(tr.get("bounds")), tr, payload)
+            handles, driver, active, raw_steps = HandleTable(), None, False, []
+            try:
+                driver = _invoke_maybe_async(ad.hydrate, s0, handles.create_init_handles(s0))
+                handles.finalize_hydrate(s0); active = True
+                mem = om.init_law_memory(s0)
+                if (f0 := om.check_initial_laws(s0, mem, {"adapter": ad.name, "hits": hits, "cov": cov})) is not None:
+                    run_failed = True; lname = _get(f0, "law")
+                    if failed_witnesses is not None:
+                        failed_witnesses.append({"adapter": ad.name, "diagIndex": len(diags), "trace": _build_py_failure_witness(om, area, s0, [])})
+                    diags.append(_diag("E506", (payload.get("lawFiles") or {}).get(lname) or sf, (payload.get("lawSpans") or {}).get(lname) or ad_cfg["span"], f"Adapter '{ad.name}' initial law '{lname}' failed: {_to_json_safe(_get(f0, 'witness'))}", area)); break
+                cur = s0
+                for si, raw_st in enumerate(ht.get("steps") or []):
+                    call = _decode_example_call(om, raw_st, payload)
+                    if call is None or not om.can_run_action(cur, call): break
+                    step_w = {}
+                    raw_steps.append((call, step_w))
+                    sr = _exec_verified_step(om, ad, driver, cur, handles, call, payload, codec, hint=f"Hydrate {hi} step {si}: ", stats=stats, out_witnesses=step_w)
+                    next_st = _get(sr, "next_state", "nextState")
+                    mem = om.advance_law_memory(cur, mem, call, next_st, _get(sr, "outcome"))
+                    if (lf := om.check_step_laws(cur, call, next_st, _get(sr, "outcome"), mem, {"adapter": ad.name, "hits": hits, "cov": cov})) is not None:
+                        run_failed = True; lname = _get(lf, "law")
+                        if failed_witnesses is not None:
+                            failed_witnesses.append({"adapter": ad.name, "diagIndex": len(diags), "trace": _build_py_failure_witness(om, area, s0, raw_steps)})
+                        diags.append(_diag("E506", (payload.get("lawFiles") or {}).get(lname) or sf, (payload.get("lawSpans") or {}).get(lname) or ad_cfg["span"], f"Adapter '{ad.name}' law '{lname}' failed at hydrate step {si}: {_to_json_safe(_get(lf, 'witness'))}", area)); return ran
+                    cur = next_st
+            except _RunnerDiagError as err:
+                run_failed = True
+                if err.code in ("E506", "E509") and failed_witnesses is not None:
+                    failed_witnesses.append({"adapter": ad.name, "diagIndex": len(diags), "trace": _build_py_failure_witness(om, area, s0, raw_steps, getattr(err, "qcall", None))})
+                diags.append(_diag(err.code, sf, ad_cfg["span"], err.message, area)); break
+            except Exception as exc:
+                run_failed = True
+                diags.append(_diag("E506", sf, ad_cfg["span"], f"Adapter '{ad.name}' hydrate runtime error: {exc}", area)); break
+            finally:
+                if active and callable(ad.teardown):
+                    try: _invoke_maybe_async(ad.teardown, driver)
+                    except Exception: pass
+                prog.done(ran, run_failed)
     return ran
 
 def _decode_witness_map(raw_dict, type_map: dict, om) -> dict:

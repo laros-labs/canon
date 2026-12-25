@@ -1,0 +1,121 @@
+canon 0.9
+
+fragment area canon_core
+
+type DecPrecision = Int where self >= 1 and self <= 38
+
+type DecScale = Int where self >= 0 and self <= 38
+
+type OwnsLiteralLen = Int where self >= 0 and self <= 256
+
+rule decimal_subtypes(p1: Int, s1: Int, p2: Int, s2: Int) -> Bool
+  because "Decimal(P1, S1) is a subtype of Decimal(P2, S2) iff both are valid and P1 <= P2 with identical scale S1 == S2."
+  = decimal_params_valid(p1, s1) and decimal_params_valid(p2, s2) and p1 <= p2 and s1 == s2
+
+rule cache_key_matches(spec_a: String, inputs_a: String, spec_b: String, inputs_b: String) -> Bool
+  because "A cache key matches only when both the spec fingerprint and input digest are identical."
+  = spec_a == spec_b and inputs_a == inputs_b
+
+law decimal_subtyping_reflexive [pure]
+  because "Valid Decimal(P, S) subtyping is reflexive."
+{
+  for any p: DecPrecision, s: DecScale where s <= p:
+    decimal_subtypes(p, s, p, s)
+}
+
+law decimal_subtyping_antisymmetric [pure]
+  because "Mutual Decimal subtyping implies identical precision and scale."
+{
+  for any p1, p2: DecPrecision, s: DecScale where s <= p1 and s <= p2:
+    (decimal_subtypes(p1, s, p2, s) and decimal_subtypes(p2, s, p1, s)) implies p1 == p2
+}
+
+law decimal_subtyping_transitive [pure]
+  because "Decimal subtyping (P1 <= P2 and S1 == S2) is transitive across arbitrary valid precisions."
+{
+  for any p1, p2, p3: DecPrecision, s: DecScale where s <= p1 and p1 <= p2 and p2 <= p3:
+    (decimal_subtypes(p1, s, p2, s) and decimal_subtypes(p2, s, p3, s)) implies decimal_subtypes(p1, s, p3, s)
+}
+
+law decimal_subtyping_rejects_scale_drift [pure]
+  because "Decimal types with distinct scales are never subtypes of each other."
+{
+  for any p1, p2: DecPrecision, s1, s2: DecScale where s1 != s2:
+    not decimal_subtypes(p1, s1, p2, s2)
+}
+
+law decimal_subtyping_agrees_with_fold_closure [pure]
+  because "Same-scale Decimal fold closure succeeds iff the body type subtypes the accumulator type."
+{
+  for any p_acc, p_body: DecPrecision, s: DecScale where s <= p_acc and s <= p_body:
+    decimal_subtypes(p_body, s, p_acc, s) == (decimal_fold_closed(p_acc, s, p_body, s) == fold_closed_ok)
+}
+
+law owns_specificity_strictly_monotone_in_literal_len [pure]
+  because "Any ownership pattern with strictly more literal characters outranks a shorter pattern regardless of pattern kind."
+{
+  for any a, b: OwnsLiteralLen, ka, kb: OwnsPatternKind where a < b:
+    owns_specificity_score(a, ka) < owns_specificity_score(b, kb)
+}
+
+law owns_specificity_tiebreak_order [pure]
+  because "At equal literal length, exact file ownership outranks glob ownership which outranks directory prefix ownership."
+{
+  for any n: OwnsLiteralLen:
+    owns_specificity_score(n, dir_prefix_pat) < owns_specificity_score(n, glob_pat) and owns_specificity_score(n, glob_pat) < owns_specificity_score(n, exact_file_pat)
+}
+
+law exact_path_self_ownership [pure]
+  because "An exact file path matches itself and has strictly higher ownership specificity than its parent directory prefix."
+{
+  for any seg: String where len(seg) >= 1 and not contains(seg, "/") and not contains(seg, "\\") and not contains(seg, "*"):
+    matches_owned_path(concat_str(concat_str("src/", seg), ".ts"), concat_str(concat_str("src/", seg), ".ts")) and owned_path_specificity(concat_str(concat_str("src/", seg), ".ts")) > owned_path_specificity("src/")
+}
+
+law cross_area_nested_prefix_ownership [pure]
+  because "Nested directory ownership prefixes match deeper files and strictly outrank broader parent prefixes."
+{
+  for any seg: String where len(seg) >= 1 and not contains(seg, "/") and not contains(seg, "\\") and not contains(seg, "*"):
+    matches_owned_path(concat_str(concat_str("src/core/runtime/", seg), ".ts"), "src/core/runtime/") and matches_owned_path(concat_str(concat_str("src/core/runtime/", seg), ".ts"), "src/core/") and owned_path_specificity("src/core/runtime/") > owned_path_specificity("src/core/")
+}
+
+law witness_cache_sensitive_to_spec_drift [pure]
+  because "Any spec fingerprint drift invalidates a valid cached witness as cache_stale_spec even when inputs match."
+{
+  for any spec_a, spec_b, inputs: String where spec_a != spec_b:
+    not cache_key_matches(spec_a, inputs, spec_b, inputs) and witness_cache_verdict(true, spec_a == spec_b, inputs == inputs) == cache_stale_spec
+}
+
+law witness_cache_sensitive_to_input_drift [pure]
+  because "Any input digest drift invalidates a valid cached witness as cache_stale_inputs when the spec fingerprint still matches."
+{
+  for any spec, inputs_a, inputs_b: String where inputs_a != inputs_b:
+    not cache_key_matches(spec, inputs_a, spec, inputs_b) and witness_cache_verdict(true, spec == spec, inputs_a == inputs_b) == cache_stale_inputs
+}
+
+law witness_cache_reflexive_on_matching_keys [pure]
+  because "Identical spec and input keys with valid JSON always yield cache_fresh."
+{
+  for any spec, inputs: String:
+    cache_key_matches(spec, inputs, spec, inputs) and witness_cache_verdict(true, spec == spec, inputs == inputs) == cache_fresh
+}
+
+law witness_cache_invalid_json_dominates_keys [pure]
+  because "Malformed JSON always yields cache_invalid regardless of whether spec or input keys match."
+{
+  for any spec_a, spec_b, inputs_a, inputs_b: String:
+    witness_cache_verdict(false, spec_a == spec_b, inputs_a == inputs_b) == cache_invalid
+}
+
+example "wave 5 decimal subtyping, ownership specificity, and cache key sensitivity"
+  because "Verify concrete witnesses for Decimal subtyping, nested area ownership, and cache key drift."
+{
+  expect decimal_subtypes(10, 2, 18, 2)
+  expect not decimal_subtypes(18, 2, 10, 2)
+  expect not decimal_subtypes(10, 2, 10, 3)
+  expect owns_specificity_score(8, exact_file_pat) > owns_specificity_score(8, glob_pat)
+  expect owns_specificity_score(8, glob_pat) > owns_specificity_score(8, dir_prefix_pat)
+  expect cache_key_matches("fp1", "in1", "fp1", "in1")
+  expect not cache_key_matches("fp1", "in1", "fp2", "in1")
+  expect not cache_key_matches("fp1", "in1", "fp1", "in2")
+}

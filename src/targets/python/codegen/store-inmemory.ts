@@ -2,6 +2,7 @@ import type { ProgramEnv } from '../../../core/env.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
 import type { EnumOrderDescriptor } from '../../../core/ir/plan-types.ts';
 import { emitCanonValueToPy, enumOrdName } from '../shared/emit-value.ts';
+import { buildPostStateConstraintLinesPy, PY_INMEM_CONSTRAINT_HELPERS } from './store-post-constraints.ts';
 import { pySafeIdent, type StoreAreaMeta, type StoreEntityMeta } from './store-types.ts';
 
 function emitEntityReadMethods(
@@ -131,6 +132,8 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
   const storeImports = [
     ...initStoreNeeds,
     'RangeBound',
+    'SpecAcyclicConstraintError',
+    'SpecDanglingReferenceError',
     'SpecUniqueConstraintError',
     '_UnsetType',
     meta.stateRowClass,
@@ -166,6 +169,7 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
     '',
     '_T = TypeVar("_T")',
     '',
+    PY_INMEM_CONSTRAINT_HELPERS,
     '',
     'def _default_state() -> ' + meta.stateRowClass + ':',
     ...defaultStateLines,
@@ -236,24 +240,22 @@ export function emitStoreInMemoryPy(meta: StoreAreaMeta, program: ProgramEnv): s
       if (idx.kind !== 'unique') continue;
       const tupExpr = `(${idx.fields.map(f => `_r.${pySafeIdent(f)}`).join(', ')}${idx.fields.length === 1 ? ',' : ''})`;
       lines.push(
-        `        _seen_${ent.snakeName}_${idx.name}: set[Any] = set()`,
+        `        _seen_${ent.snakeName}_${idx.name}: set[tuple[Any, ...]] = set()`,
         `        for _r in next_tables[${eLit}].values():`,
         `            _uv = ${tupExpr}`,
-        `            if _uv in _seen_${ent.snakeName}_${idx.name}:`,
+        `            _uk = _inmem_sem_key(_uv)`,
+        `            if _uk in _seen_${ent.snakeName}_${idx.name}:`,
         `                raise SpecUniqueConstraintError(f"Duplicate unique index ${ent.name}.${idx.name}: {_uv!r}")`,
-        `            _seen_${ent.snakeName}_${idx.name}.add(_uv)`,
+        `            _seen_${ent.snakeName}_${idx.name}.add(_uk)`,
       );
     }
   }
   lines.push(
     '        if batch.state_patch is not None and len(batch.state_patch) > 0:',
     '            next_state = _dc_replace(next_state, **batch.state_patch)',
-    '        self._tables = next_tables',
-    '        self._state = next_state',
-    '        self._committed = True',
-    '',
-    '',
   );
+  lines.push(...buildPostStateConstraintLinesPy(meta));
+  lines.push('        self._tables = next_tables', '        self._state = next_state', '        self._committed = True', '', '');
 
   // InMemory<Area>StorePort class
   const initTables = meta.localEntities.map(e => `${JSON.stringify(e.name)}: {}`).join(', ');

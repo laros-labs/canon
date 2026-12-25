@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_guardrails
   imports only canon_core
@@ -107,24 +107,9 @@ pub rule protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest
 grid config_parse_policy(c: ConfigCase) -> ConfigVerdict
   because "canon.toml and codec config parsing accept empty/full/BOM/codec TOML and throw CanonConfigError on invalid keys, bad integers/floats, duplicate headers, and prototype-pollution keys."
 {
-  | c                       | => verdict      |
-  | empty_defaults          | => config_ok    |
-  | full_toml               | => config_ok    |
-  | bad_test_runner         | => config_error |
-  | bad_project_runner      | => config_error |
-  | bad_boundaries_type     | => config_error |
-  | malformed_line          | => config_error |
-  | unknown_hygiene_key     | => config_error |
-  | unknown_section         | => config_error |
-  | dup_section             | => config_error |
-  | disabled_gov_preserved  | => config_ok    |
-  | proto_pollution         | => config_error |
-  | bom_and_bad_ints_floats | => config_error |
-  | codec_toml_and_ast      | => config_ok    |
-  | unsupported_version     | => config_error |
-  | secrets_enabled_ok      | => config_ok    |
-  | secrets_bad_fingerprint | => config_error |
-  | secrets_unknown_key     | => config_error |
+  | c                                                                                                                                                                                                                                        | => verdict      |
+  | empty_defaults, full_toml, disabled_gov_preserved, codec_toml_and_ast, secrets_enabled_ok                                                                                                                                                | => config_ok    |
+  | bad_test_runner, bad_project_runner, bad_boundaries_type, malformed_line, unknown_hygiene_key, unknown_section, dup_section, proto_pollution, bom_and_bad_ints_floats, unsupported_version, secrets_bad_fingerprint, secrets_unknown_key | => config_error |
 }
 
 pub rule secret_scan_verdict(enabled: Bool, is_forbidden_name: Bool, is_allowlisted: Bool, has_match: Bool) -> SecretScanOutcome
@@ -134,16 +119,11 @@ pub rule secret_scan_verdict(enabled: Bool, is_forbidden_name: Bool, is_allowlis
 grid hook_firewall_policy(c: HookFirewallCase) -> HookDecision
   because "Adversarial hook firewall rules protect known.json, canon.toml, symlinks, shell wrappers, and --no-verify aliases while unlocking intentionally."
 {
-  | c                           | => decision            |
-  | protected_known_and_toml    | => block_spec_locked   |
-  | unlock_env_and_decision     | => allow_tool          |
-  | symlink_alias_protection    | => block_spec_locked   |
-  | symlink_specs_outside_root  | => block_spec_locked   |
-  | readonly_cat_allowed        | => allow_tool          |
-  | no_verify_all_bypasses      | => block_no_verify     |
-  | bash_mutators_and_wrappers  | => block_spec_locked   |
-  | argv_and_apply_patch        | => block_spec_locked   |
-  | fail_closed_invalid_payload | => block_invalid_input |
+  | c                                                                                                                                | => decision            |
+  | protected_known_and_toml, symlink_alias_protection, symlink_specs_outside_root, bash_mutators_and_wrappers, argv_and_apply_patch | => block_spec_locked   |
+  | unlock_env_and_decision, readonly_cat_allowed                                                                                    | => allow_tool          |
+  | no_verify_all_bypasses                                                                                                           | => block_no_verify     |
+  | fail_closed_invalid_payload                                                                                                      | => block_invalid_input |
 }
 
 pub grid ratchet_line_limit_verdict(baseline: RatchetBaselineState, delta: RatchetLineDelta) -> RatchetVerdict
@@ -159,16 +139,10 @@ pub grid ratchet_line_limit_verdict(baseline: RatchetBaselineState, delta: Ratch
 pub grid ratchet_clone_group_verdict(relation: RatchetCloneRelation) -> RatchetVerdict
   because "Clone ratchet fails new or expanded clone groups, preserves exact baseline matches, and records shrunk groups as improvements."
 {
-  | relation                                 | => verdict         |
-  | clone_absent                             | => fail_regression |
-  | clone_exact_match                        | => pass_clean      |
-  | clone_new_or_expanded                    | => fail_regression |
-  | clone_shrunk                             | => pass_improved   |
-  | clone_shrunk_from_5_group                | => pass_improved   |
-  | clone_legacy_2_member_exact              | => pass_clean      |
-  | clone_legacy_truncated_unchanged         | => pass_clean      |
-  | clone_unrelated_with_unrecorded_slots    | => fail_regression |
-  | clone_duplicate_name_same_file_unrelated | => fail_regression |
+  | relation                                                                                                             | => verdict         |
+  | clone_absent, clone_new_or_expanded, clone_unrelated_with_unrecorded_slots, clone_duplicate_name_same_file_unrelated | => fail_regression |
+  | clone_exact_match, clone_legacy_2_member_exact, clone_legacy_truncated_unchanged                                     | => pass_clean      |
+  | clone_shrunk, clone_shrunk_from_5_group                                                                              | => pass_improved   |
 }
 
 grid ratchet_hook_policy(action: RatchetHookAction, task_active: Bool, spec_unlock: Bool, task_unlock: Bool, has_decision: Bool) -> HookDecision
@@ -209,12 +183,10 @@ grid hook_presentation_policy(code: HookWireDecisionCode, mode: HookSpecLockMode
 grid hook_config_policy(c: HookConfigInput) -> HookConfigOutcome
   because "[hook] TOML parsing defaults spec_lock_mode to deny, accepts deny or ask, and rejects invalid values or unknown keys."
 {
-  | c                 | => outcome        |
-  | hook_omitted      | => hook_cfg_deny  |
-  | hook_mode_deny    | => hook_cfg_deny  |
-  | hook_mode_ask     | => hook_cfg_ask   |
-  | hook_mode_invalid | => hook_cfg_error |
-  | hook_unknown_key  | => hook_cfg_error |
+  | c                                   | => outcome        |
+  | hook_omitted, hook_mode_deny        | => hook_cfg_deny  |
+  | hook_mode_ask                       | => hook_cfg_ask   |
+  | hook_mode_invalid, hook_unknown_key | => hook_cfg_error |
 }
 
 law decision_id_valid_pure [pure]

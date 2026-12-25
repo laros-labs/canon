@@ -15,6 +15,7 @@ export interface CmdCtx {
   readonly knownRows: ReadonlyMap<string, { readonly ent: StoreEntityMeta; readonly rowVar: string }>;
   readonly tmp: { n: number };
   readonly inNext: boolean;
+  readonly dynamicInNext?: boolean;
   readonly stateVar: string;
   readonly hasWitnessesVar: boolean;
 }
@@ -59,6 +60,7 @@ export function emitAccessPathFetch(
   }
   const keyAttr = pySafeIdent(ent.keyField);
   const ck = JSON.stringify(entityKeyStr(ent.area, ent.name));
+  const nextMode = ent.isLocal ? (ctx.inNext ? 'always' : ctx.dynamicInNext ? 'dynamic' : 'never') : 'never';
   if (ap.kind === 'by_key') {
     const kExpr = compileExpr(lines, pad, ap.keyExpr, ctx);
     const kVar = nextTmp(ctx, '_k');
@@ -66,8 +68,11 @@ export function emitAccessPathFetch(
     lines.push(
       `${pad}${kVar} = ${kExpr}`,
       `${pad}${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kVar}, lambda _kv=${kVar}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${ck})`,
-      `${pad}${rowsVar} = [${rVar}] if ${rVar} is not None else []`,
     );
+    if (nextMode === 'always') lines.push(`${pad}${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    else if (nextMode === 'dynamic')
+      lines.push(`${pad}if _in_next: ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    lines.push(`${pad}${rowsVar} = [${rVar}] if ${rVar} is not None else []`);
     return { rowsVar, ent };
   }
   if (ap.kind === 'by_keys') {
@@ -78,31 +83,73 @@ export function emitAccessPathFetch(
       `${pad}${rowsVar}: list[Any] = []`,
       `${pad}for ${kVar} in _canon_to_list(${ksExpr}):`,
       `${pad}    ${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kVar}, lambda _kv=${kVar}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${ck})`,
-      `${pad}    if ${rVar} is not None: ${rowsVar}.append(${rVar})`,
     );
+    if (nextMode === 'always') lines.push(`${pad}    ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    else if (nextMode === 'dynamic')
+      lines.push(`${pad}    if _in_next: ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    lines.push(`${pad}    if ${rVar} is not None: ${rowsVar}.append(${rVar})`);
     return { rowsVar, ent };
   }
   if (ap.kind === 'by_index') {
     const idx = ent.indexes.find(i => i.name === ap.indexName);
     if (idx !== undefined) {
-      const kwargs = ap.eqPrefix.map(eq => `${pySafeIdent(eq.field)}=${compileExpr(lines, pad, eq.expr, ctx)}`);
-      if (ap.inField !== undefined)
-        kwargs.push(`${pySafeIdent(ap.inField.field)}_in=tuple(${compileExpr(lines, pad, ap.inField.expr, ctx)})`);
-      if (ap.rangeField !== undefined) {
-        const lb = ap.rangeField.lower
-          ? `(${JSON.stringify(ap.rangeField.lower.op)}, ${compileExpr(lines, pad, ap.rangeField.lower.expr, ctx)})`
-          : 'None';
-        const ub = ap.rangeField.upper
-          ? `(${JSON.stringify(ap.rangeField.upper.op)}, ${compileExpr(lines, pad, ap.rangeField.upper.expr, ctx)})`
-          : 'None';
-        kwargs.push(`${pySafeIdent(ap.rangeField.field)}_range=RangeBound(lower=${lb}, upper=${ub})`);
-      }
-      const rawVar = nextTmp(ctx, '_raw');
-      lines.push(
-        `${pad}${rawVar} = await _tx.${idx.methodName}(${idx.queryClass}(${kwargs.join(', ')}))`,
-        `${pad}for _cr in ${rawVar}: _batch.cache_row(${ck}, _cr.${keyAttr}, _cr)`,
-        `${pad}${rowsVar} = list(${rawVar})`,
-      );
+      const eqVals = ap.eqPrefix.map(eq => ({ field: eq.field, val: compileExpr(lines, pad, eq.expr, ctx) }));
+      const inVal = ap.inField !== undefined ? { field: ap.inField.field, val: compileExpr(lines, pad, ap.inField.expr, ctx) } : undefined;
+      const rngLower = ap.rangeField?.lower
+        ? { op: ap.rangeField.lower.op, val: compileExpr(lines, pad, ap.rangeField.lower.expr, ctx) }
+        : undefined;
+      const rngUpper = ap.rangeField?.upper
+        ? { op: ap.rangeField.upper.op, val: compileExpr(lines, pad, ap.rangeField.upper.expr, ctx) }
+        : undefined;
+      const emitOverlayIndexFilter = (p: string): void => {
+        const rawVar = nextTmp(ctx, '_raw');
+        const ovVar = nextTmp(ctx, '_ov');
+        lines.push(
+          `${p}${rawVar} = await _tx.list_all_${ent.methodPrefix}()`,
+          `${p}for _cr in ${rawVar}: _batch.cache_row(${ck}, _cr.${keyAttr}, _cr)`,
+          `${p}${rowsVar} = []`,
+          `${p}for ${ovVar} in _batch.overlay_rows(${JSON.stringify(ent.name)}, ${JSON.stringify(keyAttr)}, ${rawVar}):`,
+        );
+        for (const eq of eqVals) lines.push(`${p}    if ${ovVar}.${pySafeIdent(eq.field)} != (${eq.val}): continue`);
+        if (inVal !== undefined) lines.push(`${p}    if ${ovVar}.${pySafeIdent(inVal.field)} not in (${inVal.val}): continue`);
+        if (ap.rangeField !== undefined) {
+          const colPy = pySafeIdent(ap.rangeField.field);
+          const colMeta = ent.nonGhostFields.find(f => f.name === ap.rangeField!.field);
+          const om = colMeta !== undefined ? ordMapForType(colMeta.field.type, ctx) : null;
+          const lhs = om !== null ? `${om}[${ovVar}.${colPy}]` : `${ovVar}.${colPy}`;
+          if (rngLower !== undefined) {
+            const rhs = om !== null ? `${om}[${rngLower.val}]` : `(${rngLower.val})`;
+            lines.push(`${p}    if not (${lhs} ${rngLower.op} ${rhs}): continue`);
+          }
+          if (rngUpper !== undefined) {
+            const rhs = om !== null ? `${om}[${rngUpper.val}]` : `(${rngUpper.val})`;
+            lines.push(`${p}    if not (${lhs} ${rngUpper.op} ${rhs}): continue`);
+          }
+        }
+        lines.push(`${p}    ${rowsVar}.append(${ovVar})`);
+      };
+      const emitPreIndexFetch = (p: string): void => {
+        const kwargs = eqVals.map(eq => `${pySafeIdent(eq.field)}=${eq.val}`);
+        if (inVal !== undefined) kwargs.push(`${pySafeIdent(inVal.field)}_in=tuple(${inVal.val})`);
+        if (ap.rangeField !== undefined) {
+          const lb = rngLower !== undefined ? `(${JSON.stringify(rngLower.op)}, ${rngLower.val})` : 'None';
+          const ub = rngUpper !== undefined ? `(${JSON.stringify(rngUpper.op)}, ${rngUpper.val})` : 'None';
+          kwargs.push(`${pySafeIdent(ap.rangeField.field)}_range=RangeBound(lower=${lb}, upper=${ub})`);
+        }
+        const rawVar = nextTmp(ctx, '_raw');
+        lines.push(
+          `${p}${rawVar} = await _tx.${idx.methodName}(${idx.queryClass}(${kwargs.join(', ')}))`,
+          `${p}for _cr in ${rawVar}: _batch.cache_row(${ck}, _cr.${keyAttr}, _cr)`,
+          `${p}${rowsVar} = list(${rawVar})`,
+        );
+      };
+      if (nextMode === 'always') emitOverlayIndexFilter(pad);
+      else if (nextMode === 'dynamic') {
+        lines.push(`${pad}if _in_next:`);
+        emitOverlayIndexFilter(`${pad}    `);
+        lines.push(`${pad}else:`);
+        emitPreIndexFetch(`${pad}    `);
+      } else emitPreIndexFetch(pad);
       return { rowsVar, ent };
     }
   }
@@ -110,7 +157,11 @@ export function emitAccessPathFetch(
   lines.push(
     `${pad}${rawVar} = await _tx.list_all_${ent.methodPrefix}()`,
     `${pad}for _cr in ${rawVar}: _batch.cache_row(${ck}, _cr.${keyAttr}, _cr)`,
-    `${pad}${rowsVar} = list(${rawVar})`,
+    nextMode === 'always'
+      ? `${pad}${rowsVar} = _batch.overlay_rows(${JSON.stringify(ent.name)}, ${JSON.stringify(keyAttr)}, ${rawVar})`
+      : nextMode === 'dynamic'
+        ? `${pad}${rowsVar} = _batch.overlay_rows(${JSON.stringify(ent.name)}, ${JSON.stringify(keyAttr)}, ${rawVar}) if _in_next else list(${rawVar})`
+        : `${pad}${rowsVar} = list(${rawVar})`,
   );
   return { rowsVar, ent };
 }
@@ -264,9 +315,10 @@ export function compileBuiltinAsync(
     case 'neg':
       return unwrapType(args[0]!.type).kind === 'decimal' ? `_canon_neg_decimal(${c(args[0]!)})` : `(-(${c(args[0]!)}))`;
     case 'min':
-      return `min(${c(args[0]!)}, ${c(args[1]!)})`;
-    case 'max':
-      return `max(${c(args[0]!)}, ${c(args[1]!)})`;
+    case 'max': {
+      const om = ordMapForType(args[0]!.type, ctx) ?? ordMapForType(args[1]!.type, ctx);
+      return om !== null ? `${name}(${c(args[0]!)}, ${c(args[1]!)}, key=lambda _x: ${om}[_x])` : `${name}(${c(args[0]!)}, ${c(args[1]!)})`;
+    }
     case 'min_of':
     case 'max_of': {
       const fn = name === 'min_of' ? 'min' : 'max',
@@ -307,8 +359,11 @@ export function compileBuiltinAsync(
       return '()';
     case 'get':
       return `_map_get(${c(args[0]!)}, ${c(args[1]!)})`;
-    case 'put':
-      return `_map_put(${c(args[0]!)}, ${c(args[1]!)}, ${c(args[2]!)})`;
+    case 'put': {
+      const mu = unwrapType(args[0]!.type);
+      const om = mu.kind === 'map' ? ordMapForType(mu.key, ctx) : ordMapForType(args[1]!.type, ctx);
+      return `_map_put(${c(args[0]!)}, ${c(args[1]!)}, ${c(args[2]!)}${om !== null ? `, ${om}` : ''})`;
+    }
     case 'remove':
       return `_map_remove(${c(args[0]!)}, ${c(args[1]!)})`;
     case 'keys': {
@@ -338,17 +393,30 @@ export function compileBuiltinAsync(
         `${pad}${rawVar} = await _tx.list_all_${ent.methodPrefix}()`,
         `${pad}for _cr in ${rawVar}: _batch.cache_row(${JSON.stringify(entityKeyStr(ent.area, ent.name))}, _cr.${keyAttr}, _cr)`,
       );
+      if (ent.isLocal && ctx.inNext) {
+        lines.push(`${pad}${rawVar} = _batch.overlay_rows(${JSON.stringify(ent.name)}, ${JSON.stringify(keyAttr)}, ${rawVar})`);
+      } else if (ent.isLocal && ctx.dynamicInNext) {
+        lines.push(
+          `${pad}if _in_next: ${rawVar} = _batch.overlay_rows(${JSON.stringify(ent.name)}, ${JSON.stringify(keyAttr)}, ${rawVar})`,
+        );
+      }
       return `tuple(_r.${keyAttr} for _r in ${rawVar})`;
     }
     case 'live': {
       const argU = args[0] !== undefined ? unwrapType(args[0].type) : undefined;
       const ent = argU?.kind === 'entity' ? lookupEnt(ctx.meta, argU.area, argU.name) : undefined;
       if (ent === undefined) return 'False';
-      const kv = c(args[0]!),
+      const kv = nextTmp(ctx, '_lk'),
         rv = nextTmp(ctx, '_live');
       lines.push(
+        `${pad}${kv} = ${c(args[0]!)}`,
         `${pad}${rv} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kv}, lambda _kv=${kv}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${JSON.stringify(entityKeyStr(ent.area, ent.name))})`,
       );
+      if (ent.isLocal && ctx.inNext) {
+        lines.push(`${pad}${rv} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kv}, ${rv})`);
+      } else if (ent.isLocal && ctx.dynamicInNext) {
+        lines.push(`${pad}if _in_next: ${rv} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kv}, ${rv})`);
+      }
       return `(${rv} is not None)`;
     }
     default:
@@ -384,17 +452,31 @@ export function compileCombinatorAsync(
     return `(tuple(${y}), tuple(${n}))`;
   }
   if (kind === 'list_dedup_by') {
-    const seen = nextTmp(ctx, '_seen');
-    lines.push(`${pad}${seen}: set[Any] = set(); ${outVar}: list[Any] = []`, `${pad}for ${itVar} in (${xsCode}):`);
+    const seen = nextTmp(ctx, '_seen'),
+      dk = nextTmp(ctx, '_dk');
+    lines.push(`${pad}${seen}: set[tuple[Any, ...]] = set(); ${outVar}: list[Any] = []`, `${pad}for ${itVar} in (${xsCode}):`);
     const kv = compileExpr(lines, bPad, expr.body, subCtx);
-    lines.push(`${bPad}if ${kv} not in ${seen}: ${seen}.add(${kv}); ${outVar}.append(${itVar})`);
+    lines.push(`${bPad}${dk} = _canon_sem_key(${kv})`, `${bPad}if ${dk} not in ${seen}: ${seen}.add(${dk}); ${outVar}.append(${itVar})`);
     return `tuple(${outVar})`;
   }
   if (kind === 'list_group_by') {
-    const grp = nextTmp(ctx, '_grp');
-    lines.push(`${pad}${grp}: dict[Any, list[Any]] = {}`, `${pad}for ${itVar} in (${xsCode}):`);
-    lines.push(`${bPad}${grp}.setdefault(${compileExpr(lines, bPad, expr.body, subCtx)}, []).append(${itVar})`);
-    return `tuple((k, tuple(${grp}[k])) for k in sorted(${grp}.keys()))`;
+    const grp = nextTmp(ctx, '_grp'),
+      gkeys = nextTmp(ctx, '_gk'),
+      om = ordMapForType(expr.keyType ?? expr.body.type, ctx),
+      omArg = om !== null ? `, ${om}` : '';
+    lines.push(
+      `${pad}${grp}: dict[tuple[Any, ...], list[Any]] = {}; ${gkeys}: dict[tuple[Any, ...], Any] = {}`,
+      `${pad}for ${itVar} in (${xsCode}):`,
+    );
+    const kv = compileExpr(lines, bPad, expr.body, subCtx),
+      kval = nextTmp(ctx, '_k'),
+      ks = nextTmp(ctx, '_ks');
+    lines.push(
+      `${bPad}${kval} = ${kv}; ${ks} = _canon_sem_key(${kval}${omArg})`,
+      `${bPad}if ${ks} not in ${gkeys}: ${gkeys}[${ks}] = ${kval}`,
+      `${bPad}${grp}.setdefault(${ks}, []).append(${itVar})`,
+    );
+    return `tuple((${gkeys}[_sk], tuple(${grp}[_sk])) for _sk in sorted(${grp}.keys()))`;
   }
   if (kind === 'list_sort_by') {
     const pairs = nextTmp(ctx, '_sp'),

@@ -1,6 +1,7 @@
-import type { ProgramEnv } from '../../core/env.ts';
+import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
+import type { RuntimeState } from '../../core/runtime/types.ts';
 import { resolveStringSamplePool } from '../../core/string-formats.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { pyIdent } from './codegen/context.ts';
@@ -67,12 +68,20 @@ export function serializeSemType(t: SemType, seen: Set<SemType> = new Set()): Re
     case 'union': {
       const variants: Record<string, unknown[]> = {};
       for (const [vn, ats] of u.variants) variants[vn] = ats.map(at => serializeSemType(at, next));
+      let namedVariants: Record<string, { name: string; type: Record<string, unknown> }[]> | undefined;
+      if (u.namedVariants !== undefined && u.namedVariants.size > 0) {
+        namedVariants = {};
+        for (const [vn, nfs] of u.namedVariants) {
+          namedVariants[vn] = nfs.map(nf => ({ name: nf.name, type: serializeSemType(nf.type, next) }));
+        }
+      }
       return {
         kind: 'union',
         ...(u.area !== undefined ? { area: u.area } : {}),
         name: u.name,
         ...(pyName !== undefined ? { pyName } : {}),
         variants,
+        ...(namedVariants !== undefined ? { namedVariants } : {}),
       };
     }
     case 'refined': {
@@ -106,7 +115,8 @@ export function serializeIrValue(val: unknown): unknown {
   return out;
 }
 
-export function canonValToJson(v: CanonValue): unknown {
+export function canonValToJson(v: CanonValue, semType?: SemType): unknown {
+  const u = semType !== undefined ? unwrapType(semType) : undefined;
   switch (v.kind) {
     case 'unit':
       return null;
@@ -114,14 +124,16 @@ export function canonValToJson(v: CanonValue): unknown {
     case 'string':
       return v.value;
     case 'int':
-      return Number(v.value);
+      return { $int: v.value.toString() };
     case 'decimal':
       return { mantissa: v.mantissa.toString(), scale: v.scale };
-    case 'interval':
-      return { start: canonValToJson(v.start), end: canonValToJson(v.end) };
+    case 'interval': {
+      const elT = u?.kind === 'interval' ? u.elem : undefined;
+      return { start: canonValToJson(v.start, elT), end: canonValToJson(v.end, elT) };
+    }
     case 'timestamp':
     case 'duration':
-      return Number(v.ticks);
+      return { $int: v.ticks.toString() };
     case 'enum':
       return v.intValue !== undefined ? v.intValue : v.member;
     case 'lattice':
@@ -132,21 +144,104 @@ export function canonValToJson(v: CanonValue): unknown {
       return v.id;
     case 'opaque':
       return v.typeLabel;
-    case 'option':
-      return v.value === null ? null : canonValToJson(v.value);
-    case 'result':
-      return { ok: v.ok, value: canonValToJson(v.value) };
+    case 'option': {
+      const elT = u?.kind === 'option' ? u.elem : undefined;
+      const boxed = elT !== undefined ? needsBoxedOption(elT) : v.value !== null && (v.value.kind === 'option' || v.value.kind === 'unit');
+      if (v.value === null) return boxed ? { tag: 'none' } : null;
+      const inner = canonValToJson(v.value, elT);
+      return boxed ? { tag: 'some', value: inner } : inner;
+    }
+    case 'result': {
+      const subT = u?.kind === 'result' ? (v.ok ? u.ok : u.err) : undefined;
+      return { ok: v.ok, value: canonValToJson(v.value, subT) };
+    }
     case 'set':
-    case 'list':
-    case 'tuple':
-      return v.elements.map(canonValToJson);
-    case 'map':
-      return v.entries.map(e => [canonValToJson(e.key), canonValToJson(e.value)]);
-    case 'record':
-      return Object.fromEntries(v.fields.map(f => [f.name, canonValToJson(f.value)]));
-    case 'union':
-      return { kind: v.variant, args: v.args.map(canonValToJson) };
+    case 'list': {
+      const elT = u?.kind === 'list' || u?.kind === 'set' ? u.elem : undefined;
+      return v.elements.map(e => canonValToJson(e, elT));
+    }
+    case 'tuple': {
+      const elemsT = u?.kind === 'tuple' ? u.elems : undefined;
+      return v.elements.map((e, i) => canonValToJson(e, elemsT?.[i]));
+    }
+    case 'map': {
+      const kT = u?.kind === 'map' ? u.key : undefined;
+      const vT = u?.kind === 'map' ? u.value : undefined;
+      return v.entries.map(e => [canonValToJson(e.key, kT), canonValToJson(e.value, vT)]);
+    }
+    case 'record': {
+      const fTypes = u?.kind === 'record' ? u.fields : undefined;
+      return Object.fromEntries(v.fields.map(f => [f.name, canonValToJson(f.value, fTypes?.get(f.name))]));
+    }
+    case 'union': {
+      const argTs = u?.kind === 'union' ? u.variants.get(v.variant) : undefined;
+      return { kind: v.variant, args: v.args.map((a, i) => canonValToJson(a, argTs?.[i])) };
+    }
   }
+}
+
+export function serializeRuntimeStateForPy(rs: RuntimeState, targetArea: AreaEnv, program: ProgramEnv, depth = 0): Record<string, unknown> {
+  const atoms: Record<string, string[]> = {};
+  const bounds: Record<string, number> = {};
+  for (const [k, vals] of rs.atoms) {
+    atoms[k] = vals.map(v => (v.kind === 'handle' ? `${v.entityKind}#${v.id}` : `${k}#${String(v)}`));
+    bounds[k] = atoms[k]!.length;
+  }
+  const atomFields: Record<string, Record<string, Record<string, unknown>>> = {};
+  for (const [k, rows] of rs.atomFields) {
+    const tEntry = targetArea.types.get(k) ?? targetArea.importedTypes.get(k);
+    const tU = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
+    const fMap = tU?.kind === 'atom' ? tU.fields : undefined;
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const [id, fields] of rows) {
+      const rec: Record<string, unknown> = {};
+      for (const [fn, fv] of fields) rec[fn] = canonValToJson(fv, fMap?.get(fn));
+      out[`${k}#${id}`] = rec;
+    }
+    if (Object.keys(out).length > 0) atomFields[k] = out;
+  }
+  const entities: Record<string, Record<string, Record<string, unknown>>> = {};
+  const nextEntityIds: Record<string, number> = {};
+  for (const [ek, pool] of rs.entities) {
+    bounds[ek] = pool.bound;
+    nextEntityIds[ek] = pool.nextId;
+    const tEntry = targetArea.types.get(ek) ?? targetArea.importedTypes.get(ek);
+    const tU = tEntry !== undefined ? unwrapType(tEntry.semType) : undefined;
+    const fMap = tU?.kind === 'entity' ? tU.fields : undefined;
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const [id, fields] of pool.live) {
+      const rec: Record<string, unknown> = {};
+      for (const [fn, fv] of fields) rec[fn] = canonValToJson(fv, fMap?.get(fn)?.type);
+      out[`${ek}#${id}`] = rec;
+    }
+    entities[ek] = out;
+  }
+  const state: Record<string, unknown> = {};
+  for (const [sn, sv] of rs.state) {
+    state[sn] = canonValToJson(sv, targetArea.stateFields.get(sn)?.type);
+  }
+  let imported: Record<string, unknown> | undefined;
+  if (rs.imported !== undefined && depth < 16) {
+    imported = {};
+    for (const [impName, impState] of rs.imported) {
+      const impArea = program.areas.get(impName);
+      if (impArea !== undefined) {
+        const sub = serializeRuntimeStateForPy(impState, impArea, program, depth + 1);
+        const subInit = sub['initialState'] as Record<string, unknown>;
+        imported[impName] = {
+          ...subInit,
+          ...(sub['atomFields'] !== undefined ? { atomFields: sub['atomFields'] } : {}),
+          ...(sub['imported'] !== undefined ? { imported: sub['imported'] } : {}),
+        };
+      }
+    }
+  }
+  return {
+    bounds,
+    initialState: { atoms, entities, state, nextEntityIds },
+    ...(Object.keys(atomFields).length > 0 ? { atomFields } : {}),
+    ...(imported !== undefined && Object.keys(imported).length > 0 ? { imported } : {}),
+  };
 }
 
 export function buildPythonStateMeta(program: ProgramEnv): Record<string, unknown> {

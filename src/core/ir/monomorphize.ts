@@ -1,6 +1,6 @@
 import type { RuleDecl } from '../ast.ts';
 import type { AreaEnv, CallableEntry, ConstructorEntry, ProgramEnv, TypeDeclEntry } from '../env.ts';
-import { inferTypeParams, instantiateGenericType, mangleGenericName, substituteSemType } from '../resolver/generics.ts';
+import { inferTypeParams, instantiateGenericType, mangleGenericName, substituteSemType, typeKeySegment } from '../resolver/generics.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import type { IrRule } from './types.ts';
 
@@ -41,9 +41,9 @@ export function recordGeneratedType(state: ProgramMonoState | undefined, t: SemT
       areaMap = new Map();
       state.generatedByArea.set(u.area, areaMap);
     }
-    const key = `${u.area}::${u.name}`;
+    const key = `${u.area}::${u.name}::${u.typeArgs?.map(typeKeySegment).join(',') ?? ''}`;
     if (!areaMap.has(key)) {
-      areaMap.set(key, { key, area: u.area, name: u.name, semType: t });
+      areaMap.set(key, { key, area: u.area, name: u.name, semType: u });
     }
     if (u.typeArgs !== undefined) {
       for (const arg of u.typeArgs) recordGeneratedType(state, arg, visited);

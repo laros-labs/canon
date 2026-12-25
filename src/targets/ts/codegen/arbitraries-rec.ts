@@ -330,7 +330,12 @@ function compileLeafRecField(
         if (fv === null) return null;
         parts.push(`${fn}: ${fv}`);
       }
-      return `fc.record({ ${parts.join(', ')} })`;
+      const recExpr = `fc.record({ ${parts.join(', ')} })`;
+      if (u.where !== undefined && rKey !== undefined && u.name !== undefined) {
+        const tsName = ctx.tsNameByKey.get(rKey) ?? sanitizeIdent(u.name);
+        return `$canonFilter(${recExpr}, wf_${tsName})`;
+      }
+      return recExpr;
     }
     case 'union': {
       const uKey = typeKey(u.area, u.name);
@@ -392,7 +397,9 @@ export function compileRecRecordArbitrary(
         `${fn}: ${compileLeafRecField(ft, stopKeys, ctx, stateVar, compileArb, scope, new Set([selfKey])) ?? 'fc.constant(null as never)'}`,
     )
     .join(', ');
-  entry.decl = `const ${fnName} = (d: number): fc.Arbitrary<${tsName}> => { if (d <= 0) return fc.record({ ${leafEntries} }); return fc.record({ ${recEntries} }); };`;
+  const wrapWhere = (expr: string): string =>
+    t.where !== undefined && t.name !== undefined ? `$canonFilter(${expr}, wf_${tsName})` : expr;
+  entry.decl = `const ${fnName} = (d: number): fc.Arbitrary<${tsName}> => { if (d <= 0) return ${wrapWhere(`fc.record({ ${leafEntries} })`)}; return ${wrapWhere(`fc.record({ ${recEntries} })`)}; };`;
   if (!isRoot) return `${fnName}(Math.min(d - 1, ${maxDepth}))`;
   return `((() => { ${scope.order.map(e => e.decl!).join(' ')} return ${fnName}(${maxDepth}); })())`;
 }

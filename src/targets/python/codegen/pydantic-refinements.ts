@@ -140,12 +140,19 @@ export function formatFieldConstraintArgs(c: Omit<PydanticFieldConstraints, 'res
   return args;
 }
 
+export interface PydanticResidualContext {
+  readonly selfFieldAttrMap?: ReadonlyMap<string, string>;
+  readonly selfRestFieldName?: string;
+  readonly selfDictFields?: ReadonlyMap<string, string>;
+}
+
 /** Compiles a residual `where` AST expression to native Python 3.12+ code, or `null` if unsupported. */
 export function compilePydanticResidualExpr(
   expr: Expr,
   selfName: string,
   usedHelpers: Set<string>,
-  enumWireMap?: ReadonlyMap<string, string>,
+  enumWireMap?: ReadonlyMap<string, string | number>,
+  ctx?: PydanticResidualContext,
 ): string | null {
   const e = unwrapParen(expr);
   switch (e.kind) {
@@ -166,15 +173,15 @@ export function compilePydanticResidualExpr(
     case 'ref': {
       const leaf = e.name.segments[e.name.segments.length - 1]?.name ?? '';
       const mapped = enumWireMap?.get(leaf);
-      return mapped !== undefined ? pyStr(mapped) : pyFieldIdent(leaf);
+      return mapped !== undefined ? (typeof mapped === 'number' ? String(mapped) : pyStr(mapped)) : pyFieldIdent(leaf);
     }
     case 'unary': {
-      const opd = compilePydanticResidualExpr(e.operand, selfName, usedHelpers, enumWireMap);
+      const opd = compilePydanticResidualExpr(e.operand, selfName, usedHelpers, enumWireMap, ctx);
       return opd === null ? null : e.op === '-' ? `(-(${opd}))` : `(not (${opd}))`;
     }
     case 'binary': {
-      const l = compilePydanticResidualExpr(e.left, selfName, usedHelpers, enumWireMap);
-      const r = compilePydanticResidualExpr(e.right, selfName, usedHelpers, enumWireMap);
+      const l = compilePydanticResidualExpr(e.left, selfName, usedHelpers, enumWireMap, ctx);
+      const r = compilePydanticResidualExpr(e.right, selfName, usedHelpers, enumWireMap, ctx);
       if (l === null || r === null) return null;
       if (e.op === 'and' || e.op === 'or') return `((${l}) ${e.op} (${r}))`;
       if (e.op === 'implies') return `((not (${l})) or (${r}))`;
@@ -190,13 +197,26 @@ export function compilePydanticResidualExpr(
       return `((${l}) ${e.op} (${r}))`;
     }
     case 'field': {
-      const target = compilePydanticResidualExpr(e.target, selfName, usedHelpers, enumWireMap);
+      const targetExpr = unwrapParen(e.target);
+      if (isSelfExpr(targetExpr)) {
+        const fname = e.field.name;
+        if (ctx?.selfRestFieldName !== undefined && fname === ctx.selfRestFieldName) {
+          return `(getattr(${selfName}, '__pydantic_extra__', None) or {})`;
+        }
+        if (ctx?.selfDictFields !== undefined) {
+          const wireKey = ctx.selfDictFields.get(fname) ?? fname;
+          return `${selfName}[${pyStr(wireKey)}]`;
+        }
+        const attr = ctx?.selfFieldAttrMap?.get(fname) ?? pyFieldIdent(fname);
+        return `${selfName}.${attr}`;
+      }
+      const target = compilePydanticResidualExpr(e.target, selfName, usedHelpers, enumWireMap, ctx);
       return target !== null ? `${target}.${pyFieldIdent(e.field.name)}` : null;
     }
     case 'if': {
-      const c = compilePydanticResidualExpr(e.cond, selfName, usedHelpers, enumWireMap);
-      const t = compilePydanticResidualExpr(e.thenExpr, selfName, usedHelpers, enumWireMap);
-      const el = compilePydanticResidualExpr(e.elseExpr, selfName, usedHelpers, enumWireMap);
+      const c = compilePydanticResidualExpr(e.cond, selfName, usedHelpers, enumWireMap, ctx);
+      const t = compilePydanticResidualExpr(e.thenExpr, selfName, usedHelpers, enumWireMap, ctx);
+      const el = compilePydanticResidualExpr(e.elseExpr, selfName, usedHelpers, enumWireMap, ctx);
       return c !== null && t !== null && el !== null ? `((${t}) if (${c}) else (${el}))` : null;
     }
     case 'call':
@@ -205,7 +225,7 @@ export function compilePydanticResidualExpr(
       if (c === null) return null;
       const args: string[] = [];
       for (const a of c.args) {
-        const ca = compilePydanticResidualExpr(a, selfName, usedHelpers, enumWireMap);
+        const ca = compilePydanticResidualExpr(a, selfName, usedHelpers, enumWireMap, ctx);
         if (ca === null) return null;
         args.push(ca);
       }
@@ -227,7 +247,7 @@ export function compilePydanticResidualExpr(
     case 'tuple_lit': {
       const items: string[] = [];
       for (const el of e.elements) {
-        const c = compilePydanticResidualExpr(el, selfName, usedHelpers, enumWireMap);
+        const c = compilePydanticResidualExpr(el, selfName, usedHelpers, enumWireMap, ctx);
         if (c === null) return null;
         items.push(c);
       }

@@ -4,7 +4,7 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.0] - 2026-12-24 (unreleased)
+## [0.9.0] - 2026-12-25
 
 ### Added
 
@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Language & StorePort capabilities**: Named union variants, `union_style: "untagged_exclusive"` disjointness (`E311`–`E313`), compile-time `ghost` taint analysis & `stripGhostIr` (`E310`, `E320`), `Decimal(P, S)` (`E328`–`E330`, plus opt-in `decimal_runtime = "metior"`), `Interval<T>`, `|>` pipe operator and 15 total `list_*` combinators (`E109`, `E322`–`E327`), keyed/indexed/unique/acyclic entities, `for each`, `next_seq`, `scan_all`, and declaration-derived `StorePort` + `InMemory` + `AdapterHooks` across TS and Python.
 - **Monorepo workspaces (`[workspace]`, `extends = "//"`, `-p`/`--member`)**: Orchestrate multi-member repositories (virtual roots and root-and-members) across `canon check`, `canon codegen`, and `canon test`, with inherited sections (`codec`, `hygiene`, `governance`, `boundaries`, `verification`, `hook`, `targets`), member-local `specs_dir`/`gen_dir`/`codegen`/`code_areas`, standalone member execution, nested `[workspace]`/traversal/cycle rejection, and single valid `--json` output.
 - **Secret scanning (`hygiene.scan_secrets`)**: Opt-in workspace secret scanning via `@laros/celo/ci` (`E527` with masked previews and 64-hex SHA-256 fingerprints, plus `canon check --changed` diff-only mode).
+- **Modular Zod 4 & Pydantic v2 wire-only schemas, tree-shaking & cross-area imports**:
+  - `[codegen.ts]`: Added `wire_only = true`, `zod_codecs = "inline" | "split" | "none"`, `zod_codec_file_suffix` (default `".zod-codec.canon.ts"`), compact `z.infer<typeof *WireSchema>` / `*Wire` / `*Domain` type references, `/* @__PURE__ */` IIFE wrappers (`-98.8%` single-schema minified bundle size), cross-area modular `.zod.canon.ts` imports (`[codegen.ts.areas]` & `[codegen.ts.imports]`), and deduplicated `_depth_*` recursion helpers.
+  - `[codegen.python]`: Added `wire_only = true`, cross-area modular `_pydantic_canon.py` imports (`[codegen.python.areas]` & `[codegen.python.imports]`) preserving Python nominal class identity across package and script imports, BFS pruning of unreferenced private helper types, and lazy `_ADAPTERS_*` `TypeAdapter` initialization.
+  - Added `canon hook pre-tool --spec-lock-mode <deny|ask>` and modernized dogfood specs, examples, and `canon task init` scaffolding to `canon 0.9` / `canon task 0.9` syntax.
 
 ### Changed
 
@@ -31,8 +35,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Laros dogfood fixes**: Documented `*WireSchema` vs `*Codec`, hardened TS `_canonIsValidIsoTimestamp` (explicit `Z`/`±HH:MM` + calendar/leap-year/offset bounds), skipped mid-example `exRoots` and hydrate-dependent cached `[reachable]` witnesses when an adapter lacks `hydrate()`, exported `_DMapKeyMode`/`_dMapKey`/`_dMap<K, V>` in shared `_runtime.canon.ts`, prevented TS CFA narrowing on union/option/result checks, and parenthesized top-level `|`/`&` unions in `wrapReadonlyArray`.
 - **Audit fixes (BUG 01–12)**: Cycle-guarded recursive `resolveWirePlan`; aligned Python `Timestamp` map keys, `dict` duplicate-key checks, ambient-independent `Decimal` `as_tuple()` map keys, strict `Z`/`±HH:MM` ISO regex, and `OverflowError` -> `ValueError` guards; required positive guard hits for Python coverage honesty; preserved workspace flag parsing, nested member discovery & `[workspace]` rejection, single-document `--json` aggregation, `.`/`./` member selector handling, and clean exit-2 errors for malformed member `canon.toml`.
 - **Wave 2 `pub_only` & orphan codegen fixes**: Recognized `*.zod.canon.ts` / custom `zod_file_suffix` imports (`*WireSchema`, `*Schema`, `*Codec`, `*Wire`, `*Domain`, and `*.zod.*` wildcards) for `E518` without masking unused `pub` rules/actions; detected orphaned locked generated files in `canon codegen --check` and `canon check --codegen` (`E523`) and safely removed them on write.
+- **Waves 1–6 stabilization fixes**:
+  - **Core soundness, performance & quantifiers**: Heuristic column selection in Maranget grid checking (`>20s -> 33ms` on wide grids) with deterministic strided witness sampling; strict `Decimal(P, S)` precision/scale subtyping (`P - S` integer digits and scale preservation); linear `where`-clause bounds extraction for `record ... where ...` law quantifiers across Core, TypeScript (`fast-check`), and Python (`Hypothesis`); `tuple(...)` pattern lowering and ghost/`ExecutionPlan` purity cleanups.
+  - **CLI, cache, StorePort & target parity**: `canon check` warm-cache invalidation across transitive imports/boundaries and nearest-ancestor `canon.toml` discovery; TypeScript/Python analyzer & boundary parity; `StorePort` staged-create mutation & unique-rollback parity across TS and Python; topological ordering of generated Python Pydantic aliases (`NameError` forward-ref fix), `temporal_api` ISO duration parity, query-less `run<Area>Query` guard, gated `ghost_witnesses` emission, and async Python concurrency runner / 1-indexed handle formatting.
 
-## [0.9.0-next2] - 2026-12-24 (unreleased)
+## [0.9.0-next2] - 2026-12-24
 
 ### Fixed (release audit stabilization — 22 findings)
 

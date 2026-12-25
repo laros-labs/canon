@@ -1,92 +1,196 @@
 import { compareCodePoints } from '../tokens.ts';
-import type { SemType } from '../types.ts';
+import { unwrapType, type SemType } from '../types.ts';
 import type { ClosedDefaultEntry, EnumOrderDescriptor, OperationId, PlanOpUsage, PlanSourceRef } from './plan-types.ts';
+import {
+  collectAreaGhostStateAndRules,
+  collectGhostEntityFieldsFromArea,
+  exprRefsGhost,
+  isGhostEntityField,
+  withoutErased,
+  type GhostSymbols,
+} from './strip-ghost-symbols.ts';
 import type { IrArea, IrEffect, IrExpr, IrPreEffect, IrRuleBody } from './types.ts';
 import { visitIrEffect, visitIrExpr, visitIrOutcome } from './visit.ts';
 
-export function detectGhostLeak(irArea: IrArea): boolean {
-  const ghostState = new Set(irArea.stateFields.filter(sf => sf.isGhost).map(sf => sf.name));
-  const ghostRules = new Set(irArea.rules.filter(r => r.isGhost).map(r => r.name));
-  if (ghostState.size === 0 && ghostRules.size === 0) return false;
-  let leaked = false;
-  const checkExpr = (expr: IrExpr): boolean | void => {
-    if (leaked) return false;
-    if (expr.kind === 'state_field' && (expr.area ?? irArea.areaName) === irArea.areaName && ghostState.has(expr.field)) {
-      leaked = true;
-      return false;
-    }
-    if (
-      expr.kind === 'call' &&
-      expr.target.kind === 'rule' &&
-      (expr.target.area ?? irArea.areaName) === irArea.areaName &&
-      ghostRules.has(expr.target.name)
-    ) {
-      leaked = true;
-      return false;
-    }
-  };
-  const checkEffect = (effect: IrEffect): void => {
-    if (leaked || effect.kind === 'ghost_block') return;
-    if (effect.kind === 'assign_state' && ghostState.has(effect.field)) return;
-    visitIrEffect(effect, checkExpr);
-  };
-  const checkPreEffect = (pre: IrPreEffect): void => {
-    if (leaked) return;
-    switch (pre.kind) {
-      case 'let_expr':
-        visitIrExpr(pre.value, checkExpr);
-        return;
-      case 'create':
-        for (const f of pre.fields) visitIrExpr(f.value, checkExpr);
-        if (pre.when !== undefined) visitIrExpr(pre.when, checkExpr);
-        return;
-      case 'create_each':
-        visitIrExpr(pre.iter, checkExpr);
-        for (const f of pre.fields) visitIrExpr(f.value, checkExpr);
-        return;
-      case 'choose':
-        if (pre.domain.kind === 'in') visitIrExpr(pre.domain.iter, checkExpr);
-        if (pre.where !== undefined) visitIrExpr(pre.where, checkExpr);
-        return;
-      case 'refuse':
-        visitIrExpr(pre.condition, checkExpr);
-        visitIrExpr(pre.errorExpr, checkExpr);
-        return;
-      default: {
-        const _exhaustive: never = pre;
-        void _exhaustive;
+function collectErasedLocalsFromPreEffects(unstripped: readonly IrPreEffect[], stripped: readonly IrPreEffect[], out: Set<string>): void {
+  const surviving = new Set<string>();
+  for (const pe of stripped) {
+    if (pe.kind === 'let_expr') surviving.add(pe.name);
+  }
+  for (const pe of unstripped) {
+    if (pe.kind === 'let_expr' && !surviving.has(pe.name)) out.add(pe.name);
+  }
+}
+
+function collectErasedLocalsFromEffects(unstripped: readonly IrEffect[], stripped: readonly IrEffect[], out: Set<string>): void {
+  const walk = (effs: readonly IrEffect[], bag: Set<string>): void => {
+    for (const eff of effs) {
+      if (eff.kind === 'block') {
+        for (const b of eff.bindings) bag.add(b.name);
+        walk(eff.effects, bag);
+      } else if (eff.kind === 'if') {
+        walk(eff.thenEffects, bag);
+        if (eff.elseEffects !== undefined) walk(eff.elseEffects, bag);
+      } else if (eff.kind === 'for_each' || eff.kind === 'for_each_in' || eff.kind === 'ghost_block') {
+        walk(eff.effects, bag);
       }
     }
   };
-  const checkRuleBody = (body: IrRuleBody): void => {
-    if (leaked) return;
-    if (body.kind === 'expr') {
-      visitIrExpr(body.expr, checkExpr);
-      return;
+  const before = new Set<string>();
+  const after = new Set<string>();
+  walk(unstripped, before);
+  walk(stripped, after);
+  for (const name of before) {
+    if (!after.has(name)) out.add(name);
+  }
+}
+
+export function detectGhostLeak(irArea: IrArea, ghostSymbols?: GhostSymbols, unstrippedArea?: IrArea): boolean {
+  const isStripped = ghostSymbols !== undefined;
+  const symbols: GhostSymbols =
+    ghostSymbols ??
+    (() => {
+      const entityFields = new Map<string, Set<string>>();
+      const stateFields = new Map<string, Set<string>>();
+      const rules = new Map<string, Set<string>>();
+      collectGhostEntityFieldsFromArea(irArea, entityFields);
+      collectAreaGhostStateAndRules(irArea, stateFields, rules);
+      return { stateFields, rules, entityFields };
+    })();
+
+  if (isStripped) {
+    if (irArea.stateFields.some(sf => sf.isGhost) || irArea.rules.some(r => r.isGhost)) return true;
+  }
+
+  if (symbols.stateFields.size === 0 && symbols.rules.size === 0 && symbols.entityFields.size === 0) return false;
+
+  const areaName = irArea.areaName;
+  const emptyErased: ReadonlySet<string> = new Set();
+
+  const hasEffectLeak = (effect: IrEffect, erased: ReadonlySet<string>): boolean => {
+    switch (effect.kind) {
+      case 'ghost_block':
+        return isStripped;
+      case 'assign_state': {
+        if (symbols.stateFields.get(areaName)?.has(effect.field) === true) return isStripped;
+        return exprRefsGhost(effect.value, areaName, symbols, erased);
+      }
+      case 'assign_entity': {
+        if (isGhostEntityField(areaName, effect.entityName, effect.field, symbols.entityFields)) return isStripped;
+        return exprRefsGhost(effect.value, areaName, symbols, erased);
+      }
+      case 'block': {
+        let curErased = erased;
+        for (const b of effect.bindings) {
+          if (exprRefsGhost(b.value, areaName, symbols, curErased)) return true;
+          curErased = withoutErased(curErased, b.name);
+        }
+        return effect.effects.some(e => hasEffectLeak(e, curErased));
+      }
+      case 'if':
+        return (
+          exprRefsGhost(effect.condition, areaName, symbols, erased) ||
+          effect.thenEffects.some(e => hasEffectLeak(e, erased)) ||
+          (effect.elseEffects !== undefined && effect.elseEffects.some(e => hasEffectLeak(e, erased)))
+        );
+      case 'for_each': {
+        const inner = withoutErased(erased, effect.item);
+        return (
+          (effect.where !== undefined && exprRefsGhost(effect.where, areaName, symbols, inner)) ||
+          effect.effects.some(e => hasEffectLeak(e, inner))
+        );
+      }
+      case 'for_each_in': {
+        const inner = withoutErased(erased, effect.item);
+        return exprRefsGhost(effect.iter, areaName, symbols, erased) || effect.effects.some(e => hasEffectLeak(e, inner));
+      }
+      case 'destroy':
+      case 'hole':
+        return false;
     }
-    for (const skip of body.skips) visitIrExpr(skip.condition, checkExpr);
-    for (const branch of body.branches) {
-      if (branch.condition !== undefined) visitIrExpr(branch.condition, checkExpr);
-      visitIrOutcome(branch.outcome, checkExpr);
-    }
-    if (body.otherwise !== undefined) visitIrOutcome(body.otherwise, checkExpr);
   };
-  for (const sf of irArea.stateFields) if (!sf.isGhost) visitIrExpr(sf.init, checkExpr);
+
+  const hasPreEffectLeak = (pre: IrPreEffect, erased: ReadonlySet<string>): boolean => {
+    switch (pre.kind) {
+      case 'let_expr':
+        return exprRefsGhost(pre.value, areaName, symbols, erased);
+      case 'create': {
+        for (const f of pre.fields) {
+          if (isGhostEntityField(pre.entityArea, pre.entityName, f.name, symbols.entityFields)) {
+            if (isStripped) return true;
+            continue;
+          }
+          if (exprRefsGhost(f.value, areaName, symbols, erased)) return true;
+        }
+        return pre.when !== undefined && exprRefsGhost(pre.when, areaName, symbols, erased);
+      }
+      case 'create_each': {
+        if (exprRefsGhost(pre.iter, areaName, symbols, erased)) return true;
+        const u = unwrapType(pre.entityType);
+        const eArea = u.kind === 'entity' ? u.area : areaName;
+        const inner = withoutErased(erased, pre.item);
+        for (const f of pre.fields) {
+          if (isGhostEntityField(eArea, pre.entityName, f.name, symbols.entityFields)) {
+            if (isStripped) return true;
+            continue;
+          }
+          if (exprRefsGhost(f.value, areaName, symbols, inner)) return true;
+        }
+        return false;
+      }
+      case 'choose': {
+        if (pre.domain.kind === 'in' && exprRefsGhost(pre.domain.iter, areaName, symbols, erased)) return true;
+        const inner = withoutErased(erased, pre.binderName);
+        return pre.where !== undefined && exprRefsGhost(pre.where, areaName, symbols, inner);
+      }
+      case 'refuse':
+        return exprRefsGhost(pre.condition, areaName, symbols, erased) || exprRefsGhost(pre.errorExpr, areaName, symbols, erased);
+      default: {
+        const _exhaustive: never = pre;
+        void _exhaustive;
+        return false;
+      }
+    }
+  };
+
+  const hasRuleBodyLeak = (body: IrRuleBody): boolean => {
+    if (body.kind === 'expr') return exprRefsGhost(body.expr, areaName, symbols, emptyErased);
+    for (const skip of body.skips) if (exprRefsGhost(skip.condition, areaName, symbols, emptyErased)) return true;
+    for (const branch of body.branches) {
+      if (branch.condition !== undefined && exprRefsGhost(branch.condition, areaName, symbols, emptyErased)) return true;
+      if (branch.outcome.kind === 'expr' && exprRefsGhost(branch.outcome.expr, areaName, symbols, emptyErased)) return true;
+    }
+    return body.otherwise?.kind === 'expr' && exprRefsGhost(body.otherwise.expr, areaName, symbols, emptyErased);
+  };
+
+  for (const sf of irArea.stateFields) {
+    if (!sf.isGhost && exprRefsGhost(sf.init, areaName, symbols, emptyErased)) return true;
+  }
   for (const rule of irArea.rules) {
-    if (!rule.isGhost) checkRuleBody(rule.body);
+    if (!rule.isGhost && hasRuleBodyLeak(rule.body)) return true;
   }
   for (const query of irArea.queries) {
-    for (const req of query.requires) visitIrExpr(req, checkExpr);
-    for (const pre of query.preEffects) checkPreEffect(pre);
-    if (query.returnExpr !== undefined) visitIrExpr(query.returnExpr, checkExpr);
+    const erased = new Set<string>();
+    const origQuery = unstrippedArea?.queriesByName.get(query.name);
+    if (origQuery !== undefined) collectErasedLocalsFromPreEffects(origQuery.preEffects, query.preEffects, erased);
+    for (const req of query.requires) if (exprRefsGhost(req, areaName, symbols, erased)) return true;
+    for (const pre of query.preEffects) if (hasPreEffectLeak(pre, erased)) return true;
+    if (query.returnExpr !== undefined && exprRefsGhost(query.returnExpr, areaName, symbols, erased)) return true;
   }
+  const origActionsByName = unstrippedArea !== undefined ? new Map(unstrippedArea.actions.map(a => [a.name, a])) : undefined;
   for (const action of irArea.actions) {
-    for (const req of action.requires) visitIrExpr(req, checkExpr);
-    for (const pre of action.preEffects) checkPreEffect(pre);
-    for (const eff of action.effects) checkEffect(eff);
-    if (action.returnExpr !== undefined) visitIrExpr(action.returnExpr, checkExpr);
+    const erased = new Set<string>();
+    const origAction = origActionsByName?.get(action.name);
+    if (origAction !== undefined) {
+      collectErasedLocalsFromPreEffects(origAction.preEffects, action.preEffects, erased);
+      collectErasedLocalsFromEffects(origAction.effects, action.effects, erased);
+    }
+    for (const req of action.requires) if (exprRefsGhost(req, areaName, symbols, erased)) return true;
+    for (const pre of action.preEffects) if (hasPreEffectLeak(pre, erased)) return true;
+    for (const eff of action.effects) if (hasEffectLeak(eff, erased)) return true;
+    if (action.returnExpr !== undefined && exprRefsGhost(action.returnExpr, areaName, symbols, erased)) return true;
   }
-  return leaked;
+  return false;
 }
 
 const DECIMAL_BUILTINS = new Set<string>(['div_decimal', 'round_decimal', 'fit_decimal', 'decimal_from_int', 'abs_decimal', 'sum']);

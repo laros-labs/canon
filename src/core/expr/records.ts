@@ -1,7 +1,7 @@
 import { unionWithUpdateAllowed } from '../canon_core.rules.canon.ts';
 import type { Expr, FieldInit } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
-import { checkAreaImportAllowed, lookupType, resolveConstructor, resolveTypeExpr } from '../env.ts';
+import { addDiag, checkAreaImportAllowed, fileForSpan, lookupType, resolveConstructor, resolveTypeExpr } from '../env.ts';
 import { containsNeverType, formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
 import { containsTypeParam, inferTypeParams, instantiateGenericType } from '../resolver/generics.ts';
 import {
@@ -46,7 +46,51 @@ export function checkRecordFieldsWithOps(
   }
 }
 
+function checkRecordRestCollisions(inits: readonly FieldInit[], rec: Extract<SemType, { kind: 'record' }>, ctx: CheckContext): void {
+  if (rec.restField === undefined) return;
+  const restName = rec.restField.name;
+  for (const f of inits) {
+    if (f.name.name !== restName) continue;
+    let val = f.value;
+    while (val.kind === 'paren') val = val.inner;
+    if (val.kind !== 'map_of' || val.comp !== undefined) continue;
+    for (const entry of val.entries) {
+      let keyExpr = entry.key;
+      while (keyExpr.kind === 'paren') keyExpr = keyExpr.inner;
+      if (keyExpr.kind === 'string' && keyExpr.value !== restName && rec.fields.has(keyExpr.value)) {
+        diag(
+          ctx,
+          'E315',
+          entry.key.span,
+          `Rest map key "${keyExpr.value}" in "..${restName}" collides with declared fixed field "${keyExpr.value}" on ${formatSemType(rec)}.`,
+        );
+      }
+    }
+  }
+}
+
 export function synthFieldExpr(expr: Extract<Expr, { kind: 'field' }>, ctx: CheckContext, ops: SynthOps): SemType {
+  if (expr.target.kind === 'ref' && expr.target.name.segments.length === 1) {
+    const typeName = expr.target.name.segments[0]!.name;
+    if (!ctx.locals.has(typeName)) {
+      const typeEntry = lookupType(ctx.area, typeName);
+      const u = typeEntry !== undefined ? unwrapType(typeEntry.semType) : undefined;
+      if (u !== undefined && (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset')) {
+        addDiag(
+          ctx.diags,
+          'E201',
+          fileForSpan(ctx.area, expr.span),
+          expr.span,
+          `Cannot access variant "${expr.field.name}" of ${u.kind} "${typeName}" with ".".`,
+          {
+            area: ctx.area.areaName,
+            hint: `Use "${typeName}::${expr.field.name}" (or bare "${expr.field.name}") for enum/lattice variants.`,
+          },
+        );
+        return { kind: 'error' };
+      }
+    }
+  }
   const pk = pathKeyForExpr(expr);
   let rawTgtT = ops.synthExpr(expr.target, ctx);
   if (rawTgtT.kind === 'error') return { kind: 'error' };
@@ -126,6 +170,7 @@ export function synthRecordLitExpr(
         const instU = unwrapType(inst);
         if (instU.kind === 'record') {
           checkRecordFieldsWithOps(expr.fields, instU.fields, inst, expr.span, ctx, ops);
+          checkRecordRestCollisions(expr.fields, instU, ctx);
         }
         return inst;
       }
@@ -135,6 +180,7 @@ export function synthRecordLitExpr(
         const instU = unwrapType(inst);
         if (instU.kind === 'record') {
           checkRecordFieldsWithOps(expr.fields, instU.fields, inst, expr.span, ctx, ops);
+          checkRecordRestCollisions(expr.fields, instU, ctx);
         }
         return inst;
       }
@@ -193,6 +239,7 @@ export function synthRecordLitExpr(
             diag(ctx, 'E205', f.value.span, `Expected ${formatSemType(instFieldT)}, got ${formatSemType(sType)}.`);
           }
         }
+        checkRecordRestCollisions(expr.fields, instU, ctx);
       }
       return inst;
     }
@@ -227,6 +274,7 @@ export function synthRecordLitExpr(
       return { kind: 'error' };
     }
     checkRecordFieldsWithOps(expr.fields, refT.fields, rawRefT, expr.span, ctx, ops);
+    checkRecordRestCollisions(expr.fields, refT, ctx);
     return rawRefT;
   }
 
@@ -426,5 +474,6 @@ export function synthWithExpr(expr: Extract<Expr, { kind: 'with' }>, ctx: CheckC
       ops.checkExpr(f.value, fT, ctx);
     }
   }
+  checkRecordRestCollisions(expr.fields, tgtT, ctx);
   return rawTgtT.kind === 'refined_alias' ? tgtT : rawTgtT;
 }

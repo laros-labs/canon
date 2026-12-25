@@ -3,7 +3,7 @@
  * alpha-renamed AST skeleton clone detection (`W515`/`E709`), reuse discovery,
  * and structural Python code-surface diffs.
  */
-export const PY_AST_SURFACE_SCRIPT: string = String.raw`import ast, json, re, sys
+export const PY_AST_SURFACE_SCRIPT: string = String.raw`import ast, json, posixpath, re, sys
 
 def norm_path(p): return re.sub(r"/+", "/", re.sub(r"^(?:\./)+", "", p.replace("\\", "/")))
 def glob_to_re(glob):
@@ -23,9 +23,12 @@ def matches_glob(fp, pat):
     if "/" not in c: return c in n
   r = glob_to_re(c)
   return bool(r.match(n) or ("/" not in c and r.match(n.rsplit("/", 1)[-1])))
-def is_test_or_gen(fp, test_pats, gen_dir):
-  cf, gd = norm_path(fp), norm_path(gen_dir).rstrip("/")
-  if gd and (cf == gd or cf.startswith(gd + "/")): return True
+def is_test_or_gen(fp, test_pats, gen_dirs):
+  cf = norm_path(fp)
+  glist = [gen_dirs] if isinstance(gen_dirs, str) else list(gen_dirs or [])
+  for g in glist:
+    gd = norm_path(g).rstrip("/")
+    if gd and gd != "." and (cf == gd or cf.startswith(gd + "/")): return True
   return any(matches_glob(cf, p) for p in test_pats)
 def count_lines(txt):
   if not txt: return 0
@@ -140,28 +143,69 @@ def extract_typed_fns(fp, txt, domain_set):
       out.append({"file": fp, "exportName": st.name, "signature": f"{st.name}({', '.join(params)}){ret_s}", "matchedTypes": matched, "importHint": f"from {mod_dots} import {st.name}"})
   return out
 
-def check_must_reuse(changed_files, refs, test_pats, gen_dir):
+def _dotted_expr(expr):
+  parts = []
+  while isinstance(expr, ast.Attribute): parts.append(expr.attr); expr = expr.value
+  return (parts.append(expr.id) or parts[::-1]) if isinstance(expr, ast.Name) else None
+
+def _mod_variants(raw):
+  c = norm_path(raw)
+  if c.endswith(".py"): c = c[:-3]
+  if c.endswith("/__init__"): c = c[:-9]
+  dot = c.replace("/", ".").strip(".")
+  out = {dot} if dot else set()
+  if dot.startswith("src."): out.add(dot[4:])
+  return out
+
+def _imp_mod_variants(fp, mod, lvl):
+  if lvl > 0:
+    parts = [p for p in posixpath.dirname(norm_path(fp)).split("/") if p and p != "."]
+    up = lvl - 1
+    if up > len(parts): return set()
+    base = parts[:len(parts) - up] + ([x for x in mod.split(".") if x] if mod else [])
+    return _mod_variants("/".join(base))
+  return _mod_variants(mod or "")
+
+def check_must_reuse(changed_files, refs, test_pats, gen_dirs):
   if not refs: return []
   sat = set()
   for cf in changed_files:
     fp, txt = norm_path(cf["path"]), cf.get("headContent")
-    if not fp.endswith(".py") or txt is None or is_test_or_gen(fp, test_pats, gen_dir): continue
+    if not fp.endswith(".py") or txt is None or is_test_or_gen(fp, test_pats, gen_dirs): continue
     try: tree = ast.parse(txt, filename=fp)
     except SyntaxError: continue
-    alias_to_orig, refs_seen = {}, set()
+    from_binds, mod_binds = {}, {}
     for n in ast.walk(tree):
       if isinstance(n, ast.ImportFrom):
-        for al in n.names: alias_to_orig[al.asname or al.name] = al.name
-      elif isinstance(n, ast.Call):
-        if isinstance(n.func, ast.Name): refs_seen.add(n.func.id); refs_seen.add(alias_to_orig.get(n.func.id, n.func.id))
-        elif isinstance(n.func, ast.Attribute): refs_seen.add(n.func.attr)
-      elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
-        refs_seen.add(n.id); refs_seen.add(alias_to_orig.get(n.id, n.id))
-      elif isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load):
-        refs_seen.add(n.attr)
+        for al in n.names:
+          if al.name == "*": continue
+          from_binds[al.asname or al.name] = (al.name, n.module or "", n.level)
+      elif isinstance(n, ast.Import):
+        for al in n.names:
+          loc = al.asname or al.name.split(".")[0]
+          mod_binds[loc] = al.name if al.asname else loc
+    called = []
+    for n in ast.walk(tree):
+      if not isinstance(n, ast.Call): continue
+      if isinstance(n.func, ast.Name) and n.func.id in from_binds:
+        orig, imp_m, imp_l = from_binds[n.func.id]
+        called.append((orig, _imp_mod_variants(fp, imp_m, imp_l)))
+      elif isinstance(n.func, ast.Attribute):
+        pts = _dotted_expr(n.func)
+        if not pts or len(pts) < 2: continue
+        if pts[0] in mod_binds:
+          full_m = ".".join([mod_binds[pts[0]], *pts[1:-1]])
+          called.append((pts[-1], _imp_mod_variants(fp, full_m, 0)))
+        elif pts[0] in from_binds:
+          orig, imp_m, imp_l = from_binds[pts[0]]
+          full_m = ".".join([p for p in [imp_m, orig, *pts[1:-1]] if p])
+          called.append((pts[-1], _imp_mod_variants(fp, full_m, imp_l)))
     for r in refs:
-      names = {n for n in (r.get("symbol"), r.get("exportName")) if n}
-      if refs_seen & names: sat.add(f'{r["area"]}::{r["symbol"]}')
+      names = {x for x in (r.get("symbol"), r.get("exportName")) if x}
+      mp = r.get("modulePath")
+      req_mods = _mod_variants(mp) if mp else None
+      if any(cn in names and (req_mods is None or bool(cmods & req_mods)) for cn, cmods in called):
+        sat.add(f'{r["area"]}::{r["symbol"]}')
   return sorted(sat)
 
 def extract_surface(fp, txt):
@@ -224,7 +268,8 @@ def smell_sig(fp, w):
   return f"{fp}::{w}"
 
 def run_hygiene_reuse(pl):
-  diags, test_pats, gen_dir = [], pl.get("testPatterns", []), pl.get("genDir", "")
+  diags, test_pats = [], pl.get("testPatterns", [])
+  gen_dir = pl.get("genDirs") or ([pl["genDir"]] if pl.get("genDir") else [])
   allow, adapter_set = set(pl.get("cloneAllowlist", [])), {norm_path(p) for p in pl.get("adapterFiles", [])}
   files = {norm_path(f["path"]): f["content"] for f in pl.get("files", [])}
   changed = pl.get("changedFiles", [])
@@ -310,7 +355,8 @@ def run_hygiene_reuse(pl):
 
 def run_code_surface(pl):
   new_exp, new_types, new_tables, warnings = [], [], [], []
-  test_pats, gen_dir = pl.get("testPatterns", []), pl.get("genDir", "")
+  test_pats = pl.get("testPatterns", [])
+  gen_dir = pl.get("genDirs") or ([pl["genDir"]] if pl.get("genDir") else [])
   allow, min_nodes = set(pl.get("cloneAllowlist", [])), pl.get("minCloneNodes") or 25
   changed_queries, corpus_files = [], {norm_path(f["path"]): f["content"] for f in pl.get("workspaceFiles", []) if norm_path(f["path"]).endswith(".py")}
   for cf in pl.get("changedFiles", []):

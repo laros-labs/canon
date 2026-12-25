@@ -17,7 +17,7 @@ import { formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage
 import { discoverCanonFiles, resolveCliWorkspaceConfig, resolveGitTopLevel, runGit } from './workspace.ts';
 
 export const TASK_HELP_TEMPLATE = `Template (.canon/task.canon):
-  canon task 0.8
+  canon task 0.9
 
   task feature "Short task title" {   # modes: bugfix | feature | refactor
     base: "origin/main"               # git base ref (commit/branch/tag)
@@ -115,7 +115,7 @@ function parseScopeOverrides(
   | { readonly ok: false; readonly message: string } {
   if (allowSpecRaw.length === 0 && allowCodeRaw.length === 0 && allowWeakenRaw.length === 0) return { ok: true };
   const quotedCode = allowCodeRaw.map(item => (item.startsWith('owns(') || item.startsWith('"') ? item : JSON.stringify(item)));
-  const snippet = `canon task 0.8
+  const snippet = `canon task 0.9
 task feature "init" {
   scope {
     ${allowSpecRaw.length > 0 ? `allow_spec: [${allowSpecRaw.join(', ')}]` : ''}
@@ -234,7 +234,7 @@ export function runTaskInit(args: readonly string[]): number {
   ];
 
   const contract: TaskContractFile = {
-    version: { major: '0', minor: '8', span },
+    version: { major: '0', minor: '9', span },
     mode,
     ...(phase !== undefined ? { phase } : {}),
     ...(blindSpecReads ? { blindSpecReads: true } : {}),

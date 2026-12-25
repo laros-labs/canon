@@ -341,7 +341,7 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
       const oracleInit = {
         entities: {
           Rec: new Map([
-            ['Rec#1', { id: 'z', tenant: 't1', group_id: 'g1', merged_into: 'a', locked: false, lock_seq: 0n, audit_tag: 'child' }],
+            ['Rec#1', { id: 'z', tenant: 't1', group_id: 'g1', merged_into: 'Rec#2', locked: false, lock_seq: 0n, audit_tag: 'child' }],
             ['Rec#2', { id: 'a', tenant: 't1', group_id: 'g1', merged_into: null, locked: false, lock_seq: 0n, audit_tag: 'root' }],
           ]),
         },
@@ -352,14 +352,14 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
       expect(hydrateCalls.length).toBe(2);
       expect(hydrateCalls[0]!.Rec.every(r => r.merged_into === null)).toBe(true);
       expect(hydrateCalls[1]!.Rec.map(r => r.id)).toEqual(['a', 'z']);
-      // Sorted bijection assigns 'a' -> Rec#1, 'z' -> Rec#2
-      expect(bij.keyToHandle.Rec.get('s:"a"')).toBe('Rec#1');
-      expect(bij.keyToHandle.Rec.get('s:"z"')).toBe('Rec#2');
+      // Preserved incoming oracle handles: 'z' -> Rec#1, 'a' -> Rec#2
+      expect(bij.keyToHandle.Rec.get('s:"z"')).toBe('Rec#1');
+      expect(bij.keyToHandle.Rec.get('s:"a"')).toBe('Rec#2');
 
       const projected = await adapter.project();
       expect(projected.state.state).toEqual({ next_lock: 10n, shadow_count: 99n });
-      expect(projected.state.entities.Rec.get('Rec#1')?.audit_tag).toBe('root');
-      expect(projected.state.entities.Rec.get('Rec#2')?.audit_tag).toBe('child');
+      expect(projected.state.entities.Rec.get('Rec#1')?.audit_tag).toBe('child');
+      expect(projected.state.entities.Rec.get('Rec#2')?.audit_tag).toBe('root');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -415,7 +415,7 @@ entity Account {
   var balance: Decimal(12, 2) = 0.00
 }
 pub action credit(a: Account, amount: Decimal(12, 2)) -> Decimal(12, 2) because "Add money." {
-  a.balance := a.balance + amount
+  a.balance := match fit_decimal(a.balance + amount, 12, 2) { | ok(let v) => v | err(_) => a.balance }
   return next(a.balance)
 }
 `,
@@ -502,7 +502,7 @@ pub action spawn_many(ids: List<String>) -> List<Order> because "Verify create_e
   let created = create_each i in ids => Order { id: i, prio: m_third, count: 1, amount: 2.50 }
   return created
 }
-pub query calc_dec(a: Decimal(12, 2), b: Decimal(12, 2)) -> Decimal(12, 2) because "Verify v0.9 decimal builtins." {
+pub query calc_dec(a: Decimal(12, 2), b: Decimal(12, 2)) -> Decimal(16, 2) because "Verify v0.9 decimal builtins." {
   let d = div_decimal(a, b, 2, half_up)
   let r = round_decimal(abs_decimal(d), 2, half_even)
   let fitted = fit_decimal(r, 12, 2)

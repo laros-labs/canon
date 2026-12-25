@@ -51,6 +51,35 @@ function classifyEqOperand(t: SemType): { readonly primitive: boolean; readonly 
   }
 }
 
+function broadStrictEqType(t: SemType): string | null {
+  const u = unwrapType(t);
+  switch (u.kind) {
+    case 'bool':
+      return 'boolean';
+    case 'int':
+    case 'duration':
+    case 'timestamp':
+      return 'bigint';
+    case 'refined':
+      return u.base === 'int' ? 'bigint' : 'string';
+    case 'string':
+    case 'enum':
+    case 'lattice':
+    case 'subset':
+    case 'atom':
+    case 'entity':
+    case 'opaque':
+      return 'string';
+    case 'option': {
+      if (needsBoxedOption(u.elem)) return null;
+      const inner = broadStrictEqType(u.elem);
+      return inner !== null ? `${inner} | null` : null;
+    }
+    default:
+      return null;
+  }
+}
+
 /** Compiles a binary `IrExpr` node with precedence-aware parentheses and spec-driven strict equality. */
 export function compileBinaryIrExpr(
   expr: Extract<IrExpr, { kind: 'binary' }>,
@@ -99,12 +128,11 @@ export function compileBinaryIrExpr(
         const l = compileExpr(expr.left, ctx, PREC_EQ + 1);
         const r = compileExpr(expr.right, ctx, PREC_EQ + 1);
         const op = expr.op === '==' ? '===' : '!==';
-        const needsStringWiden =
-          lu.kind === 'subset' ||
-          ru.kind === 'subset' ||
-          (expr.left.kind === 'ctor_ref' && expr.right.kind === 'ctor_ref') ||
-          (lu.kind === 'string' && ru.kind === 'string' && (expr.left.kind === 'string' || expr.right.kind === 'string'));
-        const lhs = needsStringWiden ? `(${l} as string)` : l;
+        let broad = broadStrictEqType(expr.leftType) ?? broadStrictEqType(expr.rightType);
+        if (broad !== null && (lu.kind === 'option' || ru.kind === 'option') && !broad.endsWith('| null')) {
+          broad = `${broad} | null`;
+        }
+        const lhs = broad !== null ? `(${l} as ${broad})` : l;
         return wrapPrec(`${lhs} ${op} ${r}`, PREC_EQ, parentPrec);
       }
       const l = compileExpr(expr.left, ctx, PREC_LOWEST);

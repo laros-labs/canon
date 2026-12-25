@@ -6,11 +6,13 @@
  * so pure `app` contracts are byte-identical regardless of companion features.
  */
 
+import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { TargetFeature } from '../../core/ir/plan-types.ts';
+import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { generatePythonAdapterProgram } from './adapter-emitter.ts';
 import { generatePythonAppCode } from './app-emitter.ts';
 import { pyModuleName } from './codegen/context.ts';
@@ -27,9 +29,14 @@ export interface PyFamilyCompileOptions {
   readonly areas?: Readonly<Record<string, string>>;
   readonly codec?: unknown;
   readonly pub_only?: boolean;
+  readonly wire_only?: boolean;
+  readonly imports?: Readonly<Record<string, string>>;
   readonly pydantic_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
+  readonly adapter_out_dir?: string;
+  readonly json_schema_ids?: boolean;
+  readonly one_of?: boolean;
   readonly enum_strip_prefix?: boolean;
   readonly enum_prefixes?: Readonly<Record<string, string>>;
   readonly wire_uuid?: 'str' | 'native';
@@ -93,8 +100,11 @@ function readFamilyOptions(options?: PyFamilyCompileOptions | Readonly<Record<st
   const rec = options as Readonly<Record<string, unknown>>;
   const nested = rec.codegen;
   if (nested !== undefined && typeof nested === 'object' && nested !== null) {
+    const nestedOpts = nested as PyFamilyCompileOptions;
     return {
-      ...(nested as PyFamilyCompileOptions),
+      ...nestedOpts,
+      ...(rec.features !== undefined ? { features: rec.features as readonly PyFeature[] } : {}),
+      ...(rec.area_features !== undefined ? { area_features: rec.area_features as Readonly<Record<string, readonly PyFeature[]>> } : {}),
       ...(rec.codec !== undefined ? { codec: rec.codec } : {}),
       ...(typeof rec.defaultOutDir === 'string' ? { defaultOutDir: rec.defaultOutDir } : {}),
     };
@@ -120,10 +130,21 @@ export function compilePythonFamily(
     const { validation } = lowerAndValidateExecution(area, program, caps);
     if (
       validation.diagnostics.some(
-        d => d.code === 'PLAN_UNSUPPORTED_OP' || d.code === 'PLAN_GHOST_LEAK' || d.code === 'PLAN_MISSING_BINDING',
+        d =>
+          d.code === 'PLAN_UNSUPPORTED_OP' ||
+          d.code === 'PLAN_GHOST_LEAK' ||
+          d.code === 'PLAN_MISSING_BINDING' ||
+          d.code === 'PLAN_INVALID_DEFAULT',
       )
     ) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
+    }
+    if (areaFeatures.includes('app') || areaFeatures.includes('pydantic')) {
+      const wirePlan = resolveWirePlan(area, program, opts.codec as CodecOptions | undefined, 'python');
+      const wireErrors = wirePlan.diagnostics ?? [];
+      if (wireErrors.length > 0) {
+        throw new Error(wireErrors.map(d => `${d.code}: ${d.message}`).join('; '));
+      }
     }
     for (const f of areaFeatures) {
       let set = areasByFeature.get(f);
@@ -165,7 +186,11 @@ export function compilePythonFamily(
           ...(opts.out_dir !== undefined ? { out_dir: opts.out_dir } : {}),
           ...(opts.areas !== undefined ? { areas: opts.areas } : {}),
           ...(opts.pub_only !== undefined ? { pub_only: opts.pub_only } : {}),
+          ...(opts.wire_only !== undefined ? { wire_only: opts.wire_only } : {}),
+          ...(opts.imports !== undefined ? { imports: opts.imports } : {}),
           ...(opts.pydantic_file_suffix !== undefined ? { file_suffix: opts.pydantic_file_suffix } : {}),
+          ...(opts.json_schema_ids !== undefined ? { json_schema_ids: opts.json_schema_ids } : {}),
+          ...(opts.one_of !== undefined ? { one_of: opts.one_of } : {}),
           ...(opts.enum_strip_prefix !== undefined ? { enum_strip_prefix: opts.enum_strip_prefix } : {}),
           ...(opts.enum_prefixes !== undefined ? { enum_prefixes: opts.enum_prefixes } : {}),
           ...(opts.wire_uuid !== undefined ? { wire_uuid: opts.wire_uuid } : {}),
@@ -194,9 +219,11 @@ export function compilePythonFamily(
         break;
       }
       case 'adapter': {
+        const adapterOutDir = opts.adapter_out_dir ?? opts.out_dir;
         const adapterCfg: Record<string, unknown> = {
-          ...(opts.out_dir !== undefined ? { out_dir: opts.out_dir } : {}),
+          ...(adapterOutDir !== undefined ? { out_dir: adapterOutDir } : {}),
           ...(opts.areas !== undefined ? { areas: opts.areas } : {}),
+          ...(opts.pub_only !== undefined ? { pub_only: opts.pub_only } : {}),
           ...(opts.adapter_file_suffix !== undefined ? { file_suffix: opts.adapter_file_suffix } : {}),
         };
         const adapterOpts: Record<string, unknown> = {

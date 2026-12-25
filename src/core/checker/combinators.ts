@@ -3,8 +3,9 @@ import { decimalFoldClosed, foldAccRecheckPolicy } from '../canon_core.rules.can
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { resolveTypeExpr } from '../env.ts';
 import { cloneContext, diag, type CheckContext, type SynthOps } from '../expr/context.ts';
+import { someSemType } from '../type-walk.ts';
 import { containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
-import { isEqType, isKeyableType, isOrdScalarType } from './decimal-check.ts';
+import { isDecimalType, isEqType, isKeyableType, isOrdScalarType } from './decimal-check.ts';
 
 export const LIST_COMBINATOR_NAMES: ReadonlySet<string> = new Set([
   'list_map',
@@ -23,6 +24,98 @@ export const LIST_COMBINATOR_NAMES: ReadonlySet<string> = new Set([
   'list_min_by',
   'list_max_by',
 ]);
+
+export type CompositeDecimalFoldClosure =
+  | { readonly kind: 'ok' }
+  | {
+      readonly kind: 'scale_mismatch' | 'e329';
+      readonly accDec: Extract<SemType, { kind: 'decimal' }>;
+      readonly stepDec: Extract<SemType, { kind: 'decimal' }>;
+    };
+
+export function checkCompositeDecimalFoldClosure(
+  acc: SemType,
+  step: SemType,
+  visited: Set<string> = new Set(),
+): CompositeDecimalFoldClosure {
+  const accU = unwrapType(acc);
+  const stepU = unwrapType(step);
+  if (accU.kind === 'decimal' && stepU.kind === 'decimal') {
+    const closure = decimalFoldClosed(accU.precision, accU.scale, stepU.precision, stepU.scale);
+    if (closure === 'fold_reject_scale_mismatch') return { kind: 'scale_mismatch', accDec: accU, stepDec: stepU };
+    if (closure === 'fold_reject_e329') return { kind: 'e329', accDec: accU, stepDec: stepU };
+    return { kind: 'ok' };
+  }
+  if (accU.kind === 'tuple' && stepU.kind === 'tuple' && accU.elems.length === stepU.elems.length) {
+    for (let i = 0; i < accU.elems.length; i++) {
+      const r = checkCompositeDecimalFoldClosure(accU.elems[i]!, stepU.elems[i]!, visited);
+      if (r.kind !== 'ok') return r;
+    }
+    return { kind: 'ok' };
+  }
+  if (
+    (accU.kind === 'option' && stepU.kind === 'option') ||
+    (accU.kind === 'list' && stepU.kind === 'list') ||
+    (accU.kind === 'set' && stepU.kind === 'set') ||
+    (accU.kind === 'interval' && stepU.kind === 'interval')
+  ) {
+    return checkCompositeDecimalFoldClosure(accU.elem, stepU.elem, visited);
+  }
+  if (accU.kind === 'result' && stepU.kind === 'result') {
+    const okR = checkCompositeDecimalFoldClosure(accU.ok, stepU.ok, visited);
+    if (okR.kind !== 'ok') return okR;
+    return checkCompositeDecimalFoldClosure(accU.err, stepU.err, visited);
+  }
+  if (accU.kind === 'map' && stepU.kind === 'map') {
+    const keyR = checkCompositeDecimalFoldClosure(accU.key, stepU.key, visited);
+    if (keyR.kind !== 'ok') return keyR;
+    return checkCompositeDecimalFoldClosure(accU.value, stepU.value, visited);
+  }
+  if (accU.kind === 'record' && stepU.kind === 'record') {
+    const key =
+      accU.name !== undefined || stepU.name !== undefined
+        ? `rec:${accU.area ?? ''}::${accU.name ?? ''}|${stepU.area ?? ''}::${stepU.name ?? ''}`
+        : undefined;
+    if (key !== undefined) {
+      if (visited.has(key)) return { kind: 'ok' };
+      visited.add(key);
+    }
+    for (const [fn, aFt] of accU.fields) {
+      const sFt = stepU.fields.get(fn);
+      if (sFt !== undefined) {
+        const r = checkCompositeDecimalFoldClosure(aFt, sFt, visited);
+        if (r.kind !== 'ok') return r;
+      }
+    }
+    if (accU.restField !== undefined && stepU.restField !== undefined) {
+      const kr = checkCompositeDecimalFoldClosure(accU.restField.keyType, stepU.restField.keyType, visited);
+      if (kr.kind !== 'ok') return kr;
+      return checkCompositeDecimalFoldClosure(accU.restField.valueType, stepU.restField.valueType, visited);
+    }
+    return { kind: 'ok' };
+  }
+  if (
+    accU.kind === 'union' &&
+    stepU.kind === 'union' &&
+    accU.area === stepU.area &&
+    (accU.genericBaseName ?? accU.name) === (stepU.genericBaseName ?? stepU.name)
+  ) {
+    const key = `union:${accU.area}::${accU.name}|${stepU.name}`;
+    if (visited.has(key)) return { kind: 'ok' };
+    visited.add(key);
+    for (const [vn, aArgs] of accU.variants) {
+      const sArgs = stepU.variants.get(vn);
+      if (sArgs !== undefined && sArgs.length === aArgs.length) {
+        for (let i = 0; i < aArgs.length; i++) {
+          const r = checkCompositeDecimalFoldClosure(aArgs[i]!, sArgs[i]!, visited);
+          if (r.kind !== 'ok') return r;
+        }
+      }
+    }
+    return { kind: 'ok' };
+  }
+  return { kind: 'ok' };
+}
 
 function checkSortKeyComponent(expr: Expr, ctx: CheckContext, ops: SynthOps): SemType {
   if (expr.kind === 'paren') return checkSortKeyComponent(expr.inner, ctx, ops);
@@ -174,32 +267,27 @@ export function checkCombinatorBuiltin(
     if (elem === null || lam === null) return { kind: 'error' };
     const innerCtx = bindLambdaParams(lam.params, [accInitT, elem], lam.span, ctx, name);
     if (innerCtx === null) return { kind: 'error' };
-    const bodyHint = unwrapType(accInitT).kind === 'decimal' ? undefined : accInitT;
+    const bodyHint = someSemType(accInitT, isDecimalType, { unwrap: true }) ? undefined : accInitT;
     const stepT = ops.synthExpr(lam.body, innerCtx, bodyHint);
     if (accInitT.kind === 'error' || stepT.kind === 'error') return { kind: 'error' };
-    const accU = unwrapType(accInitT);
-    const stepU = unwrapType(stepT);
-    if (accU.kind === 'decimal' && stepU.kind === 'decimal') {
-      const closure = decimalFoldClosed(accU.precision, accU.scale, stepU.precision, stepU.scale);
-      if (closure === 'fold_reject_scale_mismatch') {
-        diag(
-          ctx,
-          'E205',
-          lam.body.span,
-          `list_fold Decimal scale mismatch: accumulator ${formatSemType(accU)} cannot accept step type ${formatSemType(stepU)}.`,
-        );
-        return { kind: 'error' };
-      }
-      if (closure === 'fold_reject_e329') {
-        diag(
-          ctx,
-          'E329',
-          lam.body.span,
-          `list_fold accumulator ${formatSemType(accU)} is not closed under step type ${formatSemType(stepU)}; unbounded Decimal precision widening is rejected. Use sum(...) for Decimal(38, S) totals or fit_decimal(..., P, S) within accumulator bounds.`,
-        );
-        return { kind: 'error' };
-      }
-      // Fall through so refined_alias over Decimal still triggers F19 widening recheck.
+    const foldClosure = checkCompositeDecimalFoldClosure(accInitT, stepT);
+    if (foldClosure.kind === 'scale_mismatch') {
+      diag(
+        ctx,
+        'E205',
+        lam.body.span,
+        `list_fold Decimal scale mismatch: accumulator ${formatSemType(foldClosure.accDec)} cannot accept step type ${formatSemType(foldClosure.stepDec)}.`,
+      );
+      return { kind: 'error' };
+    }
+    if (foldClosure.kind === 'e329') {
+      diag(
+        ctx,
+        'E329',
+        lam.body.span,
+        `list_fold accumulator ${formatSemType(foldClosure.accDec)} is not closed under step type ${formatSemType(foldClosure.stepDec)}; unbounded Decimal precision widening is rejected. Use sum(...) for Decimal(38, S) totals or fit_decimal(..., P, S) within accumulator bounds.`,
+      );
+      return { kind: 'error' };
     }
     if (!isSubtype(stepT, accInitT)) {
       let curAcc = lub(accInitT, stepT);
@@ -235,25 +323,21 @@ export function checkCombinatorBuiltin(
           elemBind = resolveTypeExpr(ctx.area, ctx.program, elemParam.type, recheckDiags);
         }
         recheckCtx.locals.set(elemParam.name.name, elemBind);
-        const recheckHint = unwrapType(curAcc).kind === 'decimal' ? undefined : curAcc;
+        const recheckHint = someSemType(curAcc, isDecimalType, { unwrap: true }) ? undefined : curAcc;
         const recheckStepT = ops.synthExpr(lam.body, recheckCtx, recheckHint);
         const helperOk = !recheckDiags.some(d => d.severity === 'error');
-        const reAccU = unwrapType(curAcc);
-        const reStepU = unwrapType(recheckStepT);
-        if (reAccU.kind === 'decimal' && reStepU.kind === 'decimal') {
-          const closure = decimalFoldClosed(reAccU.precision, reAccU.scale, reStepU.precision, reStepU.scale);
-          if (closure !== 'fold_closed_ok') {
-            ctx.diags.push(...recheckDiags);
-            diag(
-              ctx,
-              closure === 'fold_reject_scale_mismatch' ? 'E205' : 'E329',
-              lam.body.span,
-              closure === 'fold_reject_scale_mismatch'
-                ? `list_fold Decimal scale mismatch: widened accumulator ${formatSemType(reAccU)} cannot accept step type ${formatSemType(reStepU)}.`
-                : `list_fold widened accumulator ${formatSemType(reAccU)} is not closed under step type ${formatSemType(reStepU)}.`,
-            );
-            return { kind: 'error' };
-          }
+        const reClosure = checkCompositeDecimalFoldClosure(curAcc, recheckStepT);
+        if (reClosure.kind !== 'ok') {
+          ctx.diags.push(...recheckDiags);
+          diag(
+            ctx,
+            reClosure.kind === 'scale_mismatch' ? 'E205' : 'E329',
+            lam.body.span,
+            reClosure.kind === 'scale_mismatch'
+              ? `list_fold Decimal scale mismatch: widened accumulator ${formatSemType(reClosure.accDec)} cannot accept step type ${formatSemType(reClosure.stepDec)}.`
+              : `list_fold widened accumulator ${formatSemType(reClosure.accDec)} is not closed under step type ${formatSemType(reClosure.stepDec)}.`,
+          );
+          return { kind: 'error' };
         }
         const bodyClosed = recheckStepT.kind !== 'error' && isSubtype(recheckStepT, curAcc);
         const verdict = foldAccRecheckPolicy(helperOk, bodyClosed);

@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_typescript
 
@@ -9,21 +9,16 @@ pub enum MemberArrayVerdict = array_replace_suggested | array_advisory | array_a
 pub grid ts_member_array_verdict(order: ArrayOrderMatch, has_affinity: Bool, meets_min_members: Bool, policy_shaped: Bool, typed_by_contract: Bool, allowlisted: Bool) -> MemberArrayVerdict
   because "Never normalize duplicates, claim partial equivalence, or suggest replacing policy lists, contract-typed arrays, or reordered arrays."
 {
-  | order                   | has_affinity | meets_min_members | policy_shaped | typed_by_contract | allowlisted | => verdict                 |
-  | arr_has_duplicates      | _            | _                 | _             | _                 | _           | => array_ignored           |
-  | arr_partial_or_superset | _            | _                 | _             | _                 | _           | => array_ignored           |
-  | arr_no_match            | _            | _                 | _             | _                 | _           | => array_ignored           |
-  | arr_exact_ordered       | _            | _                 | _             | _                 | true        | => array_allowlisted       |
-  | arr_exact_reordered     | _            | _                 | _             | _                 | true        | => array_allowlisted       |
-  | arr_exact_ordered       | _            | _                 | _             | true              | false       | => array_ignored           |
-  | arr_exact_reordered     | _            | _                 | _             | true              | false       | => array_ignored           |
-  | arr_exact_ordered       | _            | _                 | true          | false             | false       | => array_ignored           |
-  | arr_exact_reordered     | _            | _                 | true          | false             | false       | => array_ignored           |
-  | arr_exact_ordered       | true         | _                 | false         | false             | false       | => array_replace_suggested |
-  | arr_exact_ordered       | false        | true              | false         | false             | false       | => array_advisory          |
-  | arr_exact_ordered       | false        | false             | false         | false             | false       | => array_ignored           |
-  | arr_exact_reordered     | true         | _                 | false         | false             | false       | => array_advisory          |
-  | arr_exact_reordered     | false        | _                 | false         | false             | false       | => array_ignored           |
+  | order                                                     | has_affinity | meets_min_members | policy_shaped | typed_by_contract | allowlisted | => verdict                 |
+  | arr_has_duplicates, arr_partial_or_superset, arr_no_match | _            | _                 | _             | _                 | _           | => array_ignored           |
+  | arr_exact_ordered, arr_exact_reordered                    | _            | _                 | _             | _                 | true        | => array_allowlisted       |
+  | arr_exact_ordered, arr_exact_reordered                    | _            | _                 | _             | true              | false       | => array_ignored           |
+  | arr_exact_ordered, arr_exact_reordered                    | _            | _                 | true          | false             | false       | => array_ignored           |
+  | arr_exact_ordered                                         | true         | _                 | false         | false             | false       | => array_replace_suggested |
+  | arr_exact_ordered                                         | false        | true              | false         | false             | false       | => array_advisory          |
+  | arr_exact_ordered                                         | false        | false             | false         | false             | false       | => array_ignored           |
+  | arr_exact_reordered                                       | true         | _                 | false         | false             | false       | => array_advisory          |
+  | arr_exact_reordered                                       | false        | _                 | false         | false             | false       | => array_ignored           |
 }
 
 enum TsContractDupCase = w525_exact_union_reordered_formatted | w525_wire_aliases_and_prefix_strip | w525_skips_contract_consumers | w525_skips_small_unrelated_union | w525_string_enum_runtime_caveat | w525_omitted_contract_suggests_pub | w525_skips_generated_tests_and_dts | w526_exact_ordered_replacement | w526_typed_satisfies_freeze_variants | w526_reordered_is_advisory_only | w526_duplicates_partial_superset_ignored | w526_policy_and_contract_typed_ignored | dupes_allowlist_suppresses_exact_pair_only | dupes_ambiguous_identical_contracts

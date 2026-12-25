@@ -35,12 +35,10 @@ enum ReuseFollowupVerdict = followup_report | followup_exempt
 grid reuse_followup_verdict(kind: ReuseFollowupKind, exemption: ReuseExemptionKind, exact_match: Bool) -> ReuseFollowupVerdict
   because "Contract reuse follow-up detectors report exact matches unless exempt via binds schema, allowlist, or generated provenance."
 {
-  | kind | exemption      | exact_match | => verdict         |
-  | _    | bound_schema   | _           | => followup_exempt |
-  | _    | allowlisted    | _           | => followup_exempt |
-  | _    | generated_file | _           | => followup_exempt |
-  | _    | none_exempt    | false       | => followup_exempt |
-  | _    | none_exempt    | true        | => followup_report |
+  | kind | exemption                                 | exact_match | => verdict         |
+  | _    | bound_schema, allowlisted, generated_file | _           | => followup_exempt |
+  | _    | none_exempt                               | false       | => followup_exempt |
+  | _    | none_exempt                               | true        | => followup_report |
 }
 
 rule adapter_replay_requires_both(has_init: Bool, has_teardown: Bool) -> Bool

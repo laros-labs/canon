@@ -8,7 +8,7 @@ import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
 import { irExprHasDependency } from '../ir/dependencies.ts';
 import { clauseMatchesTarget } from '../target.ts';
-import { forEachSemType, unwrapType, type SemType } from '../types.ts';
+import { forEachSemType, typeEquals, unwrapType, type SemType } from '../types.ts';
 import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
 import { makeStateReaderHooks } from './types.ts';
@@ -28,6 +28,18 @@ export function collectBoundSchemaTargets(
 ): BoundSchemaTarget[] {
   const out: BoundSchemaTarget[] = [];
   const seen = new Set<string>();
+  const pushTarget = (ownerArea: AreaEnv | undefined, typeName: string, clause: AreaEnv['header']['clauses'][number] | undefined): void => {
+    if (ownerArea === undefined || clause === undefined || clause.kind !== 'binds_schema') return;
+    const key = `${ownerArea.areaName}::${typeName}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ ownerArea, typeName, clause });
+  };
+  const matchesTargetClause = (c: AreaEnv['header']['clauses'][number], typeName: string): boolean =>
+    c.kind === 'binds_schema' &&
+    c.target.name.name === typeName &&
+    (targetFilter === undefined || clauseMatchesTarget(c.forTarget?.name, targetFilter));
+
   forEachSemType(t, n => {
     const typeArea =
       n.kind === 'record' && n.name !== undefined
@@ -41,19 +53,37 @@ export function collectBoundSchemaTargets(
           ? n.area
           : '';
     const typeName = 'name' in n && typeof n.name === 'string' ? n.name : '';
-    if (typeArea === '' || typeName === '') return;
-    const key = `${typeArea}::${typeName}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    const ownerArea = program.areas.get(typeArea);
-    const matchesTarget = (c: AreaEnv['header']['clauses'][number]) =>
-      c.kind === 'binds_schema' &&
-      c.target.name.name === typeName &&
-      (targetFilter === undefined || clauseMatchesTarget(c.forTarget?.name, targetFilter));
-    const clause =
-      ownerArea?.header.clauses.find(matchesTarget) ?? fallbackProgram?.areas.get(typeArea)?.header.clauses.find(matchesTarget);
-    if (ownerArea !== undefined && clause !== undefined && clause.kind === 'binds_schema') {
-      out.push({ ownerArea, typeName, clause });
+    if (typeArea !== '' && typeName !== '') {
+      const ownerArea = program.areas.get(typeArea);
+      const clause =
+        ownerArea?.header.clauses.find(c => matchesTargetClause(c, typeName)) ??
+        fallbackProgram?.areas.get(typeArea)?.header.clauses.find(c => matchesTargetClause(c, typeName));
+      pushTarget(ownerArea, typeName, clause);
+      return;
+    }
+    if (n.kind === 'record' && n.name === undefined) {
+      for (const area of program.areaOrder) {
+        const clauses = [...area.header.clauses, ...(fallbackProgram?.areas.get(area.areaName)?.header.clauses ?? [])];
+        for (const c of clauses) {
+          if (c.kind !== 'binds_schema') continue;
+          if (targetFilter !== undefined && !clauseMatchesTarget(c.forTarget?.name, targetFilter)) continue;
+          const tName = c.target.name.name;
+          const targetArea = c.target.area !== undefined ? (program.areas.get(c.target.area.name) ?? area) : area;
+          if (n.displayName === tName && (n.area === undefined || n.area === targetArea.areaName)) {
+            pushTarget(targetArea, tName, c);
+            continue;
+          }
+          const tEntry = targetArea.types.get(tName) ?? area.types.get(tName);
+          if (
+            tEntry !== undefined &&
+            tEntry.semType.kind === 'record' &&
+            tEntry.semType.name === undefined &&
+            typeEquals(tEntry.semType, n)
+          ) {
+            pushTarget(targetArea, tName, c);
+          }
+        }
+      }
     }
   });
   return out;
@@ -112,40 +142,52 @@ export function collectMatchingSchemaValues(
   targetArea: string,
   targetName: string,
   out: { readonly val: CanonValue; readonly type: SemType }[],
+  program?: ProgramEnv,
 ): void {
   const u = unwrapType(type);
+  const targetAliasType = program?.areas.get(targetArea)?.types.get(targetName)?.semType;
+  const matchesStructuralRecordAlias =
+    u.kind === 'record' &&
+    u.name === undefined &&
+    ((u.displayName === targetName && (u.area === undefined || u.area === targetArea)) ||
+      (val.kind === 'record' && val.typeName === targetName) ||
+      (targetAliasType !== undefined &&
+        targetAliasType.kind === 'record' &&
+        targetAliasType.name === undefined &&
+        typeEquals(targetAliasType, u)));
   if (
     (type.kind === 'refined_alias' && type.area === targetArea && type.name === targetName) ||
-    ('name' in u && u.name === targetName && ('area' in u ? (u.area ?? targetArea) === targetArea : true))
+    ('name' in u && u.name === targetName && ('area' in u ? (u.area ?? targetArea) === targetArea : true)) ||
+    matchesStructuralRecordAlias
   ) {
     out.push({ val, type });
   }
   if (u.kind === 'option' && val.kind === 'option' && val.value !== null) {
-    collectMatchingSchemaValues(val.value, u.elem, targetArea, targetName, out);
+    collectMatchingSchemaValues(val.value, u.elem, targetArea, targetName, out, program);
   } else if ((u.kind === 'list' || u.kind === 'set') && (val.kind === 'list' || val.kind === 'set')) {
-    for (const el of val.elements) collectMatchingSchemaValues(el, u.elem, targetArea, targetName, out);
+    for (const el of val.elements) collectMatchingSchemaValues(el, u.elem, targetArea, targetName, out, program);
   } else if (u.kind === 'tuple' && val.kind === 'tuple') {
     val.elements.forEach((el, i) => {
-      if (u.elems[i] !== undefined) collectMatchingSchemaValues(el, u.elems[i]!, targetArea, targetName, out);
+      if (u.elems[i] !== undefined) collectMatchingSchemaValues(el, u.elems[i]!, targetArea, targetName, out, program);
     });
   } else if (u.kind === 'result' && val.kind === 'result') {
-    collectMatchingSchemaValues(val.value, val.ok ? u.ok : u.err, targetArea, targetName, out);
+    collectMatchingSchemaValues(val.value, val.ok ? u.ok : u.err, targetArea, targetName, out, program);
   } else if (u.kind === 'record' && val.kind === 'record') {
     for (const f of val.fields) {
       const ft = u.fields.get(f.name);
-      if (ft !== undefined) collectMatchingSchemaValues(f.value, ft, targetArea, targetName, out);
+      if (ft !== undefined) collectMatchingSchemaValues(f.value, ft, targetArea, targetName, out, program);
     }
   } else if (u.kind === 'map' && val.kind === 'map') {
     for (const { key, value } of val.entries) {
-      collectMatchingSchemaValues(key, u.key, targetArea, targetName, out);
-      collectMatchingSchemaValues(value, u.value, targetArea, targetName, out);
+      collectMatchingSchemaValues(key, u.key, targetArea, targetName, out, program);
+      collectMatchingSchemaValues(value, u.value, targetArea, targetName, out, program);
     }
   } else if (u.kind === 'union' && val.kind === 'union') {
     const vTypes = u.variants.get(val.variant);
     if (vTypes !== undefined) {
       val.args.forEach((arg, i) => {
         const at = vTypes[i];
-        if (at !== undefined) collectMatchingSchemaValues(arg, at, targetArea, targetName, out);
+        if (at !== undefined) collectMatchingSchemaValues(arg, at, targetArea, targetName, out, program);
       });
     }
   }

@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area audit_semver
 
@@ -12,23 +12,17 @@ rule coerce_input(c: CoerceCase) -> String
     | cc_no_digits => "version one"
     | cc_long_component => "10000000000000000.4.7.4"
     | cc_v2 => "v2"
-    | cc_four_part => "1.2.3.4"
-    | cc_four_part_rtl => "1.2.3.4"
+    | cc_four_part, cc_four_part_rtl => "1.2.3.4"
   }
 
 rule coerce_mode(c: CoerceCase) -> String
   because "Coerce mode for each README example: plain, rtl, or includePrerelease."
   = match c {
-    | cc_surrounding => "plain"
-    | cc_truncated => "plain"
-    | cc_no_digits => "plain"
-    | cc_long_component => "plain"
-    | cc_v2 => "plain"
-    | cc_four_part => "plain"
+    | cc_surrounding, cc_truncated, cc_no_digits, cc_long_component, cc_v2, cc_four_part => "plain"
     | cc_four_part_rtl => "rtl"
   }
 
-rule coerce_expected(c: CoerceCase) -> Option<String>
+rule coerce_expected(c: CoerceCase) -> String?
   because "Expected coerced version for each README example, or none when coercion fails."
   = match c {
     | cc_surrounding => some("3.4.0")
@@ -68,18 +62,9 @@ enum IncCase = ic_prerelease_beta | ic_prerelease_next | ic_release | ic_base_on
 rule inc_version(c: IncCase) -> String
   because "Base version for each README inc example."
   = match c {
-    | ic_prerelease_beta => "1.2.3"
+    | ic_prerelease_beta, ic_base_one, ic_base_false, ic_major, ic_minor, ic_patch, ic_premajor, ic_preminor, ic_prepatch, ic_prerelease_default => "1.2.3"
     | ic_prerelease_next => "1.2.4-beta.0"
     | ic_release => "1.2.4-beta.1"
-    | ic_base_one => "1.2.3"
-    | ic_base_false => "1.2.3"
-    | ic_major => "1.2.3"
-    | ic_minor => "1.2.3"
-    | ic_patch => "1.2.3"
-    | ic_premajor => "1.2.3"
-    | ic_preminor => "1.2.3"
-    | ic_prepatch => "1.2.3"
-    | ic_prerelease_default => "1.2.3"
     | ic_release_from_beta => "1.2.3-beta"
     | ic_invalid => "foo"
   }
@@ -87,61 +72,32 @@ rule inc_version(c: IncCase) -> String
 rule inc_release(c: IncCase) -> String
   because "Release type for each README inc example."
   = match c {
-    | ic_prerelease_beta => "prerelease"
-    | ic_prerelease_next => "prerelease"
-    | ic_release => "release"
-    | ic_base_one => "prerelease"
-    | ic_base_false => "prerelease"
-    | ic_major => "major"
+    | ic_prerelease_beta, ic_prerelease_next, ic_base_one, ic_base_false, ic_prerelease_default => "prerelease"
+    | ic_release, ic_release_from_beta => "release"
+    | ic_major, ic_invalid => "major"
     | ic_minor => "minor"
     | ic_patch => "patch"
     | ic_premajor => "premajor"
     | ic_preminor => "preminor"
     | ic_prepatch => "prepatch"
-    | ic_prerelease_default => "prerelease"
-    | ic_release_from_beta => "release"
-    | ic_invalid => "major"
   }
 
-rule inc_identifier(c: IncCase) -> Option<String>
+rule inc_identifier(c: IncCase) -> String?
   because "Prerelease identifier argument for each README inc example."
   = match c {
-    | ic_prerelease_beta => some("beta")
-    | ic_prerelease_next => none
-    | ic_release => none
-    | ic_base_one => some("beta")
-    | ic_base_false => some("beta")
-    | ic_major => none
-    | ic_minor => none
-    | ic_patch => none
-    | ic_premajor => none
-    | ic_preminor => none
-    | ic_prepatch => none
-    | ic_prerelease_default => none
-    | ic_release_from_beta => none
-    | ic_invalid => none
+    | ic_prerelease_beta, ic_base_one, ic_base_false => some("beta")
+    | ic_prerelease_next, ic_release, ic_major, ic_minor, ic_patch, ic_premajor, ic_preminor, ic_prepatch, ic_prerelease_default, ic_release_from_beta, ic_invalid => none
   }
 
-rule inc_identifier_base(c: IncCase) -> Option<String>
+rule inc_identifier_base(c: IncCase) -> String?
   because "Prerelease identifier base argument; some(\"false\") models the JavaScript false value."
   = match c {
-    | ic_prerelease_beta => none
-    | ic_prerelease_next => none
-    | ic_release => none
     | ic_base_one => some("1")
     | ic_base_false => some("false")
-    | ic_major => none
-    | ic_minor => none
-    | ic_patch => none
-    | ic_premajor => none
-    | ic_preminor => none
-    | ic_prepatch => none
-    | ic_prerelease_default => none
-    | ic_release_from_beta => none
-    | ic_invalid => none
+    | ic_prerelease_beta, ic_prerelease_next, ic_release, ic_major, ic_minor, ic_patch, ic_premajor, ic_preminor, ic_prepatch, ic_prerelease_default, ic_release_from_beta, ic_invalid => none
   }
 
-rule inc_expected(c: IncCase) -> Option<String>
+rule inc_expected(c: IncCase) -> String?
   because "Expected incremented version for each README inc example, or none for invalid input."
   = match c {
     | ic_prerelease_beta => some("1.2.4-beta.0")
@@ -172,13 +128,7 @@ enum TruncCase = tc_major | tc_minor | tc_patch | tc_prerelease | tc_premajor | 
 rule trunc_input(c: TruncCase) -> String
   because "Input version for each README truncate example."
   = match c {
-    | tc_major => "1.2.3-beta.1+build.1"
-    | tc_minor => "1.2.3-beta.1+build.1"
-    | tc_patch => "1.2.3-beta.1+build.1"
-    | tc_prerelease => "1.2.3-beta.1+build.1"
-    | tc_premajor => "1.2.3-beta.1+build.1"
-    | tc_preminor => "1.2.3-beta.1+build.1"
-    | tc_prepatch => "1.2.3-beta.1+build.1"
+    | tc_major, tc_minor, tc_patch, tc_prerelease, tc_premajor, tc_preminor, tc_prepatch => "1.2.3-beta.1+build.1"
     | tc_build_only => "1.2.3+build.1"
   }
 
@@ -187,25 +137,20 @@ rule trunc_release_type(c: TruncCase) -> String
   = match c {
     | tc_major => "major"
     | tc_minor => "minor"
-    | tc_patch => "patch"
+    | tc_patch, tc_build_only => "patch"
     | tc_prerelease => "prerelease"
     | tc_premajor => "premajor"
     | tc_preminor => "preminor"
     | tc_prepatch => "prepatch"
-    | tc_build_only => "patch"
   }
 
-rule trunc_expected(c: TruncCase) -> Option<String>
+rule trunc_expected(c: TruncCase) -> String?
   because "Expected truncated version: major/minor/patch drop build and prerelease info; prerelease types remove build info only."
   = match c {
     | tc_major => some("1.0.0")
     | tc_minor => some("1.2.0")
-    | tc_patch => some("1.2.3")
-    | tc_prerelease => some("1.2.3-beta.1")
-    | tc_premajor => some("1.2.3-beta.1")
-    | tc_preminor => some("1.2.3-beta.1")
-    | tc_prepatch => some("1.2.3-beta.1")
-    | tc_build_only => some("1.2.3")
+    | tc_patch, tc_build_only => some("1.2.3")
+    | tc_prerelease, tc_premajor, tc_preminor, tc_prepatch => some("1.2.3-beta.1")
   }
 
 law truncate_matches_readme_examples [pure]
@@ -234,10 +179,7 @@ enum DiffCase = diff_major | diff_minor | diff_patch | diff_same
 rule diff_from(c: DiffCase) -> String
   because "Left version for each README diff example."
   = match c {
-    | diff_major => "1.2.3"
-    | diff_minor => "1.2.3"
-    | diff_patch => "1.2.3"
-    | diff_same => "1.2.3"
+    | diff_major, diff_minor, diff_patch, diff_same => "1.2.3"
   }
 
 rule diff_to(c: DiffCase) -> String
@@ -249,7 +191,7 @@ rule diff_to(c: DiffCase) -> String
     | diff_same => "1.2.3"
   }
 
-rule diff_expected(c: DiffCase) -> Option<String>
+rule diff_expected(c: DiffCase) -> String?
   because "Expected release-type difference, or none when the versions are the same."
   = match c {
     | diff_major => some("major")

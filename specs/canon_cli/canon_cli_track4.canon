@@ -76,3 +76,49 @@ law live_verification_invariance_gate1 [pure]
   for any disable_cache: Bool, coverage_report: Bool:
     live_track4_cli_invariance(disable_cache, coverage_report)
 }
+
+record CliRunFlags {
+  has_cache_flag: Bool
+  has_no_cache_flag: Bool
+  json_output: Bool
+}
+
+record CliRunBudget {
+  max_runs: Int
+} where self.max_runs >= 1
+
+record CliTestRunPlan {
+  ...CliRunFlags
+  ...CliRunBudget
+  coverage_report: Bool
+}
+
+type CliGateOutcome = gate_report { ...CliRunFlags, outcome: CoverageFlagOutcome } | gate_conflict { ...CliRunFlags, exit_code: Int }
+
+rule resolve_cli_gate_outcome(plan: CliTestRunPlan) -> CliGateOutcome
+  because "Resolves conflicting witness-cache flags to exit 2 and valid plans to their coverage report formatting outcome."
+  = if not witness_cache_cli_valid(plan.has_cache_flag, plan.has_no_cache_flag) then gate_conflict { has_cache_flag: plan.has_cache_flag, has_no_cache_flag: plan.has_no_cache_flag, json_output: plan.json_output, exit_code: 2 } else gate_report { has_cache_flag: plan.has_cache_flag, has_no_cache_flag: plan.has_no_cache_flag, json_output: plan.json_output, outcome: coverage_flag_outcome(plan.coverage_report, plan.json_output) }
+
+rule cli_gate_is_json(o: CliGateOutcome) -> Bool
+  because "Extracts shared json_output flag from CliGateOutcome variants via pattern punning."
+  = match o {
+    | gate_report { let json_output, .. } => json_output
+    | gate_conflict { let json_output, .. } => json_output
+  }
+
+law cli_run_plan_mixin_sound [pure]
+  because "CliTestRunPlan composes CliRunFlags and CliRunBudget via ...MixIn and preserves json_output and flag conflict detection."
+{
+  for any hc: Bool, hnc: Bool, js: Bool, cov: Bool:
+    cli_gate_is_json(resolve_cli_gate_outcome(CliTestRunPlan { has_cache_flag: hc, has_no_cache_flag: hnc, json_output: js, max_runs: 100, coverage_report: cov })) == js
+}
+
+example "CLI test run plan composes ...CliRunFlags and ...CliRunBudget mixins"
+  because "Verifies record-to-record mixin with where clause and named union variant mixin with pattern punning."
+{
+  let valid_plan = CliTestRunPlan { has_cache_flag: true, has_no_cache_flag: false, json_output: true, max_runs: 50, coverage_report: true }
+  expect resolve_cli_gate_outcome(valid_plan) == gate_report { has_cache_flag: true, has_no_cache_flag: false, json_output: true, outcome: emit_json_report }
+  let bad_plan = CliTestRunPlan { has_cache_flag: true, has_no_cache_flag: true, json_output: false, max_runs: 50, coverage_report: false }
+  expect resolve_cli_gate_outcome(bad_plan) == gate_conflict { has_cache_flag: true, has_no_cache_flag: true, json_output: false, exit_code: 2 }
+  expect not cli_gate_is_json(resolve_cli_gate_outcome(bad_plan))
+}

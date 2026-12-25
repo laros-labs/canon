@@ -241,11 +241,12 @@ export function fitDecimal(
   return { ok: true, value };
 }
 
-export function decimalFromInt(val: bigint, scale: number): CanonDecimal {
+export function decimalFromInt(val: bigint, scale: number, maxPrecision: number = MAX_DECIMAL_PRECISION): CanonDecimal {
   assertValidScale(scale);
+  assertValidPrecision(maxPrecision);
   throwForDecimalBound(
-    decimalFromIntFits(MAX_DECIMAL_PRECISION, scale, val === 0n, decimalDigitCount(val)),
-    `Decimal from_int overflow: result exceeds maximum precision ${MAX_DECIMAL_PRECISION} at scale ${scale}.`,
+    decimalFromIntFits(maxPrecision, scale, val === 0n, decimalDigitCount(val)),
+    `Decimal from_int overflow: result exceeds maximum precision ${maxPrecision} at scale ${scale}.`,
   );
   return makeDec(val * pow10(scale), scale);
 }

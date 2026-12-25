@@ -1,21 +1,17 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   attachCloneMembers,
   attachContractRatchetKey,
   collectBoundAdapterCandidatePaths,
   extractRawCodecOpts,
-  findMultiCreateAction,
   formatDeclWithoutComments,
-  formatSemType,
   GENERATED_LOCK_REL_PATH,
   getCloneMembers,
   getContractRatchetKey,
   getDeclName,
-  mergeCodecOptions,
   parseAstCodecOpts,
-  toPosixPath,
   VERSION,
   type AreaEnv,
   type CanonConfig,
@@ -25,6 +21,7 @@ import {
 } from '../core/index.ts';
 
 import { getSpanFile } from '../core/span-files.ts';
+import { collectExtraBoundaryCacheInputs, serializeSpecBoundarySurface } from './check-cache-surface.ts';
 
 const MAX_AREA_ENTRIES = 256;
 const MAX_TARGET_ENTRIES = 16;
@@ -299,62 +296,6 @@ function readOptionalText(absPath: string): string {
   }
 }
 
-function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonConfig): string {
-  const parts: string[] = [];
-  for (const area of program.areaOrder) {
-    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
-    parts.push(`area:${area.areaName}:${toPosixPath(area.file)}:codec=${JSON.stringify(areaCodec)}`);
-    const multiCreate = findMultiCreateAction(area, program);
-    if (multiCreate !== null) {
-      parts.push(`multi_create:${multiCreate.actionName}:${multiCreate.entityName}:${multiCreate.count}`);
-    }
-    for (const c of area.header.clauses) {
-      if (c.kind === 'owns_code' || c.kind === 'guarded') {
-        parts.push(`${c.kind}:${c.paths.map(p => p.value).join(',')}`);
-      } else if (c.kind === 'owns_enum') {
-        parts.push(`owns_enum:${c.enums.map(e => e.name).join(',')}`);
-      } else if (c.kind === 'imports_only' || c.kind === 'imports_code' || c.kind === 'reads') {
-        parts.push(`${c.kind}:${c.areas.map(a => a.name).join(',')}`);
-      } else if (c.kind === 'binds_schema') {
-        const t = area.types.get(c.target.name.name);
-        const merged = mergeCodecOptions(config.codec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(c)));
-        parts.push(
-          `binds_schema:${c.span.start.line}:${c.span.start.col}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}:${t ? formatSemType(t.semType) : ''}:${JSON.stringify(merged)}`,
-        );
-      } else if (c.kind === 'binds_fn') {
-        const fn = area.callables.get(c.name.name);
-        const merged = mergeCodecOptions(config.codec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(c)));
-        const sig =
-          fn && 'params' in fn && 'returnType' in fn
-            ? `${fn.params.map(p => `${p.name}:${formatSemType(p.type)}`).join(',')}=>${formatSemType(fn.returnType)}`
-            : '';
-        parts.push(
-          `binds_fn:${c.span.start.line}:${c.span.start.col}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}:${sig}:${JSON.stringify(merged)}`,
-        );
-      } else if (c.kind === 'binds_adapter') {
-        const merged = mergeCodecOptions(config.codec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(c)));
-        parts.push(
-          `binds_adapter:${c.span.start.line}:${c.span.start.col}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}:${JSON.stringify(merged)}`,
-        );
-      }
-    }
-    for (const decl of area.spec.decls) {
-      if (decl.kind === 'LawDecl' && decl.mode === 'any') {
-        const bodyKey = JSON.stringify({ q: decl.quantifiers, w: decl.where, b: decl.body }, (k, v) => (k === 'span' ? undefined : v));
-        parts.push(`any_law:${decl.name.name}:${decl.adapters.map(a => a.name).join(',')}:${bodyKey}`);
-      }
-    }
-    for (const enumName of [...area.ownsEnums].sort()) {
-      const t = area.types.get(enumName);
-      parts.push(`enum:${enumName}:${t ? formatSemType(t.semType) : ''}`);
-    }
-    for (const [tName, tEntry] of [...area.types.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
-      parts.push(`type:${tName}:${formatSemType(tEntry.semType)}`);
-    }
-  }
-  return parts.join('\n');
-}
-
 /** Content-addressed key for target `[boundaries]` checks (ignores pure rule/example/invariant edits). */
 export function computeTargetBoundariesCacheKey(
   targetId: string,
@@ -379,6 +320,7 @@ export function computeTargetBoundariesCacheKey(
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   const lockText = existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
+  const extraInputs = collectExtraBoundaryCacheInputs(workspaceRoot, config, program, targetId, tsCfgPaths);
   const parts = [
     VERSION,
     targetId.trim().toLowerCase(),
@@ -393,7 +335,7 @@ export function computeTargetBoundariesCacheKey(
     }),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
-    ...[...new Set(tsCfgPaths)].sort().map(p => `${p}:${readOptionalText(resolve(workspaceRoot, p))}`),
+    ...extraInputs,
     serializeSpecBoundarySurface(program, config),
   ];
   for (const f of sortedFiles) {

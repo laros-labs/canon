@@ -5,8 +5,8 @@
 
 import type { ProgramEnv } from '../../../core/env.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
-import type { EnumOrderDescriptor } from '../../../core/ir/plan-types.ts';
-import { emitCanonValueToTs, enumOrderCmpFnExpr, lookupEnumOrder } from '../shared/emit-value.ts';
+import { emitCanonValueToTs } from '../shared/emit-value.ts';
+import { emitInMemoryPostConstraints, emitStoreIndexFilterLines } from './store-post-constraints.ts';
 import {
   camelIdent,
   pascalIdent,
@@ -19,46 +19,7 @@ import {
   storeListAllMethod,
   storeTerminalMethod,
   type StoreAreaPlan,
-  type StoreEntityPlan,
 } from './store-types.ts';
-
-function emitIndexMatcherBody(
-  lines: string[],
-  e: StoreEntityPlan,
-  fields: readonly string[],
-  enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
-): void {
-  lines.push(`        const out: ${storeEntityRowType(e)}[] = [];`);
-  lines.push(`        const p = Number(query.prefix);`);
-  lines.push(`        for (const row of table.values()) {`);
-  lines.push(`          let ok = true;`);
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i]!;
-    const prop = JSON.stringify(f);
-    const fSem = e.sem.fields.get(f)?.type;
-    const rangeCmpArg =
-      fSem !== undefined && lookupEnumOrder(fSem, enumOrders) !== undefined ? `, ${enumOrderCmpFnExpr(fSem, enumOrders)}` : '';
-    lines.push(`          if (ok && p > ${i + 1}) {`);
-    lines.push(`            const qv = (${prop} in query ? (query as { readonly ${f}?: unknown }).${f} : undefined);`);
-    lines.push(`            if (!storeValuesEqual(row.${f}, qv)) ok = false;`);
-    lines.push(`          }`);
-    lines.push(`          if (ok && p === ${i + 1}) {`);
-    lines.push(`            const rv = row.${f};`);
-    lines.push(`            if ("in" in query && query.in !== undefined) {`);
-    lines.push(`              if (!query.in.some(a => storeValuesEqual(rv, a))) ok = false;`);
-    lines.push(`            } else if ("range" in query && query.range !== undefined) {`);
-    lines.push(`              if (!matchesRangeBound(rv, query.range as RangeBound<unknown>${rangeCmpArg})) ok = false;`);
-    lines.push(`            } else if (${prop} in query) {`);
-    lines.push(`              const qv = (query as { readonly ${f}?: unknown }).${f};`);
-    lines.push(`              if (!storeValuesEqual(rv, qv)) ok = false;`);
-    lines.push(`            }`);
-    lines.push(`          }`);
-  }
-  lines.push(`          if (ok) out.push(row);`);
-  lines.push(`        }`);
-  lines.push(`        out.sort((a, b) => compareStoreValues(a.${e.keyField}, b.${e.keyField}));`);
-  lines.push(`        return out;`);
-}
 
 export function emitInMemoryStoreFile(
   plan: StoreAreaPlan,
@@ -123,7 +84,16 @@ export function emitInMemoryStoreFile(
       lines.push(`import type { InMemory${pascalIdent(depArea)}StorePort } from ${JSON.stringify(depPath)};`);
     }
   }
-  lines.push('');
+  lines.push(
+    '',
+    'export class SpecAcyclicConstraintError extends Error {',
+    '  constructor(message: string) { super(message); this.name = "SpecAcyclicConstraintError"; }',
+    '}',
+    'export class SpecForeignKeyConstraintError extends Error {',
+    '  constructor(message: string) { super(message); this.name = "SpecForeignKeyConstraintError"; }',
+    '}',
+    '',
+  );
 
   const snapName = `${plan.pascal}InMemorySnapshot`;
   lines.push(`export interface ${snapName} {`);
@@ -271,8 +241,7 @@ export function emitInMemoryStoreFile(
 
     for (const idx of e.indexes) {
       lines.push(`        async ${storeFindMethod(e, idx.name)}(query) {`);
-      lines.push(`          const table = tbl_${e.name};`);
-      emitIndexMatcherBody(lines, e, idx.fields, txPlan.enumOrders);
+      emitStoreIndexFilterLines(lines, e, idx.fields, txPlan.enumOrders, `tbl_${e.name}.values()`, '          ');
       lines.push('        },');
     }
 
@@ -347,6 +316,7 @@ export function emitInMemoryStoreFile(
   if (plan.physicalStateFields.length > 0) {
     lines.push('          nextState = batch.statePatch !== undefined ? { ...batch.statePatch.after } : { ...curState };');
   }
+  emitInMemoryPostConstraints(lines, plan);
   lines.push('          committed = true;');
   lines.push('        },');
   lines.push('      };');

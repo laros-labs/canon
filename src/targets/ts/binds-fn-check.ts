@@ -1,8 +1,10 @@
 import ts from 'typescript';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
+import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
+import { irExprUsesTemporalOrStateRefs } from './eval-bridge.ts';
 import { emitTargetDiag, loadBoundModuleFile, resolveBoundExport } from './schema-check.ts';
 import type { TsTargetWorkspace } from './ts-program.ts';
 
@@ -138,13 +140,41 @@ export function checkBindsFnsAndAdapters(ctx: TargetAnalysisContext, ws: TsTarge
           continue;
         }
         const multiCreate = findMultiCreateAction(area, ctx.program);
-        if (multiCreate !== null && type.getProperty('project') === undefined) {
+        const irArea = getOrLowerArea(area, ctx.program);
+        const anyLaws = irArea.laws.filter(l => l.mode === 'any' && l.adapters.includes(clause.name.name));
+        const hasProject = type.getProperty('project') !== undefined;
+        const hasHydrate = type.getProperty('hydrate') !== undefined;
+        if (multiCreate !== null && !hasProject) {
           emitTargetDiag(
             diags,
             'E510',
             area.file,
             clause.span,
             `Bound adapter "${exportName}" for "${clause.name.name}" is missing "project" required by multi-create action "${multiCreate.actionName}" (${multiCreate.entityName} x${multiCreate.count}).`,
+            area.areaName,
+          );
+        } else {
+          const projectLaw = anyLaws.find(
+            l => !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body),
+          );
+          if (projectLaw !== undefined && !hasProject) {
+            emitTargetDiag(
+              diags,
+              'E510',
+              area.file,
+              clause.span,
+              `Bound adapter "${exportName}" for "${clause.name.name}" is missing required method "project" for [any] law "${projectLaw.name}".`,
+              area.areaName,
+            );
+          }
+        }
+        if (anyLaws.length > 0 && !hasHydrate) {
+          emitTargetDiag(
+            diags,
+            'E510',
+            area.file,
+            clause.span,
+            `Bound adapter "${exportName}" for "${clause.name.name}" is missing required method "hydrate" for [any] law "${anyLaws[0]!.name}".`,
             area.areaName,
           );
         }

@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_typescript
 
@@ -9,17 +9,12 @@ pub enum ContractCandidateVerdict = candidate_report | candidate_allowlisted | c
 pub grid ts_contract_candidate_verdict(kind: ContractMatchKind, meets_min_members: Bool, has_name_affinity: Bool, allowlisted: Bool) -> ContractCandidateVerdict
   because "Routine business-policy subsets and incidental small unions without name ownership are ignored; exact matches with minimum members or name affinity report unless explicitly allowlisted."
 {
-  | kind                | meets_min_members | has_name_affinity | allowlisted | => verdict               |
-  | match_none          | _                 | _                 | _           | => candidate_ignored     |
-  | match_proper_subset | _                 | _                 | _           | => candidate_ignored     |
-  | match_exact_set     | _                 | _                 | true        | => candidate_allowlisted |
-  | match_exact_ordered | _                 | _                 | true        | => candidate_allowlisted |
-  | match_exact_set     | true              | _                 | false       | => candidate_report      |
-  | match_exact_set     | false             | true              | false       | => candidate_report      |
-  | match_exact_set     | false             | false             | false       | => candidate_ignored     |
-  | match_exact_ordered | true              | _                 | false       | => candidate_report      |
-  | match_exact_ordered | false             | true              | false       | => candidate_report      |
-  | match_exact_ordered | false             | false             | false       | => candidate_ignored     |
+  | kind                                 | meets_min_members | has_name_affinity | allowlisted | => verdict               |
+  | match_none, match_proper_subset      | _                 | _                 | _           | => candidate_ignored     |
+  | match_exact_set, match_exact_ordered | _                 | _                 | true        | => candidate_allowlisted |
+  | match_exact_set, match_exact_ordered | true              | _                 | false       | => candidate_report      |
+  | match_exact_set, match_exact_ordered | false             | true              | false       | => candidate_report      |
+  | match_exact_set, match_exact_ordered | false             | false             | false       | => candidate_ignored     |
 }
 
 pub grid ts_contract_allowlist_entry_valid(has_decl_file: Bool, has_decl_symbol: Bool, has_contract_area: Bool, has_contract_type: Bool) -> Bool
@@ -57,15 +52,9 @@ enum ContractAffinityCase = aff_plural_screaming | aff_ops_plural | aff_identica
 grid ts_contract_affinity_expected(c: ContractAffinityCase) -> Bool
   because "Name affinity matches normalized singularized identifier words after stripping ALL_ and _MEMBERS/_VALUES/_LIST."
 {
-  | c                    | => matches |
-  | aff_plural_screaming | => true    |
-  | aff_ops_plural       | => true    |
-  | aff_identical_type   | => true    |
-  | aff_members_suffix   | => true    |
-  | aff_all_prefix       | => true    |
-  | aff_ies_plural       | => true    |
-  | aff_unrelated_short  | => false   |
-  | aff_different_noun   | => false   |
+  | c                                                                                                            | => matches |
+  | aff_plural_screaming, aff_ops_plural, aff_identical_type, aff_members_suffix, aff_all_prefix, aff_ies_plural | => true    |
+  | aff_unrelated_short, aff_different_noun                                                                      | => false   |
 }
 
 example "ts contract index verdict, allowlist validity, and visibility grids hold"

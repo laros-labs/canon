@@ -215,7 +215,7 @@ export function compileStoreBuiltin(
         ? `sumCanonDecimals(${compileExpr(args[0]!, ctx)}, ${resU.scale})`
         : `(${compileExpr(args[0]!, ctx)}).reduce((_a, _b) => _a + _b, ${intLit(0, ctx.usesBigInt)})`;
     case 'next':
-      return compileExpr(args[0]!, cloneCmdCtx(ctx, undefined, undefined, true));
+      return `(await (async (_batch: SimultaneousBatchBuilder) => (${compileExpr(args[0]!, cloneCmdCtx(ctx, undefined, undefined, true))}))(_batch.asAfter()))`;
     case 'round_decimal':
     case 'round':
       return `roundCanonDecimal(${compileExpr(args[0]!, ctx)}, Number(${compileExpr(args[1]!, ctx)}), ${compileExpr(args[2]!, ctx)} as CanonRoundingMode)`;

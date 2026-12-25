@@ -12,7 +12,7 @@ import { evalIrExpr } from '../eval/ir-exec.ts';
 import type { CanonValue } from '../eval/values.ts';
 import { compareCodePoints } from '../tokens.ts';
 import type { SemType } from '../types.ts';
-import { getOrLowerArea } from './lower.ts';
+import { getOrLowerArea, lowerProgram } from './lower.ts';
 import { lowerExpr, type LowerContext } from './lower-expr.ts';
 import { collectUsedOps, detectGhostLeak } from './plan-ops.ts';
 import type {
@@ -24,7 +24,9 @@ import type {
   ValidationPlanResult,
 } from './plan-types.ts';
 import { validatePlan } from './plan-validate.ts';
-import type { IrArea, IrExpr } from './types.ts';
+import { collectProgramGhostSymbols } from './strip-ghost-symbols.ts';
+import { stripGhostIr } from './strip-ghost.ts';
+import type { IrArea, IrExpr, IrProgram } from './types.ts';
 
 function dualFnv1aHex(input: string): string {
   let h1 = 0x811c9dc5,
@@ -298,12 +300,26 @@ function collectClosedDefaults(area: AreaEnv, irArea: IrArea, program: ProgramEn
 
 /** Lowers `area` into a target-independent, deterministically hashed `ExecutionPlan`. */
 export function lowerExecution(area: AreaEnv, program: ProgramEnv): ExecutionPlan {
-  const irArea = getOrLowerArea(area, program);
+  const loweredProgram = lowerProgram(program);
+  const irArea = loweredProgram.areas.get(area.areaName) ?? getOrLowerArea(area, program);
+  const programToStrip: IrProgram = loweredProgram.areas.has(area.areaName)
+    ? loweredProgram
+    : { areas: new Map([...loweredProgram.areas, [area.areaName, irArea]]), areaOrder: [...loweredProgram.areaOrder, irArea] };
+  const ghostSymbols = collectProgramGhostSymbols(programToStrip);
+  let strippedProgram: IrProgram | undefined;
+  let strippedArea: IrArea | undefined;
+  let hasGhostLeak: boolean;
+  try {
+    strippedProgram = stripGhostIr(programToStrip);
+    strippedArea = strippedProgram.areas.get(area.areaName);
+    hasGhostLeak = strippedArea !== undefined ? detectGhostLeak(strippedArea, ghostSymbols, irArea) : detectGhostLeak(irArea);
+  } catch {
+    hasGhostLeak = true;
+  }
   const enumOrders = collectEnumOrders(area, program);
   const closedDefaults = collectClosedDefaults(area, irArea, program);
   const usedOps = collectUsedOps(irArea, enumOrders, closedDefaults);
 
-  const hasGhostLeak = detectGhostLeak(irArea);
   const missingBindings: readonly PlanSourceRef[] = [];
   const hashPayload = {
     schemaVersion: 1,
@@ -332,6 +348,8 @@ export function lowerExecution(area: AreaEnv, program: ProgramEnv): ExecutionPla
     usedOps,
     hasGhostLeak,
     missingBindings,
+    ...(strippedArea !== undefined ? { strippedArea } : {}),
+    ...(strippedProgram !== undefined ? { strippedProgram } : {}),
   };
 }
 

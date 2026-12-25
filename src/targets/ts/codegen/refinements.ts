@@ -49,9 +49,10 @@ function emitUnionSwitchCheck(
   const v = nextTmp(ctx, '_rvu');
   const cases: string[] = [];
   for (const [vn, argTs] of t.variants) {
+    const types = t.namedVariants?.get(vn)?.map(f => f.type) ?? argTs;
     const argChecks: string[] = [];
-    for (let i = 0; i < argTs.length; i++) {
-      const ac = emitArg(`${v}.args[${i}]`, argTs[i]!, vn, i);
+    for (let i = 0; i < types.length; i++) {
+      const ac = emitArg(`${v}.args[${i}]`, types[i]!, vn, i);
       if (ac !== null) argChecks.push(ac);
     }
     if (argChecks.length > 0) cases.push(`case ${JSON.stringify(vn)}: { ${argChecks.join(' ')} break; }`);
@@ -201,13 +202,10 @@ export function compileParamLivenessCheckForType(
 
 /** Emits a runtime dangling entity handle check for `valExpr`, or `null` if none can exist. */
 export function compileDanglingCheckForType(valExpr: string, t: SemType, path: string, ctx: CompileContext): string | null {
-  return compileEntityPresenceCheck(
-    valExpr,
-    t,
-    ctx,
-    (ent, h) =>
-      `if (!nextState.entities.${ent.name}.has(${h})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${h}} at ${path}\`);`,
-  );
+  return compileEntityPresenceCheck(valExpr, t, ctx, (ent, h) => {
+    const pool = ent.area !== ctx.area.areaName ? `nextState.imported.${ent.area}.entities.${ent.name}` : `nextState.entities.${ent.name}`;
+    return `if (!${pool}.has(${h})) throw new SpecDanglingReferenceError(\`Dangling entity reference \${${h}} at ${path}\`);`;
+  });
 }
 
 /** Emits post-step dangling handle checks (when entities are destroyed) and state/entity refinement checks. */
@@ -246,6 +244,24 @@ export function emitPostStateChecks(
     if (rf !== null) lines.push(`  ${rf}`);
   }
   for (const e of localEntities) {
+    for (const ac of e.sem.acyclics ?? []) {
+      lines.push(`  for (const [_startH, _startRow] of nextState.entities.${e.name}) {`);
+      lines.push(`    const _vis = new Set<string>([_startH]);`);
+      lines.push(`    let _cur = _startRow.${ac.field};`);
+      lines.push(`    let _hops = 0;`);
+      lines.push(`    while (_cur !== null) {`);
+      lines.push(`      _hops += 1;`);
+      lines.push(
+        `      if (_vis.has(_cur)) throw new SpecRefinementError(\`Cycle detected on acyclic field "${e.name}.${ac.field}" starting at \${_startH}\`);`,
+      );
+      lines.push(
+        `      if (_hops > ${ac.maxHops}) throw new SpecRefinementError(\`Acyclic chain on "${e.name}.${ac.field}" starting at \${_startH} exceeds max_hops (${ac.maxHops})\`);`,
+      );
+      lines.push(`      _vis.add(_cur);`);
+      lines.push(`      _cur = nextState.entities.${e.name}.get(_cur)?.${ac.field} ?? null;`);
+      lines.push(`    }`);
+      lines.push(`  }`);
+    }
     const entChecks: string[] = [];
     for (const [fn, fi] of e.sem.fields) {
       const rf = compileRuntimeRefinementCheck(`row.${fn}`, fi.type, `${e.name}.${fn}`, baseCtx);

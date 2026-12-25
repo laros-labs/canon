@@ -6,11 +6,14 @@
  * silently dropped. Never stores raw secret contents in diagnostics or `contents`.
  */
 
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, posix as pathPosix } from 'node:path';
 import type { CeloCiConfig, CeloCiFileInput, CeloCiFinding, CeloCiResult } from '@laros/celo/ci';
-import { mapCeloFindingToDiagnostic, toCeloCiConfig, type Diagnostic, type HygieneConfig } from '../core/index.ts';
+import { mapCeloFindingToDiagnostic, toCeloCiConfig, VERSION, type Diagnostic, type HygieneConfig } from '../core/index.ts';
 import { runGit } from './git-batch.ts';
+import { isInsideNestedCanonWorkspace } from './workspace.ts';
 
 /** Runtime subset of `@laros/celo/ci` needed by workspace secret scanning. */
 export interface CeloCiModule {
@@ -22,6 +25,74 @@ export interface CeloCiModule {
 const MAX_SCAN_BYTES = 2_000_000;
 const BINARY_PROBE_BYTES = 8_000;
 const WALK_SKIP_DIRS = new Set(['.git', 'node_modules', '.canon']);
+
+interface SecretScanCacheFile {
+  readonly version: 1;
+  readonly configHash: string;
+  readonly cleanFiles: Record<string, string>;
+}
+
+let cachedCeloVersion: string | undefined;
+
+function getCeloPackageVersion(): string {
+  if (cachedCeloVersion !== undefined) return cachedCeloVersion;
+  try {
+    const req = createRequire(import.meta.url);
+    const pkgPath = req.resolve('@laros/celo/package.json');
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+    cachedCeloVersion = typeof parsed.version === 'string' ? parsed.version : 'unknown';
+  } catch {
+    cachedCeloVersion = 'unknown';
+  }
+  return cachedCeloVersion;
+}
+
+function secretScanCachePath(workspaceRoot: string): string {
+  return join(workspaceRoot, '.canon', 'cache', 'secret-scan-v1.json');
+}
+
+function computeSecretConfigHash(celoConfig: CeloCiConfig, celoVersion: string): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ canonVersion: VERSION, celoVersion, celoConfig }))
+    .digest('hex');
+}
+
+function loadSecretScanCache(workspaceRoot: string, expectedConfigHash: string): Record<string, string> | null {
+  const path = secretScanCachePath(workspaceRoot);
+  if (!existsSync(path)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<SecretScanCacheFile>;
+    if (
+      raw?.version !== 1 ||
+      raw.configHash !== expectedConfigHash ||
+      typeof raw.cleanFiles !== 'object' ||
+      raw.cleanFiles === null ||
+      Array.isArray(raw.cleanFiles)
+    ) {
+      return null;
+    }
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw.cleanFiles)) {
+      if (typeof v === 'string') clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return null;
+  }
+}
+
+function saveSecretScanCache(workspaceRoot: string, configHash: string, cleanFiles: Record<string, string>): void {
+  const path = secretScanCachePath(workspaceRoot);
+  const tmpPath = `${path}.${process.pid}.tmp`;
+  try {
+    mkdirSync(join(workspaceRoot, '.canon', 'cache'), { recursive: true });
+    const payload: SecretScanCacheFile = { version: 1, configHash, cleanFiles };
+    writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+    renameSync(tmpPath, path);
+  } catch {
+    // Best-effort cache write; ignore read-only workspaces.
+  }
+}
 
 function hasNulByte(buf: Buffer): boolean {
   const limit = Math.min(buf.length, BINARY_PROBE_BYTES);
@@ -47,6 +118,7 @@ function collectFallbackPaths(root: string): string[] {
       if (entry.isSymbolicLink()) {
         out.push(rel);
       } else if (entry.isDirectory()) {
+        if (existsSync(join(abs, 'canon.toml'))) continue;
         walk(abs, rel);
       } else if (entry.isFile()) {
         out.push(rel);
@@ -58,34 +130,43 @@ function collectFallbackPaths(root: string): string[] {
 }
 
 function collectCandidatePaths(workspaceRoot: string): string[] {
-  const gitCheck = runGit(workspaceRoot, ['ls-files', '-co', '--exclude-standard', '-z']);
+  const gitCheck = runGit(workspaceRoot, ['ls-files', '-co', '--exclude-standard', '-z', '--', '.']);
   if (gitCheck.ok) {
     return [
       ...new Set(
         gitCheck.stdout
           .split('\0')
           .map(p => p.replaceAll('\\', '/'))
-          .filter(p => p.length > 0 && !p.startsWith('.canon/')),
+          .filter(p => p.length > 0 && !p.startsWith('.canon/') && !isInsideNestedCanonWorkspace(join(workspaceRoot, p), workspaceRoot)),
       ),
     ].sort((a, b) => a.localeCompare(b));
   }
   return collectFallbackPaths(workspaceRoot);
 }
 
+interface BuiltScanInputs {
+  readonly inputs: CeloCiFileInput[];
+  readonly scannedDigests: Map<string, string>;
+  readonly preservedClean: Record<string, string>;
+}
+
 function buildScanInputs(
   workspaceRoot: string,
   relPaths: readonly string[],
   celo: CeloCiModule,
-  options?: { readonly forbiddenOnly?: boolean },
-): CeloCiFileInput[] {
+  options?: { readonly forbiddenOnly?: boolean; readonly cachedClean?: Readonly<Record<string, string>> },
+): BuiltScanInputs {
   const inputs: CeloCiFileInput[] = [];
+  const scannedDigests = new Map<string, string>();
+  const preservedClean: Record<string, string> = {};
+  const cachedClean = options?.cachedClean;
+
   for (const relPath of relPaths) {
     const absPath = join(workspaceRoot, relPath);
     let st;
     try {
       st = lstatSync(absPath);
     } catch {
-      // Skip deleted tracked files or vanished entries.
       continue;
     }
     const isForbidden = celo.forbiddenName(relPath) !== undefined;
@@ -113,9 +194,17 @@ function buildScanInputs(
       if (isForbidden) inputs.push({ path: relPath, content: '' });
       continue;
     }
+    if (!isForbidden && cachedClean !== undefined) {
+      const digest = createHash('sha256').update(buf).digest('hex');
+      if (cachedClean[relPath] === digest) {
+        preservedClean[relPath] = digest;
+        continue;
+      }
+      scannedDigests.set(relPath, digest);
+    }
     inputs.push({ path: relPath, content: buf.toString('utf8') });
   }
-  return inputs;
+  return { inputs, scannedDigests, preservedClean };
 }
 
 function dedupeFindings(findings: readonly CeloCiFinding[]): CeloCiFinding[] {
@@ -136,30 +225,34 @@ function runDiffSecretScan(
   baseRef: string,
   celo: CeloCiModule,
 ): { readonly ok: true; readonly findings: CeloCiFinding[] } | { readonly ok: false; readonly error: string } {
-  const diffRes = runGit(workspaceRoot, ['diff', '--unified=0', '--no-color', baseRef]);
+  const diffRes = runGit(workspaceRoot, ['diff', '--unified=0', '--no-color', '--relative', baseRef, '--', '.']);
   if (!diffRes.ok) {
     return { ok: false, error: diffRes.stderr.trim() || `git diff failed for ref "${baseRef}"` };
   }
-  const trackedRes = runGit(workspaceRoot, ['diff', '--name-only', '--diff-filter=AM', '-z', baseRef]);
+  const trackedRes = runGit(workspaceRoot, ['diff', '--name-only', '--diff-filter=AM', '--relative', '-z', baseRef, '--', '.']);
   if (!trackedRes.ok) {
     return { ok: false, error: trackedRes.stderr.trim() || `git diff --name-only failed for ref "${baseRef}"` };
   }
-  const untrackedRes = runGit(workspaceRoot, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const untrackedRes = runGit(workspaceRoot, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']);
   if (!untrackedRes.ok) {
     return { ok: false, error: untrackedRes.stderr.trim() || 'git ls-files failed' };
   }
+  const inScope = (p: string): boolean =>
+    p.length > 0 && !p.startsWith('.canon/') && !isInsideNestedCanonWorkspace(join(workspaceRoot, p), workspaceRoot);
   const modifiedPaths = trackedRes.stdout
     .split('\0')
     .map(p => p.replaceAll('\\', '/'))
-    .filter(p => p.length > 0 && !p.startsWith('.canon/'));
+    .filter(inScope);
   const untrackedPaths = untrackedRes.stdout
     .split('\0')
     .map(p => p.replaceAll('\\', '/'))
-    .filter(p => p.length > 0 && !p.startsWith('.canon/'));
+    .filter(inScope);
 
-  const diffFindings = celo.scanUnifiedDiff(diffRes.stdout, celoConfig).findings;
-  const forbiddenTrackedInputs = buildScanInputs(workspaceRoot, modifiedPaths, celo, { forbiddenOnly: true });
-  const untrackedInputs = buildScanInputs(workspaceRoot, untrackedPaths, celo);
+  const diffFindings = celo
+    .scanUnifiedDiff(diffRes.stdout, celoConfig)
+    .findings.filter(f => !isInsideNestedCanonWorkspace(join(workspaceRoot, f.file), workspaceRoot));
+  const forbiddenTrackedInputs = buildScanInputs(workspaceRoot, modifiedPaths, celo, { forbiddenOnly: true }).inputs;
+  const untrackedInputs = buildScanInputs(workspaceRoot, untrackedPaths, celo).inputs;
   const fileFindings = celo.scanFiles([...forbiddenTrackedInputs, ...untrackedInputs], celoConfig).findings;
   return { ok: true, findings: dedupeFindings([...diffFindings, ...fileFindings]) };
 }
@@ -167,16 +260,31 @@ function runDiffSecretScan(
 export type WorkspaceSecretScanResult =
   { readonly ok: true; readonly diagnostics: readonly Diagnostic[] } | { readonly ok: false; readonly error: string };
 
-function formatSecretScanError(err: unknown): string {
-  if (err instanceof Error && err.name === 'CredentialRulesInvalid') {
-    return `@laros/celo failed to compile credential rules (${err.message}). Secret scanning via hygiene.scan_secrets requires Node 24+ or Bun (ES2025 RegExp modifiers).`;
+/** Formats `@laros/celo` runtime/syntax failures with actionable Node 24+ guidance when applicable. */
+export function formatSecretScanError(err: unknown): string {
+  if (err instanceof Error) {
+    const isRegExpModifierSyntax =
+      err.name === 'CredentialRulesInvalid' ||
+      ((err instanceof SyntaxError || err.name === 'SyntaxError') &&
+        /regular expression|regexp|invalid group|invalid flags/i.test(err.message));
+    if (isRegExpModifierSyntax) {
+      const nodeVer = typeof process !== 'undefined' && process.versions?.node ? ` (current Node: v${process.versions.node})` : '';
+      return `@laros/celo failed to compile credential rules (${err.message}). Secret scanning via hygiene.scan_secrets requires Node 24+ or Bun (ES2025 RegExp modifiers); upgrade Node.js to >=24.0.0${nodeVer}.`;
+    }
+    return err.message;
   }
-  return err instanceof Error ? err.message : String(err);
+  return String(err);
 }
 
 /** Synchronous workspace secret scan using a caller-supplied `@laros/celo/ci` module. */
 export function runWorkspaceSecretScanWithCelo(
-  params: { readonly workspaceRoot: string; readonly hygiene: HygieneConfig; readonly changedBaseRef?: string },
+  params: {
+    readonly workspaceRoot: string;
+    readonly hygiene: HygieneConfig;
+    readonly changedBaseRef?: string;
+    readonly noCache?: boolean;
+    readonly celoVersion?: string;
+  },
   celo: CeloCiModule,
 ): WorkspaceSecretScanResult {
   if (!params.hygiene.scan_secrets) {
@@ -190,9 +298,27 @@ export function runWorkspaceSecretScanWithCelo(
       if (!diffScan.ok) return diffScan;
       findings = diffScan.findings;
     } else {
+      const useCache = params.noCache !== true;
+      const celoVer = params.celoVersion ?? getCeloPackageVersion();
+      const configHash = useCache ? computeSecretConfigHash(celoConfig, celoVer) : '';
+      const loadedClean = useCache ? loadSecretScanCache(params.workspaceRoot, configHash) : null;
       const candidates = collectCandidatePaths(params.workspaceRoot);
-      const inputs = buildScanInputs(params.workspaceRoot, candidates, celo);
-      findings = celo.scanFiles(inputs, celoConfig).findings;
+      const built = buildScanInputs(params.workspaceRoot, candidates, celo, useCache ? { cachedClean: loadedClean ?? {} } : undefined);
+      findings = built.inputs.length > 0 ? celo.scanFiles(built.inputs, celoConfig).findings : [];
+      if (useCache) {
+        const dirtyFiles = new Set(findings.map(f => f.file.replaceAll('\\', '/')));
+        const nextClean: Record<string, string> = { ...built.preservedClean };
+        for (const [relPath, digest] of built.scannedDigests) {
+          if (!dirtyFiles.has(relPath) && celo.forbiddenName(relPath) === undefined) {
+            nextClean[relPath] = digest;
+          }
+        }
+        const changed =
+          loadedClean === null ||
+          Object.keys(nextClean).length !== Object.keys(loadedClean).length ||
+          Object.entries(nextClean).some(([k, v]) => loadedClean[k] !== v);
+        if (changed) saveSecretScanCache(params.workspaceRoot, configHash, nextClean);
+      }
     }
     return { ok: true, diagnostics: findings.map(mapCeloFindingToDiagnostic) };
   } catch (err) {
@@ -208,6 +334,7 @@ export async function runWorkspaceSecretScan(params: {
   readonly workspaceRoot: string;
   readonly hygiene: HygieneConfig;
   readonly changedBaseRef?: string;
+  readonly noCache?: boolean;
 }): Promise<WorkspaceSecretScanResult> {
   if (!params.hygiene.scan_secrets) {
     return { ok: true, diagnostics: [] };

@@ -1,8 +1,140 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkProgram, parse } from '../core/index.ts';
+import type { ExportCatalogEntry } from '../targets/ts/export-catalog.ts';
 import { formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, readFiles, subcommandUsage } from './args.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
+
+const EXPORT_WALK_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  '.canon',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.hypothesis',
+  '.mypy_cache',
+  '.ruff_cache',
+]);
+
+const PY_EXPORT_SCRIPT = `
+import ast, json, os, sys
+
+base_root = os.path.abspath(sys.argv[1])
+entries = []
+
+def squash(text):
+    return " ".join((text or "").split()).strip()
+
+def fmt_args(args):
+    try:
+        return ast.unparse(args)
+    except Exception:
+        names = [a.arg for a in getattr(args, "args", [])]
+        return ", ".join(names)
+
+def fmt_node(node):
+    if node is None:
+        return ""
+    try:
+        return ast.unparse(node)
+    except Exception:
+        return ""
+
+for path in sys.argv[2:]:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        tree = ast.parse(src, filename=path)
+    except Exception:
+        continue
+    rel = os.path.relpath(os.path.abspath(path), base_root).replace("\\\\", "/")
+    all_names = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "__all__" and isinstance(stmt.value, (ast.List, ast.Tuple)):
+                    vals = [elt.value for elt in stmt.value.elts if isinstance(elt, ast.Constant) and isinstance(elt.value, str)]
+                    all_names = set(vals)
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            name = stmt.name
+            if all_names is not None:
+                if name not in all_names:
+                    continue
+            elif name.startswith("_"):
+                continue
+            prefix = "async def" if isinstance(stmt, ast.AsyncFunctionDef) else "def"
+            ret = f" -> {fmt_node(stmt.returns)}" if stmt.returns is not None else ""
+            sig = f"{prefix} {name}({fmt_args(stmt.args)}){ret}"
+            doc = squash((ast.get_docstring(stmt) or "").splitlines()[0] if ast.get_docstring(stmt) else "")
+            entries.append({"file": rel, "name": name, "signature": sig, "doc": doc})
+        elif isinstance(stmt, ast.ClassDef):
+            name = stmt.name
+            if all_names is not None:
+                if name not in all_names:
+                    continue
+            elif name.startswith("_"):
+                continue
+            bases = [fmt_node(b) for b in stmt.bases if fmt_node(b)]
+            base_str = f"({', '.join(bases)})" if bases else ""
+            sig = f"class {name}{base_str}"
+            doc = squash((ast.get_docstring(stmt) or "").splitlines()[0] if ast.get_docstring(stmt) else "")
+            entries.append({"file": rel, "name": name, "signature": sig, "doc": doc})
+
+sys.stdout.write(json.dumps(entries))
+`;
+
+function collectPythonExportCatalog(
+  pyFiles: readonly string[],
+  baseRoot: string,
+): { readonly ok: true; readonly entries: readonly ExportCatalogEntry[] } | { readonly ok: false; readonly error: string } {
+  if (pyFiles.length === 0) return { ok: true, entries: [] };
+  const sorted = [...pyFiles].sort();
+  let proc = spawnSync('python3', ['-c', PY_EXPORT_SCRIPT, baseRoot, ...sorted], { encoding: 'utf8' });
+  if (proc.error && (proc.error as NodeJS.ErrnoException).code === 'ENOENT') {
+    proc = spawnSync('python', ['-c', PY_EXPORT_SCRIPT, baseRoot, ...sorted], { encoding: 'utf8' });
+  }
+  if (proc.error) {
+    return { ok: false, error: `requires Python 3 ("python3" or "python") to inspect .py files: ${proc.error.message}` };
+  }
+  if (proc.status !== 0) {
+    return { ok: false, error: `failed to inspect Python exports: ${(proc.stderr || '').trim() || `exit ${proc.status}`}` };
+  }
+  try {
+    const parsed = JSON.parse(proc.stdout || '[]') as ExportCatalogEntry[];
+    return { ok: true, entries: Array.isArray(parsed) ? parsed : [] };
+  } catch (err) {
+    return { ok: false, error: `invalid Python export catalog output: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+function collectRecursiveExportFiles(rootDir: string, out: string[]): void {
+  const walk = (absDir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (EXPORT_WALK_SKIP_DIRS.has(entry.name) || entry.name.startsWith('.tmp-')) continue;
+        const abs = join(absDir, entry.name);
+        if (existsSync(join(abs, 'canon.toml'))) continue;
+        walk(abs);
+      } else if (entry.isFile()) {
+        if ((/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) || entry.name.endsWith('.py')) {
+          out.push(join(absDir, entry.name));
+        }
+      }
+    }
+  };
+  walk(rootDir);
+}
 
 function resolveAreaEntryFiles(
   workspaceRoot: string,
@@ -47,11 +179,7 @@ function resolveAreaEntryFiles(
         if (existsSync(barrel)) {
           files.push(barrel);
         } else {
-          for (const entry of readdirSync(abs, { withFileTypes: true })) {
-            if (entry.isFile() && /\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) {
-              files.push(join(abs, entry.name));
-            }
-          }
+          collectRecursiveExportFiles(abs, files);
         }
       }
     }
@@ -59,7 +187,7 @@ function resolveAreaEntryFiles(
   return { ok: true, files: [...new Set(files)].sort() };
 }
 
-/** Runs `canon exports` to print exported signatures and JSDoc summaries for files or areas. */
+/** Runs `canon exports` to print exported signatures and JSDoc/docstring summaries for TS or Python files/areas. */
 export async function runExports(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('exports'));
@@ -117,17 +245,32 @@ export async function runExports(args: readonly string[]): Promise<number> {
     targetFiles.push(...areaRes.files);
   }
 
-  let collectExportCatalog: typeof import('../targets/ts/export-catalog.ts').collectExportCatalog;
-  try {
-    const mod = await import('../targets/ts/export-catalog.ts');
-    collectExportCatalog = mod.collectExportCatalog;
-  } catch {
-    console.error('canon exports: requires "typescript" to be installed.');
-    return 2;
+  const dedupedTargets = [...new Set(targetFiles)].sort();
+  const pyFiles = dedupedTargets.filter(f => f.endsWith('.py'));
+  const tsFiles = dedupedTargets.filter(f => !f.endsWith('.py'));
+  const baseRoot = cfgRes.hasConfigFile ? cfgRes.workspaceRoot : cwd;
+  const entries: ExportCatalogEntry[] = [];
+
+  if (tsFiles.length > 0) {
+    let collectExportCatalog: typeof import('../targets/ts/export-catalog.ts').collectExportCatalog;
+    try {
+      const mod = await import('../targets/ts/export-catalog.ts');
+      collectExportCatalog = mod.collectExportCatalog;
+    } catch {
+      console.error('canon exports: requires "typescript" to be installed.');
+      return 2;
+    }
+    entries.push(...collectExportCatalog(tsFiles, baseRoot));
   }
 
-  const baseRoot = cfgRes.hasConfigFile ? cfgRes.workspaceRoot : cwd;
-  const entries = collectExportCatalog(targetFiles, baseRoot);
+  if (pyFiles.length > 0) {
+    const pyRes = collectPythonExportCatalog(pyFiles, baseRoot);
+    if (!pyRes.ok) {
+      console.error(`canon exports: ${pyRes.error}`);
+      return 2;
+    }
+    entries.push(...pyRes.entries);
+  }
 
   if (parsed.values.json === true) {
     console.log(JSON.stringify({ entries }, null, 2));

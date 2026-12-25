@@ -246,6 +246,41 @@ export function searchReachableLawWitness(params: {
     depth: number;
     seq: number;
   }
+  const cmpNode = (a: Node, b: Node): number =>
+    b.score !== a.score ? b.score - a.score : a.depth !== b.depth ? a.depth - b.depth : a.seq - b.seq;
+  const heapPush = (heap: Node[], item: Node): void => {
+    heap.push(item);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (cmpNode(heap[i]!, heap[p]!) >= 0) break;
+      const tmp = heap[p]!;
+      heap[p] = heap[i]!;
+      heap[i] = tmp;
+      i = p;
+    }
+  };
+  const heapPop = (heap: Node[]): Node => {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        let best = i;
+        if (l < heap.length && cmpNode(heap[l]!, heap[best]!) < 0) best = l;
+        if (r < heap.length && cmpNode(heap[r]!, heap[best]!) < 0) best = r;
+        if (best === i) break;
+        const tmp = heap[i]!;
+        heap[i] = heap[best]!;
+        heap[best] = tmp;
+        i = best;
+      }
+    }
+    return top;
+  };
   const runBfs = (roots: readonly OracleStateLike[], origin: StateOrigin, extraNodes: readonly Node[] = []): LawSearchResult | null => {
     const visited = new Set<string>();
     const frontier: Node[] = [];
@@ -284,18 +319,17 @@ export function searchReachableLawWitness(params: {
           initialState: root,
         };
       }
-      frontier.push({ root, state: root, mem: mem0, trace: [], score: initScore.score, depth: 0, seq: seq++ });
+      heapPush(frontier, { root, state: root, mem: mem0, trace: [], score: initScore.score, depth: 0, seq: seq++ });
     }
     for (const node of extraNodes) {
       const key = oracle.serializeCanonJson(node.state);
       if (visited.has(key)) continue;
       visited.add(key);
-      frontier.push({ ...node, seq: seq++ });
+      heapPush(frontier, { ...node, seq: seq++ });
     }
     let expanded = 0;
     while (frontier.length > 0 && expanded < maxNodes) {
-      frontier.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.depth !== b.depth ? a.depth - b.depth : a.seq - b.seq));
-      const node = frontier.shift()!;
+      const node = heapPop(frontier);
       if (node.depth >= maxDepth) continue;
       expanded++;
       for (const call of collectEnabledCalls(node.state, oracle, area, program, allowEnv, (seed + expanded * 131) | 0, maxDepth)) {
@@ -341,7 +375,7 @@ export function searchReachableLawWitness(params: {
         const sk = oracle.serializeCanonJson(stepRes.nextState);
         if (!visited.has(sk) && visited.size < maxNodes * 4) {
           visited.add(sk);
-          frontier.push({
+          heapPush(frontier, {
             root: node.root,
             state: stepRes.nextState,
             mem: nextMem,

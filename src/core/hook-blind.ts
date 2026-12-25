@@ -1,6 +1,17 @@
 import type { CanonConfig } from './config.ts';
 import type { ProgramEnv } from './env.ts';
-import { splitShellSegments, unwrapShellSegment } from './hook-shell.ts';
+import {
+  expandShellTokenCandidates,
+  extractGitSubcommand,
+  filterGitCommitMessageTokens,
+  filterJqTokens,
+  GIT_COLON_PATH_SUBCMDS,
+  NON_FILE_READING_CMDS,
+  skipSearchPatternPositional,
+  splitSegmentsWithPipeInfo,
+  unpathedSearchTargetsWorkspace,
+} from './hook-blind-tokens.ts';
+import { unwrapShellSegment } from './hook-shell.ts';
 import { getOrBuildHeadProgram, type TaskHookContext } from './hook-task.ts';
 import { matchesOwnedPathPattern, toPosixPath } from './paths.ts';
 import type { TaskContractFile } from './task/types.ts';
@@ -175,153 +186,6 @@ export function collectReadInputPaths(input: Record<string, unknown>, toolLower:
   return paths;
 }
 
-const SEARCH_CMD_VALUE_FLAGS = new Set([
-  '-e',
-  '--regexp',
-  '-f',
-  '--file',
-  '-g',
-  '--glob',
-  '-t',
-  '--type',
-  '-T',
-  '--type-not',
-  '-A',
-  '-B',
-  '-C',
-  '--context',
-  '-m',
-  '--max-count',
-  '-j',
-  '--threads',
-  '-d',
-  '--max-depth',
-]);
-const SEARCH_PATTERN_FLAGS = new Set(['-e', '--regexp', '-f', '--file']);
-const SHELL_SEARCH_CMDS = new Set(['rg', 'grep', 'egrep', 'fgrep', 'find', 'fd', 'ag', 'ack', 'tree', 'ls']);
-
-function expandShellTokenCandidates(tok: string): string[] {
-  const cands: string[] = [];
-  if (tok.includes('<')) {
-    const parts = tok.split('<');
-    for (let i = 1; i < parts.length; i++) {
-      if (parts[i]!.length > 0) cands.push(parts[i]!);
-    }
-  }
-  if (tok.startsWith('-')) {
-    const eqIdx = tok.indexOf('=');
-    if (eqIdx === -1) return cands;
-    cands.push(tok.slice(eqIdx + 1));
-  } else {
-    cands.push(tok);
-  }
-  const expanded: string[] = [];
-  for (const c of cands) {
-    if (c.length === 0) continue;
-    expanded.push(c);
-    if (c.includes(':') && !/^[A-Za-z]:[\\/]/.test(c)) {
-      const colonPath = c.slice(c.indexOf(':') + 1);
-      if (colonPath.length > 0) expanded.push(colonPath);
-    }
-  }
-  return expanded;
-}
-
-function unpathedSearchTargetsWorkspace(baseCmd: string | undefined, args: readonly string[], hasStdinPipe: boolean): boolean {
-  if (baseCmd === undefined || !SHELL_SEARCH_CMDS.has(baseCmd)) return false;
-  const hasRecFlag = args.some(
-    a => a === '-r' || a === '-R' || a === '--recursive' || a === '--dereference-recursive' || /^-[A-Za-z]*[rR]/.test(a),
-  );
-  if ((baseCmd === 'grep' || baseCmd === 'egrep' || baseCmd === 'fgrep') && !hasRecFlag) return false;
-  if (baseCmd === 'ls' && !args.some(a => a === '-R' || a === '--recursive' || /^-[A-Za-z]*R/.test(a))) return false;
-  if ((baseCmd === 'rg' || baseCmd === 'ag' || baseCmd === 'ack') && hasStdinPipe) return false;
-  if (baseCmd === 'find') {
-    return args.length === 0 || args[0]!.startsWith('-') || args[0] === '!' || args[0] === '(';
-  }
-  let skipNext = false;
-  let hasPatternFlag = false;
-  let posCount = 0;
-  for (const a of args) {
-    if (skipNext) {
-      skipNext = false;
-      continue;
-    }
-    if (SEARCH_PATTERN_FLAGS.has(a) || a.startsWith('--regexp=') || a.startsWith('--file=')) hasPatternFlag = true;
-    if (SEARCH_CMD_VALUE_FLAGS.has(a)) {
-      skipNext = true;
-      continue;
-    }
-    if (a.startsWith('-')) continue;
-    posCount++;
-  }
-  if (baseCmd === 'tree' || baseCmd === 'ls') return posCount === 0;
-  if (baseCmd === 'fd') return posCount < 2;
-  return hasPatternFlag ? posCount === 0 : posCount < 2;
-}
-
-function splitSegmentsWithPipeInfo(command: string): { readonly seg: string; readonly hasStdinPipe: boolean }[] {
-  const raw = splitShellSegments(command);
-  const out: { readonly seg: string; readonly hasStdinPipe: boolean }[] = [];
-  let searchFrom = 0;
-  let prevEndedWithPipe = false;
-  for (const seg of raw) {
-    out.push({ seg, hasStdinPipe: prevEndedWithPipe });
-    const idx = command.indexOf(seg, searchFrom);
-    if (idx === -1) {
-      prevEndedWithPipe = false;
-      continue;
-    }
-    let after = idx + seg.length;
-    while (after < command.length && /\s/.test(command[after]!)) after++;
-    prevEndedWithPipe = command[after] === '|' && command[after + 1] !== '|';
-    searchFrom = after + 1;
-  }
-  return out;
-}
-
-const PATTERN_ARG_CMDS = new Set(['rg', 'grep', 'egrep', 'fgrep', 'ag', 'ack', 'fd']);
-
-function skipSearchPatternPositional(baseCmd: string | undefined, tokens: readonly string[]): readonly string[] {
-  if (baseCmd === undefined || !PATTERN_ARG_CMDS.has(baseCmd)) return tokens;
-  let skipNext = false;
-  let dropNext = false;
-  let hasPatternFlag = false;
-  let skippedPositional = false;
-  const out: string[] = [];
-  for (const tok of tokens) {
-    if (dropNext) {
-      dropNext = false;
-      continue;
-    }
-    if (skipNext) {
-      skipNext = false;
-      out.push(tok);
-      continue;
-    }
-    if (tok === '-e' || tok === '--regexp') {
-      hasPatternFlag = true;
-      dropNext = true;
-      continue;
-    }
-    if (tok.startsWith('--regexp=')) {
-      hasPatternFlag = true;
-      continue;
-    }
-    if (SEARCH_PATTERN_FLAGS.has(tok) || tok.startsWith('--file=')) hasPatternFlag = true;
-    if (SEARCH_CMD_VALUE_FLAGS.has(tok)) {
-      skipNext = true;
-      out.push(tok);
-      continue;
-    }
-    if (!skippedPositional && !hasPatternFlag && !tok.startsWith('-') && !tok.includes('<')) {
-      skippedPositional = true;
-      continue;
-    }
-    out.push(tok);
-  }
-  return out;
-}
-
 function findShellOwnedCodeReadTarget(
   command: string,
   ownedPrefixes: readonly string[],
@@ -332,9 +196,37 @@ function findShellOwnedCodeReadTarget(
     const unwrapped = unwrapShellSegment(seg);
     if (unwrapped.baseCmd === 'canon') continue;
     const rawTokens = unwrapped.cmd !== undefined && unwrapped.cmd.includes('<') ? [unwrapped.cmd, ...unwrapped.args] : unwrapped.args;
-    const scanTokens = skipSearchPatternPositional(unwrapped.baseCmd, rawTokens);
+    if (unwrapped.baseCmd !== undefined && NON_FILE_READING_CMDS.has(unwrapped.baseCmd)) {
+      let expectRedirPath = false;
+      for (const tok of rawTokens) {
+        if (expectRedirPath) {
+          expectRedirPath = false;
+          for (const cand of expandShellTokenCandidates(tok, false)) {
+            if (isPathTargetingOwnedCode(cand, ownedPrefixes, workspaceRoot, canonicalize)) return cand;
+          }
+          continue;
+        }
+        if (tok === '<' || tok === '0<' || tok === '<>') {
+          expectRedirPath = true;
+          continue;
+        }
+        if (!tok.includes('<')) continue;
+        for (const cand of expandShellTokenCandidates(tok, false)) {
+          if (isPathTargetingOwnedCode(cand, ownedPrefixes, workspaceRoot, canonicalize)) return cand;
+        }
+      }
+      continue;
+    }
+    const gitSubcmd = unwrapped.baseCmd === 'git' ? extractGitSubcommand(unwrapped.args) : undefined;
+    const allowGitColonSplit = gitSubcmd !== undefined && GIT_COLON_PATH_SUBCMDS.has(gitSubcmd);
+    let scanTokens: readonly string[] = skipSearchPatternPositional(unwrapped.baseCmd, rawTokens);
+    if (unwrapped.baseCmd === 'jq') {
+      scanTokens = filterJqTokens(scanTokens);
+    } else if (gitSubcmd === 'commit') {
+      scanTokens = filterGitCommitMessageTokens(scanTokens);
+    }
     for (const tok of scanTokens) {
-      for (const cand of expandShellTokenCandidates(tok)) {
+      for (const cand of expandShellTokenCandidates(tok, allowGitColonSplit)) {
         if (isPathTargetingOwnedCode(cand, ownedPrefixes, workspaceRoot, canonicalize)) return cand;
       }
     }

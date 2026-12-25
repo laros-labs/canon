@@ -1,10 +1,30 @@
 import type { IdentNode } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv, type TypeDeclEntry } from '../env-state.ts';
-import { formatSemType, lub, type SemType } from '../types.ts';
+import { formatSemType, getRecordWhereClauses, lub, setRecordWhereClauses, type SemType } from '../types.ts';
 
 function sanitizePart(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_]/g, '_');
+}
+
+function encodeHexUtf16(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    out += raw.charCodeAt(i).toString(16).padStart(4, '0');
+  }
+  return out;
+}
+
+function nominalKeySegment(area: string | undefined, name: string): string {
+  return area !== undefined && area.length > 0 ? `${area.length}_${sanitizePart(area)}_${sanitizePart(name)}` : sanitizePart(name);
+}
+
+function lenBoundsKeySegment(lenBounds: { readonly min: number; readonly max: number } | undefined): string {
+  return lenBounds !== undefined ? `_L_${lenBounds.min}_${lenBounds.max}` : '';
+}
+
+function numKeySegment(n: number): string {
+  return n < 0 ? `m${-n}` : `${n}`;
 }
 
 export function withTypeParams<T>(area: AreaEnv, typeParams: readonly (IdentNode | string)[] | undefined, fn: () => T): T {
@@ -56,30 +76,31 @@ export function typeKeySegment(t: SemType): string {
     case 'opaque':
     case 'atom':
     case 'entity':
+      return nominalKeySegment(t.area, t.name);
     case 'refined_alias':
-      return sanitizePart(t.name);
+      return `RA_${nominalKeySegment(t.area, t.name)}`;
     case 'refined':
       return t.base === 'int'
-        ? `Int_${sanitizePart(`${t.min}_${t.max}`)}`
-        : `Str_${t.min}_${t.max}_${t.alphabet ?? 'utf8'}${t.format !== undefined ? `_${t.format}` : ''}${t.pattern !== undefined ? `_${sanitizePart(t.pattern)}` : ''}`;
+        ? `Int_${numKeySegment(t.min)}_${numKeySegment(t.max)}`
+        : `Str_${t.min}_${t.max}_${t.alphabet ?? 'utf8'}${t.format !== undefined ? `_f_${sanitizePart(t.format)}` : ''}${t.pattern !== undefined ? `_p_${encodeHexUtf16(t.pattern)}` : ''}`;
     case 'option':
       return `Opt_${typeKeySegment(t.elem)}_`;
     case 'list':
-      return `List_${typeKeySegment(t.elem)}_`;
+      return `List${lenBoundsKeySegment(t.lenBounds)}_${typeKeySegment(t.elem)}_`;
     case 'set':
-      return `Set_${typeKeySegment(t.elem)}_`;
+      return `Set${lenBoundsKeySegment((t as { readonly lenBounds?: { readonly min: number; readonly max: number } }).lenBounds)}_${typeKeySegment(t.elem)}_`;
     case 'result':
       return `Res_${typeKeySegment(t.ok)}_${typeKeySegment(t.err)}_`;
     case 'map':
-      return `Map_${typeKeySegment(t.key)}_${typeKeySegment(t.value)}_`;
+      return `Map${lenBoundsKeySegment(t.lenBounds)}_${typeKeySegment(t.key)}_${typeKeySegment(t.value)}_`;
     case 'tuple':
       return `Tup_${t.elems.map(typeKeySegment).join('_')}_`;
     case 'record':
       return t.name !== undefined
-        ? sanitizePart(t.name)
-        : `Rec_${[...t.fields.entries()].map(([k, v]) => `${k}_${typeKeySegment(v)}`).join('_')}_`;
+        ? nominalKeySegment(t.area, t.name)
+        : `Rec_${[...t.fields.entries()].map(([k, v]) => `${k.length}_${sanitizePart(k)}_${typeKeySegment(v)}`).join('_')}_`;
     case 'union':
-      return sanitizePart(t.name);
+      return nominalKeySegment(t.area, t.name);
   }
 }
 
@@ -96,6 +117,7 @@ export function containsTypeParam(t: SemType, visited = new Set<SemType>()): boo
     case 'option':
     case 'list':
     case 'set':
+    case 'interval':
       return containsTypeParam(t.elem, visited);
     case 'result':
       return containsTypeParam(t.ok, visited) || containsTypeParam(t.err, visited);
@@ -104,7 +126,11 @@ export function containsTypeParam(t: SemType, visited = new Set<SemType>()): boo
     case 'tuple':
       return t.elems.some(e => containsTypeParam(e, visited));
     case 'record':
-      return [...t.fields.values()].some(ft => containsTypeParam(ft, visited));
+      return (
+        [...t.fields.values()].some(ft => containsTypeParam(ft, visited)) ||
+        (t.restField !== undefined &&
+          (containsTypeParam(t.restField.keyType, visited) || containsTypeParam(t.restField.valueType, visited)))
+      );
     case 'union':
       return [...t.variants.values()].some(args => args.some(a => containsTypeParam(a, visited)));
     case 'refined_alias':
@@ -134,10 +160,17 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
       };
     case 'set':
       return { kind: 'set', elem: substituteSemType(t.elem, subst, cache) };
+    case 'interval':
+      return { kind: 'interval', elem: substituteSemType(t.elem, subst, cache) };
     case 'result':
       return { kind: 'result', ok: substituteSemType(t.ok, subst, cache), err: substituteSemType(t.err, subst, cache) };
     case 'map':
-      return { kind: 'map', key: substituteSemType(t.key, subst, cache), value: substituteSemType(t.value, subst, cache) };
+      return {
+        kind: 'map',
+        key: substituteSemType(t.key, subst, cache),
+        value: substituteSemType(t.value, subst, cache),
+        ...(t.lenBounds !== undefined ? { lenBounds: t.lenBounds } : {}),
+      };
     case 'tuple':
       return { kind: 'tuple', elems: t.elems.map(e => substituteSemType(e, subst, cache)) };
     case 'record': {
@@ -159,10 +192,20 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
         ...(newArgs !== undefined ? { typeArgs: newArgs } : {}),
         ...(t.isRec ? { isRec: true } : {}),
         ...(t.maxDepth !== undefined ? { maxDepth: t.maxDepth } : {}),
+        ...(t.where !== undefined ? { where: t.where } : {}),
         fields,
       };
+      const whereClauses = getRecordWhereClauses(t);
+      if (whereClauses !== undefined && whereClauses.length > 0) setRecordWhereClauses(out, whereClauses);
       cache.set(t, out);
       for (const [fn, ft] of t.fields) fields.set(fn, substituteSemType(ft, subst, cache));
+      if (t.restField !== undefined) {
+        (out as { restField?: Extract<SemType, { kind: 'record' }>['restField'] }).restField = {
+          ...t.restField,
+          keyType: substituteSemType(t.restField.keyType, subst, cache),
+          valueType: substituteSemType(t.restField.valueType, subst, cache),
+        };
+      }
       return out;
     }
     case 'union': {
@@ -261,12 +304,22 @@ export function instantiateGenericType(
       typeArgs,
       ...(entry.isRec ? { isRec: true } : {}),
       ...(entry.maxDepth !== undefined ? { maxDepth: entry.maxDepth } : {}),
+      ...(entry.semType.where !== undefined ? { where: entry.semType.where } : {}),
       fields,
     };
+    const whereClauses = getRecordWhereClauses(entry.semType);
+    if (whereClauses !== undefined && whereClauses.length > 0) setRecordWhereClauses(inst, whereClauses);
     cache.set(cacheKey, inst);
     const subCache = new Map<SemType, SemType>([[entry.semType, inst]]);
     for (const [fn, ft] of entry.semType.fields) {
       fields.set(fn, substituteSemType(ft, subst, subCache));
+    }
+    if (entry.semType.restField !== undefined) {
+      (inst as { restField?: Extract<SemType, { kind: 'record' }>['restField'] }).restField = {
+        ...entry.semType.restField,
+        keyType: substituteSemType(entry.semType.restField.keyType, subst, subCache),
+        valueType: substituteSemType(entry.semType.restField.valueType, subst, subCache),
+      };
     }
     return inst;
   }

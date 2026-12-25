@@ -4,5 +4,5 @@ export function emittedPathOk(path: string, segments: readonly (string)[], has_d
   return !has_drive_prefix && !path.includes("\\") && !path.includes("\u0000") && BigInt(segments.length) > 0n && segments.every((v_segment) => (v_segment as string) !== "" && (v_segment as string) !== "." && (v_segment as string) !== "..");
 }
 export function emittedPathsUnique(paths: readonly (string)[]): boolean {
-  return paths.every((v_path) => BigInt((() => { const _out: (string)[] = []; for (const v_entry of paths) { if (v_entry === v_path) { _out.push(v_entry); } } return _out; })().length) === 1n);
+  return paths.every((v_path) => (BigInt((() => { const _out: (string)[] = []; for (const v_entry of paths) { if ((v_entry as string) === v_path) { _out.push(v_entry); } } return _out; })().length) as bigint) === 1n);
 }

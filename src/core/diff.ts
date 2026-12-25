@@ -1,3 +1,4 @@
+import type { CodecOptions, ManifestCodecConfig } from './config-codec.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { ProgramEnv } from './env.ts';
 import { compareCodePoints } from './tokens.ts';
@@ -22,15 +23,50 @@ export {
   type WildcardAbsorption,
 };
 
+export interface DiffProgramOptions {
+  readonly baseCodec?: CodecOptions | ManifestCodecConfig;
+  readonly headCodec?: CodecOptions | ManifestCodecConfig;
+}
+
+function stableJson(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  const rec = v as Readonly<Record<string, unknown>>;
+  const keys = Object.keys(rec)
+    .filter(k => rec[k] !== undefined)
+    .sort(compareCodePoints);
+  return `{${keys.map(k => `${JSON.stringify(k)}:${stableJson(rec[k])}`).join(',')}}`;
+}
+
 /**
  * Compares `baseProgram` against `headProgram` and produces semantic diff symbols,
  * finite grid cell flips, wildcard absorption warnings (W307), and cited decisions.
  */
-export function diffPrograms(baseProgram: ProgramEnv, headProgram: ProgramEnv, baseRef = 'origin/main'): CanonDiffReport {
+export function diffPrograms(
+  baseProgram: ProgramEnv,
+  headProgram: ProgramEnv,
+  baseRef = 'origin/main',
+  options?: DiffProgramOptions,
+): CanonDiffReport {
   const allAreaNames = [...new Set([...baseProgram.areas.keys(), ...headProgram.areas.keys()])].sort(compareCodePoints);
   const changedSymbols: ChangedSymbolDiff[] = [];
   const wildcardAbsorptions: WildcardAbsorption[] = [];
   const diffDiags: Diagnostic[] = [];
+
+  if (options?.baseCodec !== undefined || options?.headCodec !== undefined) {
+    const baseStr = options.baseCodec !== undefined ? stableJson(options.baseCodec) : '';
+    const headStr = options.headCodec !== undefined ? stableJson(options.headCodec) : '';
+    if (baseStr !== headStr) {
+      changedSymbols.push({
+        area: 'manifest',
+        kind: 'codec',
+        name: 'codec',
+        change: options.baseCodec === undefined ? 'added' : options.headCodec === undefined ? 'removed' : 'modified',
+        old_decisions: [],
+        new_decisions: [],
+      });
+    }
+  }
 
   const addedVariantsByEnumKey = computeAddedEnumVariants(baseProgram, headProgram);
 

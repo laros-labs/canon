@@ -1,6 +1,7 @@
 import { pubGhostAllowed, taintJoin } from '../canon_core.rules.canon.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env-state.ts';
+import { resolveTypeExpr } from '../env.ts';
 import { lowerEffects } from '../ir/lower-actions.ts';
 import { lowerExpr, type LowerContext } from '../ir/lower-expr.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
@@ -306,28 +307,30 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     } else if (decl.kind === 'CheckDecl') {
       const c = area.callables.get(decl.name.name);
       if (c?.kind !== 'check') continue;
-      const ctx: LowerContext = { area, program, vars: new Map(c.params.map(p => [p.name, p.type] as const)) };
+      const vars = new Map(c.params.map(p => [p.name, p.type] as const));
+      const ctx: LowerContext = { area, program, vars };
+      const irPreEffects: IrPreEffect[] = [];
       for (const pe of decl.preEffects) {
-        if (pe.kind !== 'refuse') continue;
-        if (
-          GHOST_SINK_CHECK(irExprTaint(lowerExpr(pe.clause.condition, ctx, { kind: 'bool' }), area, program, emptyTaint), 'action_guard')
-        ) {
-          reportLeak(
-            diags,
-            area,
-            pe.clause.condition.span,
-            `"refuse when" guard in check "${decl.name.name}" cannot reference ghost values.`,
-          );
-        }
-        if (GHOST_SINK_CHECK(irExprTaint(lowerExpr(pe.clause.errorExpr, ctx), area, program, emptyTaint), 'action_return')) {
-          reportLeak(
-            diags,
-            area,
-            pe.clause.errorExpr.span,
-            `"refuse" error payload in check "${decl.name.name}" cannot reference ghost values.`,
-          );
+        if (pe.kind === 'let') {
+          const ls = pe.stmt;
+          if (ls.value.kind === 'CreateExpr' || ls.value.kind === 'CreateEachExpr' || ls.value.kind === 'ChooseExpr') continue;
+          const declaredType = ls.type !== undefined ? resolveTypeExpr(area, program, ls.type, []) : undefined;
+          const value = lowerExpr(ls.value, ctx, declaredType);
+          const finalType = declaredType ?? value.type;
+          vars.set(ls.name.name, finalType);
+          irPreEffects.push({ kind: 'let_expr', name: ls.name.name, value, type: finalType, needsRefinement: false, span: ls.span });
+        } else if (pe.kind === 'refuse') {
+          irPreEffects.push({
+            kind: 'refuse',
+            condition: lowerExpr(pe.clause.condition, ctx, { kind: 'bool' }),
+            errorExpr: lowerExpr(pe.clause.errorExpr, ctx),
+            errorNeedsRefinement: false,
+            span: pe.clause.span,
+          });
         }
       }
+      const lt = new Map<string, GhostTaintLevel>();
+      checkPreEffectsGhostTaint(irPreEffects, decl.name.name, area, program, diags, lt);
     } else if (decl.kind === 'EntityDecl') {
       for (const f of decl.fields) {
         if (f.defaultValue === undefined) continue;

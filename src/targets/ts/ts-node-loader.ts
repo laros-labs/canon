@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type ts from 'typescript';
 import { ensureBundledPackageShimMjs, isCompiledBunExecutable } from './bundled-globals.ts';
 import { isRunningUnderBun } from './config.ts';
-import type { TsConfigResolver } from './tsconfig-resolver.ts';
+import { isDeclarationFilePath, resolveNodeEsmPackageEntry, type TsConfigResolver } from './tsconfig-resolver.ts';
 import { getTypeScript } from './ts-lazy.ts';
 
 export { isRunningUnderBun };
@@ -18,7 +18,7 @@ function getOptsCacheKey(opts: ts.CompilerOptions): string {
 }
 
 function isTsFilePath(filePath: string): boolean {
-  return /\.[cm]?tsx?$/i.test(filePath) && !filePath.endsWith('.d.ts');
+  return /\.[cm]?tsx?$/i.test(filePath) && !isDeclarationFilePath(filePath);
 }
 
 function isInNodeModules(filePath: string): boolean {
@@ -79,7 +79,7 @@ function resolveImportSpecifier(
   if (tsFile !== undefined && tsFile !== null && existsSync(tsFile)) {
     const abs = resolve(tsFile);
     if (isTsFilePath(abs) && !isInNodeModules(abs)) return { kind: 'stage_ts', path: abs };
-    if (!abs.endsWith('.d.ts')) return resolveBundledOrFallback(spec, abs, stageDir, true);
+    if (!isDeclarationFilePath(abs) && !isInNodeModules(abs)) return resolveBundledOrFallback(spec, abs, stageDir, true);
   }
   if (isAbsolute(spec) || spec.startsWith('./') || spec.startsWith('../')) {
     const base = isAbsolute(spec) ? spec : resolve(dirname(fromAbsFile), spec);
@@ -90,6 +90,15 @@ function resolveImportSpecifier(
       return resolveBundledOrFallback(spec, abs, stageDir, true);
     }
     return { kind: 'keep' };
+  }
+  const esmEntry = resolveNodeEsmPackageEntry(spec, fromAbsFile, workspaceRoot, tsFile ?? undefined);
+  if (esmEntry !== null) {
+    if (isTsFilePath(esmEntry) && !isInNodeModules(esmEntry)) return { kind: 'stage_ts', path: esmEntry };
+    return resolveBundledOrFallback(spec, esmEntry, stageDir, true);
+  }
+  if (tsFile !== undefined && tsFile !== null && existsSync(tsFile)) {
+    const abs = resolve(tsFile);
+    if (!isDeclarationFilePath(abs)) return resolveBundledOrFallback(spec, abs, stageDir, true);
   }
   try {
     const reqResolved = wsRequire.resolve(spec);

@@ -1,16 +1,23 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, wireEnumMembers } from '../../core/app-codec.ts';
-import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
+import { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX, type TsFamilyCodegenConfig, type TsZodCodecsMode } from '../../core/config-codegen-family.ts';
 import { resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
+import type { IrProgram } from '../../core/ir/types.ts';
 import { unwrapType } from '../../core/types.ts';
-import { appendZodV09Helpers, type TsZodDecimalRuntime } from './codegen/zod-v09.ts';
-import { emitCodecConvertExpr, emitTypeDepthHelper, wireDiffersFromDomain } from './codegen/zod-codec.ts';
 import { collectAreaPubSurface } from './codegen/app-modular-pub.ts';
 import { buildNameTables, typeKey } from './codegen/names.ts';
+import { emitCodecConvertExpr, emitTypeDepthHelper, wireDiffersFromDomain } from './codegen/zod-codec.ts';
 import { buildJsonSchemaIdMetaExpr, buildWhereJsonSchemaMetaExpr } from './codegen/zod-json-schema-meta.ts';
+import {
+  appendFilteredZodV09Helpers,
+  buildZodImportLines,
+  buildZodPeerCatalog,
+  resolveZodExternalOwners,
+  type ZodPeerCatalog,
+} from './codegen/zod-modular.ts';
 import { lowerWhereToZodChains } from './codegen/zod-refinements.ts';
 import {
   assertZodWireSchemaPure,
@@ -21,13 +28,17 @@ import {
   toposortZodTypes,
   type ZodEmitState,
 } from './codegen/zod-types.ts';
+import type { TsZodDecimalRuntime } from './codegen/zod-v09.ts';
 
 export const DEFAULT_TS_ZOD_FILE_SUFFIX = '.zod.canon.ts';
+export { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX };
 
 export interface TsZodCodegenOptions {
   readonly out_dir?: string;
   readonly pub_only?: boolean;
   readonly file_suffix?: string;
+  readonly zod_codecs?: TsZodCodecsMode;
+  readonly zod_codec_file_suffix?: string;
   readonly areas?: Readonly<Record<string, string>>;
   readonly imports?: Readonly<Record<string, string>>;
   readonly int?: 'bigint' | 'number';
@@ -59,6 +70,10 @@ function toCompatAppCfg(cfg?: TsZodCodegenOptions): TsFamilyCodegenConfig | unde
 
 function resolveZodCfg(options?: Readonly<Record<string, unknown>>): TsZodCodegenOptions | undefined {
   return options?.codegen as TsZodCodegenOptions | undefined;
+}
+
+function resolveCodecsMode(cfg?: TsZodCodegenOptions): TsZodCodecsMode {
+  return cfg?.wire_only === true ? 'none' : (cfg?.zod_codecs ?? 'inline');
 }
 
 function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers: readonly string[]): void {
@@ -96,60 +111,108 @@ function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers
   if (depthHelpers.length > 0) lines.push(...depthHelpers, '');
 }
 
-/** Generates a Zod 4 companion module (`*.zod.canon.ts`) for a single Canon area. */
-export function generateTsZodCode(ctx: EmitContext): string {
+function makeFreshState(
+  base: Pick<
+    ZodEmitState,
+    | 'tsNameByKey'
+    | 'membersByKey'
+    | 'recursiveKeys'
+    | 'domainKeys'
+    | 'availableSchemaKeys'
+    | 'meta'
+    | 'decimalRuntime'
+    | 'enumMemberMap'
+    | 'jsonSchemaIds'
+    | 'oneOf'
+  >,
+): ZodEmitState {
+  return { ...base, usesUniqueItems: false, usesIanaTz: false, usesMaxDepth: false };
+}
+
+function assembleModule(
+  header: string,
+  state: ZodEmitState,
+  depthHelpers: readonly string[],
+  typeLines: readonly string[],
+  declLines: readonly string[],
+  importParams: Omit<Parameters<typeof buildZodImportLines>[0], 'bodyText' | 'usesDecimalMetior'>,
+): string {
+  const bodyLines: string[] = [];
+  if (typeLines.length > 0) bodyLines.push(...typeLines, '');
+  bodyLines.push(...declLines);
+  const bodyText = bodyLines.join('\n');
+
+  const lines: string[] = [
+    header,
+    ...buildZodImportLines({ ...importParams, bodyText, usesDecimalMetior: state.usesDecimalMetior === true }),
+  ];
+  appendFilteredZodV09Helpers(
+    lines,
+    {
+      usesDecimalBuiltin: state.usesDecimalBuiltin === true,
+      usesDecimalMetior: state.usesDecimalMetior === true,
+      usesDecimalCmpStr: state.usesDecimalCmpStr === true,
+      usesDecimalNumConv: state.usesDecimalNumConv === true,
+      usesCodePointCmp: state.usesCodePointCmp === true,
+      usesIsoDurationParse: state.usesIsoDurationParse === true,
+      usesMapDupCheck: state.usesMapDupCheck === true,
+    },
+    bodyText,
+  );
+  appendRuntimeHelpers(lines, state, depthHelpers);
+  lines.push(...bodyLines);
+  return lines.join('\n').trimEnd() + '\n';
+}
+
+function generateTsZodFiles(
+  ctx: EmitContext,
+  peerCatalog?: ZodPeerCatalog,
+  preLoweredIr?: IrProgram,
+): { readonly wireContent: string; readonly codecContent?: string } {
   const { area, program } = ctx;
   const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
   const cfg = resolveZodCfg(ctx.options);
-  const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
+  const codecsMode = resolveCodecsMode(cfg);
+  const irArea = (preLoweredIr ?? stripGhostIr(lowerProgram(program))).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea);
   const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, toCompatAppCfg(cfg));
   const { sorted, recursiveKeys } = toposortZodTypes(tables.orderedTypes);
-  const membersByKey = buildZodMemberConstNames(sorted);
+  const { tsNameByKey, externalOwners } = resolveZodExternalOwners(area.areaName, sorted, tables.tsNameByKey, peerCatalog);
+
+  const localSorted = sorted.filter(td => !externalOwners.has(typeKey(td.areaName, td.origName)));
+  const membersByKey = buildZodMemberConstNames(localSorted);
   const enumMemberMap = new Map<string, string>();
   for (const td of sorted) {
     const u = unwrapType(td.semType);
     if (u.kind !== 'enum' && u.kind !== 'subset' && u.kind !== 'lattice') continue;
     const eOpts = codecForTypeEntry(td.areaName, td.origName, meta, meta.byAreaName?.get(td.areaName) ?? meta.areaCodec);
-    for (const m of u.members) enumMemberMap.set(m, resolveWireMemberName(m, eOpts));
+    for (const m of u.members) {
+      enumMemberMap.set(m, u.intValues !== undefined ? String(u.intValues.get(m)!) : resolveWireMemberName(m, eOpts));
+    }
   }
   const domainKeys = new Set<string>();
   for (const td of sorted) {
     const opts = td.semType.kind === 'subset' ? codecForType(td.semType, meta) : codecForTypeEntry(td.areaName, td.origName, meta);
     if (wireDiffersFromDomain(td.semType, meta, opts)) domainKeys.add(typeKey(td.areaName, td.origName));
   }
-  const decimalRuntime: TsZodDecimalRuntime = cfg?.decimal_runtime ?? 'builtin';
-  const state: ZodEmitState = {
-    tsNameByKey: tables.tsNameByKey,
-    membersByKey,
-    recursiveKeys,
-    domainKeys,
-    meta,
-    decimalRuntime,
-    enumMemberMap,
-    jsonSchemaIds: cfg?.json_schema_ids === true,
-    oneOf: cfg?.one_of === true,
-    usesUniqueItems: false,
-    usesIanaTz: false,
-    usesMaxDepth: false,
-  };
 
   const pubOnly = cfg?.pub_only === true;
   const pubNames = collectAreaPubSurface(area).pubTypes;
   const exportedKeys = new Set(
-    sorted
+    localSorted
       .filter(td => !pubOnly || (td.areaName === area.areaName && pubNames.has(td.origName)))
       .map(td => typeKey(td.areaName, td.origName)),
   );
   const emittedKeys = new Set<string>(exportedKeys);
   if (pubOnly) {
-    const byKey = new Map(sorted.map(td => [typeKey(td.areaName, td.origName), td] as const));
+    const byKey = new Map(localSorted.map(td => [typeKey(td.areaName, td.origName), td] as const));
     const queue = [...exportedKeys];
     while (queue.length > 0) {
       const k = queue.shift()!;
       const td = byKey.get(k);
       if (td === undefined) continue;
       for (const dep of collectDirectTypeDeps(td.semType, new Set(), k)) {
+        if (externalOwners.has(dep)) continue;
         if (byKey.has(dep) && !emittedKeys.has(dep)) {
           emittedKeys.add(dep);
           queue.push(dep);
@@ -158,16 +221,40 @@ export function generateTsZodCode(ctx: EmitContext): string {
     }
   }
 
-  const declLines: string[] = [];
-  const typeLines: string[] = [];
-  const depthHelpers: string[] = [];
-  const wireOnly = cfg?.wire_only === true;
+  const wireExportedKeys = new Set<string>();
+  for (const k of emittedKeys) {
+    if (exportedKeys.has(k) || (codecsMode === 'split' && domainKeys.has(k))) wireExportedKeys.add(k);
+  }
+  const availableSchemaKeys = new Set<string>([...wireExportedKeys, ...externalOwners.keys()]);
 
-  for (const td of sorted) {
+  const baseState = {
+    tsNameByKey,
+    membersByKey,
+    recursiveKeys,
+    domainKeys,
+    availableSchemaKeys,
+    meta,
+    decimalRuntime: (cfg?.decimal_runtime ?? 'builtin') as TsZodDecimalRuntime,
+    enumMemberMap,
+    jsonSchemaIds: cfg?.json_schema_ids === true,
+    oneOf: cfg?.one_of === true,
+  };
+  const wireState = makeFreshState(baseState);
+  const codecState = codecsMode === 'split' ? makeFreshState(baseState) : wireState;
+
+  const wireDeclLines: string[] = [];
+  const wireTypeLines: string[] = [];
+  const depthHelpers: string[] = [];
+  const codecDeclLines: string[] = [];
+  const codecTypeLines: string[] = [];
+
+  for (const td of localSorted) {
     const k = typeKey(td.areaName, td.origName);
     if (!emittedKeys.has(k)) continue;
+    const tsName = tsNameByKey.get(k) ?? td.tsName;
     const isExp = exportedKeys.has(k);
     const exp = isExp ? 'export ' : '';
+    const wireExp = wireExportedKeys.has(k) ? 'export ' : '';
     const opts = td.semType.kind === 'subset' ? codecForType(td.semType, meta) : codecForTypeEntry(td.areaName, td.origName, meta);
     const u = unwrapType(td.semType);
     const isRec = recursiveKeys.has(k);
@@ -175,84 +262,102 @@ export function generateTsZodCode(ctx: EmitContext): string {
     if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
       if (u.intValues !== undefined) {
         const vals = u.members.map(m => u.intValues!.get(m)!);
-        declLines.push(`${exp}const ${membersByKey.get(k)!} = [${vals.join(', ')}] as const;`);
+        wireDeclLines.push(`${exp}const ${membersByKey.get(k)!} = [${vals.join(', ')}] as const;`);
       } else {
         const wireMems = wireEnumMembers(u, opts);
-        declLines.push(`${exp}const ${membersByKey.get(k)!} = [${wireMems.map(m => JSON.stringify(m)).join(', ')}] as const;`);
+        wireDeclLines.push(`${exp}const ${membersByKey.get(k)!} = [${wireMems.map(m => JSON.stringify(m)).join(', ')}] as const;`);
       }
     }
 
     let schemaExpr: string;
     if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
-      const lowered = lowerWhereToZodChains(td.aliasWhere, td.semType.base, opts, meta, td.tsName, enumMemberMap);
-      if (lowered.usesIanaTz) state.usesIanaTz = true;
-      if (lowered.usesDecimalCmpStr) state.usesDecimalCmpStr = true;
+      const lowered = lowerWhereToZodChains(td.aliasWhere, td.semType.base, opts, meta, tsName, enumMemberMap);
+      if (lowered.usesIanaTz) wireState.usesIanaTz = true;
+      if (lowered.usesDecimalCmpStr) wireState.usesDecimalCmpStr = true;
       if (lowered.omittedCount > 0)
-        declLines.push(`// Note: ${lowered.omittedCount} unsupported residual refinement clause(s) omitted for ${td.tsName}.`);
-      schemaExpr = `${emitZodTypeExpr(td.semType.base, state, opts, false)}${lowered.chains.join('')}${buildWhereJsonSchemaMetaExpr(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap)}`;
+        wireDeclLines.push(`// Note: ${lowered.omittedCount} unsupported residual refinement clause(s) omitted for ${tsName}.`);
+      schemaExpr = `${emitZodTypeExpr(td.semType.base, wireState, opts, false)}${lowered.chains.join('')}${buildWhereJsonSchemaMetaExpr(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap)}`;
     } else {
-      schemaExpr = emitZodTypeExpr(td.semType, state, opts, !td.isAlias);
+      schemaExpr = emitZodTypeExpr(td.semType, wireState, opts, !td.isAlias);
     }
 
     if ((u.kind === 'union' || u.kind === 'record') && u.isRec === true && u.maxDepth !== undefined) {
-      depthHelpers.push(...emitTypeDepthHelper(td.tsName, k, u, opts, meta));
-      schemaExpr += `.check((ctx) => { if (_depth_${td.tsName}(ctx.value) > ${u.maxDepth}) ctx.issues.push({ code: "custom", message: ${JSON.stringify(`Exceeds maximum recursion depth ${u.maxDepth}`)}, input: ctx.value }); })`;
+      depthHelpers.push(...emitTypeDepthHelper(tsName, k, u, opts, meta));
+      schemaExpr += `.check((ctx) => { if (_depth_${tsName}(ctx.value) > ${u.maxDepth}) ctx.issues.push({ code: "custom", message: ${JSON.stringify(`Exceeds maximum recursion depth ${u.maxDepth}`)}, input: ctx.value }); })`;
     }
 
-    assertZodWireSchemaPure(schemaExpr, `${td.tsName}WireSchema`);
+    assertZodWireSchemaPure(schemaExpr, `${tsName}WireSchema`);
 
-    const idMeta = buildJsonSchemaIdMetaExpr(state.jsonSchemaIds === true, td.origName);
-    declLines.push(`/** Wire-shape Zod schema for ${td.origName} — validates JSON/wire inputs before passing to pure app rules. */`);
+    const idMeta = buildJsonSchemaIdMetaExpr(wireState.jsonSchemaIds === true, td.origName);
+    wireDeclLines.push(`/** Wire-shape Zod schema for ${td.origName} — validates JSON/wire inputs before passing to pure app rules. */`);
     if (isRec) {
-      typeLines.push(`${pubOnly ? 'export ' : exp}type ${td.tsName}Wire = ${emitZodTypeTS(td.semType, state, opts, 'wire', true)};`);
-      declLines.push(`${exp}const ${td.tsName}WireSchema: z.ZodType<${td.tsName}Wire> = z.lazy(() => ${schemaExpr})${idMeta};`);
+      wireTypeLines.push(
+        `${pubOnly || codecsMode === 'split' ? 'export ' : exp}type ${tsName}Wire = ${emitZodTypeTS(td.semType, wireState, opts, 'wire', true)};`,
+      );
+      wireDeclLines.push(
+        `${wireExp}const ${tsName}WireSchema: z.ZodType<${tsName}Wire> = /* @__PURE__ */ (() => z.lazy(() => ${schemaExpr})${idMeta})();`,
+      );
     } else {
-      declLines.push(`${exp}const ${td.tsName}WireSchema = ${schemaExpr}${idMeta};`);
+      wireDeclLines.push(`${wireExp}const ${tsName}WireSchema = /* @__PURE__ */ (() => ${schemaExpr}${idMeta})();`);
     }
 
-    if (!wireOnly) {
+    if (codecsMode !== 'none') {
+      const targetDecls = codecsMode === 'split' ? codecDeclLines : wireDeclLines;
+      const targetTypes = codecsMode === 'split' ? codecTypeLines : wireTypeLines;
       if (domainKeys.has(k)) {
-        const dTypeName = `${td.tsName}Domain`;
-        const wTypeRef = isRec ? `${td.tsName}Wire` : `z.infer<typeof ${td.tsName}WireSchema>`;
-        typeLines.push(`${pubOnly ? 'export ' : exp}type ${dTypeName} = ${emitZodTypeTS(td.semType, state, opts, 'domain', true)};`);
-        const decExpr = emitCodecConvertExpr('_w', td.semType, state, opts, 'decode', true);
-        const encExpr = emitCodecConvertExpr('_d', td.semType, state, opts, 'encode', true);
-        declLines.push(
+        const dTypeName = `${tsName}Domain`;
+        const wTypeRef = isRec ? `${tsName}Wire` : `z.infer<typeof ${tsName}WireSchema>`;
+        targetTypes.push(`${pubOnly ? 'export ' : exp}type ${dTypeName} = ${emitZodTypeTS(td.semType, codecState, opts, 'domain', true)};`);
+        const decExpr = emitCodecConvertExpr('_w', td.semType, codecState, opts, 'decode', true);
+        const encExpr = emitCodecConvertExpr('_d', td.semType, codecState, opts, 'encode', true);
+        targetDecls.push(
           `/** Wire <-> domain Zod codec for ${td.origName} — decodes wire inputs into domain shapes for store/domain functions. */`,
         );
-        declLines.push(
-          `${exp}const ${td.tsName}Codec = z.codec(${td.tsName}WireSchema, z.custom<${dTypeName}>(), { decode: (_w: ${wTypeRef}): ${dTypeName} => ${decExpr} as ${dTypeName}, encode: (_d: ${dTypeName}): ${wTypeRef} => ${encExpr} as ${wTypeRef} });`,
+        targetDecls.push(
+          `${exp}const ${tsName}Codec = /* @__PURE__ */ (() => z.codec(${tsName}WireSchema, z.custom<${dTypeName}>(), { decode: (_w: ${wTypeRef}): ${dTypeName} => ${decExpr} as ${dTypeName}, encode: (_d: ${dTypeName}): ${wTypeRef} => ${encExpr} as ${wTypeRef} }))();`,
         );
+        if (codecsMode === 'split') targetDecls.push('');
       } else if (isExp) {
-        declLines.push(`${exp}const ${td.tsName}Schema = ${td.tsName}WireSchema;`);
+        targetDecls.push(`${exp}const ${tsName}Schema = ${tsName}WireSchema;`);
+        if (codecsMode === 'split') targetDecls.push('');
       }
     }
-    declLines.push('');
+    wireDeclLines.push('');
   }
 
-  const lines: string[] = [
-    `// Generated by Canon — ${area.areaName} Zod 4 Wire Schemas & Codecs (do not edit).`,
-    'import { z } from "zod";',
-  ];
-  if (state.usesDecimalMetior) {
-    lines.push('import type { Dec } from "@laros/metior/decimal";');
-    lines.push('import { toDec, formatDec } from "@laros/metior/decimal";');
-  }
-  lines.push('');
-  appendZodV09Helpers(lines, {
-    usesDecimalBuiltin: state.usesDecimalBuiltin === true,
-    usesDecimalMetior: state.usesDecimalMetior === true,
-    usesDecimalCmpStr: state.usesDecimalCmpStr === true,
-    usesDecimalNumConv: state.usesDecimalNumConv === true,
-    usesCodePointCmp: state.usesCodePointCmp === true,
-    usesIsoDurationParse: state.usesIsoDurationParse === true,
-    usesMapDupCheck: state.usesMapDupCheck === true,
+  const defaultOut = cfg?.out_dir ?? (typeof ctx.options?.defaultOutDir === 'string' ? ctx.options.defaultOutDir : '');
+  const currentOutDir = cfg?.areas?.[area.areaName] ?? defaultOut;
+  const importsCfg = cfg?.imports ?? {};
+  const wireSuffix = cfg?.file_suffix ?? DEFAULT_TS_ZOD_FILE_SUFFIX;
+
+  const wireHeader =
+    codecsMode === 'inline'
+      ? `// Generated by Canon — ${area.areaName} Zod 4 Wire Schemas & Codecs (do not edit).`
+      : `// Generated by Canon — ${area.areaName} Zod 4 Wire Schemas (do not edit).`;
+  const wireContent = assembleModule(wireHeader, wireState, depthHelpers, wireTypeLines, wireDeclLines, {
+    currentOutDir,
+    importsCfg,
+    externalOwners,
+    fileKind: codecsMode === 'inline' ? 'inline' : 'wire',
   });
-  appendRuntimeHelpers(lines, state, depthHelpers);
-  lines.push(...typeLines);
-  if (typeLines.length > 0) lines.push('');
-  lines.push(...declLines);
-  return lines.join('\n').trimEnd() + '\n';
+
+  if (codecsMode !== 'split') return { wireContent };
+
+  const codecHeader = `// Generated by Canon — ${area.areaName} Zod 4 Domain Codecs (do not edit).`;
+  const codecContent = assembleModule(codecHeader, codecState, [], codecTypeLines, codecDeclLines, {
+    currentOutDir,
+    importsCfg,
+    externalOwners,
+    ownWireImport: { wireFileName: `${area.areaName}${wireSuffix}`, localKeys: wireExportedKeys, tsNameByKey, recursiveKeys },
+    fileKind: 'codec',
+  });
+
+  return { wireContent, codecContent };
+}
+
+/** Generates a Zod 4 companion module (`*.zod.canon.ts`) for a single Canon area. */
+export function generateTsZodCode(ctx: EmitContext): string {
+  return generateTsZodFiles(ctx).wireContent;
 }
 
 /** Built-in Canon emitter producing Zod 4 wire schemas and domain codecs (`ts-zod`). */
@@ -262,16 +367,38 @@ export const tsZodEmitter: CanonEmitter = {
   description: 'Zod 4 wire schemas and domain codecs',
   emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
     const cfg = resolveZodCfg(options);
-    const suffix = cfg?.file_suffix ?? DEFAULT_TS_ZOD_FILE_SUFFIX;
+    const wireSuffix = cfg?.file_suffix ?? DEFAULT_TS_ZOD_FILE_SUFFIX;
+    const codecSuffix = cfg?.zod_codec_file_suffix ?? DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX;
+    const codecsMode = resolveCodecsMode(cfg);
     const defaultOut = cfg?.out_dir ?? (typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '');
     const areas = cfg?.pub_only === true ? program.areaOrder.filter(a => collectAreaPubSurface(a).pubTypes.size > 0) : program.areaOrder;
-    return areas.map(area => {
-      const dir = cfg?.areas?.[area.areaName] ?? defaultOut;
-      const file = `${area.areaName}${suffix}`;
-      return {
-        path: dir.length > 0 ? `${dir}/${file}` : file,
-        content: generateTsZodCode({ area, program, ...(options !== undefined ? { options } : {}) }),
-      };
+    const strippedIr = stripGhostIr(lowerProgram(program));
+    const peerCatalog = buildZodPeerCatalog(program, strippedIr, areas, {
+      wireSuffix,
+      codecSuffix,
+      codecsMode,
+      defaultOut,
+      pubOnly: cfg?.pub_only === true,
+      ...(cfg?.areas !== undefined ? { areaDirs: cfg.areas } : {}),
+      ...(options?.codec !== undefined ? { manifestCodec: options.codec as CodecOptions } : {}),
+      ...(toCompatAppCfg(cfg) !== undefined ? { compatCfg: toCompatAppCfg(cfg) } : {}),
     });
+
+    const files: EmittedFile[] = [];
+    for (const area of areas) {
+      const dir = (cfg?.areas?.[area.areaName] ?? defaultOut).replace(/\\/g, '/').replace(/\/+$/g, '');
+      const wireFile = `${area.areaName}${wireSuffix}`;
+      const { wireContent, codecContent } = generateTsZodFiles(
+        { area, program, ...(options !== undefined ? { options } : {}) },
+        peerCatalog,
+        strippedIr,
+      );
+      files.push({ path: dir.length > 0 ? `${dir}/${wireFile}` : wireFile, content: wireContent });
+      if (codecsMode === 'split' && codecContent !== undefined) {
+        const codecFile = `${area.areaName}${codecSuffix}`;
+        files.push({ path: dir.length > 0 ? `${dir}/${codecFile}` : codecFile, content: codecContent });
+      }
+    }
+    return files;
   },
 };

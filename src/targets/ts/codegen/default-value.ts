@@ -18,6 +18,7 @@ import type { CanonValue } from '../../../core/eval/values.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { ClosedDefaultEntry } from '../../../core/ir/plan-types.ts';
 import { evalDefaultEntryFromMeta } from '../../../core/ir/wire-plan/defaults.ts';
+import { formatIsoDurationTicks } from '../codec-marshal-v09.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { tsObjPropKey } from './app-rewrite.ts';
 
@@ -168,6 +169,30 @@ export function renderTsCanonValueDefault(val: CanonValue, fieldType: SemType, m
           ? 'undefined'
           : 'null'
         : renderTsCanonValueDefault(val.value, fieldType, meta, opts);
+    case 'interval': {
+      const elemT = u.kind === 'interval' ? u.elem : ({ kind: 'unit' } as SemType);
+      const elemOpts = codecForType(elemT, meta, opts);
+      return `{ start: ${renderTsCanonValueDefault(val.start, elemT, meta, elemOpts)}, end: ${renderTsCanonValueDefault(val.end, elemT, meta, elemOpts)} }`;
+    }
+    case 'result': {
+      const vt = u.kind === 'result' ? (val.ok ? u.ok : u.err) : ({ kind: 'unit' } as SemType);
+      const vOpts = codecForType(vt, meta, opts);
+      return `{ ok: ${val.ok ? 'true' : 'false'}, value: ${renderTsCanonValueDefault(val.value, vt, meta, vOpts)} }`;
+    }
+    case 'timestamp': {
+      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
+        return JSON.stringify(new Date(Number(val.ticks)).toISOString());
+      }
+      if (opts.wire === 'string') return JSON.stringify(val.ticks.toString());
+      if (opts.wire === 'bytes') return `new TextEncoder().encode(${JSON.stringify(val.ticks.toString())})`;
+      return (opts.timestamp_int ?? opts.int) === 'bigint' ? `${val.ticks.toString()}n` : val.ticks.toString();
+    }
+    case 'duration': {
+      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') {
+        return JSON.stringify(formatIsoDurationTicks(val.ticks));
+      }
+      return (opts.duration_int ?? opts.int) === 'bigint' ? `${val.ticks.toString()}n` : val.ticks.toString();
+    }
     default:
       throw new Error(`Unsupported Core ClosedDefaultEntry value kind "${val.kind}" for TS default emission`);
   }

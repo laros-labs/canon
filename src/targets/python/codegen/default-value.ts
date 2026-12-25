@@ -25,6 +25,19 @@ import { pyWireDefaultEmitMode } from '../canon_python.rules.canon.ts';
 const pyStr = (v: string): string => JSON.stringify(v);
 const pyLit = (v: string | boolean): string => (typeof v === 'boolean' ? (v ? 'True' : 'False') : pyStr(v));
 
+function formatIsoDurationMs(ms: bigint): string {
+  const neg = ms < 0n;
+  const mag = neg ? -ms : ms;
+  const sec = mag / 1000n;
+  const rem = Number(mag % 1000n);
+  const frac = rem === 0 ? '' : `.${String(rem).padStart(3, '0').replace(/0+$/, '')}`;
+  return `${neg ? '-' : ''}PT${sec.toString()}${frac}S`;
+}
+
+function formatIsoTimestampMs(ms: bigint): string {
+  return new Date(Number(ms)).toISOString().replace(/\.000Z$/, 'Z');
+}
+
 function formatDecimalForPyWire(val: CanonDecimal, u: SemType, opts: CodecOptions): string {
   const fitted = u.kind === 'decimal' ? fitDecimal(val, u.precision, u.scale) : { ok: true as const, value: val };
   if (!fitted.ok) throw new Error(fitted.error);
@@ -40,6 +53,7 @@ export function renderPyCanonValueDefault(
   fieldType: SemType,
   meta: AppCodecMeta,
   opts: CodecOptions,
+  target: 'pydantic' | 'app' = 'pydantic',
 ): { readonly code: string; readonly mutable: boolean; readonly needsValidate: boolean } {
   const u = unwrapType(fieldType);
   if (u.kind === 'option') {
@@ -48,14 +62,14 @@ export function renderPyCanonValueDefault(
         return { code: '{"tag": "none"}', mutable: true, needsValidate: true };
       }
       const innerVal = val.kind === 'option' ? val.value! : val;
-      const inner = renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts));
+      const inner = renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts), target);
       return { code: `{"tag": "some", "value": ${inner.code}}`, mutable: true, needsValidate: true };
     }
     if (val.kind === 'option' && val.value === null) {
       return { code: 'None', mutable: false, needsValidate: false };
     }
     const innerVal = val.kind === 'option' ? val.value! : val;
-    return renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts));
+    return renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts), target);
   }
   switch (val.kind) {
     case 'unit':
@@ -88,7 +102,7 @@ export function renderPyCanonValueDefault(
       const elT = u.kind === 'list' ? u.elem : ({ kind: 'never' } as const);
       const eo = codecForType(elT, meta, opts);
       return {
-        code: `[${val.elements.map(el => renderPyCanonValueDefault(el, elT, meta, eo).code).join(', ')}]`,
+        code: `[${val.elements.map(el => renderPyCanonValueDefault(el, elT, meta, eo, target).code).join(', ')}]`,
         mutable: true,
         needsValidate: false,
       };
@@ -97,7 +111,7 @@ export function renderPyCanonValueDefault(
       const elT = u.kind === 'set' ? u.elem : ({ kind: 'never' } as const);
       const eo = codecForType(elT, meta, opts);
       return {
-        code: `frozenset({${val.elements.map(el => renderPyCanonValueDefault(el, elT, meta, eo).code).join(', ')}})`,
+        code: `frozenset({${val.elements.map(el => renderPyCanonValueDefault(el, elT, meta, eo, target).code).join(', ')}})`,
         mutable: false,
         needsValidate: false,
       };
@@ -106,7 +120,7 @@ export function renderPyCanonValueDefault(
       const elTs = u.kind === 'tuple' ? u.elems : [];
       const items = val.elements.map((el, i) => {
         const et = i < elTs.length ? elTs[i]! : ({ kind: 'never' } as const);
-        return renderPyCanonValueDefault(el, et, meta, codecForType(et, meta, opts)).code;
+        return renderPyCanonValueDefault(el, et, meta, codecForType(et, meta, opts), target).code;
       });
       return { code: items.length === 1 ? `(${items[0]!},)` : `(${items.join(', ')})`, mutable: false, needsValidate: false };
     }
@@ -116,7 +130,8 @@ export function renderPyCanonValueDefault(
       const ko = codecForType(kt, meta, opts);
       const vo = codecForType(vt, meta, opts);
       const pairs = val.entries.map(
-        en => `(${renderPyCanonValueDefault(en.key, kt, meta, ko).code}, ${renderPyCanonValueDefault(en.value, vt, meta, vo).code})`,
+        en =>
+          `(${renderPyCanonValueDefault(en.key, kt, meta, ko, target).code}, ${renderPyCanonValueDefault(en.value, vt, meta, vo, target).code})`,
       );
       return { code: `[${pairs.join(', ')}]`, mutable: true, needsValidate: false };
     }
@@ -126,7 +141,7 @@ export function renderPyCanonValueDefault(
       const fMap = u.kind === 'record' ? u.fields : undefined;
       const pairs = val.fields.map(f => {
         const ft = fMap?.get(f.name) ?? ({ kind: 'never' } as const);
-        return `${pyStr(resolveWireFieldName(f.name, ro))}: ${renderPyCanonValueDefault(f.value, ft, meta, codecForType(ft, meta, ro)).code}`;
+        return `${pyStr(resolveWireFieldName(f.name, ro))}: ${renderPyCanonValueDefault(f.value, ft, meta, codecForType(ft, meta, ro), target).code}`;
       });
       return { code: `{${pairs.join(', ')}}`, mutable: true, needsValidate: u.kind === 'record' && u.name !== undefined };
     }
@@ -148,9 +163,9 @@ export function renderPyCanonValueDefault(
       if (nfList === undefined && isUntagged) {
         const argTs = u.variants.get(vn) ?? [];
         if (val.args.length === 1) {
-          return renderPyCanonValueDefault(val.args[0]!, argTs[0] ?? ({ kind: 'never' } as const), meta, uo);
+          return renderPyCanonValueDefault(val.args[0]!, argTs[0] ?? ({ kind: 'never' } as const), meta, uo, target);
         }
-        const items = val.args.map((a, i) => renderPyCanonValueDefault(a, argTs[i] ?? ({ kind: 'never' } as const), meta, uo).code);
+        const items = val.args.map((a, i) => renderPyCanonValueDefault(a, argTs[i] ?? ({ kind: 'never' } as const), meta, uo, target).code);
         return { code: `(${items.join(', ')})`, mutable: false, needsValidate: true };
       }
       const pairs: string[] = [];
@@ -169,7 +184,7 @@ export function renderPyCanonValueDefault(
           const fv = val.args[i];
           if (fv === undefined) return;
           const wk = resolveWireFieldName(nf.name, vOpts);
-          const dv = renderPyCanonValueDefault(fv, nf.type, meta, codecForType(nf.type, meta, vOpts));
+          const dv = renderPyCanonValueDefault(fv, nf.type, meta, codecForType(nf.type, meta, vOpts), target);
           const uf = unwrapType(nf.type);
           const fMode = resolveFieldOptionMode(nf.name, wk, vOpts);
           if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (fMode === 'omit' || fMode === 'undefined') && dv.code === 'None')
@@ -179,10 +194,59 @@ export function renderPyCanonValueDefault(
       }
       return { code: `{${pairs.join(', ')}}`, mutable: true, needsValidate: true };
     }
+    case 'interval': {
+      const elT = u.kind === 'interval' ? u.elem : ({ kind: 'never' } as const);
+      const eo = codecForType(elT, meta, opts);
+      const startCode = renderPyCanonValueDefault(val.start, elT, meta, eo, target).code;
+      const endCode = renderPyCanonValueDefault(val.end, elT, meta, eo, target).code;
+      return { code: `{"start": ${startCode}, "end": ${endCode}}`, mutable: true, needsValidate: true };
+    }
+    case 'result': {
+      const innerT = u.kind === 'result' ? (val.ok ? u.ok : u.err) : ({ kind: 'never' } as const);
+      const io = codecForType(innerT, meta, opts);
+      const innerCode = renderPyCanonValueDefault(val.value, innerT, meta, io, target).code;
+      if (target === 'app') {
+        return { code: `${val.ok ? 'ok' : 'err'}(${innerCode})`, mutable: true, needsValidate: false };
+      }
+      return { code: `{"ok": ${val.ok ? 'True' : 'False'}, "value": ${innerCode}}`, mutable: true, needsValidate: true };
+    }
+    case 'timestamp': {
+      if (opts.temporal === 'iso_string') {
+        return { code: pyStr(formatIsoTimestampMs(val.ticks)), mutable: false, needsValidate: false };
+      }
+      if (opts.temporal === 'temporal_api') {
+        if (target === 'app') {
+          return { code: `_canon_from_epoch_ms(${val.ticks.toString()})`, mutable: false, needsValidate: false };
+        }
+        return { code: pyStr(formatIsoTimestampMs(val.ticks)), mutable: false, needsValidate: true };
+      }
+      if (opts.temporal === 'epoch_ms') {
+        return { code: val.ticks.toString(), mutable: false, needsValidate: false };
+      }
+      if (opts.wire === 'bytes') {
+        return { code: `b${pyStr(val.ticks.toString())}`, mutable: false, needsValidate: false };
+      }
+      if (opts.wire === 'string') {
+        return { code: pyStr(val.ticks.toString()), mutable: false, needsValidate: false };
+      }
+      return { code: val.ticks.toString(), mutable: false, needsValidate: false };
+    }
+    case 'duration': {
+      if (opts.temporal === 'iso_string') {
+        return { code: pyStr(formatIsoDurationMs(val.ticks)), mutable: false, needsValidate: false };
+      }
+      if (opts.temporal === 'temporal_api') {
+        if (target === 'app') {
+          return { code: `_td(milliseconds=${val.ticks.toString()})`, mutable: false, needsValidate: false };
+        }
+        return { code: pyStr(formatIsoDurationMs(val.ticks)), mutable: false, needsValidate: true };
+      }
+      return { code: val.ticks.toString(), mutable: false, needsValidate: false };
+    }
     case 'option':
       return val.value === null
         ? { code: 'None', mutable: false, needsValidate: false }
-        : renderPyCanonValueDefault(val.value, fieldType, meta, opts);
+        : renderPyCanonValueDefault(val.value, fieldType, meta, opts, target);
     default:
       throw new Error(`Unsupported Core ClosedDefaultEntry value kind "${val.kind}" for Python default emission`);
   }
@@ -218,5 +282,5 @@ export function compilePyClosedDefault(
       `Non-closed default on ${entry.source.symbol} (line ${entry.source.span.start.line}): ${entry.error ?? 'cannot evaluate at compile time'}`,
     );
   }
-  return renderPyCanonValueDefault(entry.value!, entry.expectedType, meta, opts).code;
+  return renderPyCanonValueDefault(entry.value!, entry.expectedType, meta, opts, 'app').code;
 }

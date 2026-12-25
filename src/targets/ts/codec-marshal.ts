@@ -7,6 +7,17 @@ import {
   validateAgainstBoundSchemaSync,
 } from './codec-marshal-validate.ts';
 import {
+  decimalCanonToWire,
+  formatIsoDurationTicks,
+  intervalCanonToWire,
+  parseIsoDurationTicks,
+  parseIsoTimestampTicks,
+  readRestEntriesFromWire,
+  wireToDecimalCanon,
+  wireToIntervalCanon,
+  writeRestEntriesToWire,
+} from './codec-marshal-v09.ts';
+import {
   extractRawCodecOpts,
   mergeCodecOptions,
   parseAstCodecOpts,
@@ -126,12 +137,18 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
       const bv = val.kind === 'int' ? val.value : 0n;
       return toWireInt(bv, opts);
     }
+    case 'decimal':
+      return decimalCanonToWire(val, u, opts);
+    case 'interval':
+      return intervalCanonToWire(val, u, (v, t) => canonValueToWire(v, t, opts, area, program));
     case 'duration': {
       const tv = val.kind === 'duration' ? val.ticks : 0n;
+      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return formatIsoDurationTicks(tv);
       return toWireInt(tv, opts);
     }
     case 'timestamp': {
       const tv = val.kind === 'timestamp' ? val.ticks : 0n;
+      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return new Date(Number(tv)).toISOString();
       if (opts.wire === 'bytes') return UTF8_ENCODER.encode(tv.toString());
       if (opts.wire === 'string') return tv.toString();
       return toWireInt(tv, opts);
@@ -152,6 +169,10 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
     case 'entity':
       return val.kind === 'handle' ? `${val.entityKind}#${val.id}` : '';
     case 'option':
+      if (needsBoxedOption(u.elem)) {
+        if (val.kind !== 'option' || val.value === null) return { tag: 'none' };
+        return { tag: 'some', value: canonValueToWire(val.value, u.elem, opts, area, program) };
+      }
       if (val.kind !== 'option' || val.value === null) {
         return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
       }
@@ -178,17 +199,23 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
         for (const f of val.fields) rawMap.set(f.name, f.value);
       }
       const out: Record<string, unknown> = {};
+      const rest = u.restField;
       for (const [fn, ft] of u.fields) {
+        if (rest !== undefined && fn === rest.name) continue;
         const fv = rawMap.get(fn);
         if (fv !== undefined) {
           const wk = resolveWireFieldName(fn, opts);
-          if (unwrapType(ft).kind === 'option' && (fv.kind !== 'option' || fv.value === null)) {
+          const uf = unwrapType(ft);
+          if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (fv.kind !== 'option' || fv.value === null)) {
             const fMode = resolveFieldOptionMode(fn, wk, opts);
             if (fMode !== 'omit') out[wk] = fMode === 'undefined' ? undefined : null;
           } else {
             out[wk] = canonValueToWire(fv, ft, opts, area, program);
           }
         }
+      }
+      if (rest !== undefined) {
+        writeRestEntriesToWire(out, rawMap.get(rest.name), rest, (v, t) => canonValueToWire(v, t, opts, area, program));
       }
       return out;
     }
@@ -286,9 +313,27 @@ export function wireToCanonValue(
       return { kind: 'string', value: String(raw) };
     case 'int':
       return { kind: 'int', value: parseBigIntWire(raw, 'Int') };
+    case 'decimal':
+      return wireToDecimalCanon(raw, u);
+    case 'interval':
+      return wireToIntervalCanon(raw, u, rec);
     case 'duration':
+      if (typeof raw === 'string' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
+        return { kind: 'duration', ticks: parseIsoDurationTicks(raw) };
+      }
       return { kind: 'duration', ticks: parseBigIntWire(raw, 'Duration') };
     case 'timestamp':
+      if (
+        typeof raw === 'object' &&
+        raw !== null &&
+        'epochNanoseconds' in raw &&
+        typeof (raw as { epochNanoseconds: unknown }).epochNanoseconds === 'bigint'
+      ) {
+        return { kind: 'timestamp', ticks: (raw as { epochNanoseconds: bigint }).epochNanoseconds / 1_000_000n };
+      }
+      if (typeof raw === 'string' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
+        return { kind: 'timestamp', ticks: parseIsoTimestampTicks(raw) };
+      }
       return { kind: 'timestamp', ticks: parseBigIntWire(raw, 'Timestamp') };
     case 'opaque': {
       const id = raw instanceof Uint8Array ? UTF8_DECODER.decode(raw) : String(raw);
@@ -343,8 +388,18 @@ export function wireToCanonValue(
     }
     case 'record': {
       const obj = (raw ?? {}) as Record<string, unknown>;
+      const rest = u.restField;
+      const fixedWireKeys = new Set<string>();
+      for (const [fn] of u.fields) {
+        if (rest !== undefined && fn === rest.name) continue;
+        fixedWireKeys.add(resolveWireFieldName(fn, opts));
+      }
       const fields: { name: string; value: CanonValue }[] = [];
       for (const [fn, ft] of u.fields) {
+        if (rest !== undefined && fn === rest.name) {
+          fields.push({ name: fn, value: readRestEntriesFromWire(obj, fixedWireKeys, rest, rec) });
+          continue;
+        }
         const wk = resolveWireFieldName(fn, opts);
         fields.push({ name: fn, value: rec(obj[wk], ft) });
       }
@@ -374,7 +429,7 @@ export function wireToCanonValue(
             const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, opts);
             const present = Object.prototype.hasOwnProperty.call(obj, fname);
             if (!present && nf.defaultValue !== undefined && opts.wire_require_defaults !== true) {
-              return evalDefaultExprToCanon(nf.defaultValue, nf.type, area, program, resolveEnumMeta);
+              return evalDefaultExprToCanon(nf.defaultValue, nf.type, area, program, `${u.name}.${vn}`, nf.name);
             }
             return rec(obj[fname], nf.type);
           });

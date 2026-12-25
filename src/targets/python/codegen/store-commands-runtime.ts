@@ -182,23 +182,26 @@ def _mod_int(a: int, b: int) -> int:
 
 def _canon_to_list(xs: Any, ord_map: dict[str, int] | None = None) -> tuple[Any, ...]:
     if isinstance(xs, (set, frozenset)):
-        return tuple(sorted(xs, key=lambda _x: ord_map[_x])) if ord_map is not None else tuple(sorted(xs))
+        return tuple(sorted(xs, key=lambda _x: _canon_sem_key(_x, ord_map)))
     return tuple(xs)
 
 def _canon_to_set(xs: Any, ord_map: dict[str, int] | None = None) -> tuple[Any, ...]:
-    seen: list[Any] = []
+    by_key: dict[tuple[Any, ...], Any] = {}
     for x in xs:
-        if x not in seen:
-            seen.append(x)
-    return tuple(sorted(seen, key=lambda _x: ord_map[_x])) if ord_map is not None else tuple(sorted(seen))
+        k = _canon_sem_key(x, ord_map)
+        if k not in by_key:
+            by_key[k] = x
+    return tuple(by_key[k] for k in sorted(by_key.keys()))
 
 def _map_get(m: Any, k: Any) -> Any:
     return next((mv for mk, mv in m if mk == k), None)
 
-def _map_put(m: Any, k: Any, v: Any) -> tuple[tuple[Any, Any], ...]:
-    d = dict(m)
-    d[k] = v
-    return tuple((mk, d[mk]) for mk in sorted(d))
+def _map_put(m: Any, k: Any, v: Any, ord_map: dict[str, int] | None = None) -> tuple[tuple[Any, Any], ...]:
+    by_key: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+    for mk, mv in m:
+        by_key[_canon_sem_key(mk, ord_map)] = (mk, mv)
+    by_key[_canon_sem_key(k, ord_map)] = (k, v)
+    return tuple(by_key[sk] for sk in sorted(by_key.keys()))
 
 def _map_remove(m: Any, k: Any) -> tuple[tuple[Any, Any], ...]:
     return tuple((mk, mv) for mk, mv in m if mk != k)

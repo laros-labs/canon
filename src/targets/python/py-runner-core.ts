@@ -3,6 +3,7 @@
  * symbol loading, codec marshaling, schema checks, external examples, and laws.
  */
 export const PY_RUNNER_CORE_SCRIPT: string = `import sys, json, os, time, inspect, asyncio, concurrent.futures, importlib, importlib.util, dataclasses, enum, re, random; sys.dont_write_bytecode = True
+from decimal import Decimal as _PyDecimal, InvalidOperation as _PyDecErr
 from pathlib import Path
 try: import hypothesis; from hypothesis import strategies as st
 except ImportError: hypothesis = st = None
@@ -32,10 +33,12 @@ def _is_none(v) -> bool: return v is None or type(v).__name__ in ("CanonNone", "
 def _is_some(v) -> bool: return type(v).__name__ == "CanonSome" or (isinstance(v, dict) and v.get("tag") == "some" and "value" in v)
 def _to_json_safe(v):
     if v is None or isinstance(v, (bool, int, float, str)): return v
+    if isinstance(v, _PyDecimal): return str(v)
     if isinstance(v, enum.Enum): return v.value if isinstance(v.value, (str, int, bool)) else v.name
     if _is_none(v): return None
     if _is_some(v): return {"tag": "some", "value": _to_json_safe(_get(v, "value"))}
     if hasattr(v, "ok") and hasattr(v, "value"): return {"ok": bool(v.ok), "value": _to_json_safe(v.value)}
+    if hasattr(v, "start") and hasattr(v, "end") and not isinstance(v, dict): return {"start": _to_json_safe(v.start), "end": _to_json_safe(v.end)}
     if hasattr(v, "kind") and hasattr(v, "args"): return {"kind": v.kind, "args": [_to_json_safe(a) for a in v.args]}
     if hasattr(v, "_fields") and isinstance(getattr(v, "_fields"), tuple): return {k: _to_json_safe(x) for k, x in v._fields}
     if hasattr(v, "fields") and isinstance(getattr(v, "fields"), dict): return {k: _to_json_safe(x) for k, x in v.fields.items()}
@@ -85,9 +88,30 @@ def _to_wire(val, sem_type, codec: dict):
             if isinstance(ft_u, dict) and ft_u.get("kind") == "option" and _is_none(fv) and fo.get(fn, fo.get(wf, codec.get("option", "null"))) in ("omit", "undefined"): continue
             out[wf] = _to_wire(fv, ft, codec)
         return out
+    if k == "decimal":
+        sc = int(t.get("scale", 0))
+        if isinstance(val, _PyDecimal): return f"{val:.{sc}f}" if sc > 0 else f"{val:.0f}"
+        if isinstance(val, dict) and "mantissa" in val and "scale" in val:
+            d = _PyDecimal(int(val["mantissa"])) / (_PyDecimal(10) ** int(val["scale"]))
+            return f"{d:.{sc}f}" if sc > 0 else f"{d:.0f}"
+        return str(val)
+    if k == "interval":
+        return {"start": _to_wire(_get(val, "start"), t.get("elem"), codec), "end": _to_wire(_get(val, "end"), t.get("elem"), codec)}
     if k == "union":
         tag, args = _get(val, "tag", "kind"), _get(val, "args", default=())
+        nvs = (t.get("namedVariants") or {}).get(tag)
         ats, vc = (t.get("variants") or {}).get(tag, []), (codec.get("variants") or {}).get(tag)
+        if nvs is not None:
+            out = {(vc["tag_field"] if vc else "kind"): (vc["tag"] if vc else tag)}
+            fo = codec.get("field_options") or {}
+            for i, nf in enumerate(nvs):
+                fn, ft = nf["name"], nf["type"]
+                wf = (vc["fields"][i] if vc and vc.get("fields") and i < len(vc["fields"]) else _wire_field(fn, codec))
+                fv = args[i] if (isinstance(args, (list, tuple)) and i < len(args)) else _get(val, fn)
+                ft_u = _unwrap_type(ft) if isinstance(ft, dict) else None
+                if isinstance(ft_u, dict) and ft_u.get("kind") == "option" and not ft_u.get("boxed") and _is_none(fv) and fo.get(fn, fo.get(wf, codec.get("option", "null"))) in ("omit", "undefined"): continue
+                out[wf] = _to_wire(fv, ft, codec)
+            return out
         if vc:
             out = {vc["tag_field"]: vc["tag"]}
             if vc.get("fields"):
@@ -181,11 +205,47 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
         elems = t.get("elems") or []
         if not isinstance(val, (list, tuple)) or len(val) != len(elems): raise _WireDecodeError(f"Expected {len(elems)}-tuple, got {type(val).__name__}.")
         return tuple(_from_wire(x, et, codec, oracle_mod) for x, et in zip(val, elems))
+    if k == "decimal":
+        prec, sc = int(t.get("precision", 38)), int(t.get("scale", 0))
+        if isinstance(val, _PyDecimal):
+            if not val.is_finite(): raise _WireDecodeError(f"Non-finite Decimal: {val!r}")
+            s_val = f"{val:f}"
+        elif isinstance(val, str):
+            if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", val): raise _WireDecodeError(f"Invalid decimal literal: {val!r}")
+            s_val = val
+        elif isinstance(val, dict) and "mantissa" in val and "scale" in val:
+            m_i, s_i = int(val["mantissa"]), int(val["scale"])
+            if s_i != sc: raise _WireDecodeError(f"Decimal scale mismatch: expected {sc}, got {s_i}.")
+            if abs(m_i) >= 10 ** prec: raise _WireDecodeError(f"Decimal exceeds precision {prec}.")
+            return oracle_mod._canon_dec_from_mantissa(m_i, s_i) if (oracle_mod and hasattr(oracle_mod, "_canon_dec_from_mantissa")) else (_PyDecimal(m_i) / (_PyDecimal(10) ** s_i))
+        else: raise _WireDecodeError(f"Expected decimal str or Decimal, got {type(val).__name__}.")
+        parts = s_val.lstrip("-").split(".")
+        frac_len = len(parts[1]) if len(parts) == 2 else 0
+        if frac_len != sc: raise _WireDecodeError(f"Expected decimal scale {sc}, got {frac_len} in {val!r}.")
+        mant = int(parts[0] + (parts[1] if len(parts) == 2 else ""))
+        if mant >= 10 ** prec: raise _WireDecodeError(f"Decimal {val!r} exceeds precision {prec}.")
+        if s_val.startswith("-"): mant = -mant
+        return oracle_mod._canon_dec_from_mantissa(mant, sc) if (oracle_mod and hasattr(oracle_mod, "_canon_dec_from_mantissa")) else _PyDecimal(s_val)
+    if k == "interval":
+        if isinstance(val, dict):
+            if "start" not in val or "end" not in val: raise _WireDecodeError("Interval requires 'start' and 'end'.")
+            s_raw, e_raw = val["start"], val["end"]
+        elif hasattr(val, "start") and hasattr(val, "end"): s_raw, e_raw = val.start, val.end
+        else: raise _WireDecodeError(f"Expected Interval object, got {type(val).__name__}.")
+        sv, ev = _from_wire(s_raw, t.get("elem"), codec, oracle_mod), _from_wire(e_raw, t.get("elem"), codec, oracle_mod)
+        cmp_fn = getattr(oracle_mod, "canon_compare", None)
+        if callable(cmp_fn) and cmp_fn(sv, ev) > 0: raise _WireDecodeError(f"Invalid Interval: start {sv!r} > end {ev!r}.")
+        return oracle_mod.interval_of(sv, ev) if (oracle_mod and hasattr(oracle_mod, "interval_of")) else {"start": sv, "end": ev}
     if k == "map":
-        if isinstance(val, dict): raw_pairs = val.items()
-        elif isinstance(val, (list, tuple)) and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in val): raw_pairs = val
+        if isinstance(val, dict): raw_pairs = list(val.items())
+        elif isinstance(val, (list, tuple)) and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in val): raw_pairs = list(val)
         else: raise _WireDecodeError(f"Expected dict or pair sequence for map, got {type(val).__name__}.")
         pairs = tuple((_from_wire(ki, t["key"], codec, oracle_mod), _from_wire(vi, t["value"], codec, oracle_mod)) for ki, vi in raw_pairs)
+        ceq = getattr(oracle_mod, "canon_eq", lambda a, b: a == b)
+        seen_keys = []
+        for ki, _ in pairs:
+            if any(ceq(sk, ki) for sk in seen_keys): raise _WireDecodeError(f"Duplicate semantic Map key: {ki!r}.")
+            seen_keys.append(ki)
         return oracle_mod.canon_sort_entries(pairs) if (oracle_mod and hasattr(oracle_mod, "canon_sort_entries")) else pairs
     if k == "record":
         if val is None or isinstance(val, (bool, int, float, str, bytes, bytearray, list, tuple, set, frozenset)):
@@ -199,13 +259,35 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
             return cls(**fout)
         return oracle_mod.canon_record_make(fout) if (oracle_mod and hasattr(oracle_mod, "canon_record_make")) else fout
     if k == "union":
-        raw = _extract_dict(val) if not hasattr(val, "tag") else val; tag, args = _get(raw, "tag", "kind"), _get(raw, "args")
+        raw = _extract_dict(val) if not hasattr(val, "tag") else val
+        tag, args = _get(raw, "tag", "kind"), _get(raw, "args")
+        vc_matched = None
         if tag is None and isinstance(raw, dict):
             for vn, vc in (codec.get("variants") or {}).items():
                 if raw.get(vc["tag_field"]) == vc["tag"]:
-                    tag, fns = vn, vc.get("fields") or []; args = [raw.get(_wire_field(fn, codec), raw.get(fn)) for fn in fns] if fns else raw.get("args", ()); break
+                    tag, vc_matched = vn, vc; break
         variants = t.get("variants") or {}
         if not isinstance(tag, str) or tag not in variants: raise _WireDecodeError(f"Invalid union variant {tag!r}.")
+        nvs = (t.get("namedVariants") or {}).get(tag)
+        if nvs is not None and not isinstance(args, (list, tuple)):
+            rdict = raw if isinstance(raw, dict) else _extract_dict(raw)
+            vc_use = vc_matched or (codec.get("variants") or {}).get(tag)
+            conv_list = []
+            for i, nf in enumerate(nvs):
+                fn, ft = nf["name"], nf["type"]
+                wf = (vc_use["fields"][i] if vc_use and vc_use.get("fields") and i < len(vc_use["fields"]) else _wire_field(fn, codec))
+                ft_u = _unwrap_type(ft) if isinstance(ft, dict) else None
+                present = any(ck in rdict for ck in (wf, fn, f"{fn}_"))
+                if not present and not (isinstance(ft_u, dict) and ft_u.get("kind") == "option"):
+                    raise _WireDecodeError(f"Missing required field '{wf}' in union variant '{tag}'.")
+                fv = next((rdict[ck] for ck in (wf, fn, f"{fn}_") if ck in rdict), None)
+                conv_list.append(_from_wire(fv, ft, codec, oracle_mod))
+            conv = tuple(conv_list)
+            return oracle_mod.CanonVariant(tag, conv) if (oracle_mod and hasattr(oracle_mod, "CanonVariant")) else {"kind": tag, "args": conv}
+        if vc_matched is not None:
+            fns = vc_matched.get("fields") or []
+            if fns and isinstance(raw, dict): args = [raw.get(_wire_field(fn, codec), raw.get(fn)) for fn in fns]
+            elif args is None: args = ()
         exp_args = variants[tag]
         if args is None and len(exp_args) == 0: args = ()
         if not isinstance(args, (list, tuple)) or len(args) != len(exp_args):

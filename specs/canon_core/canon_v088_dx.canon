@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_core
 
@@ -15,22 +15,17 @@ enum FmtEffectVerdict = fmt_ok | fmt_reject_e101
 grid create_when_narrowing_policy(pos: CreateWhenPosition) -> CreateWhenVerdict
   because "Type-directed narrowing in create ... when x != none unwraps x only at non-Option targets and field dereferences while preserving Option<T> at Option fields, rules, nested records, and option comparisons."
 {
-  | pos                        | => verdict          |
-  | non_option_field           | => accepts_narrowed |
-  | field_deref                | => accepts_narrowed |
-  | option_field               | => keeps_option     |
-  | option_rule_arg            | => keeps_option     |
-  | nested_record_option_field | => keeps_option     |
-  | option_equality            | => keeps_option     |
+  | pos                                                                        | => verdict          |
+  | non_option_field, field_deref                                              | => accepts_narrowed |
+  | option_field, option_rule_arg, nested_record_option_field, option_equality | => keeps_option     |
 }
 
 grid refined_int_subtype_policy(pair: RefinedIntPair) -> SubtypeVerdict
   because "Exact-interval refined integer subtyping permits narrow-to-wide widening (including aliases adding where over Int(min, max)) while rejecting wide-to-narrow."
 {
-  | pair                           | => verdict      |
-  | narrow_range_to_wide_where     | => subtype_ok   |
-  | where_alias_over_range_to_wide | => subtype_ok   |
-  | wide_where_to_narrow_range     | => subtype_e205 |
+  | pair                                                       | => verdict      |
+  | narrow_range_to_wide_where, where_alias_over_range_to_wide | => subtype_ok   |
+  | wide_where_to_narrow_range                                 | => subtype_e205 |
 }
 
 grid fmt_effect_let_policy(has_let_in_effect: Bool) -> FmtEffectVerdict

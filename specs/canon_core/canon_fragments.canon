@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_fragments
   imports only canon_core
@@ -28,40 +28,35 @@ enum SeedStabilityVerdict = stable_seed_ok | seed_drift
 grid fragment_header_verdict(hdr: FragmentHeaderCase) -> FragmentVerdict
   because "Primary area files must match their filename stem (E105), whereas fragment area headers allow any stem and forbid area header clauses (E101)."
 {
-  | hdr                         | => verdict     |
-  | primary_matching_stem       | => frag_ok     |
-  | primary_mismatched_stem     | => reject_e105 |
-  | fragment_any_stem           | => frag_ok     |
-  | fragment_with_header_clause | => reject_e101 |
-  | fragment_missing_area_kw    | => reject_e101 |
+  | hdr                                                   | => verdict     |
+  | primary_matching_stem, fragment_any_stem              | => frag_ok     |
+  | primary_mismatched_stem                               | => reject_e105 |
+  | fragment_with_header_clause, fragment_missing_area_kw | => reject_e101 |
 }
 
 grid area_assembly_verdict(shape: AreaAssemblyShape) -> FragmentVerdict
   because "An area accepts one primary declaration plus any number of fragments, rejects multiple primary declarations with E202, and rejects orphan fragments with E201."
 {
-  | shape                  | => verdict     |
-  | single_primary         | => frag_ok     |
-  | primary_plus_fragments | => frag_ok     |
-  | duplicate_primary      | => reject_e202 |
-  | orphan_fragment        | => reject_e201 |
+  | shape                                  | => verdict     |
+  | single_primary, primary_plus_fragments | => frag_ok     |
+  | duplicate_primary                      | => reject_e202 |
+  | orphan_fragment                        | => reject_e201 |
 }
 
 grid cross_file_use_verdict(shape: CrossFileUseShape) -> FragmentVerdict
   because "Duplicate use imports in the same file fail with E202, while identical imports across sibling fragment files deduplicate idempotently."
 {
-  | shape                        | => verdict     |
-  | distinct_use                 | => frag_ok     |
-  | same_file_dup                | => reject_e202 |
-  | different_file_same_area_dup | => frag_ok     |
+  | shape                                      | => verdict     |
+  | distinct_use, different_file_same_area_dup | => frag_ok     |
+  | same_file_dup                              | => reject_e202 |
 }
 
 grid diagnostic_file_provenance(origin: SpanOriginKind) -> ProvenanceFile
   because "Diagnostics blame the declaring fragment file whenever the AST span belongs to that area's file set, falling back to the primary file otherwise."
 {
-  | origin            | => file               |
-  | span_in_fragment  | => declaring_fragment |
-  | span_in_primary   | => primary_file       |
-  | span_outside_area | => primary_file       |
+  | origin                             | => file               |
+  | span_in_fragment                   | => declaring_fragment |
+  | span_in_primary, span_outside_area | => primary_file       |
 }
 
 rule cross_area_action_import_verdict(in_fragment: Bool, is_action_or_effect: Bool) -> FragmentVerdict
@@ -71,12 +66,8 @@ rule cross_area_action_import_verdict(in_fragment: Bool, is_action_or_effect: Bo
 grid seed_stability_verdict(c: SeedStabilityCase) -> SeedStabilityVerdict
   because "Canonical IR and arbitrary ordering ensure declaration moves and multi-file fragment splits never alter seeded exploration."
 {
-  | c                         | => verdict        |
-  | action_decl_reordered     | => stable_seed_ok |
-  | query_decl_reordered      | => stable_seed_ok |
-  | atom_and_entity_reordered | => stable_seed_ok |
-  | example_prefix_reordered  | => stable_seed_ok |
-  | multi_file_fragment_split | => stable_seed_ok |
+  | c                                                                                                                           | => verdict        |
+  | action_decl_reordered, query_decl_reordered, atom_and_entity_reordered, example_prefix_reordered, multi_file_fragment_split | => stable_seed_ok |
 }
 
 law fragments_preserve_single_writer [pure]

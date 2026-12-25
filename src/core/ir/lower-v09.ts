@@ -1,6 +1,15 @@
 import type { Expr } from '../ast.ts';
-import { decimalFoldClosed } from '../canon_core.rules.canon.ts';
-import { asDecimalType, decimalLiteralPrecision, isValidDecimalParams, MAX_DECIMAL_PRECISION } from '../checker/decimal-check.ts';
+import { checkCompositeDecimalFoldClosure } from '../checker/combinators.ts';
+import { someSemType } from '../type-walk.ts';
+import {
+  asDecimalType,
+  decimalFromIntPrecision,
+  decimalLiteralPrecision,
+  extractConstBigInt,
+  isDecimalType,
+  isValidDecimalParams,
+  MAX_DECIMAL_PRECISION,
+} from '../checker/decimal-check.ts';
 import { extractConstInt } from '../env.ts';
 import { pow10 } from '../eval/decimal.ts';
 import { isSubtype, lub, unwrapType, type SemType } from '../types.ts';
@@ -103,20 +112,12 @@ export function tryLowerCombinator(
         [itemParam, elemType],
       ]),
     );
-    const bodyHint = unwrapType(init.type).kind === 'decimal' ? undefined : init.type;
+    const bodyHint = someSemType(init.type, isDecimalType, { unwrap: true }) ? undefined : init.type;
     let body = lam !== null ? lowerExpr(lam.body, bodyCtx, bodyHint) : { kind: 'unit' as const, type: { kind: 'error' as const }, span };
-    const initU = unwrapType(init.type);
-    const bodyU = unwrapType(body.type);
+    const foldClosure = checkCompositeDecimalFoldClosure(init.type, body.type);
     let outType: SemType;
-    if (initU.kind === 'decimal' && bodyU.kind === 'decimal') {
-      const closure = decimalFoldClosed(initU.precision, initU.scale, bodyU.precision, bodyU.scale);
-      if (closure !== 'fold_closed_ok') {
-        outType = { kind: 'error' };
-      } else if (init.type.kind !== 'error' && body.type.kind !== 'error' && !isSubtype(body.type, init.type)) {
-        outType = lub(init.type, body.type) ?? init.type;
-      } else {
-        outType = init.type;
-      }
+    if (foldClosure.kind !== 'ok') {
+      outType = { kind: 'error' };
     } else if (init.type.kind !== 'error' && body.type.kind !== 'error' && !isSubtype(body.type, init.type)) {
       outType = lub(init.type, body.type) ?? init.type;
     } else {
@@ -133,8 +134,12 @@ export function tryLowerCombinator(
             [itemParam, elemType],
           ]),
         );
-        const recheckHint = unwrapType(curAcc).kind === 'decimal' ? undefined : curAcc;
+        const recheckHint = someSemType(curAcc, isDecimalType, { unwrap: true }) ? undefined : curAcc;
         body = lowerExpr(lam.body, widenedCtx, recheckHint);
+        if (checkCompositeDecimalFoldClosure(curAcc, body.type).kind !== 'ok') {
+          curAcc = { kind: 'error' };
+          break;
+        }
         if (body.type.kind === 'error' || isSubtype(body.type, curAcc)) break;
         const nextAcc = lub(curAcc, body.type);
         if (nextAcc === null || (isSubtype(nextAcc, curAcc) && isSubtype(curAcc, nextAcc))) break;
@@ -315,7 +320,9 @@ export function lowerV09BuiltinCall<C>(
       const args = rawArgs.map((a, i) => lowerExpr(a, ctx, i === 0 ? { kind: 'int' } : undefined));
       const scale = rawArgs[1] !== undefined ? extractConstInt(rawArgs[1]) : null;
       if (scale === null || scale < 0 || scale > MAX_DECIMAL_PRECISION) return { args, type: { kind: 'error' } };
-      return { args, type: { kind: 'decimal', precision: Math.min(MAX_DECIMAL_PRECISION, 19 + scale), scale } };
+      const constVal = rawArgs[0] !== undefined ? extractConstBigInt(rawArgs[0]) : null;
+      const precision = decimalFromIntPrecision(constVal, scale);
+      return { args, type: { kind: 'decimal', precision, scale } };
     }
     case 'abs_decimal': {
       const args = rawArgs.map(a => lowerExpr(a, ctx));

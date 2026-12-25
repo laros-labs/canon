@@ -168,7 +168,7 @@ export function tsZodWireSchemaPure(has_transform: boolean): boolean {
   return !has_transform;
 }
 export function whereShapeEmitsMeta(shape: WhereMetaShape): boolean {
-  return shape !== "meta_none" as const;
+  return (shape as string) !== "meta_none" as const;
 }
 export function zodOptionCombinator(opt_mode: ZodOptionMode): ZodOptionCombinator {
   switch (opt_mode) {
@@ -193,8 +193,7 @@ function fn_ts_app_codegen_check_exit(v_missing_files: boolean, v_stale_files: b
 
 function fn_ts_app_enum_companion_set(v_kind: _O_EnumLikeKind): { readonly members: boolean; readonly ordinal: boolean; readonly bounds: boolean; readonly ops: boolean } {
   switch (v_kind) {
-    case "enum_like_enum": return { members: true, ordinal: false, bounds: false, ops: false };
-    case "enum_like_subset": return { members: true, ordinal: false, bounds: false, ops: false };
+    case "enum_like_enum": case "enum_like_subset": return { members: true, ordinal: false, bounds: false, ops: false };
     case "enum_like_lattice": return { members: true, ordinal: true, bounds: true, ops: true };
   }
   throw new Error('Non-exhaustive match in oracle');
@@ -202,6 +201,6 @@ function fn_ts_app_enum_companion_set(v_kind: _O_EnumLikeKind): { readonly membe
 
 
 function fn_zod_union_combinator(v_is_untagged: boolean, v_one_of: boolean, v_single_string_tag: boolean, v_branch_count: bigint): _O_ZodUnionCombinator {
-  return v_branch_count <= 0n ? "zod_never" as const : v_branch_count === 1n ? "zod_single" as const : v_is_untagged || v_one_of ? "zod_xor" as const : v_single_string_tag ? "zod_discriminated_union" as const : "zod_union" as const;
+  return v_branch_count <= 0n ? "zod_never" as const : (v_branch_count as bigint) === 1n ? "zod_single" as const : v_is_untagged || v_one_of ? "zod_xor" as const : v_single_string_tag ? "zod_discriminated_union" as const : "zod_union" as const;
 }
 

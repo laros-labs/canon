@@ -43,6 +43,8 @@ When `features = ["app", "zod"]` is enabled, each generated `*.zod.canon.ts` sep
 
 - **`*WireSchema`**: Validates raw JSON wire payloads (`*Wire`). Decoded outputs feed pure `app` rules and `decode*`/`assert*` directly without re-coercing domain types.
 - **`*Codec`**: Transforms validated wire values into domain values (`*Domain`, for example `Set`, `Map`, `bigint`) for `store` and domain callers.
+- **Wire-only mode & codec splitting**: Set `[codegen.ts]` `wire_only = true` to omit `*Codec` exports, or configure `zod_codecs = "inline" | "split" | "none"` (using `zod_codec_file_suffix`, default `".zod-codec.canon.ts"`, when `"split"`). Generated Zod exports emit `/* @__PURE__ */` IIFE wrappers for tree-shaking and deduplicated `_depth_*` recursion helpers.
+- **Cross-area modular imports**: Configure `[codegen.ts.areas]` / `[codegen.ts.imports]` (`.zod.canon.ts`) and `[codegen.python]` `wire_only = true`, `[codegen.python.areas]` / `[codegen.python.imports]` (`_pydantic_canon.py`) to share cross-area types by module import rather than re-inlining them. Python modular emission preserves nominal class identity across package and script imports, prunes unreferenced private helper types, and caches `TypeAdapter` instances lazily.
 
 ## Direct JSON Schema Draft 2020-12 (`--target json-schema`)
 

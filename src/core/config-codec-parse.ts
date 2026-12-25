@@ -150,6 +150,7 @@ function parseVariantsOrEnumMap(
       }
     }
     if (
+      tagField !== undefined ||
       tag !== undefined ||
       fields !== undefined ||
       field_map !== undefined ||

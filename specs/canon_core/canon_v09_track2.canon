@@ -17,13 +17,10 @@ pub rule taint_join(a: TaintLevel, b: TaintLevel) -> TaintLevel
 pub grid ghost_sink_allowed(level: TaintLevel, sink: GhostSink) -> Bool
   because "Ghost values may only flow into ghost contexts (invariants, laws, examples, ghost rules/fields/blocks), never into runtime expressions, guards, returns, or mutations."
 {
-  | level       | sink             | => allowed |
-  | runtime     | _                | => true    |
-  | ghost_taint | ghost_context    | => true    |
-  | ghost_taint | runtime_expr     | => false   |
-  | ghost_taint | action_guard     | => false   |
-  | ghost_taint | action_return    | => false   |
-  | ghost_taint | runtime_mutation | => false   |
+  | level       | sink                                                        | => allowed |
+  | runtime     | _                                                           | => true    |
+  | ghost_taint | ghost_context                                               | => true    |
+  | ghost_taint | runtime_expr, action_guard, action_return, runtime_mutation | => false   |
 }
 
 pub grid pub_ghost_allowed(is_pub: Bool, is_ghost: Bool) -> Bool
@@ -41,7 +38,7 @@ pub rule decimal_params_valid(p: Int, s: Int) -> Bool
 
 pub rule decimal_add_precision_ok(p1: Int, s1: Int, p2: Int, s2: Int) -> Bool
   because "Decimal addition and subtraction require promoted precision max(p1 - s1, p2 - s2) + 1 + max(s1, s2) <= 38 (E329)."
-  = (if (p1 - s1) >= (p2 - s2) then (p1 - s1) else (p2 - s2)) + 1 + (if s1 >= s2 then s1 else s2) <= 38
+  = max_of([p1 - s1, p2 - s2], 0) + 1 + max_of([s1, s2], 0) <= 38
 
 pub rule decimal_mul_precision_ok(p1: Int, p2: Int) -> Bool
   because "Decimal multiplication requires promoted precision p1 + p2 <= 38 (E329)."

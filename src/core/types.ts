@@ -5,6 +5,19 @@ export * from './types-core.ts';
 export * from './types-cardinality.ts';
 export * from './type-walk.ts';
 
+export interface RecordWhereClause {
+  readonly expr: Expr;
+  readonly ownerArea: string;
+}
+
+export function getRecordWhereClauses(rec: Extract<SemType, { kind: 'record' }>): readonly RecordWhereClause[] | undefined {
+  return (rec as { readonly whereClauses?: readonly RecordWhereClause[] }).whereClauses;
+}
+
+export function setRecordWhereClauses(rec: Extract<SemType, { kind: 'record' }>, clauses: readonly RecordWhereClause[]): void {
+  (rec as { whereClauses?: readonly RecordWhereClause[] }).whereClauses = clauses;
+}
+
 function intLiteralOf(e: Expr): number | null {
   if (e.kind === 'int') {
     const n = Number(e.value);
@@ -168,7 +181,7 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
   }
 
   if (sub.kind === 'decimal' && sup.kind === 'decimal') {
-    return sub.scale === sup.scale;
+    return sub.precision <= sup.precision && sub.scale === sup.scale;
   }
   if (sub.kind === 'interval' && sup.kind === 'interval') {
     return isSubtype(sub.elem, sup.elem);

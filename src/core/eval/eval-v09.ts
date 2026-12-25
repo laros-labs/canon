@@ -1,4 +1,5 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { decimalFromIntPrecision } from '../checker/decimal-check.ts';
 import type { IrArea, IrCombinatorExpr, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import {
@@ -36,6 +37,16 @@ function asRoundingMode(v: CanonValue): RoundingMode {
 function asIntNumber(v: CanonValue, label: string): number {
   if (v.kind !== 'int') throw new EvalAbortError(`Expected Int ${label}, got ${v.kind}.`);
   return Number(v.value);
+}
+
+function extractConstIrBigInt(expr: IrExpr): bigint | null {
+  if (expr.kind === 'int') return expr.value;
+  if (expr.kind === 'unary' && expr.op === '-') {
+    const inner = extractConstIrBigInt(expr.operand);
+    return inner !== null ? -inner : null;
+  }
+  if (expr.kind === 'paren') return extractConstIrBigInt(expr.inner);
+  return null;
 }
 
 function wrapDecimalErr<T>(fn: () => T): T {
@@ -248,7 +259,8 @@ export function evalV09Builtin(
       const val = ev(args[0]!);
       const scale = asIntNumber(ev(args[1]!), 'scale');
       if (val.kind !== 'int') throw new EvalAbortError('decimal_from_int expects Int value.');
-      return wrapDecimalErr(() => decimalFromInt(val.value, scale));
+      const maxPrecision = decimalFromIntPrecision(extractConstIrBigInt(args[0]!), scale);
+      return wrapDecimalErr(() => decimalFromInt(val.value, scale, maxPrecision));
     }
     case 'abs_decimal': {
       const val = ev(args[0]!);

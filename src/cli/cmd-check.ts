@@ -247,6 +247,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       workspaceRoot,
       hygiene: cfgRes.config.hygiene,
       ...(changedFlag ? { changedBaseRef: 'HEAD' } : {}),
+      ...(noCache ? { noCache: true } : {}),
     });
     if (!secretRes.ok) {
       console.error(`canon check: secret scan failed: ${secretRes.error}`);

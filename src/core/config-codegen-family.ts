@@ -30,6 +30,9 @@ export type TsAppExportMode = 'auto' | 'pub_only';
 export type TsAppUnusedPubMode = 'off' | 'warn' | 'error';
 export type TsDecimalRuntime = 'builtin' | 'metior';
 
+export type TsZodCodecsMode = 'inline' | 'split' | 'none';
+export const DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX = '.zod-codec.canon.ts';
+
 export type TsFeatureName = 'app' | 'zod' | 'store' | 'oracle' | 'adapter';
 export type PyFeatureName = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
 
@@ -67,10 +70,13 @@ export interface TsFamilyCodegenConfig {
   readonly enum_prefixes?: Readonly<Record<string, string>>;
   readonly decimal_runtime?: TsDecimalRuntime;
   readonly zod_file_suffix?: string;
+  readonly zod_codecs?: TsZodCodecsMode;
+  readonly zod_codec_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
   readonly adapter_out_dir?: string;
   readonly pub_only?: boolean;
+  readonly wire_only?: boolean;
   readonly json_schema_ids?: boolean;
   readonly one_of?: boolean;
 }
@@ -80,13 +86,17 @@ export interface PythonFamilyCodegenConfig {
   readonly area_features?: Readonly<Record<string, readonly PyFeatureName[]>>;
   readonly out_dir?: string;
   readonly areas: Readonly<Record<string, string>>;
+  readonly imports?: Readonly<Record<string, string>>;
   readonly pydantic_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
   readonly adapter_out_dir?: string;
   readonly pub_only?: boolean;
+  readonly wire_only?: boolean;
   readonly json_schema_ids?: boolean;
   readonly one_of?: boolean;
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
 }
 
 const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
@@ -113,10 +123,13 @@ const ALLOWED_TS_FAMILY_KEYS = new Set([
   'enum_prefixes',
   'decimal_runtime',
   'zod_file_suffix',
+  'zod_codecs',
+  'zod_codec_file_suffix',
   'store_file_suffix',
   'adapter_file_suffix',
   'adapter_out_dir',
   'pub_only',
+  'wire_only',
   'json_schema_ids',
   'one_of',
 ]);
@@ -126,14 +139,27 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'area_features',
   'out_dir',
   'areas',
+  'imports',
   'pydantic_file_suffix',
   'store_file_suffix',
   'adapter_file_suffix',
   'adapter_out_dir',
   'pub_only',
+  'wire_only',
   'json_schema_ids',
   'one_of',
+  'enum_strip_prefix',
+  'enum_prefixes',
 ]);
+
+function readOptBool(t: Readonly<Record<string, TomlValue>>, section: string, key: string): boolean | undefined {
+  return t[key] !== undefined ? readTomlScalar(t[key], `${section}.${key}`, 'boolean', false) : undefined;
+}
+
+function readOptRelDir(t: Readonly<Record<string, TomlValue>>, section: string, key: string): string | undefined {
+  const raw = readTomlScalar(t[key], `${section}.${key}`, 'opt_string');
+  return raw !== undefined ? validateSafeRelDir(raw, `${section}.${key}`) : undefined;
+}
 
 function parseFeatureList<F extends string>(
   raw: TomlValue | undefined,
@@ -197,6 +223,8 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const intMode = parseEnumOption(t, section, 'int', ['bigint', 'number'] as const);
   const decimalRuntime = parseEnumOption(t, section, 'decimal_runtime', ['builtin', 'metior'] as const);
   const zodFileSuffix = parseTsSuffix(t.zod_file_suffix, `${section}.zod_file_suffix`, '".zod.canon.ts"');
+  const zodCodecs = parseEnumOption(t, section, 'zod_codecs', ['inline', 'split', 'none'] as const);
+  const zodCodecFileSuffix = parseTsSuffix(t.zod_codec_file_suffix, `${section}.zod_codec_file_suffix`, '".zod-codec.canon.ts"');
   const storeFileSuffix = parseTsSuffix(t.store_file_suffix, `${section}.store_file_suffix`, '".store.canon.ts"');
   const adapterFileSuffix = parseTsSuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '".adapter.canon.ts"');
   const rawAdapterOutDir = readTomlScalar(t.adapter_out_dir, `${section}.adapter_out_dir`, 'opt_string');
@@ -238,6 +266,7 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const enumStripPrefix =
     t.enum_strip_prefix !== undefined ? readTomlScalar(t.enum_strip_prefix, `${section}.enum_strip_prefix`, 'boolean', false) : undefined;
   const pubOnly = t.pub_only !== undefined ? readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', false) : undefined;
+  const wireOnly = readOptBool(t, section, 'wire_only');
   const jsonSchemaIds =
     t.json_schema_ids !== undefined ? readTomlScalar(t.json_schema_ids, `${section}.json_schema_ids`, 'boolean', false) : undefined;
   const oneOf = t.one_of !== undefined ? readTomlScalar(t.one_of, `${section}.one_of`, 'boolean', false) : undefined;
@@ -267,10 +296,13 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
     enum_prefixes: enumPrefixes,
     ...(decimalRuntime !== undefined ? { decimal_runtime: decimalRuntime } : {}),
     ...(zodFileSuffix !== undefined ? { zod_file_suffix: zodFileSuffix } : {}),
+    ...(zodCodecs !== undefined ? { zod_codecs: zodCodecs } : {}),
+    ...(zodCodecFileSuffix !== undefined ? { zod_codec_file_suffix: zodCodecFileSuffix } : {}),
     ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
     ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
     ...(adapterOutDir !== undefined ? { adapter_out_dir: adapterOutDir } : {}),
     ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
+    ...(wireOnly !== undefined ? { wire_only: wireOnly } : {}),
     ...(jsonSchemaIds !== undefined ? { json_schema_ids: jsonSchemaIds } : {}),
     ...(oneOf !== undefined ? { one_of: oneOf } : {}),
   };
@@ -284,22 +316,35 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
 
   const features = parseFeatureList(t.features, `${section}.features`, 'fam_python', PY_FEATURE_NAMES);
   const areaFeatures = parseAreaFeaturesTable(t.area_features, `${section}.area_features`, 'fam_python', PY_FEATURE_NAMES);
-  const rawOutDir = readTomlScalar(t.out_dir, `${section}.out_dir`, 'opt_string');
-  const outDir = rawOutDir !== undefined ? validateSafeRelDir(rawOutDir, `${section}.out_dir`) : undefined;
+  const outDir = readOptRelDir(t, section, 'out_dir');
   const areas = parseAreasTable(t.areas, `${section}.areas`);
+  const imports = t.imports !== undefined ? parseImportsTable(t.imports, `${section}.imports`) : undefined;
   const pydanticFileSuffix = parsePySuffix(t.pydantic_file_suffix, `${section}.pydantic_file_suffix`, '"_pydantic_canon.py"');
   const storeFileSuffix = parsePySuffix(t.store_file_suffix, `${section}.store_file_suffix`, '"_store_canon.py"');
   const adapterFileSuffix = parsePySuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '"_adapter_canon.py"');
-  const pubOnly = t.pub_only !== undefined ? readTomlScalar(t.pub_only, `${section}.pub_only`, 'boolean', false) : undefined;
+  const adapterOutDir = readOptRelDir(t, section, 'adapter_out_dir');
+  const pubOnly = readOptBool(t, section, 'pub_only');
+  const wireOnly = readOptBool(t, section, 'wire_only');
+  const jsonSchemaIds = readOptBool(t, section, 'json_schema_ids');
+  const oneOf = readOptBool(t, section, 'one_of');
+  const enumStripPrefix = readOptBool(t, section, 'enum_strip_prefix');
+  const enumPrefixes = t.enum_prefixes !== undefined ? parseEnumPrefixesTable(t.enum_prefixes, `${section}.enum_prefixes`) : undefined;
 
   return {
     ...(features !== undefined ? { features } : {}),
     ...(areaFeatures !== undefined ? { area_features: areaFeatures } : {}),
     ...(outDir !== undefined ? { out_dir: outDir } : {}),
     areas,
+    ...(imports !== undefined ? { imports } : {}),
     ...(pydanticFileSuffix !== undefined ? { pydantic_file_suffix: pydanticFileSuffix } : {}),
     ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
     ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
+    ...(adapterOutDir !== undefined ? { adapter_out_dir: adapterOutDir } : {}),
     ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
+    ...(wireOnly !== undefined ? { wire_only: wireOnly } : {}),
+    ...(jsonSchemaIds !== undefined ? { json_schema_ids: jsonSchemaIds } : {}),
+    ...(oneOf !== undefined ? { one_of: oneOf } : {}),
+    ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
+    ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
   };
 }

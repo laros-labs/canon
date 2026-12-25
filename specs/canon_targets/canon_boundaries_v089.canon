@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 fragment area canon_typescript
 
@@ -70,4 +70,41 @@ example "v0.8.9 extended boundary rules hold"
   expect forbid_import_verdict(true, true)
   expect not forbid_import_verdict(true, false)
   expect not forbid_import_verdict(false, true)
+}
+
+record FolderScope {
+  in_folders: Bool
+  in_except: Bool
+}
+
+record RelativeExtRule {
+  ...FolderScope
+  is_relative: Bool
+  has_allowed_ext: Bool
+}
+
+type ScopedBoundaryCheck = ext_check { ...FolderScope, is_relative: Bool, has_allowed_ext: Bool } | forbid_check { ...FolderScope, matches_forbidden: Bool }
+
+rule scoped_boundary_fails(c: ScopedBoundaryCheck) -> Bool
+  because "Evaluates folder-scoped relative extension (E520) and forbidden import (E522) checks using shared FolderScope mixin fields."
+  = match c {
+    | ext_check { let in_folders, let in_except, let is_relative, let has_allowed_ext } => relative_ext_verdict(boundary_rule_applies(in_folders, in_except), is_relative, has_allowed_ext)
+    | forbid_check { let in_folders, let in_except, let matches_forbidden } => forbid_import_verdict(boundary_rule_applies(in_folders, in_except), matches_forbidden)
+  }
+
+law scoped_boundary_mixin_equiv [pure]
+  because "FolderScope mixin in RelativeExtRule and ScopedBoundaryCheck agrees with boundary_rule_applies, relative_ext_verdict, and forbid_import_verdict."
+{
+  for any in_f: Bool, in_ex: Bool, is_rel: Bool, has_ext: Bool, bad_imp: Bool:
+    scoped_boundary_fails(ext_check { in_folders: in_f, in_except: in_ex, is_relative: is_rel, has_allowed_ext: has_ext }) == relative_ext_verdict(boundary_rule_applies(in_f, in_ex), is_rel, has_ext) and scoped_boundary_fails(forbid_check { in_folders: in_f, in_except: in_ex, matches_forbidden: bad_imp }) == forbid_import_verdict(boundary_rule_applies(in_f, in_ex), bad_imp)
+}
+
+example "folder-scoped boundary rules compose via ...FolderScope mixin"
+  because "Verifies record and union variant spread of FolderScope across E520 and E522 checks."
+{
+  let r = RelativeExtRule { in_folders: true, in_except: false, is_relative: true, has_allowed_ext: false }
+  expect scoped_boundary_fails(ext_check { in_folders: r.in_folders, in_except: r.in_except, is_relative: r.is_relative, has_allowed_ext: r.has_allowed_ext })
+  expect not scoped_boundary_fails(ext_check { in_folders: true, in_except: true, is_relative: true, has_allowed_ext: false })
+  expect scoped_boundary_fails(forbid_check { in_folders: true, in_except: false, matches_forbidden: true })
+  expect not scoped_boundary_fails(forbid_check { in_folders: true, in_except: true, matches_forbidden: true })
 }

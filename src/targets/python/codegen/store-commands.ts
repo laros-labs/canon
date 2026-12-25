@@ -6,7 +6,7 @@ import { unwrapType } from '../../../core/types.ts';
 import { emitBatchBuilderClass } from './store-batch-builder.ts';
 import { compileExprAsync } from './store-commands-expr-ast.ts';
 import { emitAccessPathFetch, lookupEnt, nextTmp, ordMapForType, tupleLit, withRow, withVar, type CmdCtx } from './store-commands-expr.ts';
-import { collectPyStoreReachable, PY_STORE_COMMANDS_RUNTIME } from './store-commands-runtime.ts';
+import { collectPyStoreReachable, compilePatternCondPy, PY_STORE_COMMANDS_RUNTIME } from './store-commands-runtime.ts';
 import { entityKeyStr, pySafeIdent, pyStoreType, toPascal, toSnake, type StoreAreaMeta } from './store-types.ts';
 
 const isPubDecl = (meta: StoreAreaMeta, kind: 'ActionDecl' | 'QueryDecl', name: string) =>
@@ -90,9 +90,9 @@ function emitPreEffects(lines: string[], pad: string, preEffects: readonly IrPre
       const ent = lookupEnt(c.meta, pe.entityArea, pe.entityName);
       if (ent === undefined) continue;
       const vn = nextTmp(c, `_${pySafeIdent(pe.name)}`),
+        rowVar = nextTmp(c, '_crow'),
+        keyAttr = pySafeIdent(ent.keyField),
         emitC = (p: string): void => {
-          const rowVar = nextTmp(c, '_crow'),
-            keyAttr = pySafeIdent(ent.keyField);
           lines.push(
             `${p}${rowVar} = ${ent.rowClass}(${pe.fields.map(f => `${pySafeIdent(f.name)}=${compileExprAsync(lines, p, f.value, c)}`).join(', ')})`,
             `${p}_batch.stage_create(${JSON.stringify(ent.name)}, ${rowVar}.${keyAttr}, ${rowVar})`,
@@ -102,8 +102,11 @@ function emitPreEffects(lines: string[], pad: string, preEffects: readonly IrPre
       if (pe.when !== undefined) {
         lines.push(`${pad}${vn}: Any = None`, `${pad}if (${compileExprAsync(lines, pad, pe.when, c)}):`);
         emitC(`${pad}    `);
-      } else emitC(pad);
-      c = withVar(c, pe.name, vn);
+        c = withVar(c, pe.name, vn);
+      } else {
+        emitC(pad);
+        c = withRow(c, pe.name, vn, ent, rowVar);
+      }
     } else if (pe.kind === 'create_each') {
       const ent = lookupEnt(c.meta, c.meta.area.areaName, pe.entityName);
       if (ent === undefined) continue;
@@ -124,7 +127,7 @@ function emitPreEffects(lines: string[], pad: string, preEffects: readonly IrPre
       const ceOm = ordMapForType(pe.itemType, c);
       lines.push(
         pe.collectionKind === 'set'
-          ? `${pad}${vn} = tuple(sorted(${bufVar}, key=lambda _p: ${ceOm !== null ? `${ceOm}[_p[0]]` : '_p[0]'}))`
+          ? `${pad}${vn} = tuple(sorted(${bufVar}, key=lambda _p: _canon_sem_key(_p[0]${ceOm !== null ? `, ${ceOm}` : ''})))`
           : `${pad}${vn} = tuple(${bufVar})`,
       );
       c = withVar(c, pe.name, vn);
@@ -195,10 +198,11 @@ function emitEffects(lines: string[], pad: string, effects: readonly IrEffect[],
     } else if (eff.kind === 'for_each_in') {
       const iterCode = compileExprAsync(lines, pad, eff.iter, ctx),
         itVar = nextTmp(ctx, `_${pySafeIdent(eff.item)}`),
-        rawIter = nextTmp(ctx, '_iter');
+        rawIter = nextTmp(ctx, '_iter'),
+        om = ordMapForType(eff.itemType, ctx);
       lines.push(
         `${pad}${rawIter} = ${iterCode}`,
-        `${pad}if isinstance(${rawIter}, (set, frozenset)): ${rawIter} = sorted(${rawIter})`,
+        `${pad}if isinstance(${rawIter}, (set, frozenset)): ${rawIter} = sorted(${rawIter}, key=lambda _x: _canon_sem_key(_x${om !== null ? `, ${om}` : ''}))`,
         `${pad}for ${itVar} in ${rawIter}:`,
       );
       emitEffects(lines, `${pad}    `, eff.effects, withVar(ctx, eff.item, itVar));
@@ -212,24 +216,58 @@ function emitRuleHelper(lines: string[], r: IrRule, ctx0: CmdCtx): void {
     ...r.params.map(p => `${pySafeIdent(`v_${p.name}`)}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`),
   ].join(', ');
   lines.push(
-    `async def _rule_${toSnake(r.name)}(${paramStr}) -> Any:`,
+    `async def _rule_${toSnake(r.name)}(${paramStr}, *, _in_next: bool = False) -> Any:`,
     '    _tx = _batch.tx',
     '    _pre_state = await _batch.read_state()',
   );
-  let ctx: CmdCtx = { ...ctx0, ownerName: r.name };
+  let ctx: CmdCtx = { ...ctx0, ownerName: r.name, dynamicInNext: true };
   for (const p of r.params) ctx = withVar(ctx, p.name, pySafeIdent(`v_${p.name}`));
   if (r.body.kind === 'expr') {
     lines.push(`    return ${compileExprAsync(lines, '    ', r.body.expr, ctx)}`, '');
     return;
   }
+  for (const sk of r.body.skips) {
+    lines.push(
+      `    if (${compileExprAsync(lines, '    ', sk.condition, ctx)}):`,
+      `        raise SpecPreconditionError(${JSON.stringify(`${r.sourceKind} "${r.name}" hit a skipped input.`)})`,
+    );
+  }
   for (const br of r.body.branches) {
-    if (br.condition !== undefined) {
-      lines.push(`    if (${compileExprAsync(lines, '    ', br.condition, ctx)}):`);
+    const bindings = new Map<string, string>();
+    const patConds: string[] = [];
+    if (br.patterns !== undefined) {
+      for (let i = 0; i < br.patterns.length; i++) {
+        const pVar = pySafeIdent(`v_${r.params[i]!.name}`);
+        const cond = compilePatternCondPy(br.patterns[i]!, pVar, bindings, ctx.txPlan);
+        if (cond !== 'True') patConds.push(cond);
+      }
+    }
+    const emitOutcome = (p: string, brCtx: CmdCtx): void => {
       lines.push(
         br.outcome.kind === 'expr'
-          ? `        return ${compileExprAsync(lines, '        ', br.outcome.expr, ctx)}`
-          : '        raise SpecPreconditionError("Unresolved hole")',
+          ? `${p}return ${compileExprAsync(lines, p, br.outcome.expr, brCtx)}`
+          : `${p}raise SpecPreconditionError("Unresolved hole")`,
       );
+    };
+    const emitBodyWithBindings = (p: string): void => {
+      let brCtx = ctx;
+      for (const [bn, be] of bindings) {
+        const bv = nextTmp(brCtx, `_${pySafeIdent(bn)}`);
+        lines.push(`${p}${bv} = ${be}`);
+        brCtx = withVar(brCtx, bn, bv);
+      }
+      if (br.condition !== undefined) {
+        lines.push(`${p}if (${compileExprAsync(lines, p, br.condition, brCtx)}):`);
+        emitOutcome(`${p}    `, brCtx);
+      } else {
+        emitOutcome(p, brCtx);
+      }
+    };
+    if (patConds.length > 0) {
+      lines.push(`    if (${patConds.join(' and ')}):`);
+      emitBodyWithBindings('        ');
+    } else {
+      emitBodyWithBindings('    ');
     }
   }
   lines.push(
@@ -243,11 +281,11 @@ function emitQuery(lines: string[], q: IrQuery, fnName: string, ctx0: CmdCtx, is
     pDecls = q.params.map((p, i) => `${pNames[i]!}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`);
   const impl = `_query_${fnName}`;
   lines.push(
-    `async def ${impl}(_batch: SimultaneousBatchBuilder${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}) -> Any:`,
+    `async def ${impl}(_batch: SimultaneousBatchBuilder${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}, *, _in_next: bool = False) -> Any:`,
     '    _tx = _batch.tx',
     '    _pre_state = await _batch.read_state()',
   );
-  let ctx: CmdCtx = { ...ctx0, ownerName: q.name };
+  let ctx: CmdCtx = { ...ctx0, ownerName: q.name, dynamicInNext: true };
   for (let i = 0; i < q.params.length; i++) ctx = withVar(ctx, q.params[i]!.name, pNames[i]!);
   for (const req of q.requires)
     lines.push(

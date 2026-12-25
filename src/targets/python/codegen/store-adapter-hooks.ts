@@ -1,34 +1,7 @@
 import type { ProgramEnv } from '../../../core/env.ts';
 import { pyAdapterRequiresGhostWitness } from '../canon_python.rules.canon.ts';
+import { emitValueMapperExpr, PY_ADAPTER_HOOKS_MAP_HELPERS } from './store-adapter-hooks-map.ts';
 import { pySafeIdent, pyStoreType, topoSortEntities, toPascal, type StoreAreaMeta } from './store-types.ts';
-
-function emitValueMapperExpr(
-  valExpr: string,
-  t: import('../../../core/types.ts').SemType,
-  localAreaName: string,
-  handleMapVar: string,
-): string {
-  const u = ((): import('../../../core/types.ts').SemType => {
-    let cur = t;
-    while (cur.kind === 'refined_alias') cur = cur.base;
-    return cur;
-  })();
-  if (u.kind === 'entity') {
-    if (u.area !== localAreaName) return valExpr;
-    return `${handleMapVar}[${JSON.stringify(u.name)}][${valExpr}]`;
-  }
-  if (u.kind === 'option') {
-    const inner = emitValueMapperExpr('_x', u.elem, localAreaName, handleMapVar);
-    if (inner === '_x') return valExpr;
-    return `(None if (${valExpr}) is None else (lambda _x: ${inner})(${valExpr}))`;
-  }
-  if (u.kind === 'list' || u.kind === 'set') {
-    const inner = emitValueMapperExpr('_x', u.elem, localAreaName, handleMapVar);
-    if (inner === '_x') return valExpr;
-    return `tuple((lambda _x: ${inner})(_x) for _x in (${valExpr}))`;
-  }
-  return valExpr;
-}
 
 /** Emits Track 4B `<area>_adapter_hooks_canon.py` from UNSTRIPPED IR. */
 export function emitStoreAdapterHooksPy(meta: StoreAreaMeta, program: ProgramEnv): string {
@@ -75,6 +48,7 @@ export function emitStoreAdapterHooksPy(meta: StoreAreaMeta, program: ProgramEnv
     '        return row.get(name, default)',
     '    return getattr(row, name, default)',
     '',
+    PY_ADAPTER_HOOKS_MAP_HELPERS,
     '',
   ];
 

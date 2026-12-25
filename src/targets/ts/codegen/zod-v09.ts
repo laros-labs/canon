@@ -7,14 +7,77 @@
  */
 
 import type { Expr } from '../../../core/ast-expr.ts';
-import { wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import type { CodecOptions } from '../../../core/config-codec.ts';
+import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { resolveIntervalCompareStrategyForType } from '../../../core/ir/wire-plan/shape.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { TS_ISO_DURATION_RE, TS_PARSE_ISO_DURATION_HELPER_LINES } from '../shared/temporal.ts';
 import { lowerWhereToZodChains } from './zod-refinements.ts';
 
 export type TsZodDecimalRuntime = 'builtin' | 'metior';
+
+export type TsMapKeyModeSpec =
+  | 'default'
+  | 'decimal'
+  | 'timestamp'
+  | { readonly tuple: readonly TsMapKeyModeSpec[] }
+  | { readonly list: TsMapKeyModeSpec }
+  | { readonly set: TsMapKeyModeSpec }
+  | { readonly map: readonly [TsMapKeyModeSpec, TsMapKeyModeSpec] }
+  | { readonly record: Readonly<Record<string, TsMapKeyModeSpec>> };
+
+/** Derives recursive map-key canonicalization descriptor (including `Set`, `Map`, and nested records). */
+export function tsMapKeyModeSpec(
+  t: SemType,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+  seen: ReadonlySet<string> = new Set(),
+): TsMapKeyModeSpec {
+  const u = unwrapType(t);
+  if (u.kind === 'option') return tsMapKeyModeSpec(u.elem, meta, codecForType(u.elem, meta, opts), seen);
+  if (u.kind === 'decimal') return 'decimal';
+  if (u.kind === 'timestamp') {
+    const tOpts = codecForType(u, meta, opts);
+    return tOpts.temporal === 'iso_string' || tOpts.temporal === 'temporal_api' ? 'timestamp' : 'default';
+  }
+  if (u.kind === 'tuple') {
+    const elems = u.elems.map(el => tsMapKeyModeSpec(el, meta, codecForType(el, meta, opts), seen));
+    return elems.some(m => m !== 'default') ? { tuple: elems } : 'default';
+  }
+  if (u.kind === 'list') {
+    const inner = tsMapKeyModeSpec(u.elem, meta, codecForType(u.elem, meta, opts), seen);
+    return inner !== 'default' ? { list: inner } : 'default';
+  }
+  if (u.kind === 'set') {
+    return { set: tsMapKeyModeSpec(u.elem, meta, codecForType(u.elem, meta, opts), seen) };
+  }
+  if (u.kind === 'map') {
+    return {
+      map: [
+        tsMapKeyModeSpec(u.key, meta, codecForType(u.key, meta, opts), seen),
+        tsMapKeyModeSpec(u.value, meta, codecForType(u.value, meta, opts), seen),
+      ],
+    };
+  }
+  if (u.kind === 'record') {
+    const rk = u.name !== undefined ? `${u.area ?? ''}::${u.name}` : undefined;
+    if (rk !== undefined && seen.has(rk)) return 'default';
+    const nextSeen = rk !== undefined ? new Set([...seen, rk]) : seen;
+    const rOpts = codecForType(u, meta, meta.byAreaName?.get(u.area ?? '') ?? meta.areaCodec);
+    const fields: Record<string, TsMapKeyModeSpec> = {};
+    for (const [fn, ft] of u.fields) {
+      if (u.restField !== undefined && fn === u.restField.name) continue;
+      const fm = tsMapKeyModeSpec(ft, meta, codecForType(ft, meta, rOpts), nextSeen);
+      if (fm !== 'default') {
+        const wk = resolveWireFieldName(fn, rOpts);
+        fields[wk] = fm;
+        if (fn !== wk) fields[fn] = fm;
+      }
+    }
+    return Object.keys(fields).length > 0 ? { record: fields } : 'default';
+  }
+  return 'default';
+}
 
 /** Builds a regex source matching canonical fixed-scale `Decimal(P, S)` strings. */
 export function decimalFixedRegexSource(precision: number, scale: number): string {
@@ -193,7 +256,7 @@ export function appendZodV09Helpers(
 ): void {
   if (flags.usesMapDupCheck) {
     lines.push(
-      'type _CanonMapKeyMode = "default" | "decimal" | "timestamp" | { readonly tuple: readonly _CanonMapKeyMode[] } | { readonly list: _CanonMapKeyMode };',
+      'type _CanonMapKeyMode = "default" | "decimal" | "timestamp" | { readonly tuple: readonly _CanonMapKeyMode[] } | { readonly list: _CanonMapKeyMode } | { readonly set: _CanonMapKeyMode } | { readonly map: readonly [_CanonMapKeyMode, _CanonMapKeyMode] } | { readonly record: Readonly<Record<string, _CanonMapKeyMode>> };',
       'function _canonMapKey(v: unknown, mode: _CanonMapKeyMode = "default"): string {',
       '  if (typeof v === "bigint") return `b:${v.toString()}`;',
       '  if (typeof v === "number") return Object.is(v, -0) ? "n:0" : `n:${String(v)}`;',
@@ -211,7 +274,18 @@ export function appendZodV09Helpers(
       '    return `s:${JSON.stringify(v)}`;',
       '  }',
       '  if (v instanceof Uint8Array) return `u8:${Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("")}`;',
+      '  if (v instanceof Set) {',
+      '    const _sm: _CanonMapKeyMode = typeof mode === "object" && "set" in mode ? mode.set : typeof mode === "object" && "list" in mode ? mode.list : "default";',
+      '    return `set:[${Array.from(v, (_el) => _canonMapKey(_el, _sm)).sort().join(",")}]`;',
+      '  }',
+      '  if (v instanceof Map) {',
+      '    const _km: _CanonMapKeyMode = typeof mode === "object" && "map" in mode ? mode.map[0] : "default";',
+      '    const _vm: _CanonMapKeyMode = typeof mode === "object" && "map" in mode ? mode.map[1] : "default";',
+      '    return `map:[${Array.from(v.entries(), ([_k, _v]) => `[${_canonMapKey(_k, _km)},${_canonMapKey(_v, _vm)}]`).sort().join(",")}]`;',
+      '  }',
       '  if (Array.isArray(v)) {',
+      '    if (typeof mode === "object" && "set" in mode) return `set:[${v.map((_el) => _canonMapKey(_el, mode.set)).sort().join(",")}]`;',
+      '    if (typeof mode === "object" && "map" in mode) return `map:[${v.map((_p) => Array.isArray(_p) ? `[${_canonMapKey(_p[0], mode.map[0])},${_canonMapKey(_p[1], mode.map[1])}]` : _canonMapKey(_p)).sort().join(",")}]`;',
       '    const _em = (i: number): _CanonMapKeyMode => typeof mode === "object" && "tuple" in mode ? (mode.tuple[i] ?? "default") : typeof mode === "object" && "list" in mode ? mode.list : "default";',
       '    return `[${v.map((_el, _i) => _canonMapKey(_el, _em(_i))).join(",")}]`;',
       '  }',
@@ -229,8 +303,9 @@ export function appendZodV09Helpers(
       '      const _ds = String(_o);',
       '      if (/^-?[0-9]+(?:\\.[0-9]+)?$/.test(_ds)) { const _neg = _ds.startsWith("-"); const _abs = (_neg ? _ds.slice(1) : _ds).replace(/^0+(?=\\d)/, ""); const _n = _abs.includes(".") ? _abs.replace(/\\.?0+$/, "") : _abs; return `num:${_n === "0" ? "0" : `${_neg ? "-" : ""}${_n}`}`; }',
       '    }',
+      '    const _fm = (k: string): _CanonMapKeyMode => typeof mode === "object" && "record" in mode ? (mode.record[k] ?? "default") : "default";',
       '    const _ks = Object.keys(_o).sort();',
-      '    return `{${_ks.map((_k) => `${JSON.stringify(_k)}:${_canonMapKey(_o[_k])}`).join(",")}}`;',
+      '    return `{${_ks.map((_k) => `${JSON.stringify(_k)}:${_canonMapKey(_o[_k], _fm(_k))}`).join(",")}}`;',
       '  }',
       '  return JSON.stringify(v);',
       '}',

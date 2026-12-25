@@ -1,4 +1,4 @@
-canon 0.8
+canon 0.9
 
 area canon_cli
   owns code "src/cli/"
@@ -65,7 +65,7 @@ rule selected_spec_files(explicit_files: List<String>, discovered_files: List<St
   because "File-based commands use explicit spec paths when present and discovery otherwise."
   = if len(explicit_files) > 0 then explicit_files else discovered_files
 
-pub rule codegen_output_dir(explicit_dir: Option<String>, configured_dir: Option<String>) -> String
+pub rule codegen_output_dir(explicit_dir: String?, configured_dir: String?) -> String
   because "Codegen prefers the output flag, then the manifest gen_dir resolved for the workspace, then the current directory."
   = unwrap_or(explicit_dir, unwrap_or(configured_dir, "."))
 
@@ -90,13 +90,11 @@ pub grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool
 pub grid check_exit_code(request_valid: Bool, outcome: CheckOutcome, governance_failed: Bool) -> CliExitCode
   because "An invalid check request exits 2. Compiler errors or governance failures exit 1, and clean or warnings-only checks exit 0."
 {
-  | request_valid | outcome        | governance_failed | => exit_code           |
-  | false         | _              | _                 | => exit_usage_or_block |
-  | true          | errors_present | _                 | => exit_spec_failure   |
-  | true          | warnings_only  | true              | => exit_spec_failure   |
-  | true          | clean          | true              | => exit_spec_failure   |
-  | true          | warnings_only  | false             | => exit_ok             |
-  | true          | clean          | false             | => exit_ok             |
+  | request_valid | outcome              | governance_failed | => exit_code           |
+  | false         | _                    | _                 | => exit_usage_or_block |
+  | true          | errors_present       | _                 | => exit_spec_failure   |
+  | true          | warnings_only, clean | true              | => exit_spec_failure   |
+  | true          | warnings_only, clean | false             | => exit_ok             |
 }
 
 pub grid fmt_exit_code(inputs_valid: Bool, check_only: Bool, has_changes: Bool, writes_completed: Bool) -> CliExitCode
@@ -130,7 +128,7 @@ pub grid diff_exit_code(report_available: Bool, strict_mode: Bool, has_errors: B
   | true             | false       | _          | => exit_ok             |
 }
 
-rule symbol_change(base_symbol: Option<String>, head_symbol: Option<String>, cell_flip: Bool) -> DiffChangeKind by priority
+rule symbol_change(base_symbol: String?, head_symbol: String?, cell_flip: Bool) -> DiffChangeKind by priority
   because "A declaration is compared by normalized AST and any changed shared grid cell. Comments and formatting alone preserve the symbol."
 {
   when base_symbol == none and head_symbol == none => unchanged_sym
@@ -140,11 +138,11 @@ rule symbol_change(base_symbol: Option<String>, head_symbol: Option<String>, cel
   otherwise => unchanged_sym
 }
 
-rule grid_cell_flipped(base_outcome: Option<String>, head_outcome: Option<String>) -> Bool
+rule grid_cell_flipped(base_outcome: String?, head_outcome: String?) -> Bool
   because "Only shared inputs with evaluated outcomes on both sides can produce grid flips."
   = base_outcome != none and head_outcome != none and base_outcome != head_outcome
 
-rule wildcard_absorbed(added_variant: Bool, matched_catch_all: Bool) -> Option<String>
+rule wildcard_absorbed(added_variant: Bool, matched_catch_all: Bool) -> String?
   because "A new variant falling through to a wildcard, catch-all pattern, or otherwise clause produces W307."
   = if added_variant and matched_catch_all then some("W307") else none
 
@@ -171,7 +169,7 @@ grid strict_diff_decision_check(strict_flag: Bool, gov_enabled: Bool, require_de
   | true        | true        | true              | in MutatedClass   | true               | true            | => gov_ok                |
 }
 
-rule governance_severity(g: GovernanceDiag) -> Option<DiagnosticSeverity>
+rule governance_severity(g: GovernanceDiag) -> DiagnosticSeverity?
   because "Superseded decision references warn (W702) while unapproved spec changes fail (E701)."
   = match g {
     | gov_ok => none
@@ -190,16 +188,13 @@ pub rule governance_verifier_called(enabled: Bool, verify_command_present: Bool,
 grid task_verify_exit_code(invocation_ok: Bool, contract_verdict: TaskContractVerdict, repro_verdict: ReproOutcomeVerdict, check_outcome: CheckOutcome, tests_passed: Bool) -> CliExitCode
   because "canon task verify exits 2 on invalid CLI usage, exits 1 when contract shape, red-to-green repro, static check errors, or runtime tests fail, and exits 0 when all gates pass."
 {
-  | invocation_ok | contract_verdict | repro_verdict    | check_outcome  | tests_passed | => exit_code           |
-  | false         | _                | _                | _              | _            | => exit_usage_or_block |
-  | true          | invalid_e703     | _                | _              | _            | => exit_spec_failure   |
-  | true          | valid_contract   | base_passes_e707 | _              | _            | => exit_spec_failure   |
-  | true          | valid_contract   | head_fails_e708  | _              | _            | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified   | errors_present | _            | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified   | warnings_only  | false        | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified   | clean          | false        | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified   | warnings_only  | true         | => exit_ok             |
-  | true          | valid_contract   | repro_verified   | clean          | true         | => exit_ok             |
+  | invocation_ok | contract_verdict | repro_verdict                     | check_outcome        | tests_passed | => exit_code           |
+  | false         | _                | _                                 | _                    | _            | => exit_usage_or_block |
+  | true          | invalid_e703     | _                                 | _                    | _            | => exit_spec_failure   |
+  | true          | valid_contract   | base_passes_e707, head_fails_e708 | _                    | _            | => exit_spec_failure   |
+  | true          | valid_contract   | repro_verified                    | errors_present       | _            | => exit_spec_failure   |
+  | true          | valid_contract   | repro_verified                    | warnings_only, clean | false        | => exit_spec_failure   |
+  | true          | valid_contract   | repro_verified                    | warnings_only, clean | true         | => exit_ok             |
 }
 
 rule example_step_blocks_cli(verdict: ExampleStepVerdict) -> Bool
@@ -235,13 +230,12 @@ grid interpreter_startup_verdict(startup_ok: Bool) -> CliExitCode
 grid ratchet_cli_policy(mode: RatchetCliMode, state_kind: RatchetWorkspaceState) -> RatchetCliOutcome
   because "canon check ignores ratchet unless --ratchet is passed; --ratchet exits 2 when baseline is missing, 1 on regressions, 0 when clean or improved; --ratchet-update writes baseline and exits 0."
 {
-  | mode           | state_kind                 | => outcome                 |
-  | plain_check    | _                          | => exit_0_no_write         |
-  | ratchet_check  | no_baseline_no_warnings    | => exit_2_missing_baseline |
-  | ratchet_check  | no_baseline_with_warnings  | => exit_2_missing_baseline |
-  | ratchet_check  | baseline_clean_or_improved | => exit_0_no_write         |
-  | ratchet_check  | baseline_regressed         | => exit_1_no_write         |
-  | ratchet_update | _                          | => exit_0_wrote_baseline   |
+  | mode           | state_kind                                         | => outcome                 |
+  | plain_check    | _                                                  | => exit_0_no_write         |
+  | ratchet_check  | no_baseline_no_warnings, no_baseline_with_warnings | => exit_2_missing_baseline |
+  | ratchet_check  | baseline_clean_or_improved                         | => exit_0_no_write         |
+  | ratchet_check  | baseline_regressed                                 | => exit_1_no_write         |
+  | ratchet_update | _                                                  | => exit_0_wrote_baseline   |
 }
 
 grid workspace_target_selection_policy(manifest_targets: ManifestTargetConfig, cli_override: CliTargetOverride) -> ResolvedTargetSet

@@ -158,6 +158,7 @@ function simulatePatchForFile(
 function parseAndCheckSpecSet(
   files: readonly SourceFileInput[],
   draft = false,
+  manifestCodec?: CanonConfig['codec'],
 ): { readonly diagnostics: readonly Diagnostic[]; readonly program: ProgramEnv } {
   const parsed: CheckedFileInput[] = [];
   const diags: Diagnostic[] = [];
@@ -166,19 +167,19 @@ function parseAndCheckSpecSet(
     diags.push(...res.diagnostics);
     if (res.ast !== null) parsed.push({ file: f.path, ast: res.ast });
   }
-  const checked = checkProgram(parsed, { draft });
+  const checked = checkProgram(parsed, { draft, ...(manifestCodec !== undefined ? { manifestCodec } : {}) });
   diags.push(...checked.diagnostics);
   return { diagnostics: diags, program: checked.program };
 }
 
 export function getOrBuildHeadProgram(ctx: TaskHookContext): ProgramEnv {
   if (ctx.headProgram !== undefined) return ctx.headProgram;
-  return parseAndCheckSpecSet(ctx.headSpecFiles, ctx.contract?.verify.draft === true).program;
+  return parseAndCheckSpecSet(ctx.headSpecFiles, ctx.contract?.verify.draft === true, ctx.config.codec).program;
 }
 
 function getOrBuildBaseProgram(ctx: TaskHookContext): ProgramEnv {
   if (ctx.baseProgram !== undefined) return ctx.baseProgram;
-  return parseAndCheckSpecSet(ctx.baseSpecFiles, ctx.contract?.verify.draft === true).program;
+  return parseAndCheckSpecSet(ctx.baseSpecFiles, ctx.contract?.verify.draft === true, ctx.config.codec).program;
 }
 
 /** Evaluates an Edit/Write/patch tool call against active task self-locks, code scope, and in-memory spec AST diff. */
@@ -252,7 +253,7 @@ export function evaluateTaskEditTool(
       const nextFiles = existing
         ? ctx.headSpecFiles.map(f => (toPosixPath(f.path) === relPath ? { path: f.path, content: sim.content } : f))
         : [...ctx.headSpecFiles, { path: relPath, content: sim.content }];
-      const proposed = parseAndCheckSpecSet(nextFiles, ctx.contract.verify.draft === true);
+      const proposed = parseAndCheckSpecSet(nextFiles, ctx.contract.verify.draft === true, ctx.config.codec);
       const isSpecPhase = ctx.contract.phase === 'spec';
       const parseErrors = proposed.diagnostics.filter(
         d => d.severity === 'error' && (d.code.startsWith('E1') || (!isSpecPhase && d.code.startsWith('E2'))),

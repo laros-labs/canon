@@ -2,7 +2,7 @@ import type { Expr } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { RuntimeState } from '../runtime/types.ts';
 import { matchesPattern, matchesStringFormat } from '../string-formats.ts';
-import type { SemType, StringAlphabet } from '../types.ts';
+import { getRecordWhereClauses, type SemType, type StringAlphabet } from '../types.ts';
 import { fitsDecimalPrecision } from './decimal.ts';
 import { compareCanonValues, formatCanonValue, isExternalCallAbort, type CanonValue, type StateReaderHooks } from './values.ts';
 
@@ -225,16 +225,28 @@ export function checkValueMatchesType(
           const fRes = check(fVal, fType);
           if (!fRes.ok) return fRes;
         }
-        if (curType.where !== undefined && evalRefinementExpr !== undefined) {
-          try {
-            const ownerArea = (curType.area !== undefined ? program.areas.get(curType.area) : undefined) ?? area;
-            const passed = evalRefinementExpr(curType.where, ownerArea, program, curVal, stateReader);
-            if (passed.kind !== 'bool' || !passed.value) {
-              return { ok: false, message: `Value ${formatCanonValue(curVal)} violates where invariant on "${curType.name ?? 'record'}".` };
-            }
-          } catch (err) {
-            if (!isExternalCallAbort(err)) {
-              return { ok: false, message: `Record invariant evaluation error: ${err instanceof Error ? err.message : String(err)}` };
+        if (evalRefinementExpr !== undefined) {
+          const clauses = getRecordWhereClauses(curType);
+          const toEval =
+            clauses !== undefined && clauses.length > 0
+              ? clauses
+              : curType.where !== undefined
+                ? [{ expr: curType.where, ownerArea: curType.area ?? area.areaName }]
+                : [];
+          for (const clause of toEval) {
+            try {
+              const ownerArea = program.areas.get(clause.ownerArea) ?? area;
+              const passed = evalRefinementExpr(clause.expr, ownerArea, program, curVal, stateReader);
+              if (passed.kind !== 'bool' || !passed.value) {
+                return {
+                  ok: false,
+                  message: `Value ${formatCanonValue(curVal)} violates where invariant on "${curType.name ?? 'record'}".`,
+                };
+              }
+            } catch (err) {
+              if (!isExternalCallAbort(err)) {
+                return { ok: false, message: `Record invariant evaluation error: ${err instanceof Error ? err.message : String(err)}` };
+              }
             }
           }
         }

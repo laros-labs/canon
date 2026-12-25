@@ -3,10 +3,10 @@
 import type { CachedWitnessDisposition, CachedWitnessReplayOutcome, ProjectionBatchVerdict, ProjectionKeyKind, ProtocolChannel, ProtocolTranslationAction, ProtocolValueRole } from "./canon_witnesses.types.canon.ts";
 
 export function cachedWitnessReplayOutcome(disposition: CachedWitnessDisposition, guard_hit: boolean, law_holds: boolean): CachedWitnessReplayOutcome {
-  return disposition === "witness_invalid_rescan" as const ? "replay_invalid_fresh_search" as const : !guard_hit ? "replay_invalid_fresh_search" as const : !law_holds ? "replay_repro_e506" as const : "replay_credit_covered" as const;
+  return (disposition as string) === "witness_invalid_rescan" as const ? "replay_invalid_fresh_search" as const : !guard_hit ? "replay_invalid_fresh_search" as const : !law_holds ? "replay_repro_e506" as const : "replay_credit_covered" as const;
 }
 export function checkProjectionPair(same_entity_kind: boolean, first_key: ProjectionKeyKind, second_key: ProjectionKeyKind, same_canonical_handle: boolean): ProjectionBatchVerdict {
-  return first_key === "proj_key_ambiguous" as const || second_key === "proj_key_ambiguous" as const ? "proj_reject_ambiguous_key" as const : first_key === "proj_key_unknown" as const || second_key === "proj_key_unknown" as const ? "proj_reject_unknown_id" as const : same_entity_kind && same_canonical_handle ? "proj_reject_duplicate_canonical_id" as const : "proj_accept" as const;
+  return (first_key as string) === "proj_key_ambiguous" as const || (second_key as string) === "proj_key_ambiguous" as const ? "proj_reject_ambiguous_key" as const : (first_key as string) === "proj_key_unknown" as const || (second_key as string) === "proj_key_unknown" as const ? "proj_reject_unknown_id" as const : same_entity_kind && same_canonical_handle ? "proj_reject_duplicate_canonical_id" as const : "proj_accept" as const;
 }
 export function classifyCachedWitness(fingerprint_matches: boolean, version_matches: boolean, identity_matches: boolean, arity_matches: boolean, args_in_domain: boolean, handles_live: boolean, trace_legal: boolean): CachedWitnessDisposition {
   return fingerprint_matches && version_matches && identity_matches && arity_matches && args_in_domain && handles_live && trace_legal ? "witness_replay_ok" as const : "witness_invalid_rescan" as const;
@@ -17,8 +17,7 @@ export function protocolTranslationAction(channel: ProtocolChannel, role: Protoc
   switch (role) {
     case "val_plain_string": return "action_preserve_string";
     case "val_entity_ref": return "action_translate_ref";
-    case "val_nested_result_ok": return "action_translate_nested_payload";
-    case "val_nested_result_err": return "action_translate_nested_payload";
+    case "val_nested_result_ok": case "val_nested_result_err": return "action_translate_nested_payload";
   }
   throw new Error('Non-exhaustive match in oracle');
 }

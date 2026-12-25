@@ -7,26 +7,26 @@ Canon checks that finite decision tables cover every valid input and reports con
 Each column in the grid header names a parameter. Each row matches the column patterns together and returns the expression after `=>`.
 
 ```canon
-canon 0.8
+canon 0.9
 
 area parcel_route
 
-enum Size = small | large
+enum Size = small | medium | large
 
 enum Route = locker | counter
 
 grid route_parcel(parcel_size: Size, staffed: Bool) -> Route
-  because "Small parcels can use a locker when the counter is closed."
+  because "Small and medium parcels can use a locker when the counter is closed."
 {
-  | parcel_size | staffed | => route   |
-  | small       | false   | => locker  |
-  | small       | true    | => counter |
-  | large       | _       | => counter |
+  | parcel_size   | staffed | => route   |
+  | small, medium | false   | => locker  |
+  | small, medium | true    | => counter |
+  | large         | _       | => counter |
 }
 ```
 
 - A missing combination reports `E302`. An overlapping pair of rows reports `E303`.
-- `_` matches any value in a column. `in SubsetName` matches members of an enum subset. Set patterns match the exact set.
+- `_` matches any value in a column. Comma-separated patterns (`small, medium`) match any listed alternative in a single row. `in SubsetName` matches members of an enum subset. Set patterns match the exact set.
 - Grid rows cannot bind variables with `let` (`E107`). Use binders in `match` arms to extract payloads.
 - An outcome of `?` or `?("reason")` is an unresolved hole (`E305`). Use `--draft` during authoring.
 

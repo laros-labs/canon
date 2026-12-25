@@ -173,21 +173,41 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
     const key = h.slice(0, sep);
     if (emittedEnumIvs.has(key)) continue;
     emittedEnumIvs.add(key);
-    const { clsName, elemPy, wireMems } = JSON.parse(h.slice(sep + 1)) as { clsName: string; elemPy: string; wireMems: string[] };
-    const rankLit = `{${wireMems.map((m, i) => `${pyStr(m)}: ${i}`).join(', ')}}`;
-    lines.push(
-      `class ${clsName}(BaseModel):`,
-      '    model_config = ConfigDict(frozen=True, extra="forbid")',
-      `    start: ${elemPy}`,
-      `    end: ${elemPy}`,
-      '    @model_validator(mode="after")',
-      `    def _check_ordered(self) -> ${clsName}:`,
-      `        _rank = ${rankLit}`,
-      '        if _rank[self.start] > _rank[self.end]:',
-      '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
-      '        return self',
-      '',
-    );
+    const { clsName, elemPy, wireMems, isInt } = JSON.parse(h.slice(sep + 1)) as {
+      clsName: string;
+      elemPy: string;
+      wireMems?: string[];
+      isInt?: boolean;
+    };
+    if (isInt) {
+      lines.push(
+        `class ${clsName}(BaseModel):`,
+        '    model_config = ConfigDict(frozen=True, extra="forbid")',
+        `    start: ${elemPy}`,
+        `    end: ${elemPy}`,
+        '    @model_validator(mode="after")',
+        `    def _check_ordered(self) -> ${clsName}:`,
+        '        if int(self.start) > int(self.end):',
+        '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
+        '        return self',
+        '',
+      );
+    } else {
+      const rankLit = `{${(wireMems ?? []).map((m, i) => `${pyStr(m)}: ${i}`).join(', ')}}`;
+      lines.push(
+        `class ${clsName}(BaseModel):`,
+        '    model_config = ConfigDict(frozen=True, extra="forbid")',
+        `    start: ${elemPy}`,
+        `    end: ${elemPy}`,
+        '    @model_validator(mode="after")',
+        `    def _check_ordered(self) -> ${clsName}:`,
+        `        _rank = ${rankLit}`,
+        '        if _rank[self.start] > _rank[self.end]:',
+        '            raise PydanticCustomError("invalid_interval", "Interval start must be <= end", {})',
+        '        return self',
+        '',
+      );
+    }
   }
   if (usedHelpers.has('interval_helpers')) {
     lines.push('def _canon_interval_span(iv: Any) -> Any:', '    return iv.end - iv.start', '');
@@ -203,6 +223,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
       '    for _dg in _digits: _mag = _mag * 10 + _dg',
       '    return (1 if _t.sign else 0, _mag, _exp)',
       'def _canon_map_key(v: Any, mode: Any = "default") -> Any:',
+      '    if v is None: return ("none",)',
       '    if isinstance(v, bool): return ("b", v)',
       '    if isinstance(v, int): return ("i", v)',
       '    _tn = type(v).__name__',
@@ -217,13 +238,24 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
       '            except Exception: pass',
       '        return ("s", v)',
       '    if isinstance(v, bytes): return ("bytes", v)',
+      '    if isinstance(v, (set, frozenset)):',
+      '        _fm = mode["list"] if isinstance(mode, dict) and "list" in mode else "default"',
+      '        return ("fset", tuple(sorted(_canon_map_key(_el, _fm) for _el in v)))',
       '    if isinstance(v, (list, tuple)):',
       '        def _em(_i: int) -> Any:',
       '            if isinstance(mode, dict) and "tuple" in mode: return mode["tuple"][_i] if _i < len(mode["tuple"]) else "default"',
       '            if isinstance(mode, dict) and "list" in mode: return mode["list"]',
       '            return "default"',
       '        return ("seq", tuple(_canon_map_key(_el, _em(_i)) for _i, _el in enumerate(v)))',
-      '    if isinstance(v, dict): return ("dict", tuple(sorted((_k, _canon_map_key(_val, "default")) for _k, _val in v.items())))',
+      '    if hasattr(type(v), "model_fields"):',
+      '        _rf = mode.get("fields", {}) if isinstance(mode, dict) else {}',
+      '        _items = [(_fn, _canon_map_key(getattr(v, _fn), _rf.get(_fn, "default"))) for _fn in sorted(type(v).model_fields)]',
+      '        _extra = getattr(v, "model_extra", None) or {}',
+      '        if _extra: _items.extend((_ek, _canon_map_key(_ev, "default")) for _ek, _ev in sorted(_extra.items()))',
+      '        return ("model", type(v).__name__, tuple(_items))',
+      '    if isinstance(v, dict):',
+      '        _rf = mode.get("fields", {}) if isinstance(mode, dict) else {}',
+      '        return ("dict", tuple(sorted((_k, _canon_map_key(_val, _rf.get(_k, "default"))) for _k, _val in v.items())))',
       '    return ("other", repr(v))',
       'def _check_unique_map_keys(entries: list[tuple[Any, Any]], mode: Any = "default") -> list[tuple[Any, Any]]:',
       '    seen: dict[Any, int] = {}',

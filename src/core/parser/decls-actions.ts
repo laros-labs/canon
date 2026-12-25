@@ -227,6 +227,12 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     p.expectKw('state');
     p.expectPunct('.');
     const field = p.expectFieldName(true);
+    if (p.atPunct('=')) {
+      const eqTok = p.advance();
+      p.errorAt('E101', eqTok.span, 'Expected ":=" in assignment; use ":=" instead of "=".');
+      parseExpr(p, true);
+      return null;
+    }
     p.expectPunct(':=');
     const value = parseExpr(p, true);
     return {
@@ -241,6 +247,12 @@ export function parseEffectStmt(p: ParserCursor): EffectStmt | null {
     const root: IdentNode | 'state' = p.matchKw('state') ? 'state' : p.expectContextualIdent('snake', 'Mutation target');
     p.expectPunct('.');
     const field = p.expectFieldName(true);
+    if (p.atPunct('=')) {
+      const eqTok = p.advance();
+      p.errorAt('E101', eqTok.span, 'Expected ":=" in assignment; use ":=" instead of "=".');
+      parseExpr(p, true);
+      return null;
+    }
     p.expectPunct(':=');
     const value = parseExpr(p, true);
     return { kind: 'assign', target: { root, field, span: makeSpan(start, field.span.end) }, value, span: makeSpan(start, value.span.end) };
