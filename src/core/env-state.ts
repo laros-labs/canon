@@ -13,9 +13,12 @@ import type {
   SpecFile,
   StringNode,
 } from './ast.ts';
+import { crossPackageImportPolicy } from './canon_core.rules.canon.ts';
+import type { AreaOrigin, CrossPackageImportVerdict, DepSymbolSurface } from './canon_core.types.canon.ts';
+import type { CodecOptions } from './config-codec.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from './diagnostics.ts';
 import { getSpanFile } from './span-files.ts';
-import type { SemType } from './types.ts';
+import { containsEntityType, unwrapType, type SemType } from './types.ts';
 
 export * from './env-lookup.ts';
 
@@ -144,6 +147,10 @@ export type AreaEnv = {
   readonly fragments: readonly CheckedFileInput[];
   readonly spec: SpecFile;
   readonly areaName: string;
+  readonly origin: AreaOrigin;
+  readonly depKey?: string;
+  readonly canonicalPackageId?: string;
+  readonly depManifestCodec?: CodecOptions;
   readonly header: AreaHeader;
   readonly types: Map<string, TypeDeclEntry>;
   readonly callables: Map<string, CallableEntry>;
@@ -215,6 +222,157 @@ export function checkAreaImportAllowed(area: AreaEnv, targetAreaName: string): s
     return `Area "${area.areaName}" cannot reference "${targetAreaName}" (not listed in "imports only").`;
   }
   return null;
+}
+
+export function isSameDepPackage(
+  a: { readonly origin: AreaOrigin; readonly canonicalPackageId?: string },
+  b: { readonly origin: AreaOrigin; readonly canonicalPackageId?: string },
+): boolean {
+  return (
+    a.origin !== 'area_local' &&
+    b.origin !== 'area_local' &&
+    a.canonicalPackageId !== undefined &&
+    a.canonicalPackageId === b.canonicalPackageId
+  );
+}
+
+export function isCrossPackageRef(consumer: AreaEnv, provider: AreaEnv): boolean {
+  if (consumer.areaName === provider.areaName) return false;
+  if (consumer.origin === 'area_local' && provider.origin === 'area_local') return false;
+  return !isSameDepPackage(consumer, provider);
+}
+
+export function classifyTypeDepSurface(entry: TypeDeclEntry, provider: AreaEnv): DepSymbolSurface {
+  let isPub = false;
+  if (entry.decl.kind === 'enum_sub') {
+    const parent = provider.types.get(entry.decl.parentEnum);
+    isPub = parent !== undefined && parent.decl.kind !== 'enum_sub' && 'isPub' in parent.decl && parent.decl.isPub === true;
+  } else {
+    isPub = 'isPub' in entry.decl && entry.decl.isPub === true;
+  }
+  if (!isPub) return 'dep_sym_private';
+  if (
+    entry.decl.kind === 'AtomDecl' ||
+    entry.decl.kind === 'EntityDecl' ||
+    containsEntityType(entry.semType) ||
+    unwrapType(entry.semType).kind === 'atom'
+  ) {
+    return 'dep_sym_stateful_type';
+  }
+  return 'dep_sym_pub_value_type';
+}
+
+export function classifyCallableDepSurface(entry: CallableEntry): DepSymbolSurface {
+  if (entry.kind === 'binds_fn') return 'dep_sym_stateful_callable';
+  if (entry.kind === 'action' || entry.kind === 'effect' || entry.kind === 'query') return 'dep_sym_stateful_callable';
+  if (!('isPub' in entry.decl) || entry.decl.isPub !== true) return 'dep_sym_private';
+  if ((entry.kind === 'rule' || entry.kind === 'grid' || entry.kind === 'check') && entry.purity === 'state_reader') {
+    return 'dep_sym_stateful_callable';
+  }
+  if ('returnType' in entry && containsEntityType(entry.returnType)) return 'dep_sym_stateful_callable';
+  if ('errorType' in entry && containsEntityType(entry.errorType)) return 'dep_sym_stateful_callable';
+  if (entry.params.some(p => containsEntityType(p.type))) return 'dep_sym_stateful_callable';
+  return 'dep_sym_pub_pure_callable';
+}
+
+export function formatCrossPackageVerdict(
+  verdict: CrossPackageImportVerdict,
+  consumer: AreaEnv,
+  provider: AreaEnv,
+  symbolLabel: string,
+): { readonly code: DiagnosticCode; readonly message: string } | null {
+  switch (verdict) {
+    case 'dep_import_ok':
+      return null;
+    case 'dep_reject_transitive_not_direct':
+      return {
+        code: 'E201',
+        message:
+          consumer.origin === 'area_local' && provider.origin === 'area_transitive_dep'
+            ? `Area "${consumer.areaName}" cannot reference transitive dependency area "${provider.areaName}" directly; declare its package in [dependencies].`
+            : `External dependency area "${consumer.areaName}" cannot reference local area "${provider.areaName}".`,
+      };
+    case 'dep_reject_reads_clause':
+      return {
+        code: 'E220',
+        message: `Area "${consumer.areaName}" cannot declare "reads ${provider.areaName}" across package boundaries; [dependencies] are strictly read-only.`,
+      };
+    case 'dep_reject_private_symbol':
+      return {
+        code: 'E220',
+        message: `Cannot reference private symbol "${symbolLabel}" from external dependency area "${provider.areaName}"; only "pub" symbols may cross package boundaries.`,
+      };
+    case 'dep_reject_stateful_surface':
+      return {
+        code: 'E220',
+        message: `Cannot reference stateful symbol "${symbolLabel}" from external dependency area "${provider.areaName}"; only pure value types and pure callables may cross package boundaries.`,
+      };
+  }
+}
+
+export function checkCrossPackageAreaRef(
+  consumer: AreaEnv,
+  provider: AreaEnv,
+  isReadsClause = false,
+): { readonly code: DiagnosticCode; readonly message: string } | null {
+  if (!isCrossPackageRef(consumer, provider)) return null;
+  const verdict = crossPackageImportPolicy(
+    consumer.origin,
+    provider.origin,
+    isSameDepPackage(consumer, provider),
+    isReadsClause,
+    'dep_sym_pub_value_type',
+  );
+  return formatCrossPackageVerdict(verdict, consumer, provider, provider.areaName);
+}
+
+export function checkCrossPackageTypeRef(
+  consumer: AreaEnv,
+  provider: AreaEnv,
+  entry: TypeDeclEntry,
+  symbolLabel = `${provider.areaName}::${entry.name}`,
+): { readonly code: DiagnosticCode; readonly message: string } | null {
+  if (!isCrossPackageRef(consumer, provider)) return null;
+  const verdict = crossPackageImportPolicy(
+    consumer.origin,
+    provider.origin,
+    isSameDepPackage(consumer, provider),
+    false,
+    classifyTypeDepSurface(entry, provider),
+  );
+  return formatCrossPackageVerdict(verdict, consumer, provider, symbolLabel);
+}
+
+export function checkCrossPackageCallableRef(
+  consumer: AreaEnv,
+  provider: AreaEnv,
+  entry: CallableEntry,
+  symbolLabel = `${provider.areaName}::${entry.name}`,
+): { readonly code: DiagnosticCode; readonly message: string } | null {
+  if (!isCrossPackageRef(consumer, provider)) return null;
+  const verdict = crossPackageImportPolicy(
+    consumer.origin,
+    provider.origin,
+    isSameDepPackage(consumer, provider),
+    false,
+    classifyCallableDepSurface(entry),
+  );
+  return formatCrossPackageVerdict(verdict, consumer, provider, symbolLabel);
+}
+
+export function checkCrossPackageCtorRef(
+  consumer: AreaEnv,
+  provider: AreaEnv,
+  ctor: ConstructorEntry,
+  symbolLabel: string,
+): { readonly code: DiagnosticCode; readonly message: string } | null {
+  if (!isCrossPackageRef(consumer, provider)) return null;
+  const ownerTypeName = ctor.kind === 'enum_member' ? ctor.enumName : ctor.kind === 'lattice_rung' ? ctor.latticeName : ctor.unionName;
+  const typeEntry = provider.types.get(ownerTypeName);
+  if (typeEntry !== undefined) {
+    return checkCrossPackageTypeRef(consumer, provider, typeEntry, symbolLabel);
+  }
+  return checkCrossPackageAreaRef(consumer, provider, false);
 }
 
 export function fileForSpan(area: AreaEnv, span?: Span): string {

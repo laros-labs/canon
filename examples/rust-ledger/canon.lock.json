@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "targets": {
+    "rust": {
+      "src/gen/_runtime.canon.rs": "d858ae75c562190c8f714db29f2009dac332beee2d5b9d04f0a56d0e09c1a6b0",
+      "src/gen/ledger.adapter.canon.rs": "16ef7e03b37887a10abd2fb476dbc2a09bf0e872f74606f6f74ef4525f9cea11",
+      "src/gen/ledger.canon.rs": "0eb53c47198fdb35c65e87854dfeb1f75ba5b59ad49ff1627d31b74bada110f7",
+      "src/gen/ledger.oracle.canon.rs": "ba91a522445a487fce3586adb4fed5e185a4608e9f9bb569b50aca53dde6a44d",
+      "src/gen/ledger.serde.canon.rs": "2ab6db214cc5069abaa6747985b5938f70ac65aaec10a102ababd29994caf6d2",
+      "src/gen/ledger.store.canon.rs": "07265689012a2599116054d64fb27fcb4d2a1fd1b09324293490727ea0ffdd2b"
+    }
+  }
+}

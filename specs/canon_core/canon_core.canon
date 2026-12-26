@@ -71,6 +71,10 @@ area canon_core
   binds fn live_t4_f14_core_map_key_verdict(k: CoreMapKeyCase) -> MapKeyInsertVerdict = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F14CoreMapKeyVerdict
   binds fn live_t4_f15_core_default_ok(c: CoreDefaultCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F15CoreDefaultOk
   binds fn live_t4_f16_core_interval_strategy(kind: IntervalOrderKind) -> IntervalCompareStrategy = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4F16CoreIntervalStrategy
+  binds fn live_validate_dep_manifest_entry(kind: DepManifestEntryKind, key_non_empty: Bool) -> DepManifestEntryVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveValidateDepManifestEntry
+  binds fn live_cross_package_import_policy(consumer_origin: AreaOrigin, provider_origin: AreaOrigin, same_dep_package: Bool, is_reads_clause: Bool, surface: DepSymbolSurface) -> CrossPackageImportVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveCrossPackageImportPolicy
+  binds fn live_area_origin_collision(existing_origin: AreaOrigin, incoming_origin: AreaOrigin, same_canonical_package: Bool) -> AreaCollisionVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveAreaOriginCollision
+  binds fn live_dep_codegen_link_mode(origin: AreaOrigin, has_target_import_mapping: Bool) -> DepCodegenLinkMode = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveDepCodegenLinkMode
 
 lattice DiagnosticSeverity = warning < error
 
@@ -108,9 +112,9 @@ enum RefinedCheckVerdict = refined_ok | runtime_disabled_e402 | type_mismatch_e2
 
 enum CoreRegressionCase = w230_mutated_field_next | contextual_keywords | statement_hole_draft_vs_strict | dead_actions_w412_vs_e405
 
-enum ClauseTargetQualifier = unqualified | for_typescript | for_python
+enum ClauseTargetQualifier = unqualified | for_typescript | for_python | for_rust
 
-enum ActiveTarget = typescript | python
+enum ActiveTarget = typescript | python | rust
 
 enum TypeCodecOverride = type_none | type_custom
 
@@ -261,12 +265,14 @@ grid refined_int_literal_verdict(sample: RefinedIntSample) -> RefinedCheckVerdic
 pub grid clause_matches_target_policy(clause_target: ClauseTargetQualifier, active_target: ActiveTarget) -> Bool
   because "Unqualified binding clauses activate under every target; target-qualified clauses activate only when matched."
 {
-  | clause_target  | active_target | => active |
-  | unqualified    | _             | => true   |
-  | for_typescript | typescript    | => true   |
-  | for_typescript | python        | => false  |
-  | for_python     | typescript    | => false  |
-  | for_python     | python        | => true   |
+  | clause_target  | active_target      | => active |
+  | unqualified    | _                  | => true   |
+  | for_typescript | typescript         | => true   |
+  | for_typescript | python, rust       | => false  |
+  | for_python     | python             | => true   |
+  | for_python     | typescript, rust   | => false  |
+  | for_rust       | rust               | => true   |
+  | for_rust       | typescript, python | => false  |
 }
 
 grid wire_codec_inheritance_policy(type_override: TypeCodecOverride, parent_codec: ParentCodecContext, area_default: AreaDefaultCodec) -> ResolvedCodec

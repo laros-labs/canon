@@ -23,6 +23,15 @@ export interface DecodeError { readonly path: string; readonly message: string; 
 
 export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };
 
+export function _jp(b: string, s: string): string { return b ? `${b}.${s}` : s; }
+
+export function _dObj(raw: unknown, path: string, errs: DecodeError[]): Record<string, unknown> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) { errs.push({ path, message: 'Expected object' }); return null; }
+  return raw as Record<string, unknown>;
+}
+
+export function _dBool(raw: unknown, path: string, errs: DecodeError[]): boolean { if (typeof raw !== 'boolean') { errs.push({ path, message: 'Expected boolean' }); return false; } return raw; }
+
 export function _toSafeNum(v: bigint): number { if (v < -9007199254740991n || v > 9007199254740991n) throw new RangeError(`Canon integer ${v} exceeds JS safe integer range`); return Number(v); }
 
 export function _fromSafeNum(v: number): bigint { if (!Number.isSafeInteger(v)) throw new RangeError(`Expected safe integer number, got ${v}`); return BigInt(v); }

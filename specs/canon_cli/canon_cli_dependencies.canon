@@ -1,0 +1,93 @@
+canon 0.9
+
+fragment area canon_cli
+
+pub enum DepSourceResolution = dep_res_manifest_specs_dir | dep_res_override_specs_dir | dep_res_default_specs_dir | dep_res_reject_cycle | dep_res_reject_not_found | dep_res_reject_missing_specs_dir
+
+pub grid resolve_dep_package_dir(in_active_stack: Bool, dir_exists: Bool, has_override_specs_dir: Bool, override_dir_exists: Bool, has_dep_manifest: Bool, manifest_specs_dir_exists: Bool, default_specs_dir_exists: Bool) -> DepSourceResolution
+  because "Dependency resolution rejects missing package directories and dependency cycles first, then prefers explicit override specs_dir, then the dependency canon.toml specs_dir, then a fallback specs/ directory."
+{
+  | in_active_stack | dir_exists | has_override_specs_dir | override_dir_exists | has_dep_manifest | manifest_specs_dir_exists | default_specs_dir_exists | => resolution                       |
+  | _               | false      | _                      | _                   | _                | _                         | _                        | => dep_res_reject_not_found         |
+  | true            | true       | _                      | _                   | _                | _                         | _                        | => dep_res_reject_cycle             |
+  | false           | true       | true                   | true                | _                | _                         | _                        | => dep_res_override_specs_dir       |
+  | false           | true       | true                   | false               | _                | _                         | _                        | => dep_res_reject_missing_specs_dir |
+  | false           | true       | false                  | _                   | true             | true                      | _                        | => dep_res_manifest_specs_dir       |
+  | false           | true       | false                  | _                   | true             | false                     | _                        | => dep_res_reject_missing_specs_dir |
+  | false           | true       | false                  | _                   | false            | _                         | true                     | => dep_res_default_specs_dir        |
+  | false           | true       | false                  | _                   | false            | _                         | false                    | => dep_res_reject_missing_specs_dir |
+}
+
+pub enum InheritedDepWinner = dep_win_none | dep_win_root | dep_win_member
+
+pub grid resolve_inherited_dep_entry(extends_active: Bool, in_root: Bool, in_member: Bool) -> InheritedDepWinner
+  because "Under extends inheritance, member [dependencies] entries override root entries on key collision while distinct root entries are inherited; without extends, only member entries apply."
+{
+  | extends_active | in_root | in_member | => winner         |
+  | _              | _       | true      | => dep_win_member |
+  | true           | true    | false     | => dep_win_root   |
+  | true           | false   | false     | => dep_win_none   |
+  | false          | _       | false     | => dep_win_none   |
+}
+
+pub grid dep_mutation_invalidates_consumer(dep_spec_changed: Bool, dep_manifest_codec_changed: Bool, dep_unrelated_file_changed: Bool) -> Bool
+  because "Consumer check-cache and canon.lock.json digests invalidate when dependency .canon specs or dependency [codec] defaults change, and ignore unrelated dependency files."
+{
+  | dep_spec_changed | dep_manifest_codec_changed | dep_unrelated_file_changed | => invalidate |
+  | true             | _                          | _                          | => true       |
+  | false            | true                       | _                          | => true       |
+  | false            | false                      | _                          | => false      |
+}
+
+law inherited_dep_member_precedence [pure]
+  because "Member declarations always win when present, and root declarations apply strictly when extends is active."
+{
+  for any ext: Bool, r: Bool, m: Bool:
+    ((resolve_inherited_dep_entry(ext, r, m) == dep_win_member) == m) and ((resolve_inherited_dep_entry(ext, r, m) == dep_win_root) == (ext and r and not m))
+}
+
+law dep_invalidation_selective [pure]
+  because "Unrelated files inside a dependency package never invalidate consumer caches or canon.lock.json."
+{
+  for any u: Bool:
+    dep_mutation_invalidates_consumer(false, false, u) == false
+}
+
+law live_resolve_dep_package_dir_matches [pure]
+  because "Live dependency package directory resolution matches resolve_dep_package_dir."
+{
+  for any cyc: Bool, ex: Bool, ho: Bool, oex: Bool, hm: Bool, mex: Bool, dex: Bool:
+    live_resolve_dep_package_dir(cyc, ex, ho, oex, hm, mex, dex) == resolve_dep_package_dir(cyc, ex, ho, oex, hm, mex, dex)
+}
+
+law live_resolve_inherited_dep_entry_matches [pure]
+  because "Live extends dependency inheritance matches resolve_inherited_dep_entry."
+{
+  for any ext: Bool, r: Bool, m: Bool:
+    live_resolve_inherited_dep_entry(ext, r, m) == resolve_inherited_dep_entry(ext, r, m)
+}
+
+law live_dep_mutation_invalidation_matches [pure]
+  because "Live dependency cache/lock invalidation matches dep_mutation_invalidates_consumer."
+{
+  for any sc: Bool, cc: Bool, uc: Bool:
+    live_dep_mutation_invalidation(sc, cc, uc) == dep_mutation_invalidates_consumer(sc, cc, uc)
+}
+
+example "CLI dependency resolution, extends inheritance, and cache invalidation"
+  because "Verify directory precedence, cycle rejection, member override precedence, and selective invalidation."
+{
+  expect resolve_dep_package_dir(false, false, false, false, false, false, false) == dep_res_reject_not_found
+  expect resolve_dep_package_dir(true, true, false, false, true, true, true) == dep_res_reject_cycle
+  expect resolve_dep_package_dir(false, true, true, true, true, true, true) == dep_res_override_specs_dir
+  expect resolve_dep_package_dir(false, true, true, false, true, true, true) == dep_res_reject_missing_specs_dir
+  expect resolve_dep_package_dir(false, true, false, false, true, true, true) == dep_res_manifest_specs_dir
+  expect resolve_dep_package_dir(false, true, false, false, false, false, true) == dep_res_default_specs_dir
+  expect resolve_dep_package_dir(false, true, false, false, false, false, false) == dep_res_reject_missing_specs_dir
+  expect resolve_inherited_dep_entry(true, true, false) == dep_win_root
+  expect resolve_inherited_dep_entry(true, true, true) == dep_win_member
+  expect resolve_inherited_dep_entry(false, true, false) == dep_win_none
+  expect dep_mutation_invalidates_consumer(true, false, false)
+  expect dep_mutation_invalidates_consumer(false, true, false)
+  expect not dep_mutation_invalidates_consumer(false, false, true)
+}

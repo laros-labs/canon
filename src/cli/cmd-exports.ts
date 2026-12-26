@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { checkProgram, parse } from '../core/index.ts';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { checkProgram, parse, toPosixPath, type CanonConfig } from '../core/index.ts';
 import type { ExportCatalogEntry } from '../targets/ts/export-catalog.ts';
 import { formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, readFiles, subcommandUsage } from './args.ts';
+import { loadWorkspaceDependencies } from './dependencies.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 
 const EXPORT_WALK_SKIP_DIRS = new Set([
@@ -18,6 +19,7 @@ const EXPORT_WALK_SKIP_DIRS = new Set([
   '.hypothesis',
   '.mypy_cache',
   '.ruff_cache',
+  'target',
 ]);
 
 const PY_EXPORT_SCRIPT = `
@@ -127,7 +129,11 @@ function collectRecursiveExportFiles(rootDir: string, out: string[]): void {
         if (existsSync(join(abs, 'canon.toml'))) continue;
         walk(abs);
       } else if (entry.isFile()) {
-        if ((/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) || entry.name.endsWith('.py')) {
+        if (
+          (/\.(?:ts|tsx|mts|cts)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) ||
+          entry.name.endsWith('.py') ||
+          entry.name.endsWith('.rs')
+        ) {
           out.push(join(absDir, entry.name));
         }
       }
@@ -141,6 +147,7 @@ function resolveAreaEntryFiles(
   specsDir: string,
   codeAreas: Readonly<Record<string, readonly string[]>>,
   areaNames: readonly string[],
+  config?: CanonConfig,
 ): { ok: true; files: string[] } | { ok: false; error: string } {
   const specFiles = discoverCanonFiles(workspaceRoot, specsDir);
   const diskPaths = new Map(specFiles.map(f => [f, resolve(workspaceRoot, f)]));
@@ -151,7 +158,19 @@ function resolveAreaEntryFiles(
     const res = parse(contents.get(f)!, f);
     if (res.ast !== null) parsedSpecs.push({ file: f, ast: res.ast });
   }
-  const checked = checkProgram(parsedSpecs, { draft: true, skipRuntimeChecks: true });
+  const depRes = config !== undefined ? loadWorkspaceDependencies(config, workspaceRoot) : undefined;
+  if (depRes !== undefined && !depRes.ok) return { ok: false, error: depRes.error };
+  if (depRes !== undefined && depRes.ok) {
+    const seen = new Set(parsedSpecs.map(s => s.file));
+    for (const s of depRes.checkedSpecs) {
+      if (!seen.has(s.file)) parsedSpecs.push(s);
+    }
+  }
+  const checked = checkProgram(parsedSpecs, {
+    draft: true,
+    skipRuntimeChecks: true,
+    ...(depRes?.ok && depRes.originByFile.size > 0 ? { originByFile: depRes.originByFile } : {}),
+  });
   const files: string[] = [];
 
   for (const name of areaNames) {
@@ -237,7 +256,13 @@ export async function runExports(args: readonly string[]): Promise<number> {
     }
   }
   if (areaNames.length > 0) {
-    const areaRes = resolveAreaEntryFiles(cfgRes.workspaceRoot, cfgRes.config.project.specs_dir, cfgRes.config.code_areas, areaNames);
+    const areaRes = resolveAreaEntryFiles(
+      cfgRes.workspaceRoot,
+      cfgRes.config.project.specs_dir,
+      cfgRes.config.code_areas,
+      areaNames,
+      cfgRes.hasConfigFile ? cfgRes.config : undefined,
+    );
     if (!areaRes.ok) {
       console.error(`canon exports: ${areaRes.error}`);
       return 2;
@@ -247,7 +272,8 @@ export async function runExports(args: readonly string[]): Promise<number> {
 
   const dedupedTargets = [...new Set(targetFiles)].sort();
   const pyFiles = dedupedTargets.filter(f => f.endsWith('.py'));
-  const tsFiles = dedupedTargets.filter(f => !f.endsWith('.py'));
+  const rsFiles = dedupedTargets.filter(f => f.endsWith('.rs'));
+  const tsFiles = dedupedTargets.filter(f => !f.endsWith('.py') && !f.endsWith('.rs'));
   const baseRoot = cfgRes.hasConfigFile ? cfgRes.workspaceRoot : cwd;
   const entries: ExportCatalogEntry[] = [];
 
@@ -270,6 +296,18 @@ export async function runExports(args: readonly string[]): Promise<number> {
       return 2;
     }
     entries.push(...pyRes.entries);
+  }
+
+  if (rsFiles.length > 0) {
+    const { extractRustPublicDocs } = await import('../targets/rust/surface.ts');
+    for (const absPath of rsFiles) {
+      const rel = toPosixPath(relative(baseRoot, absPath));
+      const content = readFileSync(absPath, 'utf8');
+      for (const item of extractRustPublicDocs(content, rel)) {
+        const firstLine = item.doc.split(/\r?\n/)[0]?.trim() ?? '';
+        entries.push({ file: rel, name: item.name, signature: item.signature, doc: firstLine });
+      }
+    }
   }
 
   if (parsed.values.json === true) {

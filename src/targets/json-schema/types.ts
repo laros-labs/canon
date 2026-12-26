@@ -23,6 +23,7 @@ import {
   makeEnumWireFn,
   makeFieldWireFn,
   optionSchemaForType,
+  resolveJsonSchemaDefName,
   resolveRefinedAliasCodec,
   resolveTypeCodec,
   temporalSchemaForCodec,
@@ -211,8 +212,9 @@ export function lowerTypeToJsonSchema(
   recCtx?: { readonly defName: string; readonly depth: number; readonly mode: JsonSchemaRecursionMode },
 ): JsonSchemaObj {
   if (t.kind === 'refined_alias') {
-    if (!ctx.emittedDefs.has(t.name) && !ctx.visiting.has(t.name)) {
-      ctx.visiting.add(t.name);
+    const defName = resolveJsonSchemaDefName(t.name, t.area, ctx);
+    if (!ctx.emittedDefs.has(defName) && !ctx.visiting.has(defName)) {
+      ctx.visiting.add(defName);
       const aliasOpts = resolveRefinedAliasCodec(t, ctx);
       let baseSchema = lowerTypeToJsonSchema(t.base, withCodec(ctx, aliasOpts), recCtx);
       const pred = lowerPredicateToJsonSchema(t.where, {
@@ -225,11 +227,11 @@ export function lowerTypeToJsonSchema(
         enumWireValue: makeEnumWireFn(ctx),
       });
       if (pred.schema !== null) baseSchema = mergeJsonSchemaFragments(baseSchema, pred.schema);
-      ctx.defs[t.name] = finalizeWithResiduals(baseSchema, pred.residuals, ctx.mode, t.name);
-      ctx.visiting.delete(t.name);
-      ctx.emittedDefs.add(t.name);
+      ctx.defs[defName] = finalizeWithResiduals(baseSchema, pred.residuals, ctx.mode, t.name);
+      ctx.visiting.delete(defName);
+      ctx.emittedDefs.add(defName);
     }
-    return { $ref: `#/$defs/${t.name}` };
+    return { $ref: `#/$defs/${defName}` };
   }
   const u = unwrapType(t);
   switch (u.kind) {
@@ -282,11 +284,12 @@ export function lowerTypeToJsonSchema(
         u.intValues !== undefined
           ? { type: 'integer', enum: u.members.map(m => u.intValues!.get(m)!) }
           : { type: 'string', enum: u.members.map(m => resolveWireMemberName(m, enumOpts)) };
-      if (!ctx.emittedDefs.has(u.name)) {
-        ctx.defs[u.name] = schema;
-        ctx.emittedDefs.add(u.name);
+      const defName = resolveJsonSchemaDefName(u.name, u.area, ctx);
+      if (!ctx.emittedDefs.has(defName)) {
+        ctx.defs[defName] = schema;
+        ctx.emittedDefs.add(defName);
       }
-      return { $ref: `#/$defs/${u.name}` };
+      return { $ref: `#/$defs/${defName}` };
     }
     case 'interval': {
       const el = lowerTypeToJsonSchema(u.elem, ctx, recCtx);
@@ -351,9 +354,9 @@ export function lowerTypeToJsonSchema(
         ],
       };
     case 'record':
-      return u.name !== undefined ? emitNamedComposite(u.name, u, ctx, recCtx) : lowerRecordBody(u, ctx, recCtx);
+      return u.name !== undefined ? emitNamedComposite(resolveJsonSchemaDefName(u.name, u.area, ctx), u, ctx, recCtx) : lowerRecordBody(u, ctx, recCtx);
     case 'union':
-      return emitNamedComposite(u.name, u, ctx, recCtx);
+      return emitNamedComposite(resolveJsonSchemaDefName(u.name, u.area, ctx), u, ctx, recCtx);
     default:
       return {};
   }

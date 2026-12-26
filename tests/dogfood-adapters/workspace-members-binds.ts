@@ -149,6 +149,8 @@ fc_runs = 77
 spec_lock_mode = "ask"
 [targets.custom]
 enabled = true
+[dependencies]
+root_dep = { path = "../root-dep" }
 [codegen.ts]
 features = ["app", "zod"]
 `;
@@ -174,11 +176,13 @@ features = ["app", "zod"]
                 ? merged.hook.spec_lock_mode === 'ask'
                 : section === 'sec_targets'
                   ? merged.targets.custom?.enabled === true
-                  : section === 'sec_specs_dir'
-                    ? merged.project.specs_dir === 'root-specs'
-                    : section === 'sec_gen_dir'
-                      ? merged.project.gen_dir === 'root-gen'
-                      : merged.codegen.ts !== undefined;
+                  : section === 'sec_dependencies'
+                    ? merged.dependencies?.root_dep?.source === '../root-dep'
+                    : section === 'sec_specs_dir'
+                      ? merged.project.specs_dir === 'root-specs'
+                      : section === 'sec_gen_dir'
+                        ? merged.project.gen_dir === 'root-gen'
+                        : merged.codegen.ts !== undefined;
 
   secCache.set(section, inherited);
   return inherited;

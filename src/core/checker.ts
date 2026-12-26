@@ -1,4 +1,5 @@
 import type { Decl, SpecFile } from './ast.ts';
+import { areaObligationsForOrigin } from './canon_core.rules.canon.ts';
 import { checkActionDecl, checkEffectDeclWithBody } from './checker/actions.ts';
 import { checkAreaAlloySubset } from './checker/alloy-subset.ts';
 import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
@@ -115,6 +116,7 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
   if (options?.skipRuntimeChecks !== true) {
     for (const area of program.areaOrder) {
       if (options?.onlyAreas !== undefined && !options.onlyAreas.has(area.areaName)) continue;
+      if (!areaObligationsForOrigin(area.origin).run_tests_and_examples) continue;
       if (areaHasBlockingErrors(area)) continue;
       if (!areaNeedsRuntimeCheck(area)) continue;
 

@@ -5,7 +5,7 @@
  * Zero external Python dependencies (stdlib only: copy, dataclasses, json, typing).
  */
 
-import type { ProgramEnv } from '../../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../../core/env.ts';
 import {
   buildAreaPlan,
   DEFAULT_PY_ADAPTER_FILE_SUFFIX,
@@ -488,6 +488,7 @@ export function buildPythonAdapterFiles(
 
   const files: { readonly path: string; readonly content: string }[] = [];
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const plan = buildAreaPlan(area, program, pubOnly, fileSuffix);
     const dir = cfg.areas?.[area.areaName] ?? defaultDir;
     files.push({ path: joinDir(dir, plan.fileName), content: renderPythonAdapterModule(plan) });

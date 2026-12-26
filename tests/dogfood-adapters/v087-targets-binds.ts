@@ -158,11 +158,17 @@ export const liveCodegenTargetResolution = memoTuple((targetInput: string): stri
           ? 'python'
           : targetInput === 'upper_python'
             ? 'PYTHON'
-            : targetInput === 'mixed_ts_app'
-              ? 'Ts-App'
-              : targetInput === 'upper_py_app'
-                ? 'PY-APP'
-                : 'rust-unknown';
+            : targetInput === 'lower_rust'
+              ? 'rust'
+              : targetInput === 'upper_rust'
+                ? 'RUST'
+                : targetInput === 'mixed_ts_app'
+                  ? 'Ts-App'
+                  : targetInput === 'upper_py_app'
+                    ? 'PY-APP'
+                    : targetInput === 'mixed_rust_app'
+                      ? 'Rust-App'
+                      : 'zig-unknown';
   return withTempWorkspace(
     'v087-cg-tgt',
     { 'specs/mini.canon': 'canon 0.8\narea mini\nrule id(x: Int) -> Int because "Id." = x\n' },
@@ -213,6 +219,18 @@ export const liveAppContractEmitter = memoTuple((target: string, isStateful: boo
       code.includes('export interface BillingHandlers') &&
       code.includes('export function stepBillingAction(') &&
       code.includes('export function checkBillingInvariants(');
+    if (!hasCommon) return 'invalid_contract_emitted';
+    return hasStateful ? 'stateful_contract_emitted' : 'pure_contract_emitted';
+  }
+  if (target === 'rs_app_target') {
+    const { generateRustAppCode } = require('../../src/targets/rust/app-emitter.ts') as typeof import('../../src/targets/rust/app-emitter.ts');
+    const code = generateRustAppCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec } });
+    const hasCommon = !code.includes('serde') && code.includes('from_wire_invoice');
+    const hasStateful =
+      code.includes('pub struct BillingState') ||
+      code.includes('pub enum BillingAction') ||
+      code.includes('fn step_billing_action') ||
+      code.includes('fn check_billing_invariants');
     if (!hasCommon) return 'invalid_contract_emitted';
     return hasStateful ? 'stateful_contract_emitted' : 'pure_contract_emitted';
   }

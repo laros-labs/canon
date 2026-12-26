@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
+import { isExternalArea } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
@@ -36,6 +37,7 @@ function minRequiredParams(sig: ts.Signature): number {
 /** Verifies Canon `binds fn` and `binds adapter` endpoints and TypeScript signatures/capabilities (`E501`, `E502`, `E510`). */
 export function checkBindsFnsAndAdapters(ctx: TargetAnalysisContext, ws: TsTargetWorkspace, diags: Diagnostic[]): void {
   for (const area of ctx.program.areaOrder) {
+    if (isExternalArea(area)) continue;
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_fn' && clause.kind !== 'binds_adapter') continue;
       if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;

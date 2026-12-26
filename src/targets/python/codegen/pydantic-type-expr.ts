@@ -87,7 +87,8 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
     case 'bool':
       return 'bool';
     case 'int':
-      return 'int';
+      state.usedPydanticImports.add('StrictInt');
+      return 'StrictInt';
     case 'duration':
       return emitPydanticDurationType(opts, state);
     case 'timestamp':
@@ -109,10 +110,11 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
           ge: Number.isFinite(u.min) && u.min > Number.MIN_SAFE_INTEGER ? u.min : undefined,
           le: Number.isFinite(u.max) && u.max < Number.MAX_SAFE_INTEGER ? u.max : undefined,
         });
-        if (cArgs.length === 0) return 'int';
+        state.usedPydanticImports.add('StrictInt');
+        if (cArgs.length === 0) return 'StrictInt';
         state.usedTypingImports.add('Annotated');
         state.usedPydanticImports.add('Field');
-        return `Annotated[int, Field(${cArgs.join(', ')})]`;
+        return `Annotated[StrictInt, Field(${cArgs.join(', ')})]`;
       }
       if (u.format === 'uuid' && state.wireUuid === 'native') {
         state.usedStdlibImports.add('uuid');

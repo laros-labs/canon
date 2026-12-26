@@ -1,3 +1,4 @@
+import { areaObligationsForOrigin } from './canon_core.rules.canon.ts';
 import { findNearClonePairsIndexed, groupExactClones } from './clone-groups.ts';
 import type { CanonConfig } from './config.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
@@ -35,14 +36,31 @@ function resolveRelativePosixDirFile(fromFile: string, relSpec: string): string 
  * Resolves all workspace-relative file paths referenced by `binds adapter` clauses
  * (e.g. for `max_adapter_lines` enforcement and adapter AST clone scanning).
  */
-export function collectBoundAdapterCandidatePaths(program: ProgramEnv, isPython = false): ReadonlySet<string> {
+export function collectBoundAdapterCandidatePaths(program: ProgramEnv, targetOrIsPython: boolean | string = false): ReadonlySet<string> {
+  const activeTarget =
+    typeof targetOrIsPython === 'string'
+      ? targetOrIsPython === 'rs' || targetOrIsPython === 'rust'
+        ? 'rust'
+        : targetOrIsPython === 'py' || targetOrIsPython === 'python'
+          ? 'python'
+          : 'typescript'
+      : targetOrIsPython
+        ? 'python'
+        : 'typescript';
+  const isPython = activeTarget === 'python';
+  const isRust = activeTarget === 'rust';
   const out = new Set<string>();
-  const exts = isPython ? ['', '.py', '/__init__.py'] : ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '/index.ts'];
-  const extRe = isPython ? /\.(py|pyi)$/i : /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+  const exts = isPython
+    ? ['', '.py', '/__init__.py']
+    : isRust
+      ? ['', '.rs', '/mod.rs']
+      : ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '/index.ts'];
+  const extRe = isPython ? /\.(py|pyi)$/i : isRust ? /\.rs$/i : /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
   for (const area of program.areaOrder) {
+    if (!areaObligationsForOrigin(area.origin).check_binds) continue;
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_adapter') continue;
-      if (!clauseMatchesTarget(clause.forTarget?.name, isPython ? 'python' : 'typescript')) continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, activeTarget)) continue;
       const spec = clause.endpoint.module.value;
       const rel = resolveRelativePosixDirFile(area.file, spec) ?? toPosixPath(spec);
       if (rel.length === 0) continue;
@@ -50,6 +68,9 @@ export function collectBoundAdapterCandidatePaths(program: ProgramEnv, isPython 
       if (isPython && !spec.includes('/') && !spec.startsWith('.') && spec.includes('.')) {
         const modPath = spec.replace(/\./g, '/');
         candidates.push(modPath, `src/${modPath}`);
+      } else if (isRust && spec.includes('::')) {
+        const modPath = spec.replace(/^crate::/, '').replaceAll('::', '/');
+        if (modPath.length > 0) candidates.push(modPath, `src/${modPath}`);
       }
       for (const cand of candidates) {
         const hasExt = extRe.test(cand);
@@ -57,7 +78,7 @@ export function collectBoundAdapterCandidatePaths(program: ProgramEnv, isPython 
           if (ext.length > 0 && hasExt) continue;
           out.add(`${cand}${ext}`);
         }
-        if (!isPython) {
+        if (!isPython && !isRust) {
           if (cand.endsWith('.js')) {
             out.add(`${cand.slice(0, -3)}.ts`);
             out.add(`${cand.slice(0, -3)}.tsx`);
@@ -89,6 +110,7 @@ export function analyzeCanonSpecHygiene(
 
   if (max_spec_lines !== undefined) {
     for (const area of program.areaOrder) {
+      if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
       for (const specFile of area.files) {
         const raw = contents.get(specFile);
         if (raw === undefined) continue;
@@ -111,6 +133,7 @@ export function analyzeCanonSpecHygiene(
   if (canonMinNodes !== undefined) {
     const skeletons: CanonDeclSkeleton[] = [];
     for (const area of program.areaOrder) {
+      if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
       const irArea = getOrLowerArea(area, program);
       skeletons.push(...extractAreaIrSkeletons(span => fileForSpan(area, span), irArea));
     }

@@ -11,7 +11,7 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import type { JsonSchemaStrictMode } from '../canon_targets.types.canon.ts';
 import { lowerTypeToJsonSchema, type JsonSchemaEmitContext } from './types.ts';
@@ -72,6 +72,8 @@ export function generateJsonSchemaForArea(
     defs,
     emittedDefs: new Set(),
     visiting: new Set(),
+    defNameByKey: new Map(),
+    defOwnerByName: new Map([...area.types.keys()].map(n => [n, area.areaName])),
   };
   for (const [name, td] of area.types) {
     if (td.area !== area.areaName) continue;
@@ -111,11 +113,15 @@ export const jsonSchemaEmitter: CanonEmitter = {
       string,
       string
     >;
-    return program.areaOrder.map(area => {
-      const dir = (Object.hasOwn(areasMap, area.areaName) ? areasMap[area.areaName]! : defaultDir).replace(/\\/g, '/').replace(/\/+$/g, '');
-      const doc = generateJsonSchemaForArea(area, program, options);
-      const file = `${area.areaName}.schema.json`;
-      return { path: dir.length > 0 ? `${dir}/${file}` : file, content: `${JSON.stringify(doc, null, 2)}\n` };
-    });
+    return program.areaOrder
+      .filter(area => !isExternalArea(area))
+      .map(area => {
+        const dir = (Object.hasOwn(areasMap, area.areaName) ? areasMap[area.areaName]! : defaultDir)
+          .replace(/\\/g, '/')
+          .replace(/\/+$/g, '');
+        const doc = generateJsonSchemaForArea(area, program, options);
+        const file = `${area.areaName}.schema.json`;
+        return { path: dir.length > 0 ? `${dir}/${file}` : file, content: `${JSON.stringify(doc, null, 2)}\n` };
+      });
   },
 };

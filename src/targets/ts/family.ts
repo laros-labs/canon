@@ -10,8 +10,9 @@
 
 import type { TargetFeature } from '../../core/canon_core.types.canon.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
+import { normalizeFamilyAreaFeatures } from '../../core/config-codegen-family.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
@@ -127,21 +128,13 @@ function normalizeTsFeatures(raw: unknown, label = 'TypeScript target "features"
 }
 
 function normalizeTsAreaFeatures(raw: unknown): ReadonlyMap<string, readonly TsFeature[]> {
-  const out = new Map<string, readonly TsFeature[]>();
-  if (raw === undefined) return out;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new Error('TypeScript target "area_features" must be a table mapping area names to feature arrays');
-  }
-  for (const [areaName, list] of Object.entries(raw as Record<string, unknown>)) {
-    if (list === undefined) continue;
-    out.set(areaName, normalizeTsFeatures(list, `TypeScript target "area_features.${areaName}"`));
-  }
-  return out;
+  return normalizeFamilyAreaFeatures(raw, 'TypeScript', normalizeTsFeatures);
 }
 
 function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
-  if (allowedAreas.size === program.areaOrder.length) return program;
-  return { ...program, areaOrder: program.areaOrder.filter(a => allowedAreas.has(a.areaName)) };
+  const nextOrder = program.areaOrder.filter(a => allowedAreas.has(a.areaName) || isExternalArea(a));
+  if (nextOrder.length === program.areaOrder.length) return program;
+  return { ...program, areaOrder: nextOrder };
 }
 
 function resolveAreaDir(areaName: string, defaultOutDir: string, areas: unknown): string {
@@ -169,6 +162,7 @@ export function compileTsFamily(
   const areasByFeature = new Map<TsFeature, Set<string>>();
   const wirePlans = new Map<string, WirePlan>();
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
     const caps = buildTargetCapabilities(
       'fam_ts',
@@ -271,6 +265,7 @@ export function compileTsFamily(
       case 'oracle': {
         const oracleOutDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
         for (const area of featureProgram.areaOrder) {
+          if (isExternalArea(area)) continue;
           const dir = resolveAreaDir(area.areaName, oracleOutDir, rawCodegen?.areas);
           for (const f of tsOracleEmitter.emitArea!({ area, program: featureProgram })) {
             pushUnique({ path: dir.length > 0 ? `${dir}/${f.path}` : f.path, content: f.content });

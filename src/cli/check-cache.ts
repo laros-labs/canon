@@ -22,6 +22,8 @@ import {
 
 import { getSpanFile } from '../core/span-files.ts';
 import { collectExtraBoundaryCacheInputs, serializeSpecBoundarySurface } from './check-cache-surface.ts';
+import { depMutationInvalidatesConsumer } from './canon_cli.rules.canon.ts';
+import type { DepDigestInput } from './dependencies.ts';
 
 const MAX_AREA_ENTRIES = 256;
 const MAX_TARGET_ENTRIES = 16;
@@ -198,6 +200,21 @@ function collectTransitiveAreaDeps(start: AreaEnv, program: ProgramEnv): Readonl
   return visited;
 }
 
+function hashDepDigestInputs(depDigestInputs: readonly DepDigestInput[] | undefined): string {
+  if (depDigestInputs === undefined || depDigestInputs.length === 0) return '';
+  const parts: string[] = [];
+  for (const dep of [...depDigestInputs].sort((a, b) => (a.canonicalPackageId < b.canonicalPackageId ? -1 : a.canonicalPackageId > b.canonicalPackageId ? 1 : 0))) {
+    parts.push(dep.canonicalPackageId, dep.depKey, dep.origin, dep.codecDigest, dep.digest);
+    for (const s of dep.specFileDigests) parts.push(s.file, s.sha256);
+  }
+  return hashStrings(parts);
+}
+
+/** Returns true when a dependency spec or manifest `[codec]` change invalidates cached consumer results. */
+export function doesDepChangeInvalidateCache(specChanged: boolean, codecChanged: boolean, unrelatedChanged: boolean): boolean {
+  return depMutationInvalidatesConsumer(specChanged, codecChanged, unrelatedChanged);
+}
+
 /** Content-addressed key for an area's runtime checks (`examples` + `dead-actions`). */
 export function computeAreaRuntimeCacheKey(
   area: AreaEnv,
@@ -205,6 +222,7 @@ export function computeAreaRuntimeCacheKey(
   contents: ReadonlyMap<string, string>,
   draft: boolean,
   strictImportsOnly: boolean,
+  depDigestInputs?: readonly DepDigestInput[],
 ): string {
   const depAreas = collectTransitiveAreaDeps(area, program);
   const files = new Set<string>();
@@ -213,7 +231,7 @@ export function computeAreaRuntimeCacheKey(
     if (dep !== undefined) for (const f of dep.fileSet) files.add(f);
   }
   const sortedFiles = [...files].sort();
-  const parts = [VERSION, draft ? '1' : '0', strictImportsOnly ? '1' : '0', area.areaName];
+  const parts = [VERSION, draft ? '1' : '0', strictImportsOnly ? '1' : '0', area.areaName, hashDepDigestInputs(depDigestInputs)];
   for (const f of sortedFiles) {
     parts.push(f, contents.get(f) ?? '');
   }
@@ -227,10 +245,12 @@ export function computeTargetHygieneCacheKey(
   files: readonly SourceFileInput[],
   program: ProgramEnv,
   workspaceRoot?: string,
+  depDigestInputs?: readonly DepDigestInput[],
 ): string {
   const normId = targetId.trim().toLowerCase();
   const isPython = normId === 'python' || normId === 'py';
-  const adapters = [...collectBoundAdapterCandidatePaths(program, isPython)].sort();
+  const isRust = normId === 'rust' || normId === 'rs';
+  const adapters = [...collectBoundAdapterCandidatePaths(program, isRust ? 'rust' : isPython ? 'python' : 'typescript')].sort();
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lockPath = workspaceRoot !== undefined ? join(workspaceRoot, GENERATED_LOCK_REL_PATH) : undefined;
   const lockText = lockPath !== undefined && existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
@@ -242,10 +262,11 @@ export function computeTargetHygieneCacheKey(
     JSON.stringify(config.code_areas),
     config.project.gen_dir,
     JSON.stringify(config.codegen),
+    hashDepDigestInputs(depDigestInputs),
     lockText,
     ...adapters,
   ];
-  if (!isPython && config.codegen.ts !== undefined) {
+  if (!isPython && !isRust && config.codegen.ts !== undefined) {
     parts.push(JSON.stringify(config.codec));
     for (const a of program.areaOrder) {
       const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find(c => c.kind === 'codec')));
@@ -266,7 +287,12 @@ export function computeTargetHygieneCacheKey(
       }
     }
   }
-  if (config.codegen.ts?.unused_pub === 'warn' || config.codegen.ts?.unused_pub === 'error') {
+  if (
+    config.codegen.ts?.unused_pub === 'warn' ||
+    config.codegen.ts?.unused_pub === 'error' ||
+    config.codegen.rust?.unused_pub === 'warn' ||
+    config.codegen.rust?.unused_pub === 'error'
+  ) {
     for (const a of program.areaOrder) {
       let areaHasPub = false;
       for (const d of a.spec.decls) {
@@ -277,7 +303,7 @@ export function computeTargetHygieneCacheKey(
           );
         }
       }
-      if (areaHasPub && (isPython || config.codegen.ts === undefined)) {
+      if (areaHasPub && (isPython || isRust || config.codegen.ts === undefined)) {
         for (const d of a.spec.decls) parts.push(formatDeclWithoutComments(d));
       }
     }
@@ -303,6 +329,7 @@ export function computeTargetBoundariesCacheKey(
   workspaceRoot: string,
   files: readonly SourceFileInput[],
   program: ProgramEnv,
+  depDigestInputs?: readonly DepDigestInput[],
 ): string {
   const tsCfgPaths: string[] = [];
   for (const key of ['typescript', 'ts'] as const) {
@@ -333,6 +360,7 @@ export function computeTargetBoundariesCacheKey(
       gen_dir: config.project.gen_dir,
       test_patterns: config.hygiene.test_patterns,
     }),
+    hashDepDigestInputs(depDigestInputs),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
     ...extraInputs,

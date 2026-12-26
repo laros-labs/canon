@@ -1,3 +1,4 @@
+import { emitExternalDepDecoderShim } from './dep-external.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
@@ -37,6 +38,9 @@ export function emitAppCodecDecls(
     readonly skipDecodeResultTypes?: boolean;
     readonly localTypesOnly?: boolean;
     readonly shouldEmitType?: (td: OrderedTypeEntry) => boolean;
+    readonly skipWireDeclForType?: (td: OrderedTypeEntry) => boolean;
+    readonly internalOnlyWireType?: (td: OrderedTypeEntry) => boolean;
+    readonly externalDecodeAliasForType?: (td: OrderedTypeEntry) => string | undefined;
     readonly companionNames?: ReadonlyMap<string, EnumCompanionNames>;
   },
 ): AppCodecOutput {
@@ -62,52 +66,79 @@ export function emitAppCodecDecls(
     const wName = td.tsName;
     const oName = oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? wName;
     const companions = options?.companionNames?.get(typeKey(td.areaName, td.origName));
+    const skipWireDecl = options?.skipWireDeclForType?.(td) === true;
+    const isInternalWire = options?.internalOnlyWireType?.(td) === true;
+    const extDecodeAlias = options?.externalDecodeAliasForType?.(td);
     const u = unwrapType(td.semType);
-    if (td.isAlias && td.semType.kind === 'refined_alias') {
-      publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType.base, wireCtx, opts)};`);
-    } else if (td.isAlias) {
-      publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts)};`);
-    } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
-      const wireMems = resolveEnumWireMembers(td, meta);
-      if (u.intValues !== undefined) {
-        if (companions !== undefined) {
-          publicLines.push(...emitEnumCompanionLines(td, u, wireMems, companions, oName));
-          publicLines.push(`export type ${wName} = (typeof ${companions.members})[number];`);
+    const wireDeclStart = publicLines.length;
+    if (!skipWireDecl) {
+      if (td.isAlias && td.semType.kind === 'refined_alias') {
+        publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType.base, wireCtx, opts)};`);
+      } else if (td.isAlias) {
+        publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts)};`);
+      } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+        const wireMems = resolveEnumWireMembers(td, meta);
+        if (u.intValues !== undefined) {
+          if (companions !== undefined) {
+            publicLines.push(...emitEnumCompanionLines(td, u, wireMems, companions, oName));
+            publicLines.push(`export type ${wName} = (typeof ${companions.members})[number];`);
+          } else {
+            const intMems = u.members.map(m => u.intValues!.get(m)!);
+            publicLines.push(`export type ${wName} = ${intMems.length > 0 ? intMems.join(' | ') : 'never'};`);
+          }
         } else {
-          const intMems = u.members.map(m => u.intValues!.get(m)!);
-          publicLines.push(`export type ${wName} = ${intMems.length > 0 ? intMems.join(' | ') : 'never'};`);
+          const mems = wireMems.map(m => JSON.stringify(m));
+          publicLines.push(`export type ${wName} = ${mems.length > 0 ? mems.join(' | ') : 'never'};`);
+          if (companions !== undefined) {
+            publicLines.push(...emitEnumCompanionLines(td, u, wireMems, companions, oName));
+          }
         }
-      } else {
-        const mems = wireMems.map(m => JSON.stringify(m));
-        publicLines.push(`export type ${wName} = ${mems.length > 0 ? mems.join(' | ') : 'never'};`);
-        if (companions !== undefined) {
-          publicLines.push(...emitEnumCompanionLines(td, u, wireMems, companions, oName));
-        }
-      }
-    } else if (u.kind === 'record') {
-      const rest = u.restField;
-      if (rest !== undefined) {
-        const fixed = [...u.fields.entries()].filter(([fn]) => fn !== rest.name);
-        const valTs = wireTypeTS(rest.valueType, wireCtx, codecForType(rest.valueType, meta, opts));
-        if (fixed.length === 0) {
-          publicLines.push(`export interface ${wName} { readonly [key: string]: ${valTs}; }`);
+      } else if (u.kind === 'record') {
+        const rest = u.restField;
+        if (rest !== undefined) {
+          const fixed = [...u.fields.entries()].filter(([fn]) => fn !== rest.name);
+          const valTs = wireTypeTS(rest.valueType, wireCtx, codecForType(rest.valueType, meta, opts));
+          if (fixed.length === 0) {
+            publicLines.push(`export interface ${wName} { readonly [key: string]: ${valTs}; }`);
+          } else {
+            const body = fixed.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ');
+            publicLines.push(`export type ${wName} = { ${body} } & { readonly [key: string]: ${valTs} };`);
+          }
         } else {
-          const body = fixed.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ');
-          publicLines.push(`export type ${wName} = { ${body} } & { readonly [key: string]: ${valTs} };`);
+          publicLines.push(`export interface ${wName} {`);
+          for (const [fn, ft] of u.fields) publicLines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts)};`);
+          publicLines.push('}');
         }
-      } else {
-        publicLines.push(`export interface ${wName} {`);
-        for (const [fn, ft] of u.fields) publicLines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts)};`);
-        publicLines.push('}');
+      } else if (u.kind === 'union') {
+        emitWireUnionDecl(publicLines, wName, u, wireCtx, opts);
+      } else if (u.kind === 'opaque') {
+        publicLines.push(`export type ${wName} = ${opts.wire === 'bytes' ? 'Uint8Array' : 'string'};`);
+      } else if (u.kind === 'atom' || u.kind === 'entity') {
+        publicLines.push(`export type ${wName} = string;`);
       }
-    } else if (u.kind === 'union') {
-      emitWireUnionDecl(publicLines, wName, u, wireCtx, opts);
-    } else if (u.kind === 'opaque') {
-      publicLines.push(`export type ${wName} = ${opts.wire === 'bytes' ? 'Uint8Array' : 'string'};`);
-    } else if (u.kind === 'atom' || u.kind === 'entity') {
-      publicLines.push(`export type ${wName} = string;`);
+      if (isInternalWire && publicLines.length > wireDeclStart) {
+        const wireDeclLines = publicLines.splice(wireDeclStart).map(l => (l.startsWith('export ') ? l.slice('export '.length) : l));
+        blocks.push({ name: wName, lines: wireDeclLines });
+      }
     }
-    emitTypeCodecHelpers(publicLines, blocks, td, wName, oName, wireCtx, oracleCtx, meta, opts, td.areaName === localAreaName, companions);
+    const helperStart = blocks.length;
+    emitTypeCodecHelpers(
+      publicLines,
+      blocks,
+      td,
+      wName,
+      oName,
+      wireCtx,
+      oracleCtx,
+      meta,
+      opts,
+      td.areaName === localAreaName,
+      companions,
+    );
+    if (extDecodeAlias !== undefined) {
+      const decIdx = blocks.findIndex((b, idx) => idx >= helperStart && b.name === `_dec_${wName}`);
+      if (decIdx >= 0) blocks[decIdx] = emitExternalDepDecoderShim(wName, extDecodeAlias);
+    }
   }
   return { publicLines, internalCodecBlocks: blocks };
 }

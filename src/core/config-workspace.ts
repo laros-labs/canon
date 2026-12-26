@@ -5,6 +5,7 @@
  */
 
 import type { CanonConfig } from './config.ts';
+import type { CanonDependencyEntry } from './config-dependencies.ts';
 import { asStringArray, asTable, assertKnownKeys } from './config-sections.ts';
 import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
 
@@ -26,6 +27,7 @@ export const INHERITED_CONFIG_SECTIONS = Object.freeze([
   'verification',
   'hook',
   'targets',
+  'dependencies',
 ] as const);
 
 /** Top-level `canon.toml` sections that always remain member-local. */
@@ -134,9 +136,12 @@ export function mergeWorkspaceMemberConfig(
   member: CanonConfig,
   memberPresentSections: ReadonlySet<string>,
 ): CanonConfig {
+  const dependencies: Record<string, CanonDependencyEntry> = Object.create(null) as Record<string, CanonDependencyEntry>;
+  Object.assign(dependencies, root.dependencies, member.dependencies);
   return {
     project: member.project,
     targets: memberPresentSections.has('targets') ? member.targets : root.targets,
+    dependencies,
     codec: memberPresentSections.has('codec') ? member.codec : root.codec,
     codegen: member.codegen,
     code_areas: member.code_areas,

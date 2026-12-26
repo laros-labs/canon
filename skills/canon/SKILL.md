@@ -2,7 +2,7 @@
 name: canon
 description: |
   Write, check, format, bind, generate, and verify `.canon` specifications and `.canon/task.canon` contracts with `@laros/canon`.
-  Use when authoring `.canon` files, implementing TypeScript or Python `SpecAdapter` bindings, running `canon check`/`test`/`codegen`, or working under `canon hook pre-tool`.
+  Use when authoring `.canon` files, implementing TypeScript, Python, or Rust (Edition 2024) `SpecAdapter` bindings, running `canon check`/`test`/`codegen`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
   version: '0.9.0'
@@ -10,7 +10,7 @@ metadata:
 
 # Working with Canon (`@laros/canon`)
 
-Canon specifies domain types, total decision grids, state transitions, wire codecs, JSON Schema Draft 2020-12 schemas, and invariants in `.canon` files and checks live TypeScript and Python 3.12+ implementations against them.
+Canon specifies domain types, total decision grids, state transitions, wire codecs, JSON Schema Draft 2020-12 schemas, and invariants in `.canon` files and checks live TypeScript, Python 3.12+, and Rust (Edition 2024) implementations against them.
 
 Offline single-file reference built directly into the CLI binary (`canon docs`) or in any installed repo (`node_modules/@laros/canon/LLMS.md`).
 Hosted docs & LLM index: `https://docs.laros.systems/canon` · `https://docs.laros.systems/llms.txt`.
@@ -22,7 +22,7 @@ Install via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/down
 ```bash
 canon check [--json] [--draft] [--codegen] [--changed] [--target <id>] [-p <member>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [files...]
 canon test [--json] [--draft] [--target <id>] [--area <name>]... [-p <member>] [--concurrency] [--runs <n>] [--seed <n>] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir> | --no-witness-cache] [--quiet-warnings]
-canon codegen [--out-dir <dir>] [--target ts|python|json-schema] [--features app,zod|pydantic,store,oracle,adapter] [-p <member>] [--check] [files...]
+canon codegen [--out-dir <dir>] [--target ts|python|rust|json-schema] [--features app,zod|pydantic|serde,store,oracle,adapter] [-p <member>] [--check] [files...]
 canon exports [--file <path>]... [--area <name>]... [--json] # Barrel/area export catalog with JSDoc
 canon fmt [--check | --write] [files...]       # Canonical 2-space formatting & aligned grid columns
 canon diff [<base_ref>] [--json] [--strict]    # AST, grid_flips, and target code_surface diff
@@ -32,7 +32,7 @@ canon docs [--full | --list | --skill | --review | <page>] # Print offline LLMS.
 canon skill [print|install [--global] [--dir <path>]]
 ```
 
-Use unified Option A targets (`--target ts`, `--target python`) with composable `--features` (`app`, `zod`/`pydantic`, `store`, `oracle`, `adapter`), or `--target json-schema` (alias `jsonschema`) for direct Draft 2020-12 JSON Schema output. In `[workspace]` monorepos, target individual members with `-p <member>` / `--member <member>`.
+Use unified Option A targets (`--target ts`, `--target python`, `--target rust` with alias `rs`) with composable `--features` (`app`, `zod`/`pydantic`/`serde`, `store`, `oracle`, `adapter`), or `--target json-schema` (alias `jsonschema`) for direct Draft 2020-12 JSON Schema output. Rust targets Edition 2024 only (`[targets.rust] edition = "2024"`); `app`/`store`/`oracle`/`adapter` are 100% `std`-only, and only `serde` requires external crates (`serde` + `serde_json`). In `[workspace]` monorepos, target individual members with `-p <member>` / `--member <member>`. For cross-repo read-only spec reuse, declare `[dependencies]` in `canon.toml` (`package` or `path`, optional `specs_dir`); external areas are never formatted, tested, or emitted standalone, and either link via `[codegen.<target>.imports]` or inline transitively referenced pure definitions.
 
 ## 2. `.canon` Syntax Rules & Common Traps
 

@@ -1,6 +1,15 @@
 import type { QualifiedName } from './ast.ts';
 import type { DiagnosticCode } from './diagnostics.ts';
-import { checkAreaImportAllowed, type AreaEnv, type CallableEntry, type ConstructorEntry, type ProgramEnv } from './env-state.ts';
+import {
+  checkAreaImportAllowed,
+  checkCrossPackageAreaRef,
+  checkCrossPackageCallableRef,
+  checkCrossPackageCtorRef,
+  type AreaEnv,
+  type CallableEntry,
+  type ConstructorEntry,
+  type ProgramEnv,
+} from './env-state.ts';
 import { ROUNDING_MODE_MEMBERS, ROUNDING_MODE_TYPE, type SemType } from './types.ts';
 
 const BUILTIN_ROUNDING_CTORS: ReadonlyMap<string, ConstructorEntry> = new Map(
@@ -36,8 +45,19 @@ export function lookupCallable(
     if (importErr !== null) {
       return { error: importErr, code: 'E504' };
     }
+    const areaErr = checkCrossPackageAreaRef(area, targetArea, false);
+    if (areaErr !== null) {
+      return { error: areaErr.message, code: areaErr.code };
+    }
     const entry = targetArea.callables.get(name);
-    return entry !== undefined ? { entry } : { error: `Unknown callable "${name}" in area "${areaQualifier}".`, code: 'E201' };
+    if (entry === undefined) {
+      return { error: `Unknown callable "${name}" in area "${areaQualifier}".`, code: 'E201' };
+    }
+    const depCallErr = checkCrossPackageCallableRef(area, targetArea, entry, `${areaQualifier}::${name}`);
+    if (depCallErr !== null) {
+      return { error: depCallErr.message, code: depCallErr.code };
+    }
+    return { entry };
   }
   return { error: `Invalid callable reference "${segs.map(s => s.name).join('::')}".` };
 }
@@ -81,12 +101,22 @@ export function resolveConstructor(
     if (targetArea !== undefined) {
       const importErr = checkAreaImportAllowed(area, left);
       if (importErr !== null) return { code: 'E504', error: importErr };
+      const areaErr = checkCrossPackageAreaRef(area, targetArea, false);
+      if (areaErr !== null) return { code: areaErr.code, error: areaErr.message };
       const list = targetArea.constructors.get(right) ?? [];
-      if (list.length === 1) return { entry: list[0]! };
+      if (list.length === 1) {
+        const depErr = checkCrossPackageCtorRef(area, targetArea, list[0]!, `${left}::${right}`);
+        if (depErr !== null) return { code: depErr.code, error: depErr.message };
+        return { entry: list[0]! };
+      }
       if (list.length > 1) {
         if (expectedType !== undefined) {
           const narrowed = list.filter(c => matchesExpectedConstructor(c, expectedType));
-          if (narrowed.length === 1) return { entry: narrowed[0]! };
+          if (narrowed.length === 1) {
+            const depErr = checkCrossPackageCtorRef(area, targetArea, narrowed[0]!, `${left}::${right}`);
+            if (depErr !== null) return { code: depErr.code, error: depErr.message };
+            return { entry: narrowed[0]! };
+          }
         }
         return {
           ambiguous: true,
@@ -107,10 +137,14 @@ export function resolveConstructor(
     }
     const importErr = checkAreaImportAllowed(area, areaName);
     if (importErr !== null) return { code: 'E504', error: importErr };
+    const areaErr = checkCrossPackageAreaRef(area, targetArea, false);
+    if (areaErr !== null) return { code: areaErr.code, error: areaErr.message };
     const qEntry = targetArea.qualifiedConstructors.get(`${typeName}::${member}`);
     if (qEntry === undefined) {
       return { code: 'E201', error: `Unknown constructor "${areaName}::${typeName}::${member}".` };
     }
+    const depErr = checkCrossPackageCtorRef(area, targetArea, qEntry, `${areaName}::${typeName}::${member}`);
+    if (depErr !== null) return { code: depErr.code, error: depErr.message };
     return { entry: qEntry };
   }
 

@@ -13,7 +13,14 @@ function memoTuple<A extends readonly unknown[], R>(fn: (...args: A) => R): (...
 }
 
 export const liveClauseMatchesTarget = memoTuple((clauseTarget: string, activeTarget: string): boolean => {
-  const qualifier = clauseTarget === 'unqualified' ? undefined : clauseTarget === 'for_typescript' ? 'typescript' : 'python';
+  const qualifier =
+    clauseTarget === 'unqualified'
+      ? undefined
+      : clauseTarget === 'for_typescript'
+        ? 'typescript'
+        : clauseTarget === 'for_rust'
+          ? 'rust'
+          : 'python';
   return clauseMatchesTarget(qualifier, activeTarget);
 });
 

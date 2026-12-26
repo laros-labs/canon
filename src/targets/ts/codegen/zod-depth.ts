@@ -206,11 +206,7 @@ export function emitTypeDepthHelper(
   meta: AppCodecMeta,
 ): string[] {
   const fnName = `_depth_${tsName}`;
-  const out = [
-    `function ${fnName}(v: unknown, cur = 1): number {`,
-    '  if (typeof v !== "object" || v === null) return 0;',
-    '  const o = v as Record<string, unknown>; let m = cur;',
-  ];
+  const bodyLines: string[] = [];
   if (u.kind === 'record') {
     const rest = u.restField;
     const fixedEntries = [...u.fields.entries()].filter(([fn]) => rest === undefined || fn !== rest.name);
@@ -219,7 +215,7 @@ export function emitTypeDepthHelper(
     const pushUnique = (stmt: string): void => {
       if (!seenLines.has(stmt)) {
         seenLines.add(stmt);
-        out.push(`  ${stmt}`);
+        bodyLines.push(`  ${stmt}`);
       }
     };
     for (const [fn, ft] of fixedEntries) {
@@ -266,11 +262,19 @@ export function emitTypeDepthHelper(
         for (const c of checks) untaggedChecks.add(c);
       } else {
         const uniqueChecks = [...new Set(checks)];
-        out.push(`  if (o[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)}) { ${uniqueChecks.join(' ')} }`);
+        bodyLines.push(`  if (o[${JSON.stringify(tagField)}] === ${wireVariantTagLiteral(wireTag)}) { ${uniqueChecks.join(' ')} }`);
       }
     }
-    for (const c of untaggedChecks) out.push(`  ${c}`);
+    for (const c of untaggedChecks) bodyLines.push(`  ${c}`);
   }
-  out.push('  return m;', '}');
+  const usesO = bodyLines.some(l => /\bo\b/.test(l));
+  const out = [
+    `function ${fnName}(v: unknown, cur = 1): number {`,
+    '  if (typeof v !== "object" || v === null) return 0;',
+    usesO ? '  const o = v as Record<string, unknown>; let m = cur;' : '  let m = cur;',
+    ...bodyLines,
+    '  return m;',
+    '}',
+  ];
   return out;
 }

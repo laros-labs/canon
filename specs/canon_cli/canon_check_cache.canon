@@ -4,16 +4,17 @@ fragment area canon_cli
 
 enum BoundaryCacheMutation = pure_rule_body_edit | codec_clause_edit | tsconfig_edit | area_file_move | any_law_edit
 
-enum TargetCaseVariant = ts_lower | ts_upper | py_lower | py_upper
+enum TargetCaseVariant = ts_lower | ts_upper | py_lower | py_upper | rust_lower | rust_upper
   partition TargetFamily {
     TsTargetFamily = ts_lower | ts_upper,
     PyTargetFamily = py_lower | py_upper,
+    RustTargetFamily = rust_lower | rust_upper,
   }
 
 enum CacheKeyVerdict = cache_hit | cache_miss
 
 grid boundary_cache_policy(mutation: BoundaryCacheMutation) -> CacheKeyVerdict
-  because "Boundary cache keys ignore pure rule body edits while invalidating on codec options, tsconfig changes, area file moves, and [any] law changes."
+  because "Boundary cache keys ignore pure rule body edits while invalidating on codec options, tsconfig/Cargo changes, area file moves, and [any] law changes."
 {
   | mutation                                                       | => verdict    |
   | pure_rule_body_edit                                            | => cache_hit  |
@@ -21,31 +22,43 @@ grid boundary_cache_policy(mutation: BoundaryCacheMutation) -> CacheKeyVerdict
 }
 
 grid hygiene_cache_case_policy(a: TargetCaseVariant, b: TargetCaseVariant) -> CacheKeyVerdict
-  because "Hygiene cache keys normalize target ID casing so typescript/TypeScript and python/Python share keys while differing across target families."
+  because "Hygiene cache keys normalize target ID casing so typescript/TypeScript, python/Python, and rust/Rust share keys within each family while differing across target families."
 {
-  | a                 | b                 | => verdict    |
-  | in TsTargetFamily | in TsTargetFamily | => cache_hit  |
-  | in PyTargetFamily | in PyTargetFamily | => cache_hit  |
-  | in TsTargetFamily | in PyTargetFamily | => cache_miss |
-  | in PyTargetFamily | in TsTargetFamily | => cache_miss |
+  | a                   | b                   | => verdict    |
+  | in TsTargetFamily   | in TsTargetFamily   | => cache_hit  |
+  | in PyTargetFamily   | in PyTargetFamily   | => cache_hit  |
+  | in RustTargetFamily | in RustTargetFamily | => cache_hit  |
+  | in TsTargetFamily   | in PyTargetFamily   | => cache_miss |
+  | in TsTargetFamily   | in RustTargetFamily | => cache_miss |
+  | in PyTargetFamily   | in TsTargetFamily   | => cache_miss |
+  | in PyTargetFamily   | in RustTargetFamily | => cache_miss |
+  | in RustTargetFamily | in TsTargetFamily   | => cache_miss |
+  | in RustTargetFamily | in PyTargetFamily   | => cache_miss |
+}
+
+law hygiene_cache_case_equivalence [pure]
+  because "Target-ID case normalization is reflexive and symmetric across typescript, python, and rust variants."
+{
+  for any a: TargetCaseVariant, b: TargetCaseVariant:
+    hygiene_cache_case_policy(a, a) == cache_hit and hygiene_cache_case_policy(a, b) == hygiene_cache_case_policy(b, a)
 }
 
 law live_boundary_cache_matches [pure]
-  because "Live computeTargetBoundariesCacheKey matches boundary_cache_policy across rule, codec, tsconfig, file, and [any] law mutations."
+  because "Live computeTargetBoundariesCacheKey matches boundary_cache_policy across rule, codec, tsconfig/Cargo, file, and [any] law mutations."
 {
   for any m: BoundaryCacheMutation:
     live_boundary_cache_invalidation(m) == boundary_cache_policy(m)
 }
 
 law live_hygiene_cache_case_matches [pure]
-  because "Live computeTargetHygieneCacheKey normalizes target casing per hygiene_cache_case_policy."
+  because "Live computeTargetHygieneCacheKey normalizes target casing per hygiene_cache_case_policy across ts, python, and rust."
 {
   for any a: TargetCaseVariant, b: TargetCaseVariant:
     live_hygiene_cache_case_norm(a, b) == hygiene_cache_case_policy(a, b)
 }
 
 example "check cache invalidation policies"
-  because "Verify boundary cache selectivity and target-ID case normalization."
+  because "Verify boundary cache selectivity and target-ID case normalization across TS, Python, and Rust."
 {
   expect boundary_cache_policy(pure_rule_body_edit) == cache_hit
   expect boundary_cache_policy(codec_clause_edit) == cache_miss
@@ -53,5 +66,8 @@ example "check cache invalidation policies"
   expect boundary_cache_policy(area_file_move) == cache_miss
   expect boundary_cache_policy(any_law_edit) == cache_miss
   expect hygiene_cache_case_policy(py_lower, py_upper) == cache_hit
+  expect hygiene_cache_case_policy(rust_lower, rust_upper) == cache_hit
   expect hygiene_cache_case_policy(ts_lower, py_lower) == cache_miss
+  expect hygiene_cache_case_policy(rust_lower, ts_lower) == cache_miss
+  expect hygiene_cache_case_policy(rust_lower, py_lower) == cache_miss
 }

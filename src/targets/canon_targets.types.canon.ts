@@ -5,6 +5,21 @@ import { _dEnum, _runAsserter, _runDecoder } from "./_runtime.canon.ts";
 
 export type { DecodeError, DecodeResult };
 
+export type BoundaryDiagnostic = "boundary_ok" | "area_violation_e504" | "enum_branch_e505" | "sibling_violation_e511" | "restricted_pkg_e512" | "banned_call_e513";
+export const BOUNDARY_DIAGNOSTIC_MEMBERS: readonly ["boundary_ok", "area_violation_e504", "enum_branch_e505", "sibling_violation_e511", "restricted_pkg_e512", "banned_call_e513"] = /* @__PURE__ */ Object.freeze(["boundary_ok", "area_violation_e504", "enum_branch_e505", "sibling_violation_e511", "restricted_pkg_e512", "banned_call_e513"] as const);
+export function decodeBoundaryDiagnostic(raw: unknown): DecodeResult<BoundaryDiagnostic> { return _runDecoder(_dec_BoundaryDiagnostic, raw); }
+export function assertBoundaryDiagnostic(raw: unknown): BoundaryDiagnostic { return _runAsserter("BoundaryDiagnostic", decodeBoundaryDiagnostic, raw); }
+
+export type ImporterScope = "same_area" | "cross_area_src" | "cross_area_test";
+export const IMPORTER_SCOPE_MEMBERS: readonly ["same_area", "cross_area_src", "cross_area_test"] = /* @__PURE__ */ Object.freeze(["same_area", "cross_area_src", "cross_area_test"] as const);
+export function decodeImporterScope(raw: unknown): DecodeResult<ImporterScope> { return _runDecoder(_dec_ImporterScope, raw); }
+export function assertImporterScope(raw: unknown): ImporterScope { return _runAsserter("ImporterScope", decodeImporterScope, raw); }
+
+export type StructuralBoundaryVerdict = "boundary_clean" | "error_e516" | "error_e517";
+export const STRUCTURAL_BOUNDARY_VERDICT_MEMBERS: readonly ["boundary_clean", "error_e516", "error_e517"] = /* @__PURE__ */ Object.freeze(["boundary_clean", "error_e516", "error_e517"] as const);
+export function decodeStructuralBoundaryVerdict(raw: unknown): DecodeResult<StructuralBoundaryVerdict> { return _runDecoder(_dec_StructuralBoundaryVerdict, raw); }
+export function assertStructuralBoundaryVerdict(raw: unknown): StructuralBoundaryVerdict { return _runAsserter("StructuralBoundaryVerdict", decodeStructuralBoundaryVerdict, raw); }
+
 export type JsonSchemaStrictMode = "js_mode_best_effort" | "js_mode_strict";
 export const JSON_SCHEMA_STRICT_MODE_MEMBERS: readonly ["js_mode_best_effort", "js_mode_strict"] = /* @__PURE__ */ Object.freeze(["js_mode_best_effort", "js_mode_strict"] as const);
 export function decodeJsonSchemaStrictMode(raw: unknown): DecodeResult<JsonSchemaStrictMode> { return _runDecoder(_dec_JsonSchemaStrictMode, raw); }
@@ -22,9 +37,18 @@ export function assertJsonSchemaResidualAction(raw: unknown): JsonSchemaResidual
 
 
 
+type _O_BoundaryDiagnostic = "boundary_ok" | "area_violation_e504" | "enum_branch_e505" | "sibling_violation_e511" | "restricted_pkg_e512" | "banned_call_e513";
+type _O_ImporterScope = "same_area" | "cross_area_src" | "cross_area_test";
+type _O_StructuralBoundaryVerdict = "boundary_clean" | "error_e516" | "error_e517";
 type _O_JsonSchemaStrictMode = "js_mode_best_effort" | "js_mode_strict";
 export type _O_JsonSchemaRecursionMode = "js_rec_unroll" | "js_rec_cyclic_ref";
 type _O_JsonSchemaResidualAction = "js_residual_none" | "js_residual_emit_x_meta" | "js_residual_error_e338";
+const _mapTo_BoundaryDiagnostic: Readonly<Record<string, _O_BoundaryDiagnostic>> = { boundary_ok: "boundary_ok", area_violation_e504: "area_violation_e504", enum_branch_e505: "enum_branch_e505", sibling_violation_e511: "sibling_violation_e511", restricted_pkg_e512: "restricted_pkg_e512", banned_call_e513: "banned_call_e513" };
+function _dec_BoundaryDiagnostic(raw: unknown, path: string, errs: DecodeError[]): BoundaryDiagnostic { return _dEnum(raw, path, errs, _mapTo_BoundaryDiagnostic, BOUNDARY_DIAGNOSTIC_MEMBERS, "BoundaryDiagnostic") as BoundaryDiagnostic; }
+const _mapTo_ImporterScope: Readonly<Record<string, _O_ImporterScope>> = { same_area: "same_area", cross_area_src: "cross_area_src", cross_area_test: "cross_area_test" };
+function _dec_ImporterScope(raw: unknown, path: string, errs: DecodeError[]): ImporterScope { return _dEnum(raw, path, errs, _mapTo_ImporterScope, IMPORTER_SCOPE_MEMBERS, "ImporterScope") as ImporterScope; }
+const _mapTo_StructuralBoundaryVerdict: Readonly<Record<string, _O_StructuralBoundaryVerdict>> = { boundary_clean: "boundary_clean", error_e516: "error_e516", error_e517: "error_e517" };
+function _dec_StructuralBoundaryVerdict(raw: unknown, path: string, errs: DecodeError[]): StructuralBoundaryVerdict { return _dEnum(raw, path, errs, _mapTo_StructuralBoundaryVerdict, STRUCTURAL_BOUNDARY_VERDICT_MEMBERS, "StructuralBoundaryVerdict") as StructuralBoundaryVerdict; }
 const _mapTo_JsonSchemaStrictMode: Readonly<Record<string, _O_JsonSchemaStrictMode>> = { js_mode_best_effort: "js_mode_best_effort", js_mode_strict: "js_mode_strict" };
 function _dec_JsonSchemaStrictMode(raw: unknown, path: string, errs: DecodeError[]): JsonSchemaStrictMode { return _dEnum(raw, path, errs, _mapTo_JsonSchemaStrictMode, JSON_SCHEMA_STRICT_MODE_MEMBERS, "JsonSchemaStrictMode") as JsonSchemaStrictMode; }
 const _mapTo_JsonSchemaRecursionMode: Readonly<Record<string, _O_JsonSchemaRecursionMode>> = { js_rec_unroll: "js_rec_unroll", js_rec_cyclic_ref: "js_rec_cyclic_ref" };

@@ -1,6 +1,13 @@
-import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from './config-codec.ts';
+import {
+  DEFAULT_CODEC_CONFIG,
+  extractRawCodecOpts,
+  mergeCodecOptions,
+  parseAstCodecOpts,
+  resolveWireMemberName,
+  type CodecOptions,
+} from './config-codec.ts';
 import { computeStrippedEnumVariants, type TsFamilyCodegenConfig } from './config-codegen.ts';
-import type { AreaEnv, ProgramEnv } from './env.ts';
+import { isExternalArea, type AreaEnv, type ProgramEnv } from './env.ts';
 import { clauseMatchesTarget } from './target.ts';
 import { unwrapType, type SemType } from './types.ts';
 
@@ -19,9 +26,13 @@ function areaMergedCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined)
 }
 
 function tsAppAreaCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined, tsAppCfg?: TsFamilyCodegenConfig): CodecOptions {
-  const manifestWithGlobalInt = tsAppCfg?.int !== undefined ? mergeCodecOptions(manifestCodec, { int: tsAppCfg.int }) : manifestCodec;
+  const effectiveManifest = isExternalArea(area) ? (area.depManifestCodec ?? DEFAULT_CODEC_CONFIG) : manifestCodec;
+  const manifestWithGlobalInt =
+    !isExternalArea(area) && tsAppCfg?.int !== undefined
+      ? mergeCodecOptions(effectiveManifest, { int: tsAppCfg.int })
+      : effectiveManifest;
   const base = areaMergedCodec(area, manifestWithGlobalInt);
-  if (tsAppCfg === undefined) return base;
+  if (tsAppCfg === undefined || isExternalArea(area)) return base;
   const bigintAreas = tsAppCfg.bigint_areas ?? [];
   const bigintTypes = tsAppCfg.bigint_types ?? [];
   const override: CodecOptions = {
@@ -93,6 +104,7 @@ export function resolveAreaAppCodec(
     const enumPrefixes = tsAppCfg.enum_prefixes ?? {};
     const autoStrip = tsAppCfg.enum_strip_prefix === true;
     for (const a of allAreas) {
+      if (isExternalArea(a)) continue;
       const owningCodec = byAreaName.get(a.areaName) ?? areaCodec;
       for (const t of a.types.values()) {
         const key = `${a.areaName}::${t.name}`;

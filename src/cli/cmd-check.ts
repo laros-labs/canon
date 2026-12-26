@@ -37,6 +37,7 @@ import {
   governanceVerifierCalled,
 } from './canon_cli.rules.canon.ts';
 import { checkWorkspaceCodegenFreshness, splitCheckAndCodegenTargets } from './codegen-check.ts';
+import { loadWorkspaceDependencies } from './dependencies.ts';
 import { runWorkspaceSecretScan } from './secret-scan.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
@@ -190,6 +191,29 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       .map(e => ({ file: e.file, ast: e.ast }));
   }
 
+  const depRes = cfgRes.hasConfigFile
+    ? loadWorkspaceDependencies(cfgRes.config, workspaceRoot)
+    : undefined;
+  if (depRes !== undefined && !depRes.ok) {
+    console.error(`canon check: ${depRes.error}`);
+    return 2;
+  }
+  const originByFile = depRes?.ok ? depRes.originByFile : undefined;
+  const depDigestInputs = depRes?.ok ? depRes.depDigestInputs : undefined;
+  if (depRes !== undefined && depRes.ok && depRes.checkedSpecs.length > 0) {
+    const seenFiles = new Set(parsedSpecs.map(s => s.file));
+    for (const s of depRes.checkedSpecs) {
+      if (!seenFiles.has(s.file)) {
+        seenFiles.add(s.file);
+        parsedSpecs.push(s);
+      }
+    }
+    for (const [k, v] of depRes.contents) {
+      if (!contents.has(k)) contents.set(k, v);
+    }
+    allDiags.push(...depRes.diagnostics);
+  }
+
   const strictImportsOnly = cfgRes.hasConfigFile && !usedExplicitFiles;
   const checkCache = cfgRes.hasConfigFile && !noCache ? loadCheckCache(workspaceRoot) : undefined;
   const staticRes = checkProgram(parsedSpecs, {
@@ -198,6 +222,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     skipRuntimeChecks: true,
     collectTimings: profile,
     manifestCodec: cfgRes.config.codec,
+    ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
   });
 
   const tParallelStart = profile ? Date.now() : 0;
@@ -214,6 +239,8 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       jobs,
       collectTimings: profile,
       cache: checkCache,
+      ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
+      ...(depDigestInputs !== undefined && depDigestInputs.length > 0 ? { depDigestInputs } : {}),
     }).then(r => {
       if (profile) runtimeWallMs = Date.now() - tParallelStart;
       return r;
@@ -228,6 +255,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
           contents,
           targets: targetSplit.analyzerTargets,
           cache: checkCache,
+          ...(depDigestInputs !== undefined && depDigestInputs.length > 0 ? { depDigestInputs } : {}),
         }).then(r => {
           if (profile) targetWallMs = Date.now() - tParallelStart;
           return r;

@@ -8,11 +8,13 @@ import {
   mergeCodecOptions,
   parseAstCodecOpts,
   resolveWireMemberName,
+  schemaExpectedMemberNames,
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
 import { flattenGeneratedLock, GENERATED_LOCK_REL_PATH, parseGeneratedLock } from '../../core/generated-lock.ts';
 import { collectBoundAdapterCandidatePaths } from '../../core/hygiene-canon.ts';
+import { isExternalArea } from '../../core/env.ts';
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrExpr } from '../../core/ir/types.ts';
@@ -89,13 +91,6 @@ const mapChanged = (changed: readonly ChangedSourceFile[]) =>
 const sortPatterns = (patterns: readonly string[]) =>
   [...patterns].map(p => normalizeOwnedPattern(p)).sort((a, b) => ownedPathSpecificity(b) - ownedPathSpecificity(a));
 
-function schemaExpectedNames(semType: ReturnType<typeof unwrapType>): readonly string[] {
-  if (semType.kind === 'enum' || semType.kind === 'lattice' || semType.kind === 'subset') return semType.members;
-  if (semType.kind === 'record') return [...semType.fields.keys()];
-  if (semType.kind === 'union') return [...semType.variants.keys()];
-  return [];
-}
-
 function schemaRefinedFields(semType: ReturnType<typeof unwrapType>): readonly string[] {
   if (semType.kind !== 'record') return [];
   return [...semType.fields.entries()].filter(([, ft]) => ft.kind === 'refined' || ft.kind === 'refined_alias').map(([fn]) => fn);
@@ -134,7 +129,7 @@ function isGeneratedExempt(
  */
 export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const manifestCodec: CodecOptions = ctx.config.codec;
-  const areas = ctx.program.areaOrder.map(area => {
+  const areas = ctx.program.areaOrder.filter(a => !isExternalArea(a)).map(area => {
     const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
     const irArea = getOrLowerArea(area, ctx.program);
     const hasMultiCreate = findMultiCreateAction(area, ctx.program) !== null;
@@ -159,7 +154,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
           modulePath: clause.endpoint.module.value,
           exportName: clause.endpoint.exportName.name,
           kind: unwrapped?.kind ?? 'unknown',
-          expectedNames: unwrapped !== undefined ? schemaExpectedNames(unwrapped) : [],
+          expectedNames: unwrapped !== undefined ? schemaExpectedMemberNames(unwrapped) : [],
           isRefined: entry !== undefined && (entry.semType.kind === 'refined' || entry.semType.kind === 'refined_alias'),
           refinedFields: unwrapped !== undefined ? schemaRefinedFields(unwrapped) : [],
           codecFieldCase: merged.field_case ?? 'preserve',

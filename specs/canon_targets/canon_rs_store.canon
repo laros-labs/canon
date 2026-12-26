@@ -1,0 +1,274 @@
+canon 0.9
+
+fragment area canon_rust
+
+pub enum RsStoreTraitMode = rs_trait_no_access | rs_trait_read_only_ref | rs_trait_read_write_batch
+
+pub grid rs_store_trait_access_mode(is_owning_area: Bool, is_reads_dep: Bool) -> RsStoreTraitMode
+  because "Rust StorePort traits grant &mut AreaStoreBatch write methods to the owning area, shared read-only &dyn AreaReadStore references to declared reads/use dependencies, and rs_trait_no_access to unauthorized foreign areas."
+{
+  | is_owning_area | is_reads_dep | => mode                      |
+  | true           | _            | => rs_trait_read_write_batch |
+  | false          | true         | => rs_trait_read_only_ref    |
+  | false          | false        | => rs_trait_no_access        |
+}
+
+enum RsTxCommitVerdict = rs_tx_disabled | rs_tx_refused_rolled_back | rs_tx_err_duplicate_effect_write | rs_tx_committed
+
+grid rs_tx_commit_policy(requires_ok: Bool, refuses: Bool, has_dup_effect_write: Bool) -> RsTxCommitVerdict
+  because "Gate #3: Preconditions disable before effects; refusals discard staged allocations and roll back; simultaneous duplicate writes to the same field fail; otherwise the staged batch commits atomically."
+{
+  | requires_ok | refuses | has_dup_effect_write | => verdict                          |
+  | false       | _       | _                    | => rs_tx_disabled                   |
+  | true        | true    | _                    | => rs_tx_refused_rolled_back        |
+  | true        | false   | true                 | => rs_tx_err_duplicate_effect_write |
+  | true        | false   | false                | => rs_tx_committed                  |
+}
+
+enum RsPreKeyState = rs_key_absent | rs_key_unread_existing | rs_key_read_existing
+
+enum RsPostKeyState = rs_post_absent | rs_post_present | rs_post_reject_dup_key
+
+grid rs_same_key_create_destroy_policy(pre: RsPreKeyState, create_then_destroy: Bool) -> RsPostKeyState
+  because "Gate #3: Creating then destroying a fresh key in one action leaves the key absent; creating over an existing key (read or unread) rejects; destroying an existing key then creating the same key transfers ownership cleanly."
+{
+  | pre                                          | create_then_destroy | => post                   |
+  | rs_key_absent                                | true                | => rs_post_absent         |
+  | rs_key_unread_existing, rs_key_read_existing | true                | => rs_post_reject_dup_key |
+  | rs_key_absent                                | false               | => rs_post_present        |
+  | rs_key_unread_existing, rs_key_read_existing | false               | => rs_post_present        |
+}
+
+enum RsAuthPrincipal = rs_auth_owner | rs_auth_staff | rs_auth_guest
+
+grid rs_subset_auth_allowed(role: RsAuthPrincipal, subset_only: Bool) -> Bool
+  because "Gate #4: Rust can authorization over enum subset Admin = owner | staff denies guest consistently while full-role predicates admit all members."
+{
+  | role                         | subset_only | => allowed |
+  | rs_auth_owner, rs_auth_staff | _           | => true    |
+  | rs_auth_guest                | true        | => false   |
+  | rs_auth_guest                | false       | => true    |
+}
+
+enum RsSetPatternKind = rs_pat_empty | rs_pat_read_only | rs_pat_write_only | rs_pat_read_write
+
+grid rs_exact_set_pattern_matches(has_read: Bool, has_write: Bool, pattern: RsSetPatternKind) -> Bool
+  because "Gate #4: Exact set patterns ({}, {read}, {write}, {read, write}) check exact cardinality and membership rather than subset inclusion."
+{
+  | has_read | has_write | pattern                                                | => matches |
+  | false    | false     | rs_pat_empty                                           | => true    |
+  | false    | false     | rs_pat_read_only, rs_pat_write_only, rs_pat_read_write | => false   |
+  | true     | false     | rs_pat_read_only                                       | => true    |
+  | true     | false     | rs_pat_empty, rs_pat_write_only, rs_pat_read_write     | => false   |
+  | false    | true      | rs_pat_write_only                                      | => true    |
+  | false    | true      | rs_pat_empty, rs_pat_read_only, rs_pat_read_write      | => false   |
+  | true     | true      | rs_pat_read_write                                      | => true    |
+  | true     | true      | rs_pat_empty, rs_pat_read_only, rs_pat_write_only      | => false   |
+}
+
+pub enum RsIndexDispatchPlan = rs_dispatch_by_key | rs_dispatch_by_keys | rs_dispatch_by_unique | rs_dispatch_by_index | rs_dispatch_scan_all_w431 | rs_dispatch_reject_e426
+
+pub grid rs_store_index_dispatch(has_covering_index: Bool, kind: IndexKind, has_eq_prefix: Bool, has_in_only: Bool, scan_all_opt_in: Bool) -> RsIndexDispatchPlan
+  because "Contextual entity lookups dispatch covered predicates by key > unique > index, allow full scans only under explicit scan_all (W431), and reject uncovered scans with E426."
+{
+  | has_covering_index | kind          | has_eq_prefix | has_in_only | scan_all_opt_in | => plan                      |
+  | false              | _             | _             | _           | true            | => rs_dispatch_scan_all_w431 |
+  | false              | _             | _             | _           | false           | => rs_dispatch_reject_e426   |
+  | true               | idx_key       | true          | false       | _               | => rs_dispatch_by_key        |
+  | true               | idx_key       | false         | true        | _               | => rs_dispatch_by_keys       |
+  | true               | idx_key       | true          | true        | _               | => rs_dispatch_by_index      |
+  | true               | idx_key       | false         | false       | _               | => rs_dispatch_by_index      |
+  | true               | idx_unique    | _             | _           | _               | => rs_dispatch_by_unique     |
+  | true               | idx_secondary | _             | _           | _               | => rs_dispatch_by_index      |
+}
+
+-- Stateful model of Rust StorePort staged batch transaction & rollback semantics (Gate #3).
+enum RsBatchPhase = rs_batch_idle | rs_batch_open
+
+enum RsBatchRefusal = rs_refuse_domain_guard | rs_refuse_duplicate_key
+
+type RsRowKey = Int where self >= 1 and self <= 3
+
+entity RsCommittedRow bound 3 {
+  row_key: RsRowKey
+  var rev: Int
+}
+
+entity RsStagedCreate bound 3 {
+  row_key: RsRowKey
+  rev: Int
+}
+
+state {
+  rs_tx_phase: RsBatchPhase = rs_batch_idle
+  rs_seq_committed: Int = 0
+  rs_seq_staged: Int = 0
+}
+
+query rs_committed_key_count() -> Int
+  because "Counts committed rows currently persisted in the Rust StorePort."
+{
+  return size(instances(RsCommittedRow))
+}
+
+action rs_begin_tx()
+  because "Opens a fresh Rust StorePort transaction staging buffer capturing the committed sequence counter."
+{
+  requires state.rs_tx_phase == rs_batch_idle and is_empty(instances(RsStagedCreate))
+  state.rs_tx_phase := rs_batch_open
+  state.rs_seq_staged := state.rs_seq_committed
+}
+
+action rs_stage_create_with_seq(k: RsRowKey) ! RsBatchRefusal
+  because "Stages a new keyed row using next_seq without mutating committed StorePort rows until commit."
+{
+  requires state.rs_tx_phase == rs_batch_open
+  refuse when (exists(c in instances(RsCommittedRow): c.row_key == k)) or (exists(s in instances(RsStagedCreate): s.row_key == k)) => rs_refuse_duplicate_key
+  let next_rev = state.rs_seq_staged + 1
+  let staged_row = create RsStagedCreate {
+    row_key: k,
+    rev: next_rev,
+  }
+  state.rs_seq_staged := staged_row.rev
+}
+
+action rs_stage_cancel_create(s: RsStagedCreate)
+  because "Destroying a freshly staged row within the same transaction removes it cleanly from the staging buffer."
+{
+  requires state.rs_tx_phase == rs_batch_open
+  destroy s
+}
+
+@rs_rollback_op action rs_abort_on_refusal()
+  because "Rolls back all staged creates and sequence increments when a subsequent action guard refuses."
+{
+  requires state.rs_tx_phase == rs_batch_open
+  for each s: RsStagedCreate where true {
+    destroy s
+  }
+  state.rs_seq_staged := state.rs_seq_committed
+  state.rs_tx_phase := rs_batch_idle
+}
+
+action rs_commit_tx() -> Int
+  because "Atomically flushes remaining staged creates and staged next_seq increments into committed StorePort state."
+{
+  requires state.rs_tx_phase == rs_batch_open
+  requires all(s in instances(RsStagedCreate): not (exists(c in instances(RsCommittedRow): c.row_key == s.row_key)))
+  let flushed_rows = create_each s in instances(RsStagedCreate) => RsCommittedRow {
+    row_key: s.row_key,
+    rev: s.rev,
+  }
+  for each s: RsStagedCreate where true {
+    destroy s
+  }
+  state.rs_seq_committed := state.rs_seq_staged
+  state.rs_tx_phase := rs_batch_idle
+  return size(keys(flushed_rows))
+}
+
+invariant rs_idle_has_no_staged_residue
+  because "Whenever no transaction is open, the staging buffer is empty and staged sequence matches committed sequence."
+{
+  state.rs_tx_phase == rs_batch_idle implies (is_empty(instances(RsStagedCreate)) and state.rs_seq_staged == state.rs_seq_committed)
+}
+
+invariant rs_committed_keys_unique
+  because "Committed keyed entities never violate primary-key uniqueness."
+{
+  all(a in instances(RsCommittedRow): all(b in instances(RsCommittedRow): a != b implies a.row_key != b.row_key))
+}
+
+law rs_rollback_preserves_committed_rows [reachable on @rs_rollback_op]
+  because "Gate #3: Rolling back an open transaction discards staged allocations and leaves committed rows and committed next_seq untouched."
+{
+  for any step:
+    next(state.rs_seq_committed) == state.rs_seq_committed and next(size(instances(RsCommittedRow))) == size(instances(RsCommittedRow)) and is_empty(next(instances(RsStagedCreate)))
+}
+
+law rs_reads_never_grants_write_batch [pure]
+  because "Declared reads dependencies receive read-only &dyn AreaReadStore access, unauthorized foreign areas receive rs_trait_no_access, and only owning areas receive write batches."
+{
+  for any is_reads: Bool:
+    rs_store_trait_access_mode(true, is_reads) == rs_trait_read_write_batch and rs_store_trait_access_mode(false, true) == rs_trait_read_only_ref and rs_store_trait_access_mode(false, false) == rs_trait_no_access
+}
+
+law rs_exact_set_pattern_unique_winner [pure]
+  because "Gate #4: Every 2-element capability set matches exactly one of the four exact set patterns."
+{
+  for any r: Bool, w: Bool:
+    len([p for p in [rs_pat_empty, rs_pat_read_only, rs_pat_write_only, rs_pat_read_write] where rs_exact_set_pattern_matches(r, w, p)]) == 1
+}
+
+law live_rs_store_traits_and_f01_ghost_match [pure]
+  because "F01: Live Rust StorePort trait generator and ghost erasure match rs_store_trait_access_mode and ghost_effect_policy."
+{
+  for any own: Bool, rd: Bool, ctx: ErasedContextKind, eff: EffectKind:
+    live_rs_store_access_trait(own, rd) == rs_store_trait_access_mode(own, rd) and live_rs_f01_ghost_erasure(ctx, eff) == ghost_effect_policy(ctx, eff)
+}
+
+law live_rs_gate3_tx_and_same_key_equiv [pure]
+  because "Gate #3: Live Rust StorePort matches rs_tx_commit_policy and rs_same_key_create_destroy_policy across all pre-row cache states."
+{
+  for any req: Bool, rf: Bool, dup: Bool, pre: RsPreKeyState, ctd: Bool:
+    live_rs_gate3_tx_commit(req, rf, dup) == rs_tx_commit_policy(req, rf, dup) and live_rs_gate3_same_key_create_destroy(pre, ctd) == rs_same_key_create_destroy_policy(pre, ctd)
+}
+
+law live_rs_gate4_auth_and_index_dispatch_equiv [pure]
+  because "Gate #4: Live Rust StorePort matches subset enum auth, exact set patterns, and key > unique > index > scan_all dispatch."
+{
+  for any role: RsAuthPrincipal, sub: Bool, r: Bool, w: Bool, pat: RsSetPatternKind:
+    live_rs_gate4_subset_auth(role, sub) == rs_subset_auth_allowed(role, sub) and live_rs_gate4_exact_set_match(r, w, pat) == rs_exact_set_pattern_matches(r, w, pat)
+}
+
+law live_rs_contextual_index_and_f06_union_equiv [pure]
+  because "F06 (G3, G4): Live Rust StorePort index tie-break and named vs positional union pattern projection match spec policies."
+{
+  for any cov: Bool, k: IndexKind, eq: Bool, io: Bool, sc: Bool, lay: UnionVariantLayout:
+    live_rs_index_dispatch(cov, k, eq, io, sc) == rs_store_index_dispatch(cov, k, eq, io, sc) and live_rs_f06_union_query(lay, eq, io) == variant_field_access_mode(lay)
+}
+
+law live_rs_f07_f09_enum_sets_equiv [pure]
+  because "F07 & F09 (G3, G4): Live Rust StorePort preserves declaration-order enum set algebra across to_list(to_set(...)), duplicates, reversed inputs, and subset enums."
+{
+  for any op: SetAlgebraOp, ts: Bool, dup: Bool, rev: Bool, sub: Bool:
+    live_rs_f07_f09_enum_set(op, ts, dup, rev, sub) == set_element_order_basis(true) and live_rs_f08_choose_order(sub) == choose_order_basis(sub)
+}
+
+law live_rs_f08_choose_equiv [pure]
+  because "F08 (G3): Live Rust StorePort preserves canonical-order choose semantics across dominating bindings, explicit witnesses, and empty domains."
+{
+  for any elig: Bool, hw: Bool, wok: Bool, dom: Bool:
+    live_rs_f08_choose_store(elig, hw, wok, dom) == choose_semantics_outcome(elig, hw, wok, dom)
+}
+
+example "Rust StorePort transaction rollback, same-key create+destroy, auth, and index policies"
+  because "Verify staged next_seq rollback on refusal, create+destroy cancellation, subset auth, exact set patterns, and acyclic hop bounds."
+{
+  step rs_begin_tx()
+  step ok(done1) = rs_stage_create_with_seq(1)
+  expect state.rs_seq_committed == 0 and state.rs_seq_staged == 1
+  step rs_abort_on_refusal()
+  step c0 = rs_committed_key_count()
+  expect c0 == 0 and state.rs_seq_committed == 0
+  step rs_begin_tx()
+  step ok(done2) = rs_stage_create_with_seq(2)
+  step flushed = rs_commit_tx()
+  step c1 = rs_committed_key_count()
+  expect flushed == 1 and c1 == 1 and state.rs_seq_committed == 1
+  expect rs_store_trait_access_mode(true, false) == rs_trait_read_write_batch
+  expect rs_store_trait_access_mode(false, true) == rs_trait_read_only_ref
+  expect rs_store_trait_access_mode(false, false) == rs_trait_no_access
+  expect rs_same_key_create_destroy_policy(rs_key_absent, true) == rs_post_absent
+  expect rs_same_key_create_destroy_policy(rs_key_unread_existing, true) == rs_post_reject_dup_key
+  expect rs_same_key_create_destroy_policy(rs_key_read_existing, false) == rs_post_present
+  expect not rs_subset_auth_allowed(rs_auth_guest, true)
+  expect rs_exact_set_pattern_matches(true, false, rs_pat_read_only)
+  expect not rs_exact_set_pattern_matches(true, true, rs_pat_read_only)
+  expect rs_store_index_dispatch(false, idx_secondary, false, false, false) == rs_dispatch_reject_e426
+  expect rs_store_index_dispatch(true, idx_key, true, false, false) == rs_dispatch_by_key
+  expect store_prefer_candidate(store_index_rank(idx_key), 1, 2, store_index_rank(idx_unique), 2, 0)
+  expect acyclic_max_hops_valid(1024) == acyclic_ok
+  expect acyclic_max_hops_valid(0) == acyclic_reject_e425
+  expect ghost_branch_erasure_policy(true, true) == branch_reject_effectful
+}

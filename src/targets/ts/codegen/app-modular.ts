@@ -1,13 +1,19 @@
 import type { TsFamilyCodegenConfig, TsAppSplitKind } from '../../../core/config-codegen.ts';
-import { DEFAULT_TS_APP_SPLITS } from '../../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, DEFAULT_TS_APP_SPLITS } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { EmittedFile } from '../../../core/emitter.ts';
-import type { ProgramEnv } from '../../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../../core/env.ts';
 import { callableKey, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { tsAppRuntimeShakePolicy } from '../canon_typescript.rules.canon.ts';
 import { emitAppCodecDecls } from './app-codec-decls.ts';
 import { type NamedHelperBlock, emitAppContracts } from './app-contracts.ts';
 import { buildCatalogEntry, buildReservedPublicNames } from './app-modular-catalog.ts';
+import {
+  buildExternalDepExportTable,
+  emitExternalDepRuleShim,
+  isMappedExternalType,
+  isPrivateOfMappedExternalArea,
+} from './dep-external.ts';
 import { buildModularImportLines, isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
 import {
   finalizePendingRulesFile,
@@ -52,12 +58,13 @@ function treeShakeInternalBlocks(rootText: string, blocks: readonly NamedHelperB
 /** Returns `true` when `td` is emitted in `entry`'s `.types` module under modular `pub` filtering. */
 export function isModularLocalEmittedType(
   td: OrderedTypeEntry,
-  entry: Pick<AreaModularEntry, 'areaName' | 'program' | 'emittedTypeKeys'>,
+  entry: Pick<AreaModularEntry, 'areaName' | 'program' | 'emittedTypeKeys' | 'importsCfg' | 'externalDepExports'>,
 ): boolean {
-  return (
-    isLocallyEmittedModularType(td, entry.areaName, entry.program) &&
-    (entry.emittedTypeKeys === undefined || entry.emittedTypeKeys.has(typeKey(td.areaName, td.origName)))
-  );
+  const localOrExt =
+    isLocallyEmittedModularType(td, entry.areaName, entry.program, entry.importsCfg) ||
+    isMappedExternalType(td, entry.externalDepExports) ||
+    isPrivateOfMappedExternalArea(td, entry.program, entry.importsCfg, entry.externalDepExports);
+  return localOrExt && (entry.emittedTypeKeys === undefined || entry.emittedTypeKeys.has(typeKey(td.areaName, td.origName)));
 }
 
 /** Resolves the visible per-area modular `ts-app` catalog and active split set. */
@@ -71,9 +78,12 @@ export function resolveTsAppCatalog(
   if (splitSet.has('rules') || splitSet.has('transitions') || splitSet.has('machine')) {
     splitSet.add('types');
   }
-  const rawEntries = program.areaOrder.map(area =>
-    buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir),
-  );
+  const fileSuffix = tsAppCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
+  const fnCase = tsAppCfg?.function_case ?? 'snake';
+  const externalDepExports = buildExternalDepExportTable(program, tsAppCfg?.imports, fileSuffix, fnCase);
+  const rawEntries = program.areaOrder
+    .filter(area => !isExternalArea(area))
+    .map(area => buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir, externalDepExports));
   const visibleEntries = applyCatalogPubVisibility(rawEntries, splitSet, tsAppCfg);
   const catalog = new Map<string, AreaModularEntry>();
   for (const entry of visibleEntries) catalog.set(entry.areaName, entry);
@@ -88,7 +98,11 @@ function buildPendingTypesFile(
 ): PendingTypesFile {
   const isLocal = (td: OrderedTypeEntry) => isModularLocalEmittedType(td, entry);
   const isOracleLocal = (td: (typeof entry.tables.orderedTypes)[number]) =>
-    includeAllOracleTypes ? isLocallyEmittedModularType(td, entry.areaName, entry.program) : isLocal(td);
+    includeAllOracleTypes
+      ? isLocallyEmittedModularType(td, entry.areaName, entry.program, entry.importsCfg) ||
+        isMappedExternalType(td, entry.externalDepExports) ||
+        isPrivateOfMappedExternalArea(td, entry.program, entry.importsCfg, entry.externalDepExports)
+      : isLocal(td);
   const ownedOracle = entry.tables.orderedTypes
     .filter(isOracleLocal)
     .map(td => ({ ...td, exported: false, tsName: entry.oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}` }));
@@ -104,7 +118,14 @@ function buildPendingTypesFile(
     entry.oracleTsNameByKey,
     entry.meta,
     entry.areaName,
-    { skipDecodeResultTypes: true, shouldEmitType: isLocal, companionNames: entry.enumCompanionNames },
+    {
+      skipDecodeResultTypes: true,
+      shouldEmitType: isLocal,
+      skipWireDeclForType: td => isMappedExternalType(td, entry.externalDepExports),
+      internalOnlyWireType: td => isPrivateOfMappedExternalArea(td, entry.program, entry.importsCfg, entry.externalDepExports),
+      externalDecodeAliasForType: td => (isMappedExternalType(td, entry.externalDepExports) ? `_ext_decode_${td.tsName}` : undefined),
+      companionNames: entry.enumCompanionNames,
+    },
   );
   const contractLines: string[] = [];
   emitAppContracts(
@@ -189,7 +210,13 @@ function emitAreaMachineFile(
         ? owner.tables.ruleFnByKey.get(callableKey(rMatch.irRule.area, rMatch.irRule.name))
         : undefined;
     const ownerHasRules = owner !== undefined && owner.hasRulesFile && ownerFn !== undefined && owner.exportedRuleFnNames.has(ownerFn);
-    if (isQuery || isReader || !ownerHasRules) localBlocks.push(blk);
+    if (isQuery || isReader || !ownerHasRules) {
+      if (rMatch !== undefined && entry.externalDepExports?.rules.has(callableKey(rMatch.irRule.area, rMatch.irRule.name))) {
+        localBlocks.push(emitExternalDepRuleShim(rMatch, `_ext_rule_${rMatch.fnName}`, entry.wireCtx, entry.oracleCtx, entry.meta));
+      } else {
+        localBlocks.push(blk);
+      }
+    }
   }
   const rootText = [...stateSplit.keepLines, ...publicMachineLines].join('\n');
   const keptFns = [...treeShakeInternalBlocks(rootText, [...localBlocks, ...stateSplit.fnBlocks])];
@@ -213,6 +240,10 @@ function collectInlineRuleBlocksForMissingRules(
     const owner = catalog.get(r.irRule.area);
     const ownerFn = owner?.tables.ruleFnByKey.get(callableKey(r.irRule.area, r.irRule.name));
     if (owner !== undefined && owner.hasRulesFile && ownerFn !== undefined && owner.exportedRuleFnNames.has(ownerFn)) continue;
+    if (entry.externalDepExports?.rules.has(callableKey(r.irRule.area, r.irRule.name))) {
+      blocks.push(emitExternalDepRuleShim(r, `_ext_rule_${r.fnName}`, entry.wireCtx, entry.oracleCtx, entry.meta));
+      continue;
+    }
     const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName ?? r.irRule.name}` }, entry.oracleCtx);
     const cleaned = raw.filter(l => !l.startsWith('export function _o_pure_')).map(l => rewriteOracleLinesSafe([l])[0]!);
     blocks.push({ name: r.fnName, lines: cleaned });

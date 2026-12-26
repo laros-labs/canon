@@ -31,7 +31,8 @@ import { executeTsAreasTestRun } from './target-select.ts';
 import { verifyAdapterReproEntries, type TaskGitSnapshot } from './task-git.ts';
 import { verifyBindsReproEntries } from './task-repro-binds.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
-import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
+import { executeRustAreasTestRun } from './test-rust.ts';
+import { collectWorkspaceTargetFiles, isPythonTargetId, isRustTargetId } from './workspace.ts';
 
 export interface LoadedTaskSession {
   readonly workspaceRoot: string;
@@ -96,6 +97,26 @@ async function runVerifyAreasTests(
 
   await withWorkspaceLockSlot(workspaceRoot, config.verification.max_parallel_slots, async () => {
     for (const targetId of resolveWorkspaceTargets(config)) {
+      if (isRustTargetId(targetId)) {
+        totalRuns += await executeRustAreasTestRun({
+          program: headChecked.program,
+          activeAreaNames: verifyAreaNames,
+          config,
+          workspaceRoot,
+          outGenDir,
+          selectedAdapters: [],
+          ...(session.draft ? { draft: true } : {}),
+          ...(contract.verify.concurrency ? { concurrency: true } : {}),
+          allDiags: diags,
+          crashes,
+          onResolvedW411(areaName, resolved) {
+            const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
+            for (const name of resolved) set.add(`Example "${name}" skipped`);
+            resolvedW411ByArea.set(areaName, set);
+          },
+        });
+        continue;
+      }
       if (isPythonTargetId(targetId)) {
         totalRuns += await executePythonAreasTestRun({
           program: headChecked.program,

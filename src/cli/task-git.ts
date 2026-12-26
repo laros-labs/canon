@@ -17,6 +17,7 @@ import { toPosixPath } from '../core/paths.ts';
 import {
   discoverCanonFiles,
   isPythonTargetId,
+  isRustTargetId,
   parseGitNameStatusZ,
   readChangedTargetFiles,
   readGitCanonConfig,
@@ -183,13 +184,15 @@ export async function verifyAdapterReproEntries(params: {
   if (adapterEntries.length === 0) return [];
   const wsTargets = resolveWorkspaceTargets(config);
   const wsHasPy = wsTargets.some(t => isPythonTargetId(t));
-  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t));
+  const wsHasRs = wsTargets.some(t => isRustTargetId(t));
+  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t) && !isRustTargetId(t));
   const hasBoundAdapter = (areaName: string, id: string, tgt: string) =>
     headProgram.areas
       .get(areaName)
       ?.header.clauses.some(c => c.kind === 'binds_adapter' && c.name.name === id && clauseMatchesTarget(c.forTarget?.name, tgt)) === true;
   const diags: Diagnostic[] = [];
   const pyEntries = [];
+  const rsEntries = [];
   const tsEntries = [];
   for (const entry of adapterEntries) {
     if (entry.target.kind !== 'adapter' || entry.kind === 'law') continue;
@@ -197,6 +200,7 @@ export async function verifyAdapterReproEntries(params: {
     const exAst = headArea?.spec.decls.find(d => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
     const id = entry.target.adapterId;
     const forPy = wsHasPy && hasBoundAdapter(entry.area, id, 'python');
+    const forRs = wsHasRs && hasBoundAdapter(entry.area, id, 'rust');
     const forTs = wsHasTs && hasBoundAdapter(entry.area, id, 'typescript');
     if (headArea === undefined || exAst === undefined) {
       diags.push(
@@ -204,18 +208,23 @@ export async function verifyAdapterReproEntries(params: {
           area: entry.area,
         }),
       );
-    } else if (!forPy && !forTs) {
+    } else if (!forPy && !forRs && !forTs) {
       diags.push(
         makeDiagnostic('E708', headArea.file, exAst.span, `HEAD adapter "${id}" not bound in area "${entry.area}".`, { area: entry.area }),
       );
     } else {
       if (forPy) pyEntries.push(entry);
+      if (forRs) rsEntries.push(entry);
       if (forTs) tsEntries.push(entry);
     }
   }
   if (pyEntries.length > 0) {
     const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
     diags.push(...(await verifyPythonReproEntries({ ...params, mode: 'adapter', onlyEntries: pyEntries })));
+  }
+  if (rsEntries.length > 0) {
+    const { verifyRustReproEntries } = await import('./task-repro-rust.ts');
+    diags.push(...(await verifyRustReproEntries({ ...params, mode: 'adapter', onlyEntries: rsEntries })));
   }
   if (tsEntries.length === 0) return diags;
 

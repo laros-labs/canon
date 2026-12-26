@@ -48,7 +48,7 @@ type _O_ExplicitFeatureMode = "feature";
 type _O_SpecLockedMode = "refactor";
 type _O_DuplicatePromotionVerdict = "duplicate_warn_w515" | "duplicate_error_e709";
 type _O_ReproGuardOutcome = "repro_guard_verified_red_to_green" | "repro_guard_lost" | "repro_guard_base_not_red" | "repro_guard_head_still_red" | "repro_guard_invalid_witness";
-type _O_TaskReproDomainStatus = "task_repro_domain_ok" | "task_repro_reject_e703";
+export type _O_TaskReproDomainStatus = "task_repro_domain_ok" | "task_repro_reject_e703";
 const _mapTo_TaskMode: Readonly<Record<string, _O_TaskMode>> = { bugfix: "bugfix", feature: "feature", refactor: "refactor" };
 function _dec_TaskMode(raw: unknown, path: string, errs: DecodeError[]): TaskMode { return _dEnum(raw, path, errs, _mapTo_TaskMode, TASK_MODE_MEMBERS, "TaskMode") as TaskMode; }
 const _mapTo_ReproRequiredMode: Readonly<Record<string, _O_ReproRequiredMode>> = { bugfix: "bugfix" };

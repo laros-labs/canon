@@ -10,7 +10,7 @@
  */
 
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { emitAdapterHooksFile } from './codegen/store-adapter-hooks.ts';
@@ -55,6 +55,7 @@ export function generateTsStoreProgram(program: ProgramEnv, options?: Readonly<R
 
   const plans: StoreAreaPlan[] = [];
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const irArea = strippedProgram.areas.get(area.areaName);
     const fullIrArea = fullProgram.areas.get(area.areaName);
     if (irArea === undefined || fullIrArea === undefined || irArea.isStorePort !== true) continue;

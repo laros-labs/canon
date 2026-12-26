@@ -105,7 +105,7 @@ When using `[codegen.ts]` with `features = ["adapter"]`, Canon generates `create
 - `hooks.hydrate(driver, state, handles)` forwards the full `OracleState` (including `state.imported`) after re-binding atoms and calling `hooks.init`.
 - `hooks.ghostWitnesses` (`GhostWitnesses<Driver = unknown, RawAudit = unknown>`) passes trailing `(driver, handles)` into `read<Entity>Ghost(row, handle, audit, driver, handles)` and `readStateGhost(..., audit, driver, handles)` so ghost observation hooks can query live driver state and translate handles without global singletons.
 
-For fast stateful twin testing without writing a custom harness first, `[codegen.ts]` / `[codegen.python]` with `features = ["store"]` emit `InMemory<Area>StorePort` (with `key`, `index`, `unique`, `acyclic`, and transaction semantics matching Core) so you can cross-check your production `StorePort` or `SpecAdapter` directly against an in-memory twin.
+For fast stateful twin testing without writing a custom harness first, `[codegen.ts]` / `[codegen.python]` / `[codegen.rust]` with `features = ["store"]` emit `InMemory<Area>StorePort` (with `key`, `index`, `unique`, `acyclic`, and transaction semantics matching Core) so you can cross-check your production `StorePort` or `SpecAdapter` directly against an in-memory twin.
 
 In TypeScript workspaces that run unused-export checks such as `knip`, `canon test` writes `<gen_dir>/canon-binds.gen.ts` referencing every bound export. Under Bun, bound TypeScript modules load natively; under Node.js 24+, they are transpiled in-process while preserving `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`.
 
@@ -125,9 +125,9 @@ Before `--concurrency` runs overlapping action pairs, Canon calls `hydrate` on a
 
 ## Configure wire codecs
 
-Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. In mixed TypeScript/Python repositories, suffix `binds fn`, `binds schema`, or `binds adapter` with `for typescript` or `for python` and select targets via `[project].targets` or `--target <id>`. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
+Use [wire codecs](./reference/wire-codecs.md) to map field names, optional values, integers, and tagged unions to the implementation's representation. In mixed TypeScript/Python/Rust repositories, suffix `binds fn`, `binds schema`, or `binds adapter` with `for typescript`, `for python`, or `for rust` (alias `rs`) and select targets via `[project].targets` or `--target <id>`. See [bound law input products](./reference/state-and-laws.md#bound-law-input-products) to keep generated test domains compact.
 
-## Generate application contracts (`ts`, `python`, and `json-schema`)
+## Generate application contracts (`ts`, `python`, `rust`, and `json-schema`)
 
 To consume strict boundary validators, Zod 4 / Pydantic v2 schemas, pure decision functions, and immutable state transitions directly in application code without `fast-check` or `hypothesis` dependencies, run `canon codegen` with Option A unified targets:
 

@@ -1,6 +1,7 @@
 import type { EnumCompanionNames } from './enum-companion-names.ts';
+import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
 import { relativePosixPath } from '../../../core/paths.ts';
-import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../../core/env.ts';
 import type { IrAction, IrArea, IrQuery } from '../../../core/ir/types.ts';
 import { callableKey, type NameTables, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType } from '../../../core/types.ts';
@@ -8,6 +9,11 @@ import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './app-shared-runtim
 import { tsAppImportPathPolicy } from '../canon_typescript.rules.canon.ts';
 import type { AppCodecMeta } from './app-codec.ts';
 import type { AreaPubSurface } from './app-modular-pub.ts';
+import {
+  hasImportMappingForArea,
+  isExternalImportArea,
+  type ExternalDepExportTable,
+} from './dep-external.ts';
 import type { RowActionAnalysis } from './app-row-analysis.ts';
 import { type CompileContext, type LocalAtomInfo, type LocalEntityInfo } from './context.ts';
 import { typeKey } from './names.ts';
@@ -48,10 +54,23 @@ export interface AreaModularEntry {
   readonly exportedRuleFnNames: ReadonlySet<string>;
   readonly emittedTypeKeys?: ReadonlySet<string>;
   readonly enumCompanionNames?: ReadonlyMap<string, EnumCompanionNames>;
+  readonly importsCfg?: Readonly<Record<string, string>>;
+  readonly externalDepExports?: ExternalDepExportTable;
 }
 
-export function isLocallyEmittedModularType(td: OrderedTypeEntry, areaName: string, program: ProgramEnv): boolean {
-  return td.areaName === areaName || !(program.areas.get(td.areaName)?.types.has(td.origName) ?? false);
+export function isLocallyEmittedModularType(
+  td: OrderedTypeEntry,
+  areaName: string,
+  program: ProgramEnv,
+  importsCfg?: Readonly<Record<string, string>>,
+): boolean {
+  if (td.areaName === areaName) return true;
+  const owner = program.areas.get(td.areaName);
+  if (owner === undefined || !owner.types.has(td.origName)) return true;
+  if (isExternalArea(owner)) {
+    return resolveDepCodegenLinkMode(owner.origin ?? 'area_local', hasImportMappingForArea(importsCfg, td.areaName)) === 'dep_link_inline_standalone';
+  }
+  return false;
 }
 
 export function resolveCrossAreaImport(
@@ -62,9 +81,9 @@ export function resolveCrossAreaImport(
   importsCfg: Readonly<Record<string, string>>,
   sameRuntimeRoot = fromDir === targetOutDir,
 ): string {
-  const alias = importsCfg[targetAreaName];
-  const mode = tsAppImportPathPolicy(alias !== undefined, sameRuntimeRoot);
-  if (mode === 'alias_prefix') return `${alias!}/${fileName}`;
+  const alias = Object.hasOwn(importsCfg, targetAreaName) ? importsCfg[targetAreaName] : undefined;
+  const mode = tsAppImportPathPolicy(alias !== undefined && alias.length > 0, sameRuntimeRoot);
+  if (mode === 'alias_prefix') return `${alias!.replace(/\/+$/, '')}/${fileName}`;
   if (mode === 'same_root_relative' && fromDir === targetOutDir) return `./${fileName}`;
   const fullTarget = targetOutDir ? `${targetOutDir}/${fileName}` : fileName;
   return relativePosixPath(fromDir, fullTarget);
@@ -89,17 +108,70 @@ export function collectAreaExternalBindings(
     { readonly targetArea: string; readonly targetFile: string; readonly ownerName: string; readonly isTypeOnly: boolean }
   >();
 
+  const extExports = entry.externalDepExports;
   for (const td of entry.tables.orderedTypes) {
-    const isLocal = isLocallyEmittedModularType(td, entry.areaName, entry.program);
+    const key = typeKey(td.areaName, td.origName);
+    const extType = extExports?.types.get(key);
+    const lw = entry.wireTsNameByKey.get(key);
+    const lo = entry.oracleTsNameByKey.get(key);
+    if (extType !== undefined && lw !== undefined && lo !== undefined) {
+      out.set(lw, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: extType.wireTsName, isTypeOnly: true });
+      out.set(`_ext_decode_${lw}`, {
+        targetArea: extType.areaName,
+        targetFile: extType.depFile,
+        ownerName: extType.decodeFnName,
+        isTypeOnly: false,
+      });
+      const localComp = entry.enumCompanionNames?.get(key);
+      if (localComp !== undefined && extType.companions !== undefined) {
+        const ec = extType.companions;
+        out.set(localComp.members, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: ec.members, isTypeOnly: false });
+        if (localComp.ordinal !== undefined && ec.ordinal !== undefined) {
+          out.set(localComp.ordinal, {
+            targetArea: extType.areaName,
+            targetFile: extType.depFile,
+            ownerName: ec.ordinal,
+            isTypeOnly: false,
+          });
+        }
+        if (localComp.bottom !== undefined && ec.bottom !== undefined) {
+          out.set(localComp.bottom, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: ec.bottom, isTypeOnly: false });
+        }
+        if (localComp.top !== undefined && ec.top !== undefined) {
+          out.set(localComp.top, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: ec.top, isTypeOnly: false });
+        }
+        if (localComp.join !== undefined && ec.join !== undefined) {
+          out.set(localComp.join, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: ec.join, isTypeOnly: false });
+        }
+        if (localComp.meet !== undefined && ec.meet !== undefined) {
+          out.set(localComp.meet, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: ec.meet, isTypeOnly: false });
+        }
+        if (localComp.leq !== undefined && ec.leq !== undefined) {
+          out.set(localComp.leq, { targetArea: extType.areaName, targetFile: extType.depFile, ownerName: ec.leq, isTypeOnly: false });
+        }
+      }
+      if (currentKind !== 'types' && entry.hasTypesFile) {
+        const ownFile = `${entry.areaName}.types${entry.fileSuffix}`;
+        const addOwnSym = (sym: string, isTypeOnly: boolean): void => {
+          if (entry.ownedTypeExports.has(sym)) out.set(sym, { targetArea: entry.areaName, targetFile: ownFile, ownerName: sym, isTypeOnly });
+        };
+        addOwnSym(lo, true);
+        addOwnSym(`${lo}_Fields`, true);
+        for (const prefix of ['wf_', 'MEMBERS_', 'ORDINAL_', 'BOTTOM_', 'TOP_', 'LATTICE_LEQ_', 'LATTICE_JOIN_', 'LATTICE_MEET_', 'is_']) {
+          addOwnSym(`${prefix}${lo}`, false);
+        }
+        for (const prefix of ['_dec_', '_toI_', '_fromI_']) addOwnSym(`${prefix}${lw}`, false);
+      }
+      continue;
+    }
+
+    const isLocal = isLocallyEmittedModularType(td, entry.areaName, entry.program, entry.importsCfg);
     if (isLocal && currentKind === 'types') continue;
     const owner = isLocal ? entry : catalog.get(td.areaName);
     if (owner === undefined || !owner.hasTypesFile) continue;
 
-    const key = typeKey(td.areaName, td.origName);
     if (owner.emittedTypeKeys !== undefined && !owner.emittedTypeKeys.has(key)) continue;
-    const lw = entry.wireTsNameByKey.get(key);
     const ow = owner.wireTsNameByKey.get(key);
-    const lo = entry.oracleTsNameByKey.get(key);
     const oo = owner.oracleTsNameByKey.get(key);
     if (lw === undefined || ow === undefined || lo === undefined || oo === undefined) continue;
 
@@ -148,6 +220,16 @@ export function collectAreaExternalBindings(
     if (isReader) continue;
     const isOwn = r.irRule.area === entry.areaName;
     if (isOwn && currentKind === 'rules') continue;
+    const extRule = extExports?.rules.get(callableKey(r.irRule.area, r.irRule.name));
+    if (extRule !== undefined) {
+      out.set(`_ext_rule_${r.fnName}`, {
+        targetArea: extRule.areaName,
+        targetFile: extRule.depFile,
+        ownerName: extRule.exportedRuleName,
+        isTypeOnly: false,
+      });
+      continue;
+    }
     const owner = catalog.get(r.irRule.area);
     if (owner === undefined || !owner.hasRulesFile) continue;
     const ownerFn = owner.tables.ruleFnByKey.get(callableKey(r.irRule.area, r.irRule.name));
@@ -267,7 +349,9 @@ export function buildModularImportLines(
             importsCfg,
             entry.runtimeDir === targetOwner.runtimeDir,
           )
-        : `./${spec.targetFile}`;
+        : isExternalImportArea(entry.program, spec.targetArea, importsCfg)
+          ? resolveCrossAreaImport(entry.outDir, '', spec.targetArea, spec.targetFile, importsCfg, false)
+          : `./${spec.targetFile}`;
     const list = byModule.get(modPath) ?? [];
     list.push({ localName, ownerName: spec.ownerName, isTypeOnly: spec.isTypeOnly });
     byModule.set(modPath, list);

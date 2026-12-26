@@ -7,6 +7,7 @@ import {
   type TsAppUnusedPubMode,
 } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { isExternalArea } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { callableKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
@@ -89,6 +90,7 @@ export function analyzeUnusedPubCallers(
 
   const areaStates: AreaCallerState[] = [];
   for (const area of ctx.program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const areaIgnored = ignoredAreas.has(area.areaName);
     const irArea = getOrLowerArea(area, ctx.program);
     const pubSurface = collectAreaPubSurface(area);
@@ -173,7 +175,7 @@ export function analyzeUnusedPubCallers(
       const wildcardCovers =
         hasContractWildcard ||
         hasZodWildcard ||
-        (hasTypesWildcard && (tsAppCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program)));
+        (hasTypesWildcard && (tsAppCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program, tsAppCfg?.imports)));
       if (wildcardCovers || isTypeDirectlyImported(td, area.areaName, typeImported, companions)) directTypeKeys.add(k);
     }
     if (hasTypeWildcard) {

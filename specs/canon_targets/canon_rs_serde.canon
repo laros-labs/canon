@@ -1,0 +1,286 @@
+canon 0.9
+
+fragment area canon_rust
+
+enum RsWireScalarToken = rs_tok_i64 | rs_tok_u64_in_i64 | rs_tok_u64_overflow | rs_tok_i128_beyond_i64 | rs_tok_bigint_decimal_str | rs_tok_whole_float | rs_tok_frac_float | rs_tok_bool | rs_tok_string | rs_tok_null
+
+pub enum RsWireDecodeVerdict = rs_wire_accept | rs_wire_reject
+
+grid rs_strict_int_visitor_policy(token: RsWireScalarToken, repr: RsIntRepr, member_exists_if_enum: Bool) -> RsWireDecodeVerdict
+  because "Under rs_int_i64 ([codec] int = \"number\"), Rust Int visitors accept only i64 and u64 <= i64::MAX; under rs_int_i128 ([codec] int = \"bigint\"), visitors also accept full i128 integers and canonical signed decimal strings; floats (incl. 1.0), bools, non-integer strings, and null are always rejected."
+{
+  | token                                                                                                 | repr        | member_exists_if_enum | => verdict        |
+  | _                                                                                                     | _           | false                 | => rs_wire_reject |
+  | rs_tok_i64, rs_tok_u64_in_i64                                                                         | rs_int_i64  | true                  | => rs_wire_accept |
+  | rs_tok_u64_overflow, rs_tok_i128_beyond_i64, rs_tok_bigint_decimal_str                                | rs_int_i64  | true                  | => rs_wire_reject |
+  | rs_tok_i64, rs_tok_u64_in_i64, rs_tok_u64_overflow, rs_tok_i128_beyond_i64, rs_tok_bigint_decimal_str | rs_int_i128 | true                  | => rs_wire_accept |
+  | rs_tok_whole_float, rs_tok_frac_float, rs_tok_bool, rs_tok_string, rs_tok_null                        | _           | true                  | => rs_wire_reject |
+}
+
+enum RsSemanticKeyKind = rs_key_fresh | rs_key_dup_verbatim | rs_key_dup_decimal_scale | rs_key_dup_timestamp_offset
+
+rule rs_map_access_insert_policy(key_kind: RsSemanticKeyKind, values_equal: Bool) -> MapKeyInsertVerdict
+  because "F14: Custom serde MapAccess (object/..rest maps) and SeqAccess ([K, V] 2-tuple standalone Map<K, V>) visitors convert raw wire keys into semantic Rust keys before checking duplicates, rejecting verbatim, Decimal-scale (1.5 vs 1.50), and Timestamp-offset collisions prior to BTreeMap::insert even when values match."
+  = map_key_insert_decision(key_kind != rs_key_fresh, values_equal)
+
+enum RsDefaultValueKind = rs_def_int_add | rs_def_dec_neg | rs_def_dec_scaled | rs_def_bool_not | rs_def_enum_member | rs_def_opt_none
+
+grid rs_expected_closed_default(k: RsDefaultValueKind) -> String
+  because "F15 (Gate #7): Rust app and serde emitters materialize Core ClosedDefaultEntry values identically, preserving negative and trailing-zero Decimal scale."
+{
+  | k                  | => expected |
+  | rs_def_int_add     | => "3"      |
+  | rs_def_dec_neg     | => "-1.50"  |
+  | rs_def_dec_scaled  | => "1.50"   |
+  | rs_def_bool_not    | => "true"   |
+  | rs_def_enum_member | => "active" |
+  | rs_def_opt_none    | => "null"   |
+}
+
+enum RsUnionWireStyle = rs_union_tagged | rs_union_external | rs_union_untagged | rs_union_untagged_exclusive
+
+rule rs_union_decode_policy(style: RsUnionWireStyle, matching_branches: Int, has_extra_key: Bool, extra_strict: Bool) -> RsWireDecodeVerdict
+  because "F11: Strict extra keys reject unknown fields; tagged, external, and untagged_exclusive require exactly one matching variant branch, while untagged selects the first matching branch in declaration order."
+  = if has_extra_key and extra_strict then rs_wire_reject else (match style {
+    | rs_union_tagged, rs_union_external, rs_union_untagged_exclusive => if matching_branches == 1 then rs_wire_accept else rs_wire_reject
+    | rs_union_untagged => if matching_branches >= 1 then rs_wire_accept else rs_wire_reject
+  })
+
+rule rs_rec_depth_policy(max_depth: Int, actual_depth: Int) -> RsWireDecodeVerdict
+  because "F13: Recursive Rust wire types wrap cyclic fields in Box<T> and enforce rec ... depth N during decoding, rejecting nesting deeper than max_depth."
+  = if max_depth >= 1 and actual_depth >= 0 and actual_depth <= max_depth then rs_wire_accept else rs_wire_reject
+
+enum RsNestedWireShape = rnw_list_tuple_dec_int | rnw_list_dec | rnw_result_btree_set_int | rnw_map_str_btree_set_int | rnw_map_str_list_tuple | rnw_tuple_with_btree_set
+
+enum RsDecoderClosureDomain = rdc_refined_int_and_num_enum | rdc_scaled_decimal_38 | rdc_iso_timestamp_and_duration | rdc_ordered_interval | rdc_tagged_and_untagged_excl_union | rdc_nested_set_and_map
+
+enum RsDurationSample = rdur_pt2h | rdur_pt1h2m3_5s | rdur_neg_pt5s | rdur_p1dt2h | rdur_pt0s | rdur_empty | rdur_bare_p | rdur_bare_pt | rdur_p1dt | rdur_p1y | rdur_plus_pt1s | rdur_pt1_0000s | rdur_pt1_0001s | rdur_abc
+
+grid rs_iso_duration_valid(d: RsDurationSample) -> Bool
+  because "F16 (Gate #5): Rust CanonDuration enforces the canonical ISO-8601 duration grammar (optional '-', P + D and/or T + H/M/S up to 3 fractional digits; no '+', no Y/M, no empty P/PT/P1DT)."
+{
+  | d                                                                                                                    | => valid |
+  | rdur_pt2h, rdur_pt1h2m3_5s, rdur_neg_pt5s, rdur_p1dt2h, rdur_pt0s                                                    | => true  |
+  | rdur_empty, rdur_bare_p, rdur_bare_pt, rdur_p1dt, rdur_p1y, rdur_plus_pt1s, rdur_pt1_0000s, rdur_pt1_0001s, rdur_abc | => false |
+}
+
+pub grid rs_timestamp_offset_policy(has_explicit_z_or_offset: Bool, offset_in_bounds: Bool, calendar_fields_valid: Bool) -> RsWireDecodeVerdict
+  because "F17 (Locked Decision #6): ISO timestamps require an explicit Z or in-range +-HH:MM timezone offset and valid RFC-3339 calendar/time fields; naive datetimes return DecodeError without panicking."
+{
+  | has_explicit_z_or_offset | offset_in_bounds | calendar_fields_valid | => verdict        |
+  | true                     | true             | true                  | => rs_wire_accept |
+  | false                    | _                | _                     | => rs_wire_reject |
+  | true                     | false            | _                     | => rs_wire_reject |
+  | true                     | true             | false                 | => rs_wire_reject |
+}
+
+enum RsTimestampSample = rts_utc_z | rts_pos_offset | rts_neg_offset_subms | rts_naive_no_offset | rts_date_only | rts_bad_offset_range
+
+enum RsTimestampContext = rts_ctx_standalone | rts_ctx_nested | rts_ctx_interval_endpoint
+
+grid rs_timestamp_sample_expected(sample: RsTimestampSample, ctx: RsTimestampContext) -> RsWireDecodeVerdict
+  because "F17: UTC Z, +-HH:MM, and sub-millisecond RFC-3339 timestamps succeed while naive and out-of-range offsets return DecodeError cleanly standalone, nested, and as CanonInterval<CanonTimestamp> endpoints."
+{
+  | sample                                                   | ctx | => verdict        |
+  | rts_utc_z, rts_pos_offset, rts_neg_offset_subms          | _   | => rs_wire_accept |
+  | rts_naive_no_offset, rts_date_only, rts_bad_offset_range | _   | => rs_wire_reject |
+}
+
+pub enum RsEnumWireMode = rs_enum_explicit_map | rs_enum_strip_prefix | rs_enum_auto_strip | rs_enum_verbatim | rs_enum_int_discriminant | rs_enum_reject_e337
+
+pub grid rs_enum_wire_mode_policy(is_int_enum: Bool, has_explicit_map: Bool, has_strip_prefix: Bool, auto_strip: Bool, has_common_prefix: Bool) -> RsEnumWireMode
+  because "Typed numeric (: Int) enums serialize as integers and reject string variant/prefix codecs (E337); String enums prioritize explicit variant maps over enum_strip_prefix over unambiguous auto-strip."
+{
+  | is_int_enum | has_explicit_map | has_strip_prefix | auto_strip | has_common_prefix | => mode                     |
+  | true        | true             | _                | _          | _                 | => rs_enum_reject_e337      |
+  | true        | false            | true             | _          | _                 | => rs_enum_reject_e337      |
+  | true        | false            | false            | _          | _                 | => rs_enum_int_discriminant |
+  | false       | true             | _                | _          | _                 | => rs_enum_explicit_map     |
+  | false       | false            | true             | _          | _                 | => rs_enum_strip_prefix     |
+  | false       | false            | false            | true       | true              | => rs_enum_auto_strip       |
+  | false       | false            | false            | true       | false             | => rs_enum_verbatim         |
+  | false       | false            | false            | false      | _                 | => rs_enum_verbatim         |
+}
+
+pub grid rs_wire_item_exported(wire_only: Bool, pub_only: Bool, area_has_pub: Bool, item_is_pub: Bool, item_is_wire_type: Bool) -> Bool
+  because "wire_only restricts emission to wire types/codecs; pub_only (or auto when the area declares pub items) exports only pub declarations."
+{
+  | wire_only | pub_only | area_has_pub | item_is_pub | item_is_wire_type | => exported |
+  | true      | _        | _            | _           | false             | => false    |
+  | true      | true     | _            | false       | true              | => false    |
+  | true      | false    | true         | false       | true              | => false    |
+  | true      | true     | _            | true        | true              | => true     |
+  | true      | false    | true         | true        | true              | => true     |
+  | true      | false    | false        | _           | true              | => true     |
+  | false     | true     | _            | false       | _                 | => false    |
+  | false     | false    | true         | false       | _                 | => false    |
+  | false     | true     | _            | true        | _                 | => true     |
+  | false     | false    | true         | true        | _                 | => true     |
+  | false     | false    | false        | _           | _                 | => true     |
+}
+
+pub enum RsCatchallVerdict = rs_catchall_ok | rs_catchall_reject_multiple | rs_catchall_reject_non_string_key | rs_catchall_reject_fixed_collision
+
+pub rule rs_catchall_rest_policy(has_duplicate_rest: Bool, key_is_string_domain: Bool, collides_fixed_wire_key: Bool) -> RsCatchallVerdict
+  because "Canon 0.9 mixed fixed-key + ..rest: Map<K, V> records in Rust serde permit at most one String-domain BTreeMap catchall that never collides with fixed wire keys."
+  = if has_duplicate_rest then rs_catchall_reject_multiple else if not key_is_string_domain then rs_catchall_reject_non_string_key else if collides_fixed_wire_key then rs_catchall_reject_fixed_collision else rs_catchall_ok
+
+record RsSerdeBase {
+  deny_unknown: Bool
+  opt_mode: WireOptionMode
+}
+
+record RsStructSerdePlan {
+  ...RsSerdeBase
+  rejects_explicit_null: Bool
+}
+
+type RsSerdeEmitNode = rs_serde_struct { ...RsSerdeBase, type_name: String } | rs_serde_union { ...RsSerdeBase, style: RsUnionWireStyle }
+
+rule build_rs_struct_serde_plan(extra_strict: Bool, opt_mode: WireOptionMode) -> RsStructSerdePlan
+  because "Composes RsStructSerdePlan via ...RsSerdeBase and distinguishes omit/undefined explicit-null rejection from null/nullish modes."
+  = RsStructSerdePlan { deny_unknown: extra_strict, opt_mode: opt_mode, rejects_explicit_null: opt_mode == opt_omit or opt_mode == opt_undefined }
+
+rule rs_serde_node_denies_unknown(node: RsSerdeEmitNode) -> Bool
+  because "Reads mixed-in deny_unknown uniformly across struct and union serde plans via pattern punning."
+  = match node {
+    | rs_serde_struct { let deny_unknown, .. } => deny_unknown
+    | rs_serde_union { let deny_unknown, .. } => deny_unknown
+  }
+
+law rs_int_visitor_rejects_coercions [pure]
+  because "Rust Int visitor rejects floats, bools, arbitrary strings, and null in both i64 and i128 modes, admitting u64 > i64::MAX, i128, and canonical bigint strings strictly under rs_int_i128."
+{
+  for any tok: RsWireScalarToken, repr: RsIntRepr, mem_ok: Bool:
+    ((not mem_ok) implies rs_strict_int_visitor_policy(tok, repr, mem_ok) == rs_wire_reject) and ((repr == rs_int_i64 and mem_ok) implies ((rs_strict_int_visitor_policy(tok, repr, mem_ok) == rs_wire_accept) == (tok == rs_tok_i64 or tok == rs_tok_u64_in_i64)))
+}
+
+law rs_f14_map_access_rejects_all_semantic_dups [pure]
+  because "F14: Custom MapAccess and SeqAccess visitors reject every semantic duplicate key before BTreeMap insertion regardless of value equality."
+{
+  for any k: RsSemanticKeyKind, eq: Bool:
+    (rs_map_access_insert_policy(k, eq) == map_insert_ok) == (k == rs_key_fresh)
+}
+
+law rs_f17_naive_timestamps_always_rejected [pure]
+  because "F17 (Locked Decision #6): Missing or out-of-range timezone offsets always reject cleanly across standalone, nested, and interval contexts."
+{
+  for any tz: Bool, ob: Bool, cal: Bool, ctx: RsTimestampContext:
+    (rs_timestamp_offset_policy(tz, ob, cal) == rs_wire_accept) == (tz and ob and cal) and rs_timestamp_sample_expected(rts_naive_no_offset, ctx) == rs_wire_reject
+}
+
+law rs_untagged_exclusive_rejects_ambiguous_multi_match [pure]
+  because "F11: untagged_exclusive accepts strictly 1 matching branch, whereas untagged accepts >= 1 when extra-key checks pass."
+{
+  for any n: Int(min: 0, max: 3), ex: Bool, st: Bool:
+    ((rs_union_decode_policy(rs_union_untagged_exclusive, n, ex, st) == rs_wire_accept) == (not (ex and st) and n == 1)) and ((rs_union_decode_policy(rs_union_untagged, n, ex, st) == rs_wire_accept) == (not (ex and st) and n >= 1))
+}
+
+law rs_serde_mixin_and_null_separation_sound [pure]
+  because "F15: Double-option serde field visitor rejects explicit JSON null iff opt_mode is omit or undefined, and ...RsSerdeBase preserves deny_unknown."
+{
+  for any strict: Bool, m: WireOptionMode:
+    build_rs_struct_serde_plan(strict, m).rejects_explicit_null == (resolve_wire_default(def_explicit_null, false, false, true, m, false) == def_reject_null) and rs_serde_node_denies_unknown(rs_serde_struct { deny_unknown: strict, opt_mode: m, type_name: "Order" }) == strict
+}
+
+law live_rs_int_and_f14_map_access_match [pure]
+  because "Gate #5 & F14: Live Rust Int visitor (i64 and i128 modes) and custom MapAccess/SeqAccess duplicate-key detectors match spec policies."
+{
+  for any tok: RsWireScalarToken, repr: RsIntRepr, mem_ok: Bool, k: RsSemanticKeyKind:
+    live_rs_int_visitor(tok, repr, mem_ok) == rs_strict_int_visitor_policy(tok, repr, mem_ok) and live_rs_f14_map_access(k, mem_ok) == rs_map_access_insert_policy(k, mem_ok)
+}
+
+law live_rs_f13_nested_and_gate5_closure_hold [pure]
+  because "F13 & Gate #5: Nested List<(Decimal(10, 2), Int)>, Result<BTreeSet<Int>, String>, and BTreeMap<String, BTreeSet<Int>> compile and round-trip cleanly, and every value accepted by .serde.canon.rs passes .canon.rs domain validators."
+{
+  for any sh: RsNestedWireShape, dom: RsDecoderClosureDomain, vs: Bool:
+    live_rs_f13_nested_roundtrip(sh, vs) and live_rs_gate5_decoder_closure(dom, vs)
+}
+
+law live_rs_f15_defaults_and_gate7_equiv [pure]
+  because "F15 & Gate #7: Live Rust app and serde field default resolution matches Core across all WireOptionMode and presence combinations."
+{
+  for any p: DefaultPresence, hd: Bool, cl: Bool, opt: Bool, m: WireOptionMode, req: Bool:
+    live_rs_f15_field_default(p, hd, cl, opt, m, req) == resolve_wire_default(p, hd, cl, opt, m, req)
+}
+
+law live_rs_gate7_values_and_unions_match [pure]
+  because "Gate #5 & Gate #7 & F11 & F12: Live Rust app and serde agree on closed default values, union discriminators, and renamed positional variants."
+{
+  for any d: RsDefaultValueKind, vs: Bool, hn: Bool, col: Bool:
+    live_rs_gate7_default_eval(d, vs) == rs_expected_closed_default(d) and live_rs_union_discriminator(hn, vs) == tagged_union_default_discriminator(hn) and live_rs_f12_positional_variant(hn, col) == resolve_positional_variant(hn, col)
+}
+
+law live_rs_union_styles_and_rec_depth_match [pure]
+  because "F11 & F13: Live Rust serde union styles and recursive Box<T> depth limiters match rs_union_decode_policy and rs_rec_depth_policy."
+{
+  for any st: RsUnionWireStyle, n: Int(min: 0, max: 3), ex: Bool, strict: Bool, d: Int(min: 0, max: 5):
+    live_rs_union_decode(st, n, ex, strict) == rs_union_decode_policy(st, n, ex, strict) and live_rs_rec_depth_decode(3, d) == rs_rec_depth_policy(3, d)
+}
+
+law live_rs_f16_temporal_and_intervals_match [pure]
+  because "F16 & Gate #5: Live Rust CanonDuration and CanonInterval match ISO duration grammar and instant/numeric interval ordering across app and serde."
+{
+  for any dur: RsDurationSample, vs: Bool, ik: IntervalOrderKind, rel: IntervalBoundRelation:
+    live_rs_f16_iso_duration(dur, vs) == rs_iso_duration_valid(dur) and live_rs_f16_interval_check(ik, rel, vs) == interval_bound_verdict(rel)
+}
+
+law live_rs_f17_timestamp_timezone_and_instant_equiv [pure]
+  because "F17 (Locked Decision #6): Live Rust CanonTimestamp enforces explicit Z or +-HH:MM offsets without panicking across standalone, nested, and interval endpoints, and equates equivalent instants across distinct offsets."
+{
+  for any s: RsTimestampSample, ctx: RsTimestampContext, vs: Bool:
+    live_rs_f17_timestamp_decode(s, ctx, vs) == rs_timestamp_sample_expected(s, ctx) and live_rs_f17_timestamp_offset_equiv(vs)
+}
+
+law live_rs_enum_wire_mode_matches [pure]
+  because "Live Rust serde and app emitters enforce enum_strip_prefix and E337 on numeric enums across all 32 boolean combinations."
+{
+  for any ie: Bool, em: Bool, sp: Bool, au: Bool, cp: Bool:
+    live_rs_enum_wire_mode(ie, em, sp, au, cp) == rs_enum_wire_mode_policy(ie, em, sp, au, cp)
+}
+
+law live_rs_export_visibility_matches [pure]
+  because "Live Rust wire_only and pub_only export filter matches rs_wire_item_exported across all 32 boolean combinations."
+{
+  for any wo: Bool, po: Bool, ahp: Bool, ip: Bool, iwt: Bool:
+    live_rs_export_visibility(wo, po, ahp, ip, iwt) == rs_wire_item_exported(wo, po, ahp, ip, iwt)
+}
+
+law live_rs_catchall_rest_matches [pure]
+  because "Live Rust serde catchall ..rest: Map<K, V> lowering matches rs_catchall_rest_policy across duplicate, key-domain, and fixed-key collision flags."
+{
+  for any dup: Bool, str_k: Bool, col: Bool:
+    live_rs_catchall_rest_check(dup, str_k, col) == rs_catchall_rest_policy(dup, str_k, col)
+}
+
+example "Rust serde F11-F17 wire invariants, MapAccess duplicates, and Gate #5/#7 closure"
+  because "Pin i64/i128 visitor rules, F14 duplicates, F15 omit null rejection, F17 naive timestamp rejection, untagged_exclusive multi-match rejection, rec depth, and ISO durations."
+{
+  expect rs_strict_int_visitor_policy(rs_tok_u64_in_i64, rs_int_i64, true) == rs_wire_accept
+  expect rs_strict_int_visitor_policy(rs_tok_u64_overflow, rs_int_i64, true) == rs_wire_reject
+  expect rs_strict_int_visitor_policy(rs_tok_u64_overflow, rs_int_i128, true) == rs_wire_accept
+  expect rs_strict_int_visitor_policy(rs_tok_bigint_decimal_str, rs_int_i128, true) == rs_wire_accept
+  expect rs_strict_int_visitor_policy(rs_tok_whole_float, rs_int_i128, true) == rs_wire_reject
+  expect rs_strict_int_visitor_policy(rs_tok_bool, rs_int_i64, true) == rs_wire_reject
+  expect rs_map_access_insert_policy(rs_key_fresh, false) == map_insert_ok
+  expect rs_map_access_insert_policy(rs_key_dup_decimal_scale, true) == map_reject_duplicate
+  expect rs_map_access_insert_policy(rs_key_dup_timestamp_offset, true) == map_reject_duplicate
+  expect rs_expected_closed_default(rs_def_dec_neg) == "-1.50"
+  expect rs_union_decode_policy(rs_union_untagged_exclusive, 2, false, true) == rs_wire_reject
+  expect rs_union_decode_policy(rs_union_untagged, 2, false, false) == rs_wire_accept
+  expect rs_rec_depth_policy(4, 4) == rs_wire_accept
+  expect rs_rec_depth_policy(4, 5) == rs_wire_reject
+  expect rs_iso_duration_valid(rdur_pt1h2m3_5s)
+  expect not rs_iso_duration_valid(rdur_p1y)
+  expect not rs_iso_duration_valid(rdur_pt1_0001s)
+  expect rs_timestamp_offset_policy(true, true, true) == rs_wire_accept
+  expect rs_timestamp_offset_policy(false, true, true) == rs_wire_reject
+  expect rs_timestamp_sample_expected(rts_naive_no_offset, rts_ctx_interval_endpoint) == rs_wire_reject
+  expect rs_enum_wire_mode_policy(true, false, true, false, false) == rs_enum_reject_e337
+  expect rs_enum_wire_mode_policy(false, false, true, false, false) == rs_enum_strip_prefix
+  expect not rs_wire_item_exported(true, false, false, true, false)
+  expect build_rs_struct_serde_plan(true, opt_omit).rejects_explicit_null
+  expect not build_rs_struct_serde_plan(true, opt_null).rejects_explicit_null
+  expect rs_catchall_rest_policy(false, true, false) == rs_catchall_ok
+  expect rs_catchall_rest_policy(false, true, true) == rs_catchall_reject_fixed_collision
+}

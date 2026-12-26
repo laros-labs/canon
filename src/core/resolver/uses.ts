@@ -1,5 +1,14 @@
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
+import {
+  addDiag,
+  checkCrossPackageAreaRef,
+  checkCrossPackageCallableRef,
+  checkCrossPackageTypeRef,
+  fileForSpan,
+  isCrossPackageRef,
+  type AreaEnv,
+  type ProgramEnv,
+} from '../env.ts';
 
 export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): void {
   const seenPerFile = new Map<string, Set<string>>();
@@ -13,6 +22,14 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       });
       continue;
     }
+    const crossPkgAreaErr = checkCrossPackageAreaRef(area, targetArea, false);
+    if (crossPkgAreaErr !== null) {
+      addDiag(diags, crossPkgAreaErr.code, fileForSpan(area, u.area.span), u.area.span, crossPkgAreaErr.message, {
+        area: area.areaName,
+      });
+      continue;
+    }
+    const crossPkg = isCrossPackageRef(area, targetArea);
 
     for (const sym of u.symbols) {
       const key = `${targetAreaName}::${sym.name}`;
@@ -36,7 +53,10 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       const typeEntry = targetArea.types.get(sym.name);
       if (typeEntry !== undefined) {
         resolvedAny = true;
-        if (typeEntry.semType.kind === 'entity' && !area.readsAreas.has(targetAreaName)) {
+        const depTypeErr = crossPkg ? checkCrossPackageTypeRef(area, targetArea, typeEntry, key) : null;
+        if (depTypeErr !== null) {
+          addDiag(diags, depTypeErr.code, useFile, sym.span, depTypeErr.message, { area: area.areaName });
+        } else if (typeEntry.semType.kind === 'entity' && !area.readsAreas.has(targetAreaName)) {
           addDiag(
             diags,
             'E220',
@@ -90,7 +110,10 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
       const callEntry = targetArea.callables.get(sym.name);
       if (callEntry !== undefined) {
         resolvedAny = true;
-        if (callEntry.kind === 'action' || callEntry.kind === 'effect') {
+        const depCallErr = crossPkg ? checkCrossPackageCallableRef(area, targetArea, callEntry, key) : null;
+        if (depCallErr !== null) {
+          addDiag(diags, depCallErr.code, useFile, sym.span, depCallErr.message, { area: area.areaName });
+        } else if (callEntry.kind === 'action' || callEntry.kind === 'effect') {
           addDiag(
             diags,
             'E220',

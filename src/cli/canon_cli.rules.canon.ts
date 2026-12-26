@@ -2,7 +2,7 @@
 
 import { fn_target_feature_allowed as fn_canon_core__target_feature_allowed } from "../core/canon_core.rules.canon.ts";
 import type { CheckOutcome as canon_core__CheckOutcome, TargetFamily as canon_core__TargetFamily, TargetFeature as canon_core__TargetFeature } from "../core/canon_core.types.canon.ts";
-import type { CheckCodegenVerdict, CliExitCode, CodegenCustomEmitterVerdict, CoverageFlagOutcome, TargetNameResolution, WitnessCacheCliMode } from "./canon_cli.types.canon.ts";
+import type { CheckCodegenVerdict, CliExitCode, CodegenCustomEmitterVerdict, CoverageFlagOutcome, DepSourceResolution, InheritedDepWinner, TargetNameResolution, WitnessCacheCliMode } from "./canon_cli.types.canon.ts";
 
 export function checkCodegenCustomEmitterVerdict(codegen_flag: boolean, has_unregistered_target: boolean): CodegenCustomEmitterVerdict {
   return codegen_flag && has_unregistered_target ? "custom_emitter_warn_w524" : "custom_emitter_skip";
@@ -27,6 +27,10 @@ export function coverageFlagOutcome(coverage_report: boolean, json_output: boole
   if (coverage_report) { return json_output ? "emit_json_report" : "emit_human_report"; }
   return "skip_report";
 }
+export function depMutationInvalidatesConsumer(dep_spec_changed: boolean, dep_manifest_codec_changed: boolean, dep_unrelated_file_changed: boolean): boolean {
+  void dep_unrelated_file_changed;
+  return dep_spec_changed || dep_manifest_codec_changed;
+}
 export function diffExitCode(report_available: boolean, strict_mode: boolean, has_errors: boolean): CliExitCode {
   if (report_available) { return strict_mode && has_errors ? "exit_spec_failure" : "exit_ok"; }
   return "exit_usage_or_block";
@@ -47,9 +51,23 @@ export function governanceVerifierCalled(enabled: boolean, verify_command_presen
 export function needsSourceDiscovery(has_host_clause: boolean, has_boundaries: boolean, has_hygiene: boolean): boolean {
   return has_host_clause || has_boundaries || has_hygiene;
 }
-export function resolveTargetName(is_ts: boolean, is_python: boolean, is_legacy: boolean): TargetNameResolution {
-  if (is_ts) { return is_python || is_legacy ? "res_unknown" : "res_ts"; }
-  if (is_python) { return is_legacy ? "res_unknown" : "res_python"; }
+export function resolveDepPackageDir(in_active_stack: boolean, dir_exists: boolean, has_override_specs_dir: boolean, override_dir_exists: boolean, has_dep_manifest: boolean, manifest_specs_dir_exists: boolean, default_specs_dir_exists: boolean): DepSourceResolution {
+  if (dir_exists) {
+    if (in_active_stack) { return "dep_res_reject_cycle"; }
+    if (has_override_specs_dir) { return override_dir_exists ? "dep_res_override_specs_dir" : "dep_res_reject_missing_specs_dir"; }
+    if (has_dep_manifest) { return manifest_specs_dir_exists ? "dep_res_manifest_specs_dir" : "dep_res_reject_missing_specs_dir"; }
+    return default_specs_dir_exists ? "dep_res_default_specs_dir" : "dep_res_reject_missing_specs_dir";
+  }
+  return "dep_res_reject_not_found";
+}
+export function resolveInheritedDepEntry(extends_active: boolean, in_root: boolean, in_member: boolean): InheritedDepWinner {
+  if (in_member) { return "dep_win_member"; }
+  return extends_active && in_root ? "dep_win_root" : "dep_win_none";
+}
+export function resolveTargetName(is_ts: boolean, is_python: boolean, is_rust: boolean, is_legacy: boolean): TargetNameResolution {
+  if (is_ts) { return is_python || is_rust || is_legacy ? "res_unknown" : "res_ts"; }
+  if (is_python) { return is_rust || is_legacy ? "res_unknown" : "res_python"; }
+  if (is_rust) { return is_legacy ? "res_unknown" : "res_rust"; }
   return is_legacy ? "res_rejected_legacy" : "res_unknown";
 }
 export function shouldRunTargetAnalysis(has_config_file: boolean, has_host_clause: boolean): boolean {

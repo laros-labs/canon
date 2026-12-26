@@ -55,16 +55,18 @@ const PY_ISO_CASES: readonly PyIsolationCase[] = [
 
 describe('Canon 0.9 Consolidation T1a — Option A target resolution & family isolation', () => {
   test('CLI target resolution rules match Core feature matrix and reject ambiguous flags', () => {
-    expect(resolveTargetName(true, false, false)).toBe('res_ts');
-    expect(resolveTargetName(false, true, false)).toBe('res_python');
-    expect(resolveTargetName(false, false, true)).toBe('res_rejected_legacy');
-    expect(resolveTargetName(false, false, false)).toBe('res_unknown');
-    expect(resolveTargetName(true, true, false)).toBe('res_unknown');
-    expect(resolveTargetName(true, false, true)).toBe('res_unknown');
-    expect(resolveTargetName(false, true, true)).toBe('res_unknown');
+    expect(resolveTargetName(true, false, false, false)).toBe('res_ts');
+    expect(resolveTargetName(false, true, false, false)).toBe('res_python');
+    expect(resolveTargetName(false, false, true, false)).toBe('res_rust');
+    expect(resolveTargetName(false, false, false, true)).toBe('res_rejected_legacy');
+    expect(resolveTargetName(false, false, false, false)).toBe('res_unknown');
+    expect(resolveTargetName(true, true, false, false)).toBe('res_unknown');
+    expect(resolveTargetName(true, false, true, false)).toBe('res_unknown');
+    expect(resolveTargetName(false, true, false, true)).toBe('res_unknown');
+    expect(resolveTargetName(false, false, true, true)).toBe('res_unknown');
 
-    const families: readonly TargetFamily[] = ['fam_ts', 'fam_python'];
-    const feats: readonly TargetFeature[] = ['feat_app', 'feat_zod', 'feat_pydantic', 'feat_store', 'feat_oracle', 'feat_adapter'];
+    const families: readonly TargetFamily[] = ['fam_ts', 'fam_python', 'fam_rust'];
+    const feats: readonly TargetFeature[] = ['feat_app', 'feat_zod', 'feat_pydantic', 'feat_serde', 'feat_store', 'feat_oracle', 'feat_adapter'];
     for (const fam of families) {
       for (const feat of feats) {
         expect(featureSelectionValid(fam, feat)).toBe(targetFeatureAllowed(fam, feat));

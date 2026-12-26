@@ -32,6 +32,7 @@ export function emitPyAppCodecDecls(
   localAreaName: string,
   usedPublicNames?: Set<string>,
   recordFieldAliasByKey?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  skipTypeKeys?: ReadonlySet<string>,
 ): void {
   const usedDecStems = new Set<string>(['action_input', 'query_input', 'actioninput', 'queryinput']);
   lines.push(
@@ -55,6 +56,7 @@ export function emitPyAppCodecDecls(
   );
 
   for (const td of topoSortPydanticTypes(orderedTypes)) {
+    if (skipTypeKeys?.has(td.key)) continue;
     const opts = codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oraclePyNameByKey.get(pyTypeKey(td.areaName, td.origName)) ?? wName;

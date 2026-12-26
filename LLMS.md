@@ -14,7 +14,7 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 | `canon test [--json] [--draft] [--target <id>] [--area <name>]... [--adapter <id>]... [-p <member>] [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <path>] [--coverage-report] [--witness-cache <dir> \| --no-witness-cache] [--quiet-warnings]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws with directed search, witness caching + fresh falsification replay, `given`-seeded & `hydrate()`-aware search, guard-step minimality, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking (`E506` before `E509`), single-file/dir witness replay, 2-way concurrency, and BigInt-safe JSON `coverageReport`. `W514`/`W515` silenced by default; `--quiet-warnings` hides remaining non-error warnings. |
 | `canon fmt [--check \| --write] [files...]`                                                                                                                                                                                                                             | Deterministic 2-space canonical formatter (`--check` exits `1` on drift; `--write` formats in place as a no-op alias).                                                                                                                                                                                                                                                                                                                                                                  |
 | `canon codegen [--out-dir <dir>] [--target ts\|python\|json-schema]... [--features <list>]... [--emitter <module>]... [-p <member>] [--list-targets] [--draft] [--check] [files...]`                                                                                    | Emit unified TypeScript (`--target ts`), Python (`--target python`), or direct JSON Schema Draft 2020-12 (`--target json-schema`, alias `jsonschema`) artifacts. Compose `--features` (`app`, `zod`/`pydantic`, `store`, `oracle`, `adapter`; defaults to `[codegen.<family>].features` or `oracle`). `--check` exits `1` on missing, stale, or orphaned locked files (`E523`).                                                                                                         |
-| `canon diff [<base_ref>] [--json] [--strict]`                                                                                                                                                                                                                           | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python `code_surface` diff vs `<base_ref>` (default `origin/main`).                                                                                                                                                                                                                                                                                                                                                          |
+| `canon diff [<base_ref>] [--json] [--strict]`                                                                                                                                                                                                                           | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python/Rust `code_surface` diff vs `<base_ref>` (default `origin/main`).                                                                                                                                                                                                                                                                                                                                                          |
 | `canon task <init\|status\|context\|lock-spec\|verify\|finish\|abort> [--json] [--draft] [--all] [--task <path>]`                                                                                                                                                       | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--phase <spec\|code>`, `--blind-spec-reads`, `--concurrency`).                                                                                                                                                                                                                                                                                                             |
 | `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>] [--spec-lock-mode <deny\|ask>]`                                                                                                                                                                 | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks.                                                                                                                                                                                                                                                                                                                                                                 |
 | `canon exports [--file <path>]... [--area <name>]... [--json]`                                                                                                                                                                                                          | Catalog exported TypeScript declarations (following barrel re-exports, aliases, `.js` ESM specifiers, `export * as ns`, and `export default`) with compact signatures and leading JSDoc summaries.                                                                                                                                                                                                                                                                                      |
@@ -32,7 +32,7 @@ Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "force_ask" | "deny" }
 spec_version = "0.9"                 # also accepts "0.8"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
-target = "typescript"                # or "python"
+target = "typescript"                # or "python" or "rust"
 
 [codec]
 int = "number"                       # default (safe-integer guarded); or "bigint"
@@ -53,10 +53,19 @@ one_of = true                        # emit JSON Schema oneOf for exclusive unio
 # [codegen.python]
 # out_dir = "src/generated_py"
 # features = ["app", "pydantic", "store"]
+# [targets.rust]
+# edition = "2024"                   # Edition 2024 only
+# [codegen.rust]
+# out_dir = "src/gen"
+# features = ["app", "serde", "store", "oracle", "adapter"]
 
 # [workspace]                        # optional monorepo root (members inherit sections via extends = "//")
 # members = ["packages/*"]
 # exclude = ["packages/deprecated"]
+
+# [dependencies]                     # one-way read-only external spec packages (pub pure types/rules only)
+# protocol = { package = "@laros/protocol" }
+# shared = { path = "../shared-specs", specs_dir = "specs" }
 
 [verification]
 default_bound = 3

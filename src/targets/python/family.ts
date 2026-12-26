@@ -8,7 +8,7 @@
 
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { TargetFeature } from '../../core/ir/plan-types.ts';
@@ -87,7 +87,7 @@ function normalizePyAreaFeatures(raw: unknown): ReadonlyMap<string, readonly PyF
 
 function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
   if (allowedAreas.size === program.areaOrder.length) return program;
-  return { ...program, areaOrder: program.areaOrder.filter(a => allowedAreas.has(a.areaName)) };
+  return { ...program, areaOrder: program.areaOrder.filter(a => allowedAreas.has(a.areaName) || isExternalArea(a)) };
 }
 
 function joinDir(dir: string, file: string): string {
@@ -121,7 +121,8 @@ export function compilePythonFamily(
   const defaultFeatures = normalizePyFeatures(opts.features);
   const areaOverrides = normalizePyAreaFeatures(opts.area_features);
   const areasByFeature = new Map<PyFeature, Set<string>>();
-  for (const area of program.areaOrder) {
+  const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
+  for (const area of localAreas) {
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
     const caps = buildTargetCapabilities(
       'fam_python',
@@ -164,19 +165,24 @@ export function compilePythonFamily(
     switch (feature) {
       case 'oracle': {
         for (const area of featureProgram.areaOrder) {
+          if (isExternalArea(area)) continue;
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
           files.push({ path: joinDir(dir, `${pyModuleName(area.areaName)}.py`), content: generatePythonOracleCode(area, featureProgram) });
         }
         break;
       }
       case 'app': {
-        // Pure stdlib app contracts depend only on codec config; never leak companion feature flags.
-        const appOpts: Readonly<Record<string, unknown>> | undefined = opts.codec !== undefined ? { codec: opts.codec } : undefined;
+        // Pure stdlib app contracts depend only on codec + external dep import config; never leak companion feature flags.
+        const appOpts: Record<string, unknown> = {};
+        if (opts.codec !== undefined) appOpts.codec = opts.codec;
+        if (opts.imports !== undefined) appOpts.codegen = { imports: opts.imports };
+        const passedAppOpts = Object.keys(appOpts).length > 0 ? appOpts : undefined;
         for (const area of featureProgram.areaOrder) {
+          if (isExternalArea(area)) continue;
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
           files.push({
             path: joinDir(dir, pyModuleName(area.areaName).replace(/_oracle_gen$/, '_contract.py')),
-            content: generatePythonAppCode({ area, program: featureProgram, ...(appOpts !== undefined ? { options: appOpts } : {}) }),
+            content: generatePythonAppCode({ area, program: featureProgram, ...(passedAppOpts !== undefined ? { options: passedAppOpts } : {}) }),
           });
         }
         break;

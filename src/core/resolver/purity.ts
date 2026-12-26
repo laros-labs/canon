@@ -1,7 +1,17 @@
 import type { EffectStmt, Expr, Outcome, QualifiedName } from '../ast.ts';
 import { visitExpr, visitOutcome } from '../ast-visit.ts';
+import { areaObligationsForOrigin } from '../canon_core.rules.canon.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, fileForSpan, lookupCallable, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import {
+  addDiag,
+  checkCrossPackageCallableRef,
+  fileForSpan,
+  isCrossPackageRef,
+  lookupCallable,
+  type AreaEnv,
+  type CallableEntry,
+  type ProgramEnv,
+} from '../env.ts';
 import { checkExpr, checkOutcome, checkPattern, makeBaseContext, narrowCondition, synthExpr } from '../expr.ts';
 import { callableEntitiesAllowedInArea } from './cross-area.ts';
 import { withTypeParams } from './generics.ts';
@@ -234,40 +244,42 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
 
   const bareBindKeys = new Set<string>();
   const bareBindNames = new Set<string>();
-  for (const clause of area.header.clauses) {
-    if (clause.kind !== 'binds_fn' || clause.sig !== undefined) continue;
-    const fnName = clause.name.name;
-    const tKey = clause.forTarget !== undefined ? canonicalTargetId(clause.forTarget.name) : '*';
-    const seenKey = `${fnName}::${tKey}`;
-    const starKey = `${fnName}::*`;
-    if (bareBindKeys.has(seenKey) || bareBindKeys.has(starKey) || (tKey === '*' && bareBindNames.has(fnName))) {
-      addDiag(diags, 'E202', area.file, clause.name.span, `Duplicate "binds fn" declaration for "${fnName}".`, { area: area.areaName });
-      continue;
-    }
-    bareBindKeys.add(seenKey);
-    bareBindNames.add(fnName);
-    const target = area.callables.get(fnName);
-    if (target === undefined) {
-      addDiag(
-        diags,
-        'E201',
-        area.file,
-        clause.name.span,
-        `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`,
-        { area: area.areaName },
-      );
-    } else if (target.kind !== 'rule' && target.kind !== 'grid') {
-      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`, {
-        area: area.areaName,
-      });
-    } else if (target.purity === 'state_reader') {
-      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`, {
-        area: area.areaName,
-      });
-    } else if (target.kind === 'rule' && target.typeParams !== undefined && target.typeParams.length > 0) {
-      addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`, {
-        area: area.areaName,
-      });
+  if (areaObligationsForOrigin(area.origin).check_binds) {
+    for (const clause of area.header.clauses) {
+      if (clause.kind !== 'binds_fn' || clause.sig !== undefined) continue;
+      const fnName = clause.name.name;
+      const tKey = clause.forTarget !== undefined ? canonicalTargetId(clause.forTarget.name) : '*';
+      const seenKey = `${fnName}::${tKey}`;
+      const starKey = `${fnName}::*`;
+      if (bareBindKeys.has(seenKey) || bareBindKeys.has(starKey) || (tKey === '*' && bareBindNames.has(fnName))) {
+        addDiag(diags, 'E202', area.file, clause.name.span, `Duplicate "binds fn" declaration for "${fnName}".`, { area: area.areaName });
+        continue;
+      }
+      bareBindKeys.add(seenKey);
+      bareBindNames.add(fnName);
+      const target = area.callables.get(fnName);
+      if (target === undefined) {
+        addDiag(
+          diags,
+          'E201',
+          area.file,
+          clause.name.span,
+          `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`,
+          { area: area.areaName },
+        );
+      } else if (target.kind !== 'rule' && target.kind !== 'grid') {
+        addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`, {
+          area: area.areaName,
+        });
+      } else if (target.purity === 'state_reader') {
+        addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`, {
+          area: area.areaName,
+        });
+      } else if (target.kind === 'rule' && target.typeParams !== undefined && target.typeParams.length > 0) {
+        addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind generic rule "${fnName}".`, {
+          area: area.areaName,
+        });
+      }
     }
   }
 
@@ -275,6 +287,14 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
     for (const sym of u.symbols) {
       const imp = area.importedCallables.get(sym.name);
       if (imp === undefined || imp.area !== u.area.name) continue;
+      const targetArea = program.areas.get(imp.area);
+      if (targetArea !== undefined && isCrossPackageRef(area, targetArea)) {
+        const depCallErr = checkCrossPackageCallableRef(area, targetArea, imp, `${imp.area}::${sym.name}`);
+        if (depCallErr !== null) {
+          addDiag(diags, depCallErr.code, fileForSpan(area, sym.span), sym.span, depCallErr.message, { area: area.areaName });
+        }
+        continue;
+      }
       if (imp.kind === 'rule' && imp.purity === 'state_reader' && !area.readsAreas.has(imp.area)) {
         addDiag(
           diags,

@@ -6,7 +6,7 @@ export function emitPydanticV09HelpersBlock(lines: string[], usedHelpers: Readon
   if (usedHelpers.has('decimal_core')) {
     lines.push(
       '_CANON_DEC_CTX = _DecContext(prec=76)',
-      '_CANON_DEC_RE = _re.compile(r"^-?[0-9]+(?:\\.[0-9]+)?$")',
+      '_CANON_DEC_RE = _re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$")',
       'def _norm_dec(v: Decimal) -> Decimal:',
       '    if v.is_zero():',
       '        exp = v.as_tuple().exponent',

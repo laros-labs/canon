@@ -1,5 +1,15 @@
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, fileForSpan, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
+import {
+  addDiag,
+  checkCrossPackageAreaRef,
+  checkCrossPackageCallableRef,
+  checkCrossPackageTypeRef,
+  fileForSpan,
+  isCrossPackageRef,
+  type AreaEnv,
+  type CallableEntry,
+  type ProgramEnv,
+} from '../env.ts';
 import { containsEntityType, someSemType, type SemType } from '../types.ts';
 import { collectAreaCrossRefs } from './cross-refs.ts';
 import { topoSortDag } from './topo.ts';
@@ -61,19 +71,33 @@ export function checkCrossAreaQualifiedTypeRefs(area: AreaEnv, program: ProgramE
         if (tgt.segments.length === 2) {
           const symName = tgt.segments[1]!.name;
           const typeEntry = targetArea?.types.get(symName);
-          if (typeEntry !== undefined && !allEntitiesAllowedInArea(typeEntry.semType, area)) {
-            refs.push({ area: tgt.segments[0]!, name: tgt.segments[1]!, span: tgt.span });
+          if (typeEntry !== undefined) {
+            if (targetArea !== undefined && isCrossPackageRef(area, targetArea)) {
+              const depTypeErr = checkCrossPackageTypeRef(area, targetArea, typeEntry, `${targetAreaName}::${symName}`);
+              if (depTypeErr !== null) {
+                addDiag(diags, depTypeErr.code, fileForSpan(area, tgt.span), tgt.span, depTypeErr.message, { area: area.areaName });
+              }
+            } else if (!allEntitiesAllowedInArea(typeEntry.semType, area)) {
+              refs.push({ area: tgt.segments[0]!, name: tgt.segments[1]!, span: tgt.span });
+            }
           }
           const callEntry = targetArea?.callables.get(symName);
-          if (callEntry !== undefined && callableContainsEntityType(callEntry)) {
-            addDiag(
-              diags,
-              'E220',
-              fileForSpan(area, tgt.span),
-              tgt.span,
-              `Cannot reference callable "${targetAreaName}::${symName}" across area boundaries because it involves stateful entities.`,
-              { area: area.areaName },
-            );
+          if (callEntry !== undefined) {
+            if (targetArea !== undefined && isCrossPackageRef(area, targetArea)) {
+              const depCallErr = checkCrossPackageCallableRef(area, targetArea, callEntry, `${targetAreaName}::${symName}`);
+              if (depCallErr !== null) {
+                addDiag(diags, depCallErr.code, fileForSpan(area, tgt.span), tgt.span, depCallErr.message, { area: area.areaName });
+              }
+            } else if (callableContainsEntityType(callEntry)) {
+              addDiag(
+                diags,
+                'E220',
+                fileForSpan(area, tgt.span),
+                tgt.span,
+                `Cannot reference callable "${targetAreaName}::${symName}" across area boundaries because it involves stateful entities.`,
+                { area: area.areaName },
+              );
+            }
           }
         }
       }
@@ -83,6 +107,21 @@ export function checkCrossAreaQualifiedTypeRefs(area: AreaEnv, program: ProgramE
   for (const r of refs) {
     if (r.area === undefined || r.area.name === area.areaName) continue;
     const targetArea = program.areas.get(r.area.name);
+    if (targetArea !== undefined && isCrossPackageRef(area, targetArea)) {
+      const areaErr = checkCrossPackageAreaRef(area, targetArea, false);
+      if (areaErr !== null) {
+        addDiag(diags, areaErr.code, fileForSpan(area, r.span), r.span, areaErr.message, { area: area.areaName });
+        continue;
+      }
+      const targetEntry = targetArea.types.get(r.name.name);
+      if (targetEntry !== undefined) {
+        const depTypeErr = checkCrossPackageTypeRef(area, targetArea, targetEntry, `${r.area.name}::${r.name.name}`);
+        if (depTypeErr !== null) {
+          addDiag(diags, depTypeErr.code, fileForSpan(area, r.span), r.span, depTypeErr.message, { area: area.areaName });
+        }
+      }
+      continue;
+    }
     const targetEntry = targetArea?.types.get(r.name.name);
     if (targetEntry !== undefined && containsEntityType(targetEntry.semType)) {
       if (!area.readsAreas.has(r.area.name) || !allEntitiesAllowedInArea(targetEntry.semType, area)) {

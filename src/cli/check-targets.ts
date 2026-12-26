@@ -1,26 +1,32 @@
 import {
   CanonConfigError,
   hasConfiguredBoundaries,
+  isExternalArea,
   resolveWorkspaceTargets,
   type CanonConfig,
   type CanonTargetPlugin,
   type Diagnostic,
   type ProgramEnv,
 } from '../core/index.ts';
+import { areaObligationsForOrigin } from '../core/canon_core.rules.canon.ts';
 import { needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
 import { computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey, runCachedTargetStep, type CheckCacheStore } from './check-cache.ts';
-import { collectWorkspaceTargetFiles, isPythonTargetId } from './workspace.ts';
+import type { DepDigestInput } from './dependencies.ts';
+import { collectWorkspaceTargetFiles, isPythonTargetId, isRustTargetId } from './workspace.ts';
 
 export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
-  return program.areaOrder.some(a =>
-    a.header.clauses.some(
-      c =>
-        c.kind === 'owns_code' ||
-        c.kind === 'owns_enum' ||
-        c.kind === 'binds_schema' ||
-        c.kind === 'binds_fn' ||
-        c.kind === 'binds_adapter',
-    ),
+  return program.areaOrder.some(
+    a =>
+      !isExternalArea(a) &&
+      areaObligationsForOrigin(a.origin ?? 'area_local').check_binds &&
+      a.header.clauses.some(
+        c =>
+          c.kind === 'owns_code' ||
+          c.kind === 'owns_enum' ||
+          c.kind === 'binds_schema' ||
+          c.kind === 'binds_fn' ||
+          c.kind === 'binds_adapter',
+      ),
   );
 }
 
@@ -36,6 +42,7 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
   if (skipHygiene) return false;
   const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
   const unusedPub = config.codegen.ts?.unused_pub;
+  const rustUnusedPub = config.codegen.rust?.unused_pub;
   return (
     max_code_lines !== undefined ||
     max_test_lines !== undefined ||
@@ -43,6 +50,8 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     min_clone_nodes !== undefined ||
     unusedPub === 'warn' ||
     unusedPub === 'error' ||
+    rustUnusedPub === 'warn' ||
+    rustUnusedPub === 'error' ||
     (config.codegen.ts !== undefined &&
       (config.hygiene.generated_type_clones !== 'off' || config.hygiene.generated_member_clones !== 'off'))
   );
@@ -58,11 +67,13 @@ export async function runTargetAnalysisChecks(params: {
   readonly cache?: CheckCacheStore;
   readonly skipHygiene?: boolean;
   readonly skipImportBoundaries?: boolean;
+  readonly depDigestInputs?: readonly DepDigestInput[];
 }): Promise<
   | { readonly ok: true; readonly diagnostics: readonly Diagnostic[]; readonly cacheHits?: number; readonly cacheTotal?: number }
   | { readonly ok: false; readonly error: string }
 > {
-  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache, skipHygiene, skipImportBoundaries } = params;
+  const { hasConfigFile, program, config, workspaceRoot, contents, targets, cache, skipHygiene, skipImportBoundaries, depDigestInputs } =
+    params;
   if (!shouldRunTargetAnalysis(hasConfigFile, program)) {
     return { ok: true, diagnostics: [] };
   }
@@ -94,11 +105,11 @@ export async function runTargetAnalysisChecks(params: {
     };
     try {
       if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
-        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program);
+        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program, depDigestInputs);
         diagnostics.push(...runCachedTargetStep(cache, 'targetBoundaries', bKey, () => plugin.analyzeBoundaries!(ctx), targetStats));
       }
       if (runHygiene && plugin.analyzeHygiene !== undefined) {
-        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot);
+        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot, depDigestInputs);
         diagnostics.push(...runCachedTargetStep(cache, 'targetHygiene', hKey, () => plugin.analyzeHygiene!(ctx), targetStats));
       }
     } catch (err) {
@@ -118,11 +129,14 @@ export async function loadTargetPlugin(
     if (isPythonTargetId(normId)) {
       const mod = await import('../targets/python/plugin.ts');
       plugin = mod.pythonTargetPlugin;
+    } else if (isRustTargetId(normId)) {
+      const mod = await import('../targets/rust/plugin.ts');
+      plugin = mod.rustTargetPlugin;
     } else if (normId === 'typescript' || normId === 'ts' || normId === 'ts-oracle') {
       const mod = await import('../targets/ts/plugin.ts');
       plugin = mod.createDefaultTargetRegistry().get(normId) ?? mod.tsTargetPlugin;
     } else {
-      return { ok: false, error: `Unknown target plugin "${targetId}". Available target(s): typescript, python` };
+      return { ok: false, error: `Unknown target plugin "${targetId}". Available target(s): typescript, python, rust` };
     }
     if (config !== undefined && plugin.validateConfig !== undefined) plugin.validateConfig(config);
   } catch (err) {

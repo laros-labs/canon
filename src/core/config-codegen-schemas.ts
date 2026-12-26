@@ -25,9 +25,15 @@ export const DEFAULT_TS_ADAPTER_PUB_ONLY = false;
 export const DEFAULT_TS_ADAPTER_FILE_SUFFIX = '.adapter.canon.ts';
 export const DEFAULT_PY_ADAPTER_PUB_ONLY = false;
 export const DEFAULT_PY_ADAPTER_FILE_SUFFIX = '_adapter_canon.py';
+export const DEFAULT_RS_FILE_SUFFIX = '.canon.rs';
+export const DEFAULT_RS_SERDE_FILE_SUFFIX = '.serde.canon.rs';
+export const DEFAULT_RS_STORE_FILE_SUFFIX = '.store.canon.rs';
+export const DEFAULT_RS_ADAPTER_FILE_SUFFIX = '.adapter.canon.rs';
+export const DEFAULT_RS_ORACLE_FILE_SUFFIX = '.oracle.canon.rs';
 
 export const TS_FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(ts|mts|cts|tsx)$/;
 export const PY_FILE_SUFFIX_RE = /^[A-Za-z0-9_]+\.py$/;
+export const RS_FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.rs$/;
 
 /** Validates a non-empty relative directory path without `..`, drive letters, or NUL bytes. */
 export function validateSafeRelDir(raw: string, keyPath: string): string {
@@ -105,26 +111,37 @@ export function parseEnumOption<T extends string>(table: TomlTable, section: str
   throw new CanonConfigError(`Invalid "${section}.${key} = ${JSON.stringify(raw)}": expected one of ${expected}.`);
 }
 
-/** Parses an optional TypeScript multi-segment file suffix (e.g. `.gen.ts`, `.zod.canon.ts`). */
-export function parseTsSuffix(raw: TomlValue | undefined, keyPath: string, example: string): string | undefined {
+/** Parses an optional multi-segment target file suffix validated against `re`. */
+export function parseTargetSuffix(
+  raw: TomlValue | undefined,
+  keyPath: string,
+  re: RegExp,
+  kindLabel: string,
+  example: string,
+  rejectDoubleDot = false,
+): string | undefined {
   const str = readTomlScalar(raw, keyPath, 'opt_string');
   if (str === undefined) return undefined;
   const trimmed = str.trim();
-  if (trimmed.length === 0 || trimmed.includes('..') || !TS_FILE_SUFFIX_RE.test(trimmed)) {
-    throw new CanonConfigError(`Invalid "${keyPath} = ${JSON.stringify(str)}": expected a multi-segment extension such as ${example}.`);
+  if (trimmed.length === 0 || (rejectDoubleDot && trimmed.includes('..')) || !re.test(trimmed)) {
+    throw new CanonConfigError(`Invalid "${keyPath} = ${JSON.stringify(str)}": expected a ${kindLabel} such as ${example}.`);
   }
   return trimmed;
 }
 
+/** Parses an optional TypeScript multi-segment file suffix (e.g. `.gen.ts`, `.zod.canon.ts`). */
+export function parseTsSuffix(raw: TomlValue | undefined, keyPath: string, example: string): string | undefined {
+  return parseTargetSuffix(raw, keyPath, TS_FILE_SUFFIX_RE, 'multi-segment extension', example, true);
+}
+
 /** Parses an optional Python file suffix (e.g. `_pydantic_canon.py`). */
 export function parsePySuffix(raw: TomlValue | undefined, keyPath: string, example: string): string | undefined {
-  const str = readTomlScalar(raw, keyPath, 'opt_string');
-  if (str === undefined) return undefined;
-  const trimmed = str.trim();
-  if (trimmed.length === 0 || !PY_FILE_SUFFIX_RE.test(trimmed)) {
-    throw new CanonConfigError(`Invalid "${keyPath} = ${JSON.stringify(str)}": expected a Python suffix such as ${example}.`);
-  }
-  return trimmed;
+  return parseTargetSuffix(raw, keyPath, PY_FILE_SUFFIX_RE, 'Python suffix', example);
+}
+
+/** Parses an optional Rust multi-segment file suffix (e.g. `.canon.rs`, `.serde.canon.rs`). */
+export function parseRsSuffix(raw: TomlValue | undefined, keyPath: string, example: string): string | undefined {
+  return parseTargetSuffix(raw, keyPath, RS_FILE_SUFFIX_RE, 'Rust suffix', example, true);
 }
 
 /** Parses a non-empty list of safe relative directory paths, deduplicated in order. */

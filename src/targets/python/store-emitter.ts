@@ -1,5 +1,5 @@
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { emitStoreAdapterHooksPy } from './codegen/store-adapter-hooks.ts';
@@ -48,6 +48,7 @@ export function generatePythonStoreFiles(program: ProgramEnv, options?: Readonly
 
   const files: EmittedFile[] = [];
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const unstrippedIrArea = unstrippedProgram.areas.get(area.areaName);
     const strippedIrArea = strippedProgram.areas.get(area.areaName);
     if (unstrippedIrArea === undefined || strippedIrArea === undefined) continue;

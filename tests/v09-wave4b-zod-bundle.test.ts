@@ -402,4 +402,28 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
     const reencoded = doorCodec.DoorConfigCodec.encode(decoded);
     expect(reencoded).toEqual(wirePayload);
   });
+
+  test('recursive untagged union _depth_* helper omits unused const o and passes tsc --strict --noUnusedLocals', () => {
+    const spec = `canon 0.9
+area expr_tree
+codec with { union_style: "untagged" }
+
+pub rec type Node depth 4 = leaf(Int) | wrap(List<Node>)
+`;
+    const parsed = parse(spec, 'expr_tree.canon');
+    expect(parsed.diagnostics).toEqual([]);
+    const checked = checkProgram([{ file: 'expr_tree.canon', ast: parsed.ast! }]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    const files = compileTsFamily(checked.program, {
+      features: ['zod'],
+      codegen: { areas: { expr_tree: 'src/expr' }, zod_codecs: 'inline' },
+    });
+    const zodCode = files.find(f => f.path.endsWith('expr_tree.zod.canon.ts'))!.content;
+    const depthMatch = /function _depth_Node[\s\S]*?\n\}/.exec(zodCode);
+    expect(depthMatch).not.toBeNull();
+    expect(depthMatch![0]).not.toContain('const o = v as Record<string, unknown>;');
+    const dir = makeTempDir('canon-zod-depth-unused-o-');
+    const relPaths = writeEmittedFiles(dir, files);
+    runTscStrictNoUnused(dir, relPaths);
+  });
 });

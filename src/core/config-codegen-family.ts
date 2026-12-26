@@ -14,6 +14,7 @@ import {
   parseImportsTable,
   parsePySuffix,
   parseRelDirList,
+  parseRsSuffix,
   parseTsSuffix,
   validateSafeRelDir,
   type TsAppSplitKind,
@@ -35,14 +36,17 @@ export const DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX = '.zod-codec.canon.ts';
 
 export type TsFeatureName = 'app' | 'zod' | 'store' | 'oracle' | 'adapter';
 export type PyFeatureName = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
+export type RustFeatureName = 'app' | 'serde' | 'store' | 'oracle' | 'adapter';
 
 export const TS_FEATURE_NAMES: readonly TsFeatureName[] = Object.freeze(['app', 'zod', 'store', 'oracle', 'adapter']);
 export const PY_FEATURE_NAMES: readonly PyFeatureName[] = Object.freeze(['app', 'pydantic', 'store', 'oracle', 'adapter']);
+export const RUST_FEATURE_NAMES: readonly RustFeatureName[] = Object.freeze(['app', 'serde', 'store', 'oracle', 'adapter']);
 
 const FEATURE_TO_TARGET_FEATURE: Readonly<Record<string, TargetFeature>> = Object.freeze({
   app: 'feat_app',
   zod: 'feat_zod',
   pydantic: 'feat_pydantic',
+  serde: 'feat_serde',
   store: 'feat_store',
   oracle: 'feat_oracle',
   adapter: 'feat_adapter',
@@ -99,6 +103,34 @@ export interface PythonFamilyCodegenConfig {
   readonly enum_prefixes?: Readonly<Record<string, string>>;
 }
 
+export interface RustFamilyCodegenConfig {
+  readonly features?: readonly RustFeatureName[];
+  readonly area_features?: Readonly<Record<string, readonly RustFeatureName[]>>;
+  readonly out_dir?: string;
+  readonly adapter_out_dir?: string;
+  readonly runtime?: TsAppRuntimeMode;
+  readonly runtime_roots?: readonly string[];
+  readonly areas: Readonly<Record<string, string>>;
+  readonly imports?: Readonly<Record<string, string>>;
+  readonly file_suffix?: string;
+  readonly serde_file_suffix?: string;
+  readonly store_file_suffix?: string;
+  readonly adapter_file_suffix?: string;
+  readonly oracle_file_suffix?: string;
+  readonly split?: readonly TsAppSplitKind[];
+  readonly exports?: TsAppExportMode;
+  readonly pub_only?: boolean;
+  readonly wire_only?: boolean;
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly int?: 'bigint' | 'number';
+  readonly bigint_types?: readonly string[];
+  readonly bigint_areas?: readonly string[];
+  readonly caller_roots?: readonly string[];
+  readonly unused_pub?: TsAppUnusedPubMode;
+  readonly unused_pub_ignore_areas?: readonly string[];
+}
+
 const VALID_SPLIT_KINDS = new Set<TsAppSplitKind>(DEFAULT_TS_APP_SPLITS);
 
 const ALLOWED_TS_FAMILY_KEYS = new Set([
@@ -152,6 +184,34 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'enum_prefixes',
 ]);
 
+const ALLOWED_RUST_FAMILY_KEYS = new Set([
+  'features',
+  'area_features',
+  'out_dir',
+  'adapter_out_dir',
+  'runtime',
+  'runtime_roots',
+  'areas',
+  'imports',
+  'file_suffix',
+  'serde_file_suffix',
+  'store_file_suffix',
+  'adapter_file_suffix',
+  'oracle_file_suffix',
+  'split',
+  'exports',
+  'pub_only',
+  'wire_only',
+  'enum_strip_prefix',
+  'enum_prefixes',
+  'int',
+  'bigint_types',
+  'bigint_areas',
+  'caller_roots',
+  'unused_pub',
+  'unused_pub_ignore_areas',
+]);
+
 function readOptBool(t: Readonly<Record<string, TomlValue>>, section: string, key: string): boolean | undefined {
   return t[key] !== undefined ? readTomlScalar(t[key], `${section}.${key}`, 'boolean', false) : undefined;
 }
@@ -184,6 +244,24 @@ function parseFeatureList<F extends string>(
     if (!deduped.includes(trimmed as F)) deduped.push(trimmed as F);
   }
   return deduped;
+}
+
+/** Normalizes a target family's `area_features` table using `normalizeList`. */
+export function normalizeFamilyAreaFeatures<F extends string>(
+  raw: unknown,
+  targetLabel: string,
+  normalizeList: (value: unknown, label: string) => readonly F[],
+): ReadonlyMap<string, readonly F[]> {
+  const out = new Map<string, readonly F[]>();
+  if (raw === undefined) return out;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error(`${targetLabel} target "area_features" must be a table mapping area names to feature arrays`);
+  }
+  for (const [areaName, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (list === undefined) continue;
+    out.set(areaName, normalizeList(list, `${targetLabel} target "area_features.${areaName}"`));
+  }
+  return out;
 }
 
 function parseAreaFeaturesTable<F extends string>(
@@ -346,5 +424,93 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
     ...(oneOf !== undefined ? { one_of: oneOf } : {}),
     ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
     ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
+  };
+}
+
+/** Parses and validates `[codegen.rust]` in `canon.toml`. */
+export function parseRustFamilyCodegenConfig(raw: TomlValue): RustFamilyCodegenConfig {
+  const section = 'codegen.rust';
+  const t = asTable(raw, section);
+  assertKnownKeys(t, ALLOWED_RUST_FAMILY_KEYS, section);
+
+  const features = parseFeatureList(t.features, `${section}.features`, 'fam_rust', RUST_FEATURE_NAMES);
+  const areaFeatures = parseAreaFeaturesTable(t.area_features, `${section}.area_features`, 'fam_rust', RUST_FEATURE_NAMES);
+  const outDir = readOptRelDir(t, section, 'out_dir');
+  const adapterOutDir = readOptRelDir(t, section, 'adapter_out_dir');
+  const runtime = parseEnumOption(t, section, 'runtime', ['shared', 'inline'] as const);
+  const runtimeRoots = t.runtime_roots !== undefined ? parseRelDirList(t.runtime_roots, `${section}.runtime_roots`) : undefined;
+  const areas = parseAreasTable(t.areas, `${section}.areas`);
+  const imports = t.imports !== undefined ? parseImportsTable(t.imports, `${section}.imports`) : undefined;
+  const fileSuffix = parseRsSuffix(t.file_suffix, `${section}.file_suffix`, '".canon.rs"');
+  const serdeFileSuffix = parseRsSuffix(t.serde_file_suffix, `${section}.serde_file_suffix`, '".serde.canon.rs"');
+  const storeFileSuffix = parseRsSuffix(t.store_file_suffix, `${section}.store_file_suffix`, '".store.canon.rs"');
+  const adapterFileSuffix = parseRsSuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '".adapter.canon.rs"');
+  const oracleFileSuffix = parseRsSuffix(t.oracle_file_suffix, `${section}.oracle_file_suffix`, '".oracle.canon.rs"');
+  const exportsMode = parseEnumOption(t, section, 'exports', ['auto', 'pub_only'] as const);
+  const pubOnly = readOptBool(t, section, 'pub_only');
+  const wireOnly = readOptBool(t, section, 'wire_only');
+  const enumStripPrefix = readOptBool(t, section, 'enum_strip_prefix');
+  const enumPrefixes = t.enum_prefixes !== undefined ? parseEnumPrefixesTable(t.enum_prefixes, `${section}.enum_prefixes`) : undefined;
+  const intMode = parseEnumOption(t, section, 'int', ['bigint', 'number'] as const);
+  const bigintTypes =
+    t.bigint_types !== undefined
+      ? dedupeTrimmedStrings(asStringArray(t.bigint_types, `${section}.bigint_types`, []), `${section}.bigint_types`)
+      : undefined;
+  const bigintAreas =
+    t.bigint_areas !== undefined
+      ? dedupeTrimmedStrings(asStringArray(t.bigint_areas, `${section}.bigint_areas`, []), `${section}.bigint_areas`)
+      : undefined;
+  const callerRoots = t.caller_roots !== undefined ? parseRelDirList(t.caller_roots, `${section}.caller_roots`) : undefined;
+  const unusedPub = parseEnumOption(t, section, 'unused_pub', ['off', 'warn', 'error'] as const);
+  const unusedPubIgnoreAreas =
+    t.unused_pub_ignore_areas !== undefined
+      ? dedupeTrimmedStrings(
+          asStringArray(t.unused_pub_ignore_areas, `${section}.unused_pub_ignore_areas`, []),
+          `${section}.unused_pub_ignore_areas`,
+        )
+      : undefined;
+
+  let split: readonly TsAppSplitKind[] | undefined;
+  if (t.split !== undefined) {
+    const rawSplit = asStringArray(t.split, `${section}.split`, []);
+    if (rawSplit.length === 0) {
+      throw new CanonConfigError(`Expected "${section}.split" to contain at least one split kind.`);
+    }
+    const deduped: TsAppSplitKind[] = [];
+    for (const s of rawSplit) {
+      if (!VALID_SPLIT_KINDS.has(s as TsAppSplitKind)) {
+        throw new CanonConfigError(`Invalid "${section}.split" entry "${s}": expected types, rules, transitions, or machine.`);
+      }
+      if (!deduped.includes(s as TsAppSplitKind)) deduped.push(s as TsAppSplitKind);
+    }
+    split = deduped;
+  }
+
+  return {
+    ...(features !== undefined ? { features } : {}),
+    ...(areaFeatures !== undefined ? { area_features: areaFeatures } : {}),
+    ...(outDir !== undefined ? { out_dir: outDir } : {}),
+    ...(adapterOutDir !== undefined ? { adapter_out_dir: adapterOutDir } : {}),
+    ...(runtime !== undefined ? { runtime } : {}),
+    ...(runtimeRoots !== undefined ? { runtime_roots: runtimeRoots } : {}),
+    areas,
+    ...(imports !== undefined ? { imports } : {}),
+    ...(fileSuffix !== undefined ? { file_suffix: fileSuffix } : {}),
+    ...(serdeFileSuffix !== undefined ? { serde_file_suffix: serdeFileSuffix } : {}),
+    ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
+    ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
+    ...(oracleFileSuffix !== undefined ? { oracle_file_suffix: oracleFileSuffix } : {}),
+    ...(split !== undefined ? { split } : {}),
+    ...(exportsMode !== undefined ? { exports: exportsMode } : {}),
+    ...(pubOnly !== undefined ? { pub_only: pubOnly } : {}),
+    ...(wireOnly !== undefined ? { wire_only: wireOnly } : {}),
+    ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
+    ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
+    ...(intMode !== undefined ? { int: intMode } : {}),
+    ...(bigintTypes !== undefined ? { bigint_types: bigintTypes } : {}),
+    ...(bigintAreas !== undefined ? { bigint_areas: bigintAreas } : {}),
+    ...(callerRoots !== undefined ? { caller_roots: callerRoots } : {}),
+    ...(unusedPub !== undefined ? { unused_pub: unusedPub } : {}),
+    ...(unusedPubIgnoreAreas !== undefined ? { unused_pub_ignore_areas: unusedPubIgnoreAreas } : {}),
   };
 }

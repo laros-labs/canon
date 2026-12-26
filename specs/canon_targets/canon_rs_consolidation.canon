@@ -1,0 +1,173 @@
+canon 0.9
+
+fragment area canon_rust
+
+pub record RsEmissionPlan {
+  emit_runtime: Bool
+  emit_app: Bool
+  emit_serde: Bool
+  emit_store: Bool
+  emit_oracle: Bool
+  emit_adapter: Bool
+  requires_serde_crate: Bool
+}
+
+pub rule plan_rs_feature_emission(has_app: Bool, has_serde: Bool, has_store: Bool, has_oracle: Bool, has_adapter: Bool) -> RsEmissionPlan
+  because "Option A Rust family backend composes app, serde, store, oracle, and adapter cleanly: app, store, oracle (seeded std PRNG + shrinker), and adapter (WireValue JSON protocol) are 100% std-only; only serde requires external crates."
+  = RsEmissionPlan { emit_runtime: has_app or has_serde or has_store or has_oracle or has_adapter, emit_app: has_app, emit_serde: has_serde, emit_store: has_store, emit_oracle: has_oracle, emit_adapter: has_adapter, requires_serde_crate: has_serde }
+
+pub enum RsIntRepr = rs_int_i64 | rs_int_i128
+
+pub grid rs_int_repr_policy(type_in_bigint_types: Bool, area_in_bigint_areas: Bool, codec_is_bigint: Bool) -> RsIntRepr
+  because "Canon Int lowers to i64 under default [codec] int = \"number\" and widens to i128 when the type, area, or effective [codec] int = \"bigint\" opts in; WireValue::Int always carries i128."
+{
+  | type_in_bigint_types | area_in_bigint_areas | codec_is_bigint | => repr        |
+  | true                 | _                    | _               | => rs_int_i128 |
+  | false                | true                 | _               | => rs_int_i128 |
+  | false                | false                | true            | => rs_int_i128 |
+  | false                | false                | false           | => rs_int_i64  |
+}
+
+pub enum RsIdentClass = rs_ident_normal | rs_ident_edition2024_kw | rs_ident_unrawable_kw | rs_ident_runtime_reserved
+
+pub enum RsIdentRole = rs_role_value_or_field | rs_role_module_name | rs_role_type_or_variant
+
+pub enum RsIdentEscapeMode = rs_ident_verbatim | rs_ident_raw_hash | rs_ident_trailing_underscore | rs_ident_disambiguated_suffix
+
+pub grid rs_ident_escape_policy(cls: RsIdentClass, role: RsIdentRole, collides_existing_escaped: Bool) -> RsIdentEscapeMode
+  because "Edition 2024 keywords (including gen -> r#gen) escape via r#ident, unrawable Rust keywords (self, super, crate, Self) and __canon_* reserved prefixes use trailing underscore, and escaped collisions disambiguate deterministically."
+{
+  | cls                       | role                    | collides_existing_escaped | => mode                          |
+  | _                         | _                       | true                      | => rs_ident_disambiguated_suffix |
+  | rs_ident_normal           | _                       | false                     | => rs_ident_verbatim             |
+  | rs_ident_edition2024_kw   | rs_role_value_or_field  | false                     | => rs_ident_raw_hash             |
+  | rs_ident_edition2024_kw   | rs_role_module_name     | false                     | => rs_ident_raw_hash             |
+  | rs_ident_edition2024_kw   | rs_role_type_or_variant | false                     | => rs_ident_trailing_underscore  |
+  | rs_ident_unrawable_kw     | _                       | false                     | => rs_ident_trailing_underscore  |
+  | rs_ident_runtime_reserved | _                       | false                     | => rs_ident_trailing_underscore  |
+}
+
+pub enum RsDecimalLimbStrategy = rs_dec_checked_i128 | rs_dec_wide_i256
+
+pub grid rs_decimal_intermediate_strategy(op_can_exceed_38_digits: Bool, is_multi_term_sum: Bool) -> RsDecimalLimbStrategy
+  because "F04: While a resting 38-digit signed mantissa fits in i128 (10^38 < i128::MAX), scaling/division products and multi-term sum accumulators can exceed i128::MAX transiently and must use WideI256 limbs before final bound checking."
+{
+  | op_can_exceed_38_digits | is_multi_term_sum | => strategy            |
+  | true                    | _                 | => rs_dec_wide_i256    |
+  | false                   | true              | => rs_dec_wide_i256    |
+  | false                   | false             | => rs_dec_checked_i128 |
+}
+
+rule rs_sum_decimal_outcome(p: Int, s: Int, final_is_zero: Bool, final_digits: Int) -> DecimalBoundOutcome
+  because "F04: Rust sum over Decimal(P, S) accumulates in WideI256 without premature per-step 38-digit overflow and enforces Decimal(P, S) bounds strictly on the final total."
+  = decimal_unscaled_fits(p, s, final_is_zero, final_digits)
+
+pub enum RsCompanionFreshnessVerdict = rs_cf_stale_e523 | rs_cf_members_only | rs_cf_linear_lattice_ops | rs_cf_matrix_lattice_ops
+
+pub grid rs_companion_and_freshness_policy(is_lattice: Bool, is_partial_lattice: Bool, codegen_flag: Bool, has_stale_file: Bool) -> RsCompanionFreshnessVerdict
+  because "canon check --codegen reports E523 when any *.canon.rs artifact or canon.lock.json is stale; fresh enum/subset outputs expose *_MEMBERS while lattices select linear ordinal vs matrix join/meet/leq tables."
+{
+  | is_lattice | is_partial_lattice | codegen_flag | has_stale_file | => verdict                  |
+  | _          | _                  | true         | true           | => rs_cf_stale_e523         |
+  | false      | _                  | false        | _              | => rs_cf_members_only       |
+  | false      | _                  | true         | false          | => rs_cf_members_only       |
+  | true       | false              | false        | _              | => rs_cf_linear_lattice_ops |
+  | true       | false              | true         | false          | => rs_cf_linear_lattice_ops |
+  | true       | true               | false        | _              | => rs_cf_matrix_lattice_ops |
+  | true       | true               | true         | false          | => rs_cf_matrix_lattice_ops |
+}
+
+law rs_non_serde_features_stay_std_only [pure]
+  because "Enabling any combination of app, store, oracle, and adapter without serde requires zero external crates and compiles with bare rustc --edition 2024."
+{
+  for any has_app: Bool, has_store: Bool, has_oracle: Bool, has_adapter: Bool:
+    not plan_rs_feature_emission(has_app, false, has_store, has_oracle, has_adapter).requires_serde_crate
+}
+
+law rs_unrawable_keywords_never_emit_raw_hash [pure]
+  because "Rust forbids r#self, r#super, r#crate, and r#Self at the lexer level; rs_ident_escape_policy never selects rs_ident_raw_hash for unrawable keywords."
+{
+  for any role: RsIdentRole, col: Bool:
+    rs_ident_escape_policy(rs_ident_unrawable_kw, role, col) != rs_ident_raw_hash and rs_ident_escape_policy(rs_ident_edition2024_kw, rs_role_value_or_field, false) == rs_ident_raw_hash
+}
+
+law rs_f04_decimal_38_bounds_and_sum_wide_sound [pure]
+  because "F04: Decimal(38, 38) accepts only zero, Decimal(P, S) enforces exact P - S integer-digit and P post-rounding div boundaries, and sum checks only the final total."
+{
+  for any p: Int(min: 1, max: 38), s: Int(min: 0, max: 38):
+    (s < p implies (decimal_from_int_fits(p, s, false, p - s) == dec_fits and decimal_from_int_fits(p, s, false, p - s + 1) == dec_overflow)) and (s <= p implies (decimal_div_result_fits(p, s, false, false, p) == dec_fits and decimal_div_result_fits(p, s, false, false, p + 1) == dec_overflow and rs_sum_decimal_outcome(p, s, false, p) == dec_fits))
+}
+
+law rs_f05_f19_fold_closure_and_widening_sound [pure]
+  because "F05 & F19: Rust list_fold requires closed Decimal(P, S) accumulators (p_body <= p_acc, s_body == s_acc) and rechecks widened subset-to-enum closure bodies."
+{
+  for any p_acc: Int(min: 1, max: 38), s_acc: Int(min: 0, max: 38), p_body: Int(min: 1, max: 38), helper_ok: Bool, body_ok: Bool:
+    (s_acc <= p_acc and s_acc <= p_body) implies (((decimal_fold_closed(p_acc, s_acc, p_body, s_acc) == fold_closed_ok) == (p_body <= p_acc)) and ((fold_acc_recheck_policy(helper_ok, body_ok) == fold_recheck_ok) == (helper_ok and body_ok)))
+}
+
+law live_rs_feature_isolation_and_app_bytes [pure]
+  because "Live compileRustFamily obeys plan_rs_feature_emission and keeps pure .canon.rs app bytes invariant when serde/store are toggled or feature order is reversed."
+{
+  for any a: Bool, sd: Bool, st: Bool, orc: Bool, ad: Bool:
+    live_rs_feature_isolation(a, sd, st, orc, ad) == plan_rs_feature_emission(a, sd, st, orc, ad) and live_rs_app_byte_invariance(sd, st, ad)
+}
+
+law live_rs_ident_escape_and_int_repr_match [pure]
+  because "Live Rust identifier escaper and Int i64/i128 selector match rs_ident_escape_policy and rs_int_repr_policy."
+{
+  for any cls: RsIdentClass, role: RsIdentRole, col: Bool, tb: Bool, ab: Bool:
+    live_rs_ident_escape(cls, role, col) == rs_ident_escape_policy(cls, role, col) and live_rs_int_repr(tb, ab, col) == rs_int_repr_policy(tb, ab, col)
+}
+
+law live_rs_f04_decimal_bounds_match [pure]
+  because "F04: Live emitted Rust CanonDecimal enforces exact Decimal(38, S) bounds on decimal_from_int (including s == p / Decimal(38, 38) zero-only) and div_decimal (including rounding carry and div-by-zero)."
+{
+  for any p: Int(min: 1, max: 38), s: Int(min: 0, max: 38), z: Bool:
+    live_rs_f04_decimal_from_int(p, p, true, 1) == dec_fits and live_rs_f04_decimal_from_int(p, p, false, 1) == dec_overflow and (s < p implies (live_rs_f04_decimal_from_int(p, s, z, p - s) == decimal_from_int_fits(p, s, z, p - s) and live_rs_f04_decimal_from_int(p, s, false, p - s + 1) == dec_overflow)) and (s <= p implies (live_rs_f04_decimal_div(p, s, false, false, p) == dec_fits and live_rs_f04_decimal_div(p, s, false, false, p + 1) == dec_overflow and live_rs_f04_decimal_div(p, s, true, true, 0) == dec_div_by_zero))
+}
+
+law live_rs_f05_fold_closure_matches [pure]
+  because "F05: Live Rust list_fold Decimal accumulator lowering matches decimal_fold_closed across valid precision and scale combinations."
+{
+  for any p_acc: Int(min: 1, max: 38), s_acc: Int(min: 0, max: 38), p_body: Int(min: 1, max: 38), s_body: Int(min: 0, max: 38):
+    (s_acc <= p_acc and s_body <= p_body) implies (live_rs_f05_fold_closure(p_acc, s_acc, p_body, s_body) == decimal_fold_closed(p_acc, s_acc, p_body, s_body))
+}
+
+law live_rs_f04_sum_and_f19_fold_match [pure]
+  because "F04 & F19: Live Rust sum handles WideI256 transient overflow when the final total fits, and Rust fold closure widening matches fold_acc_recheck_policy."
+{
+  for any trans: Bool, fin: Bool, h_ok: Bool, b_ok: Bool:
+    live_rs_f04_sum_transient_wide_ok(trans, fin) == (if fin then dec_fits else dec_overflow) and live_rs_f19_fold_widening_cast(h_ok, b_ok) == fold_acc_recheck_policy(h_ok, b_ok)
+}
+
+law live_rs_companions_and_e523_freshness_match [pure]
+  because "Live Rust companion emission and canon check --codegen E523 freshness checks match rs_companion_and_freshness_policy."
+{
+  for any il: Bool, ip: Bool, cf: Bool, st: Bool:
+    live_rs_companion_and_freshness(il, ip, cf, st) == rs_companion_and_freshness_policy(il, ip, cf, st)
+}
+
+example "Rust Option A isolation, Edition 2024 escaping, and F04/F05 Decimal policies"
+  because "Verify std-only app+store plan, r#gen vs self_ escaping, WideI256 intermediate selection, and Decimal(38, 38) zero-only boundary."
+{
+  let app_only = plan_rs_feature_emission(true, false, false, false, false)
+  expect app_only.emit_app and app_only.emit_runtime and not app_only.requires_serde_crate
+  let std_oracle_adapter = plan_rs_feature_emission(true, false, true, true, true)
+  expect std_oracle_adapter.emit_oracle and std_oracle_adapter.emit_adapter and not std_oracle_adapter.requires_serde_crate
+  let full = plan_rs_feature_emission(true, true, true, true, true)
+  expect full.requires_serde_crate
+  expect rs_int_repr_policy(false, false, false) == rs_int_i64
+  expect rs_int_repr_policy(false, false, true) == rs_int_i128
+  expect rs_ident_escape_policy(rs_ident_edition2024_kw, rs_role_value_or_field, false) == rs_ident_raw_hash
+  expect rs_ident_escape_policy(rs_ident_unrawable_kw, rs_role_value_or_field, false) == rs_ident_trailing_underscore
+  expect rs_ident_escape_policy(rs_ident_edition2024_kw, rs_role_value_or_field, true) == rs_ident_disambiguated_suffix
+  expect rs_decimal_intermediate_strategy(false, true) == rs_dec_wide_i256
+  expect rs_decimal_intermediate_strategy(false, false) == rs_dec_checked_i128
+  expect decimal_from_int_fits(38, 38, true, 1) == dec_fits
+  expect decimal_from_int_fits(38, 38, false, 1) == dec_overflow
+  expect rs_sum_decimal_outcome(38, 0, false, 38) == dec_fits
+  expect rs_sum_decimal_outcome(38, 0, false, 39) == dec_overflow
+  expect rs_companion_and_freshness_policy(true, true, true, true) == rs_cf_stale_e523
+  expect rs_companion_and_freshness_policy(true, true, true, false) == rs_cf_matrix_lattice_ops
+  expect rs_companion_and_freshness_policy(false, false, false, false) == rs_cf_members_only
+}

@@ -4,6 +4,18 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1-next1] - 2026-12-26
+
+### Added
+
+- **First-class Rust Edition 2024 target (`--target rust` / `rs`)**: Added unified Option A `fam_rust` target with composable `app`, `serde`, `store`, `oracle`, and `adapter` features (`#![forbid(unsafe_code)]`, Edition 2024 only, `std`-only isolation for `app`/`store`/`oracle`/`adapter`, offline-friendly `serde` + `serde_json` companion), pure-TS Edition 2024 AST analyzer/boundaries/hygiene/surface checks, `examples/rust-ledger` showcase crate, CLI/task/lockfile/exports integration, and 3-way `TS ≡ Python ≡ Rust` self-dogfooding across all 54 Canon specs.
+- **One-way read-only `[dependencies]` in `canon.toml`**: Added external `.canon` dependency imports via `node_modules` package resolution (including scoped packages such as `@laros/protocol`) and relative `path` entries with optional `specs_dir` overrides, `extends` inheritance/merge preserving `declaredInDir`, transitive DAG resolution with `realpathSync` cycle detection and diamond deduplication, `pub`-only pure value/callable enforcement (rejecting `reads`, private, stateful, and direct transitive imports), consumer obligation skipping on external areas, mapped external-import vs. unmapped standalone-inline codegen across TS/Zod, Python/Pydantic, Rust/Serde, and JSON Schema, plus selective check-cache and `canon.lock.json` (`E523`) invalidation.
+
+### Fixed
+
+- **TS Zod 0.9.0 `_depth_*` unused variable (`TS6133`)**: Omitted `const o = v as Record<string, unknown>;` when recursive union depth helpers only inspect `v`.
+- **3-way `Zod 4 ≡ Pydantic v2 ≡ Rust Serde` wire validation parity**: Tightened Python Pydantic v2 to emit `StrictInt` and reject leading-zero decimals in `_CANON_DEC_RE`; aligned Rust wire decoders/codecs with `Interval` `start`/`end`, `Result` `ok`/`value`, boxed `Option`, `Set` uniqueness, collection `lenBounds`, non-empty `Atom`/`Entity`, `where` refinements, all 5 `StringFormat`s, closed defaults, `rec ... depth N` guards, `opts.temporal` modes, and `CanonDecimal` rule operators/builtins (`sum`, `fit_decimal`, `decimal_from_int`, `abs_decimal`, `round_decimal`, `div_decimal`, `list_take`).
+
 ## [0.9.0] - 2026-12-25
 
 ### Added

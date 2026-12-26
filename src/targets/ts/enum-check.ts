@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
+import { isExternalArea } from '../../core/env.ts';
 import { matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { enumBranchAllowed } from './canon_typescript.rules.canon.ts';
@@ -17,6 +18,7 @@ function buildOwnedEnums(ctx: TargetAnalysisContext, prefixesByArea: ReadonlyMap
   const { program, config } = ctx;
   const ownedEnums: OwnedEnumEntry[] = [];
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     if (area.ownsEnums.size === 0) continue;
     const allowedPrefixes = prefixesByArea.get(area.areaName) ?? [];
     const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));

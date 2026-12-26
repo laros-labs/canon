@@ -9,12 +9,13 @@ type PydanticEmitterConfig = PythonFamilyCodegenConfig & {
   readonly wire_uuid?: 'str' | 'native';
 };
 import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { unwrapType } from '../../core/types.ts';
 import { PY_KEYWORDS, pyTypeKey } from './codegen/context.ts';
+import { buildPyExternalPydanticExportMap, emitPyMappedPydanticImports, resolvePyAreaLink } from './codegen/dep-links.ts';
 import {
   buildPydanticPeerCatalog,
   collectPubTypeNames,
@@ -46,6 +47,7 @@ function applyPydanticEnumOverrides(baseMeta: AppCodecMeta, area: AreaEnv, progr
   const autoStrip = cfg.enum_strip_prefix === true;
   const prefixes = cfg.enum_prefixes ?? {};
   for (const a of [area, ...program.areaOrder]) {
+    if (a !== area && isExternalArea(a)) continue;
     const owningCodec = baseMeta.byAreaName?.get(a.areaName) ?? baseMeta.areaCodec;
     for (const t of a.types.values()) {
       const u = unwrapType(t.semType);
@@ -95,6 +97,8 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   const exportedSymbols: string[] = [];
   const externalOwnedKeys = new Set<string>();
   const externalOwnerByKey = new Map<string, { readonly areaName: string; readonly ownerSym: string }>();
+  const externalDepOwnerByKey = new Map<string, { readonly modPath: string; readonly ownerSym: string }>();
+  const depExportCache = new Map<string, ReadonlyMap<string, string>>();
   const externalKeyByLocalName = new Map<string, string>();
   const enumWireByKey = new Map<string, ReadonlyMap<string, string | number>>();
   const usedNames = new Set<string>(PYDANTIC_RESERVED_NAMES);
@@ -125,18 +129,45 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     }
   }
 
+  const pydanticFileSuffix = cfg?.pydantic_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
   for (const td of ordered) {
     if (!nameByKey.has(td.key)) {
-      const owner = peerCatalog !== undefined && td.areaName !== area.areaName ? peerCatalog.byArea.get(td.areaName) : undefined;
-      if (owner !== undefined && owner.exportedKeys.has(td.key)) {
-        const ownerSym = owner.ownerPyNameByKey.get(td.key)!;
-        const finalName = allocName(`_${ownerSym.replace(/^_+/, '')}`);
-        nameByKey.set(td.key, finalName);
-        externalOwnedKeys.add(td.key);
-        externalOwnerByKey.set(td.key, { areaName: td.areaName, ownerSym });
-        externalKeyByLocalName.set(finalName, td.key);
+      const link =
+        td.areaName !== area.areaName
+          ? resolvePyAreaLink(td.areaName, program, cfg?.imports, 'pydantic', pydanticFileSuffix)
+          : undefined;
+      if (link !== undefined && link.mode === 'dep_link_external_import' && link.importPath !== undefined) {
+        let depMap = depExportCache.get(td.areaName);
+        if (depMap === undefined) {
+          const depArea = program.areas.get(td.areaName);
+          depMap = depArea !== undefined ? buildPyExternalPydanticExportMap(depArea, program, cfg?.pub_only) : new Map();
+          depExportCache.set(td.areaName, depMap);
+        }
+        const ownerSym = depMap.get(td.key);
+        if (ownerSym !== undefined) {
+          const finalName = allocName(`_${ownerSym.replace(/^_+/, '')}`);
+          nameByKey.set(td.key, finalName);
+          externalOwnedKeys.add(td.key);
+          externalDepOwnerByKey.set(td.key, { modPath: link.importPath, ownerSym });
+          externalKeyByLocalName.set(finalName, td.key);
+        } else {
+          nameByKey.set(td.key, allocName(`_${td.tsName.replace(/^_+/, '')}`));
+        }
       } else {
-        nameByKey.set(td.key, allocName(`_${td.tsName.replace(/^_+/, '')}`));
+        const owner =
+          link?.mode === 'dep_link_local_area' && peerCatalog !== undefined && td.areaName !== area.areaName
+            ? peerCatalog.byArea.get(td.areaName)
+            : undefined;
+        if (owner !== undefined && owner.exportedKeys.has(td.key)) {
+          const ownerSym = owner.ownerPyNameByKey.get(td.key)!;
+          const finalName = allocName(`_${ownerSym.replace(/^_+/, '')}`);
+          nameByKey.set(td.key, finalName);
+          externalOwnedKeys.add(td.key);
+          externalOwnerByKey.set(td.key, { areaName: td.areaName, ownerSym });
+          externalKeyByLocalName.set(finalName, td.key);
+        } else {
+          nameByKey.set(td.key, allocName(`_${td.tsName.replace(/^_+/, '')}`));
+        }
       }
     }
     const u = unwrapType(td.semType);
@@ -251,16 +282,14 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   if (state.usedPydanticImports.has('PydanticCustomError')) {
     headerLines.push('from pydantic_core import PydanticCustomError');
   }
-  if (peerCatalog !== undefined && usedExternalKeys.size > 0) {
-    const crossImports = emitPydanticCrossAreaImports(
-      area.areaName,
-      usedExternalKeys,
-      nameByKey,
-      externalOwnerByKey,
-      peerCatalog,
-      cfg?.imports,
-    );
-    if (crossImports.length > 0) headerLines.push('', ...crossImports);
+  if (usedExternalKeys.size > 0) {
+    const depImports = emitPyMappedPydanticImports(usedExternalKeys, nameByKey, externalDepOwnerByKey);
+    const localCrossImports =
+      peerCatalog !== undefined
+        ? emitPydanticCrossAreaImports(area.areaName, usedExternalKeys, nameByKey, externalOwnerByKey, peerCatalog, cfg?.imports)
+        : [];
+    const allCross = [...depImports, ...localCrossImports];
+    if (allCross.length > 0) headerLines.push('', ...allCross);
   }
   headerLines.push('');
 
@@ -297,15 +326,17 @@ export const pythonPydanticEmitter: CanonEmitter = {
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
     const defaultDir = cfg?.out_dir ?? fallbackOutDir;
     const irProgram = stripGhostIr(lowerProgram(program));
+    const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
+    const peerProgram = localAreas.length === program.areaOrder.length ? program : { ...program, areaOrder: localAreas };
     const peerCatalog = buildPydanticPeerCatalog(
-      program,
+      peerProgram,
       irProgram,
       areaName => cfg?.areas?.[areaName] ?? defaultDir,
       areaName => areaPyFileName(areaName, suffix),
       cfg?.pub_only,
     );
     const emitOptions: Readonly<Record<string, unknown>> = { ...options, pydanticPeerCatalog: peerCatalog };
-    return program.areaOrder.map(area => {
+    return localAreas.map(area => {
       const dir = cfg?.areas?.[area.areaName] ?? defaultDir;
       const file = areaPyFileName(area.areaName, suffix);
       return {

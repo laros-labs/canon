@@ -14,9 +14,11 @@ flowchart TD
   PL --> EX["Example evaluator and witness decoder"]
   PL --> TS["Unified ts target (app, zod, store, adapter, oracle)"]
   PL --> PY["Unified python target (app, pydantic, store, adapter, oracle)"]
+  PL --> RS["Unified rust target (Edition 2024: app, serde, store, adapter, oracle)"]
   PL --> JS["Direct json-schema target (Draft 2020-12)"]
   TS --> F["Tests against bound code"]
   PY --> F
+  RS --> F
   T --> B["Target boundary, hygiene, and binding checks"]
 ```
 
@@ -40,6 +42,7 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 | ------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `ts`          | `app`, `zod`, `store`, `adapter`, `oracle` (modular `.canon.ts` / `.gen.ts`)    | TypeScript compiler API, Zod 4 / Standard Schema bindings, and `fast-check`           |
 | `python`      | `app`, `pydantic`, `store`, `adapter`, `oracle` (`_contract.py` / `_oracle.py`) | Python standard-library AST, Pydantic v2 and enum bindings, and `Hypothesis`          |
+| `rust`        | `app`, `serde`, `store`, `adapter`, `oracle` (`.canon.rs`, Edition 2024 only)   | Pure-TS Rust AST analyzer, zero-dep `std`-only core/store/oracle/adapter, offline `serde` |
 | `json-schema` | Direct Draft 2020-12 `.schema.json` (`best_effort` or `strict`)                 | Sequential `grid`/`match`, `list_*`, `size(...)`, `some(<lit>)`, depth-unrolled `rec` |
 
 `CanonEmitter` defines the public pluggable code generation interface—Canon uses the same emitter API internally for its `ts`, `python`, and `json-schema` targets, so additional languages can plug into the same pipeline. `CanonTargetPlugin` defines target-specific analysis (`skipImportBoundaries` lets narrowed `canon test --area <name>` skip workspace-wide ownership checks while preserving `binds` verification). The CLI handles `[workspace]` discovery, lockfile verification (`canon.lock.json`), hygiene secret scanning, module loading, test scheduling, and subprocesses. It runs as a standalone native AOT binary (~9–12ms startup) or on Node.js 24+ and Bun.

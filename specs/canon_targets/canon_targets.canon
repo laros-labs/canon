@@ -35,7 +35,7 @@ enum ConcurrencyPoolState = empty_with_initial_slot | non_empty_one_order | non_
 
 enum ConcurrencyPoolVerdict = run_initial_trials | run_single_order_pair | emit_vacuous_w406
 
-enum BoundaryTarget = typescript | python
+enum BoundaryTarget = typescript | python | rust
 
 enum ImportGraphShape = acyclic | type_only_cycle | runtime_cycle
 
@@ -45,11 +45,11 @@ enum ImportPathKind = barrel_entry | deep_internal
 
 enum StructuralBoundaryVerdict = boundary_clean | error_e516 | error_e517
 
-enum CodegenTargetInput = lower_ts | upper_ts | lower_python | upper_python | mixed_ts_app | upper_py_app | unknown_target
+enum CodegenTargetInput = lower_ts | upper_ts | lower_python | upper_python | lower_rust | upper_rust | mixed_ts_app | upper_py_app | mixed_rust_app | unknown_target
 
 enum CodegenTargetVerdict = resolves_ok | error_unknown_target
 
-enum AppEmitterTarget = ts_app_target | py_app_target
+enum AppEmitterTarget = ts_app_target | py_app_target | rs_app_target
 
 enum AppContractVerdict = pure_contract_emitted | stateful_contract_emitted | invalid_contract_emitted
 
@@ -209,7 +209,7 @@ grid concurrency_pool_policy(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdi
 }
 
 grid no_cycles_boundary_policy(target: BoundaryTarget, shape: ImportGraphShape, no_cycles: Bool) -> StructuralBoundaryVerdict
-  because "With boundaries.no_cycles = true, runtime import cycles emit E516 across TS and Python while acyclic graphs and type-only imports remain clean."
+  because "With boundaries.no_cycles = true, runtime import cycles emit E516 across TS, Python, and Rust while acyclic graphs and type-only imports remain clean."
 {
   | target | shape                    | no_cycles | => verdict        |
   | _      | _                        | false     | => boundary_clean |
@@ -218,7 +218,7 @@ grid no_cycles_boundary_policy(target: BoundaryTarget, shape: ImportGraphShape, 
 }
 
 grid barrel_boundary_policy(target: BoundaryTarget, importer: ImporterScope, import_path: ImportPathKind, barrel_configured: Bool) -> StructuralBoundaryVerdict
-  because "When boundaries.barrel is configured, cross-area production imports bypassing the barrel module emit E517 while same-area, barrel, and test imports stay allowed."
+  because "When boundaries.barrel is configured, cross-area production imports bypassing the barrel module emit E517 across TS, Python, and Rust while same-area, barrel, and test imports stay allowed."
 {
   | target | importer                   | import_path   | barrel_configured | => verdict        |
   | _      | _                          | _             | false             | => boundary_clean |
@@ -228,15 +228,15 @@ grid barrel_boundary_policy(target: BoundaryTarget, importer: ImporterScope, imp
 }
 
 grid codegen_target_resolution_policy(target_input: CodegenTargetInput) -> CodegenTargetVerdict
-  because "Codegen target normalization resolves only canonical ts and python targets case-insensitively and rejects legacy names and unknown targets."
+  because "Codegen target normalization resolves only canonical ts, python, and rust targets case-insensitively and rejects legacy names and unknown targets."
 {
-  | target_input                                   | => verdict              |
-  | lower_ts, upper_ts, lower_python, upper_python | => resolves_ok          |
-  | mixed_ts_app, upper_py_app, unknown_target     | => error_unknown_target |
+  | target_input                                                           | => verdict              |
+  | lower_ts, upper_ts, lower_python, upper_python, lower_rust, upper_rust | => resolves_ok          |
+  | mixed_ts_app, upper_py_app, mixed_rust_app, unknown_target             | => error_unknown_target |
 }
 
 grid app_contract_emitter_policy(target: AppEmitterTarget, is_stateful: Bool) -> AppContractVerdict
-  because "Both ts-app and py-app emitters generate runtime codecs and validators for pure specs plus adapter interfaces, dispatchers, and invariants when state or actions exist."
+  because "TS, Python, and Rust app emitters generate runtime codecs and validators for pure specs plus adapter interfaces, dispatchers, and invariants when state or actions exist."
 {
   | target | is_stateful | => verdict                   |
   | _      | false       | => pure_contract_emitted     |
@@ -244,14 +244,14 @@ grid app_contract_emitter_policy(target: AppEmitterTarget, is_stateful: Bool) ->
 }
 
 law live_no_cycles_boundary_parity [pure]
-  because "Live TS and Python boundary analyzers agree with no_cycles_boundary_policy across all graph shapes."
+  because "Live TS, Python, and Rust boundary analyzers agree with no_cycles_boundary_policy across all graph shapes."
 {
   for any t: BoundaryTarget, g: ImportGraphShape, nc: Bool:
     live_no_cycles_boundary(t, g, nc) == no_cycles_boundary_policy(t, g, nc)
 }
 
 law live_barrel_boundary_parity [pure]
-  because "Live TS and Python boundary analyzers agree with barrel_boundary_policy across importer scopes and import paths."
+  because "Live TS, Python, and Rust boundary analyzers agree with barrel_boundary_policy across importer scopes and import paths."
 {
   for any t: BoundaryTarget, imp: ImporterScope, p: ImportPathKind, b: Bool:
     live_barrel_boundary(t, imp, p, b) == barrel_boundary_policy(t, imp, p, b)
@@ -265,21 +265,21 @@ law live_codegen_target_resolution_parity [pure]
 }
 
 law live_app_contract_emitter_parity [pure]
-  because "Live generateTsAppCode and generatePythonAppCode agree with app_contract_emitter_policy across pure and stateful specs."
+  because "Live TS, Python, and Rust app emitters agree with app_contract_emitter_policy across pure and stateful specs."
 {
   for any tgt: AppEmitterTarget, st: Bool:
     live_app_contract_emitter(tgt, st) == app_contract_emitter_policy(tgt, st)
 }
 
 grid cross_area_codec_and_args_policy(target: AppEmitterTarget, c: CrossAreaCodecCase) -> CrossAreaCodecVerdict
-  because "Imported area/schema types preserve their defining wire codecs and action/query envelope arguments apply configured field_case across ts-app and python-app."
+  because "Imported area/schema types preserve their defining wire codecs and action/query envelope arguments apply configured field_case across TS, Python, and Rust app contracts."
 {
   | target | c | => verdict          |
   | _      | _ | => wire_contract_ok |
 }
 
 law live_cross_area_codec_and_args_parity [pure]
-  because "Live ts-app and python-app generated code preserves cross-area codecs and action/query wire argument casing."
+  because "Live TS, Python, and Rust generated app code preserves cross-area codecs and action/query wire argument casing."
 {
   for any tgt: AppEmitterTarget, c: CrossAreaCodecCase:
     live_cross_area_codec_and_args(tgt, c) == cross_area_codec_and_args_policy(tgt, c)
@@ -309,6 +309,14 @@ example "target boundary grids isolate shadowed locals, generated files, and sev
   expect hygiene_line_budget(source_file, true, true) == file_too_long_w514
   expect boundary_severity(area_violation_e504) == some(error)
   expect hygiene_severity(file_too_long_w514) == some(warning)
+  expect no_cycles_boundary_policy(rust, runtime_cycle, true) == error_e516
+  expect barrel_boundary_policy(rust, cross_area_src, deep_internal, true) == error_e517
+  expect codegen_target_resolution_policy(lower_rust) == resolves_ok
+  expect codegen_target_resolution_policy(upper_rust) == resolves_ok
+  expect codegen_target_resolution_policy(mixed_rust_app) == error_unknown_target
+  expect app_contract_emitter_policy(rs_app_target, false) == pure_contract_emitted
+  expect app_contract_emitter_policy(rs_app_target, true) == stateful_contract_emitted
+  expect cross_area_codec_and_args_policy(rs_app_target, imported_area_camel_codec) == wire_contract_ok
 }
 
 example "a schema binding checks endpoint presence before shape equality"

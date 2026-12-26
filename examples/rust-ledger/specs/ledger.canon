@@ -1,0 +1,27 @@
+canon 0.9
+
+area ledger
+  binds fn calc_fee(cents: Int) -> Int for rust = "../src/lib.rs"::calc_fee
+
+pub rule is_large_transfer(cents: Int) -> Bool because "transfers at or above 100 cents trigger proportional fees" =
+  cents >= 100
+
+pub type Transfer = { amount: Int, fee: Int }
+
+law fee_non_negative [pure] because "fees are never negative for non-negative transfers" {
+  for any cents: Int:
+    cents >= 0 implies calc_fee(cents) >= 0
+}
+
+law transfer_threshold_monotone [pure] because "larger amounts remain above the threshold" {
+  for any a: Int, b: Int:
+    a >= 100 and b >= a implies is_large_transfer(b)
+}
+
+example "small_fee" because "positive cents under 100 pay minimum 1 cent" {
+  expect calc_fee(50) == 1
+}
+
+example "zero_fee" because "zero cents pay no fee" {
+  expect calc_fee(0) == 0
+}

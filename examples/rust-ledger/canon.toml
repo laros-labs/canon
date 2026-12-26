@@ -1,0 +1,16 @@
+[project]
+spec_version = "0.9"
+specs_dir = "specs"
+gen_dir = "tests/.canon-gen"
+target = "rust"
+
+[targets.rust]
+edition = "2024"
+cargo_manifest = "Cargo.toml"
+test_runner = "cargo"
+
+[codegen.rust]
+features = ["app", "serde", "store", "oracle", "adapter"]
+out_dir = "src/gen"
+runtime = "shared"
+unused_pub = "off"

@@ -9,6 +9,7 @@ import { callableKey } from '../../../core/ir/name-tables.ts';
 import { resolveAreaAppCodec } from './app-codec.ts';
 import { pascalAreaName } from './app-contracts.ts';
 import { withEnumCompanionReservations } from './app-enum-companions.ts';
+import { isMappedExternalType, isPrivateOfMappedExternalArea, type ExternalDepExportTable } from './dep-external.ts';
 import { isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
 import { collectAreaPubSurface } from './app-modular-pub.ts';
 import { APP_CONTRACT_RESERVED_NAMES } from './app-rewrite.ts';
@@ -55,6 +56,7 @@ export function buildCatalogEntry(
   tsAppCfg: TsFamilyCodegenConfig | undefined,
   hasRulesSplit: boolean,
   fallbackOutDir = '',
+  externalDepExports?: ExternalDepExportTable,
 ): AreaModularEntry {
   const areaPascal = pascalAreaName(area.areaName);
   const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
@@ -117,23 +119,31 @@ export function buildCatalogEntry(
     .map(action => ({ action, analysis: analyzeRowLevelAction(action, area, program) }))
     .filter(ra => ra.analysis.eligible);
 
+  const isLocalOrExtHelper = (td: (typeof wireRes.orderedTypes)[number]): boolean =>
+    isLocallyEmittedModularType(td, area.areaName, program, tsAppCfg?.imports) ||
+    isMappedExternalType(td, externalDepExports) ||
+    isPrivateOfMappedExternalArea(td, program, tsAppCfg?.imports, externalDepExports);
   const ownedOracleOrdered = wireRes.orderedTypes
-    .filter(td => isLocallyEmittedModularType(td, area.areaName, program))
+    .filter(isLocalOrExtHelper)
     .map(td => ({ ...td, exported: true, tsName: oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}` }));
   const { companions } = buildReservedPublicNamesWithCompanions(area.areaName, { ...tables, orderedTypes: wireRes.orderedTypes });
   const ownedTypeExports = new Map<string, boolean>();
   for (const td of wireRes.orderedTypes) {
-    if (!isLocallyEmittedModularType(td, area.areaName, program)) continue;
-    ownedTypeExports.set(td.tsName, true);
-    const comp = companions.get(typeKey(td.areaName, td.origName));
-    if (comp !== undefined) {
-      ownedTypeExports.set(comp.members, false);
-      if (comp.ordinal !== undefined) ownedTypeExports.set(comp.ordinal, false);
-      if (comp.bottom !== undefined) ownedTypeExports.set(comp.bottom, false);
-      if (comp.top !== undefined) ownedTypeExports.set(comp.top, false);
-      if (comp.join !== undefined) ownedTypeExports.set(comp.join, false);
-      if (comp.meet !== undefined) ownedTypeExports.set(comp.meet, false);
-      if (comp.leq !== undefined) ownedTypeExports.set(comp.leq, false);
+    const isExtMapped = isMappedExternalType(td, externalDepExports);
+    const isExtPrivate = isPrivateOfMappedExternalArea(td, program, tsAppCfg?.imports, externalDepExports);
+    if (!isLocallyEmittedModularType(td, area.areaName, program, tsAppCfg?.imports) && !isExtMapped && !isExtPrivate) continue;
+    if (!isExtMapped && !isExtPrivate) {
+      ownedTypeExports.set(td.tsName, true);
+      const comp = companions.get(typeKey(td.areaName, td.origName));
+      if (comp !== undefined) {
+        ownedTypeExports.set(comp.members, false);
+        if (comp.ordinal !== undefined) ownedTypeExports.set(comp.ordinal, false);
+        if (comp.bottom !== undefined) ownedTypeExports.set(comp.bottom, false);
+        if (comp.top !== undefined) ownedTypeExports.set(comp.top, false);
+        if (comp.join !== undefined) ownedTypeExports.set(comp.join, false);
+        if (comp.meet !== undefined) ownedTypeExports.set(comp.meet, false);
+        if (comp.leq !== undefined) ownedTypeExports.set(comp.leq, false);
+      }
     }
     if (td.areaName === area.areaName) {
       ownedTypeExports.set(`decode${td.tsName}`, false);
@@ -183,5 +193,7 @@ export function buildCatalogEntry(
     allowedContractQueries: irArea.queries,
     exportedRuleFnNames: new Set<string>(),
     enumCompanionNames: companions,
+    ...(tsAppCfg?.imports !== undefined ? { importsCfg: tsAppCfg.imports } : {}),
+    ...(externalDepExports !== undefined ? { externalDepExports } : {}),
   };
 }

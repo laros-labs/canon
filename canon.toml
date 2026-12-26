@@ -73,6 +73,7 @@ canon_cli_workspace = "src/cli"
 canon_targets = "src/targets"
 canon_typescript = "src/targets/ts"
 canon_python = "src/targets/python"
+canon_rust = "src/targets/rust"
 
 [codegen.ts.area_features]
 canon_cli_workspace = ["app", "adapter"]

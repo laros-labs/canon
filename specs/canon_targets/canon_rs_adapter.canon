@@ -1,0 +1,146 @@
+canon 0.9
+
+fragment area canon_rust
+
+pub grid rs_adapter_requires_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool
+  because "Generated Rust SpecAdapterHooks emits and requires the GhostWitnesses trait/field iff at least one entity or state field is declared ghost."
+{
+  | has_ghost_entity | has_ghost_state | => required |
+  | false            | false           | => false    |
+  | true             | false           | => true     |
+  | false            | true            | => true     |
+  | true             | true            | => true     |
+}
+
+pub enum RsAdapterReplayVerdict = rs_replay_ready | rs_replay_missing_init | rs_replay_missing_teardown | rs_replay_incomplete
+
+pub grid rs_adapter_replay_policy(has_init: Bool, has_teardown: Bool) -> RsAdapterReplayVerdict
+  because "Deterministic Rust fresh-world double replay requires both init to isolate world state and teardown to release DB/driver resources."
+{
+  | has_init | has_teardown | => verdict                    |
+  | true     | true         | => rs_replay_ready            |
+  | false    | true         | => rs_replay_missing_init     |
+  | true     | false        | => rs_replay_missing_teardown |
+  | false    | false        | => rs_replay_incomplete       |
+}
+
+pub enum RsAdapterStepVerdict = rs_step_ok | rs_step_outcome_e506 | rs_step_handle_e509 | rs_step_projection_e506
+
+pub grid rs_adapter_step_verdict(outcome_matches: Bool, is_refused: Bool, has_creates: Bool, queue_matches: Bool, projection_matches: Bool) -> RsAdapterStepVerdict
+  because "Rust adapter verification reports outcome mismatches (E506) strictly before created-handle mismatches (E509), rejects created() calls on refused outcomes with E509, and checks state projection after handle binding."
+{
+  | outcome_matches | is_refused | has_creates | queue_matches | projection_matches | => verdict                 |
+  | false           | _          | _           | _             | _                  | => rs_step_outcome_e506    |
+  | true            | true       | true        | _             | _                  | => rs_step_handle_e509     |
+  | true            | true       | false       | _             | false              | => rs_step_projection_e506 |
+  | true            | true       | false       | _             | true               | => rs_step_ok              |
+  | true            | false      | _           | false         | _                  | => rs_step_handle_e509     |
+  | true            | false      | _           | true          | false              | => rs_step_projection_e506 |
+  | true            | false      | _           | true          | true               | => rs_step_ok              |
+}
+
+pub enum RsProjKeyClass = rs_pkey_db_id | rs_pkey_handle | rs_pkey_unknown | rs_pkey_ambiguous
+
+pub enum RsProjBatchVerdict = rs_proj_ok | rs_proj_err_unknown_id | rs_proj_err_ambiguous | rs_proj_err_dup_canonical
+
+pub rule rs_classify_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> RsProjKeyClass
+  because "F02 (G2, G6): Rust HandleTracker classifies keys matching both a mapped DB ID and a distinct canonical handle as ambiguous; otherwise handle, DB ID, or unknown."
+  = if is_known_db_id and is_known_handle and not same_target_handle then rs_pkey_ambiguous else if is_known_handle then rs_pkey_handle else if is_known_db_id then rs_pkey_db_id else rs_pkey_unknown
+
+pub rule rs_check_projection_pair(same_entity_kind: Bool, first_key: RsProjKeyClass, second_key: RsProjKeyClass, same_canonical_handle: Bool) -> RsProjBatchVerdict
+  because "F02 (G2, G6): Rust projection rejects ambiguous keys, unknown IDs, and DB-ID/handle collisions within one entity kind BEFORE BTreeMap construction in either arrival order, while allowing equal raw IDs across distinct entity kinds."
+  = if first_key == rs_pkey_ambiguous or second_key == rs_pkey_ambiguous then rs_proj_err_ambiguous else if first_key == rs_pkey_unknown or second_key == rs_pkey_unknown then rs_proj_err_unknown_id else if same_entity_kind and same_canonical_handle then rs_proj_err_dup_canonical else rs_proj_ok
+
+pub enum RsAdapterChannel = rs_chan_init | rs_chan_hydrate | rs_chan_apply | rs_chan_query | rs_chan_projection
+
+pub enum RsValueRemapRole = rs_val_plain_string | rs_val_entity_ref | rs_val_option_entity_ref | rs_val_result_ok_payload | rs_val_result_err_payload
+
+pub enum RsRemapAction = rs_remap_preserve_verbatim | rs_remap_translate_handle | rs_remap_recurse_container
+
+pub grid rs_value_remap_policy(channel: RsAdapterChannel, role: RsValueRemapRole, matches_db_id_text: Bool) -> RsRemapAction
+  because "F10 (G2, G5, G6): Type-directed Rust protocol remapping preserves plain Strings verbatim even when their spelling matches a mapped DB ID, translates entity references, and recurses through Option and Result payloads uniformly across all 5 channels."
+{
+  | channel | role                                                                          | matches_db_id_text | => action                     |
+  | _       | rs_val_plain_string                                                           | _                  | => rs_remap_preserve_verbatim |
+  | _       | rs_val_entity_ref                                                             | _                  | => rs_remap_translate_handle  |
+  | _       | rs_val_option_entity_ref, rs_val_result_ok_payload, rs_val_result_err_payload | _                  | => rs_remap_recurse_container |
+}
+
+law rs_ghost_witnesses_emitted_iff_ghost_exists [pure]
+  because "SpecAdapterHooks requires GhostWitnesses if and only if at least one entity or state field is declared ghost."
+{
+  for any ge: Bool, gs: Bool:
+    rs_adapter_requires_ghost_witness(ge, gs) == (ge or gs)
+}
+
+law rs_e506_strictly_precedes_e509 [pure]
+  because "Any action outcome mismatch reports E506 before E509 handle verification, agreeing with Core adapter_step_error_precedence on applied steps."
+{
+  for any out_ok: Bool, hc: Bool, q_ok: Bool, proj_ok: Bool:
+    ((not out_ok) implies rs_adapter_step_verdict(out_ok, false, hc, q_ok, proj_ok) == rs_step_outcome_e506) and ((rs_adapter_step_verdict(out_ok, false, hc, q_ok, proj_ok) == rs_step_ok) == (adapter_step_error_precedence(out_ok, q_ok, proj_ok) == step_ok))
+}
+
+law rs_f02_projection_collision_order_independent [pure]
+  because "F02 (G2, G6): Pre-BTreeMap projection validation is symmetric in entry order, rejects DB-ID/handle collisions within an entity kind, and allows equal raw IDs across distinct entity kinds."
+{
+  for any same_kind: Bool, k1: RsProjKeyClass, k2: RsProjKeyClass, same_h: Bool:
+    rs_check_projection_pair(same_kind, k1, k2, same_h) == rs_check_projection_pair(same_kind, k2, k1, same_h) and ((k1 == rs_pkey_db_id and k2 == rs_pkey_handle and same_kind and same_h) implies rs_check_projection_pair(same_kind, k1, k2, same_h) == rs_proj_err_dup_canonical) and ((k1 == rs_pkey_db_id and k2 == rs_pkey_db_id and not same_kind) implies rs_check_projection_pair(same_kind, k1, k2, same_h) == rs_proj_ok)
+}
+
+law rs_f10_plain_strings_never_remapped [pure]
+  because "F10 (G2, G5, G6): Plain String values are never rewritten across any of the 5 protocol channels even when matching a mapped DB ID spelling."
+{
+  for any ch: RsAdapterChannel, role: RsValueRemapRole, db_text: Bool:
+    rs_value_remap_policy(ch, role, db_text) == rs_value_remap_policy(rs_chan_init, role, db_text) and ((role == rs_val_plain_string) implies rs_value_remap_policy(ch, role, db_text) == rs_remap_preserve_verbatim)
+}
+
+law live_rs_adapter_ghost_and_capabilities_match [pure]
+  because "Live rustAdapterEmitter and runner enforce conditional GhostWitnesses emission and E510 project/hydrate capability checks."
+{
+  for any np: Bool, hp: Bool, nh: Bool, hh: Bool:
+    live_rs_adapter_ghost_witness(np, hp) == rs_adapter_requires_ghost_witness(np, hp) and live_rs_adapter_capabilities(np, hp, nh, hh) == adapter_capability_verdict(np, hp, nh, hh)
+}
+
+law live_rs_adapter_step_precedence_matches [pure]
+  because "Live Rust adapter runner reports E506 strictly before E509 and enforces refused-action empty creation queues."
+{
+  for any out_ok: Bool, is_ref: Bool, hc: Bool, q_ok: Bool, proj_ok: Bool:
+    live_rs_adapter_step_verdict(out_ok, is_ref, hc, q_ok, proj_ok) == rs_adapter_step_verdict(out_ok, is_ref, hc, q_ok, proj_ok)
+}
+
+law live_rs_f02_projection_matches [pure]
+  because "F02: Live Rust adapter protocol enforces pre-BTreeMap duplicate handle and dual-mapped ambiguity rejection in either entry order."
+{
+  for any sk: Bool, k1: RsProjKeyClass, k2: RsProjKeyClass, sh: Bool:
+    live_rs_f02_projection_pair(sk, k1, k2, sh) == rs_check_projection_pair(sk, k1, k2, sh)
+}
+
+law live_rs_f10_remap_matches [pure]
+  because "F10: Live Rust adapter protocol enforces type-directed reference remapping while preserving plain Strings verbatim across all 5 channels."
+{
+  for any ch: RsAdapterChannel, role: RsValueRemapRole, db_text: Bool:
+    live_rs_f10_remap_value(ch, role, db_text) == rs_value_remap_policy(ch, role, db_text)
+}
+
+example "Rust SpecAdapterHooks conditional GhostWitnesses, F02 collisions, F10 remapping, and E506/E509/E510"
+  because "Pin GhostWitnesses omission without ghost state, E506 over E509 precedence, E510 missing hydrate, F02 dual-order collision rejection, and F10 plain String preservation."
+{
+  expect not rs_adapter_requires_ghost_witness(false, false)
+  expect rs_adapter_requires_ghost_witness(true, false)
+  expect rs_adapter_requires_ghost_witness(false, true)
+  expect rs_adapter_replay_policy(true, true) == rs_replay_ready
+  expect rs_adapter_replay_policy(true, false) == rs_replay_missing_teardown
+  expect rs_adapter_step_verdict(false, false, true, false, false) == rs_step_outcome_e506
+  expect rs_adapter_step_verdict(true, true, true, true, true) == rs_step_handle_e509
+  expect rs_adapter_step_verdict(true, false, true, false, true) == rs_step_handle_e509
+  expect rs_adapter_step_verdict(true, false, true, true, false) == rs_step_projection_e506
+  expect rs_adapter_step_verdict(true, false, true, true, true) == rs_step_ok
+  expect adapter_capability_verdict(false, true, true, false) == missing_capability_e510
+  expect rs_classify_projection_key(true, true, false) == rs_pkey_ambiguous
+  expect rs_check_projection_pair(true, rs_pkey_db_id, rs_pkey_handle, true) == rs_proj_err_dup_canonical
+  expect rs_check_projection_pair(true, rs_pkey_handle, rs_pkey_db_id, true) == rs_proj_err_dup_canonical
+  expect rs_check_projection_pair(false, rs_pkey_db_id, rs_pkey_db_id, true) == rs_proj_ok
+  expect rs_value_remap_policy(rs_chan_projection, rs_val_plain_string, true) == rs_remap_preserve_verbatim
+  expect rs_value_remap_policy(rs_chan_apply, rs_val_entity_ref, true) == rs_remap_translate_handle
+  expect rs_value_remap_policy(rs_chan_apply, rs_val_result_err_payload, true) == rs_remap_recurse_container
+}

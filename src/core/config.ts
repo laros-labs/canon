@@ -7,6 +7,7 @@
 
 import { DEFAULT_CODEC_CONFIG, parseManifestCodecConfig, type ManifestCodecConfig } from './config-codec.ts';
 import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig } from './config-codegen.ts';
+import { parseDependenciesConfig, type CanonDependencyEntry } from './config-dependencies.ts';
 import type { HookSpecLockMode } from './canon_guardrails.types.canon.ts';
 import { DEFAULT_BOUNDARIES_CONFIG, parseBoundariesConfig, type BoundariesConfig } from './config-boundaries.ts';
 import { DEFAULT_HYGIENE_CONFIG, parseHygieneConfig, type HygieneConfig } from './config-hygiene.ts';
@@ -17,6 +18,7 @@ import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
 export { CanonConfigError } from './toml.ts';
 export * from './config-boundaries.ts';
 export * from './config-codec.ts';
+export * from './config-dependencies.ts';
 export * from './config-hygiene.ts';
 export * from './config-workspace.ts';
 
@@ -69,9 +71,19 @@ export interface GovernanceConfig {
   readonly max_hook_output_lines?: number;
 }
 
+export interface RustTargetConfig {
+  readonly cargo_manifest?: string;
+  readonly cargo_bin?: string;
+  readonly edition?: '2024';
+  readonly crate_name?: string;
+  readonly target_dir?: string;
+  readonly test_runner?: 'cargo';
+}
+
 export interface CanonConfig {
   readonly project: ProjectConfig;
   readonly targets: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>;
+  readonly dependencies: Readonly<Record<string, CanonDependencyEntry>>;
   readonly codec: ManifestCodecConfig;
   readonly codegen: CodegenConfig;
   readonly code_areas: Readonly<Record<string, readonly string[]>>;
@@ -97,6 +109,7 @@ export const RESERVED_CANON_CONFIG_KEYS = [
 export const DEFAULT_CANON_CONFIG: CanonConfig = {
   project: { spec_version: '0.8', specs_dir: 'specs', gen_dir: 'tests/.canon-gen', target: 'typescript', locales: ['en'] },
   targets: {},
+  dependencies: {},
   codec: DEFAULT_CODEC_CONFIG,
   codegen: DEFAULT_CODEGEN_CONFIG,
   code_areas: {},
@@ -123,6 +136,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
 const ALLOWED_ROOT_KEYS = new Set([
   'project',
   'targets',
+  'dependencies',
   'codec',
   'codegen',
   'code_areas',
@@ -153,6 +167,7 @@ const ALLOWED_AREA_VERIFICATION_KEYS = new Set(['fc_runs']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
+const ALLOWED_RUST_TARGET_KEYS = new Set(['cargo_manifest', 'cargo_bin', 'edition', 'crate_name', 'target_dir', 'test_runner']);
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -187,6 +202,21 @@ export function parseCanonConfig(source: string): CanonConfig {
   >;
   for (const [tId, tVal] of Object.entries(targetsT)) {
     const subT = asTable(tVal, `targets.${tId}`);
+    if (tId === 'rust') {
+      assertKnownKeys(subT, ALLOWED_RUST_TARGET_KEYS, 'targets.rust');
+      const edition = readTomlScalar(subT.edition, 'targets.rust.edition', 'opt_string');
+      if (edition !== undefined && edition !== '2024') {
+        throw new CanonConfigError(`Invalid "targets.rust.edition = ${JSON.stringify(edition)}": only Rust edition "2024" is supported.`);
+      }
+      const testRunner = readTomlScalar(subT.test_runner, 'targets.rust.test_runner', 'opt_string');
+      if (testRunner !== undefined && testRunner !== 'cargo') {
+        throw new CanonConfigError(`Invalid "targets.rust.test_runner = ${JSON.stringify(testRunner)}": expected "cargo".`);
+      }
+      readTomlScalar(subT.cargo_manifest, 'targets.rust.cargo_manifest', 'opt_string');
+      readTomlScalar(subT.cargo_bin, 'targets.rust.cargo_bin', 'opt_string');
+      readTomlScalar(subT.crate_name, 'targets.rust.crate_name', 'opt_string');
+      readTomlScalar(subT.target_dir, 'targets.rust.target_dir', 'opt_string');
+    }
     const cleanSub: Record<string, TomlValue> = Object.create(null) as Record<string, TomlValue>;
     for (const [k, v] of Object.entries(subT)) cleanSub[k] = v;
     targets[tId] = cleanSub;
@@ -284,6 +314,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     ...(maxHookOutput !== undefined ? { max_hook_output_lines: maxHookOutput } : {}),
   };
 
+  const dependencies = parseDependenciesConfig(raw.dependencies);
   const codec = parseManifestCodecConfig(raw.codec);
   const codegen = parseManifestCodegenConfig(raw.codegen);
 
@@ -302,6 +333,7 @@ export function parseCanonConfig(source: string): CanonConfig {
   return {
     project,
     targets,
+    dependencies,
     codec,
     codegen,
     code_areas: codeAreas,

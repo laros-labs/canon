@@ -328,3 +328,82 @@ export function compareObservations(expected: ObservationRecord, actual: Observa
   }
   return { equal: diffs.length === 0, diffs };
 }
+
+export interface RustModuleRunResult {
+  readonly compileOk: boolean;
+  readonly compileOutput: string;
+  readonly runStatus: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly parsed: unknown;
+}
+
+export interface RustModuleRunOptions {
+  readonly workspaceRoot?: string;
+  readonly files: readonly { readonly path: string; readonly content: string }[];
+  readonly mainRs: string;
+  readonly cargoDependencies?: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
+}
+
+/**
+ * Compiles and executes generated Rust (Edition 2024 only) either standalone via
+ * `rustc --edition 2024` or through the cached offline Cargo harness when `cargoDependencies` is set.
+ */
+export async function runRustGeneratedModule(options: RustModuleRunOptions): Promise<RustModuleRunResult> {
+  const { compileAndRunCargoHarness, compileAndRunRustStandalone } = await import('../../src/targets/rust/rs-exec.ts');
+  const workspaceRoot = options.workspaceRoot ?? process.cwd();
+  const hasDeps = options.cargoDependencies !== undefined && Object.keys(options.cargoDependencies).length > 0;
+  const res = hasDeps
+    ? compileAndRunCargoHarness({
+        crateName: 'canon_obs_runner',
+        cargoToml: [
+          '[package]',
+          'name = "canon_obs_runner"',
+          'version = "0.1.0"',
+          'edition = "2024"',
+          '',
+          '[dependencies]',
+          ...Object.entries(options.cargoDependencies!).map(([k, v]) => `${k} = "${v}"`),
+          '',
+        ].join('\n'),
+        files: [...options.files, { path: 'src/main.rs', content: options.mainRs }],
+        targetDir: join(workspaceRoot, '.canon/cache/rust-target'),
+        subcommand: 'run',
+        parseJson: true,
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      })
+    : compileAndRunRustStandalone({
+        files: [...options.files, { path: 'main.rs', content: options.mainRs }],
+        entry: 'main.rs',
+        cacheDir: join(workspaceRoot, '.canon/cache/rust-target/standalone'),
+        parseJson: true,
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      });
+  const anyRes = res as {
+    ok?: boolean;
+    exitCode?: number | null;
+    stdout?: string;
+    stderr?: string;
+    error?: string;
+    json?: unknown;
+  };
+  const stdout = anyRes.stdout ?? '';
+  const stderr = anyRes.stderr ?? anyRes.error ?? '';
+  let parsed: unknown = anyRes.json;
+  if (parsed === undefined && stdout.trim().startsWith('{')) {
+    try {
+      parsed = JSON.parse(stdout.trim());
+    } catch {
+      parsed = undefined;
+    }
+  }
+  return {
+    compileOk: anyRes.ok === true,
+    compileOutput: stderr,
+    runStatus: anyRes.exitCode ?? (anyRes.ok ? 0 : 1),
+    stdout,
+    stderr,
+    parsed,
+  };
+}

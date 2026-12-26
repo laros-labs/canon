@@ -6,6 +6,8 @@ function toTargetString(v: string): string {
   if (v === 'ts_lower') return 'typescript';
   if (v === 'ts_upper') return 'TypeScript';
   if (v === 'py_lower') return 'python';
+  if (v === 'rust_lower') return 'rust';
+  if (v === 'rust_upper') return 'Rust';
   return 'Python';
 }
 

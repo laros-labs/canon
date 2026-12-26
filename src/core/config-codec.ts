@@ -289,3 +289,18 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };
 }
+
+/** Returns expected member/field/variant names for a `SemType` during `binds schema` inspection. */
+export function schemaExpectedMemberNames(semType: {
+  readonly kind: string;
+  readonly members?: readonly string[];
+  readonly fields?: ReadonlyMap<string, unknown>;
+  readonly variants?: ReadonlyMap<string, unknown>;
+}): readonly string[] {
+  if ((semType.kind === 'enum' || semType.kind === 'lattice' || semType.kind === 'subset') && semType.members !== undefined) {
+    return semType.members;
+  }
+  if (semType.kind === 'record' && semType.fields !== undefined) return [...semType.fields.keys()];
+  if (semType.kind === 'union' && semType.variants !== undefined) return [...semType.variants.keys()];
+  return [];
+}

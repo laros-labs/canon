@@ -4,13 +4,15 @@
  */
 
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec } from '../../../core/app-codec.ts';
+import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { TsFamilyCodegenConfig, TsZodCodecsMode } from '../../../core/config-codegen-family.ts';
-import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../../core/env.ts';
 import type { IrProgram } from '../../../core/ir/types.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { resolveCrossAreaImport } from './app-modular-imports.ts';
 import { collectAreaPubSurface } from './app-modular-pub.ts';
+import { hasImportMappingForArea } from './dep-external.ts';
 import { buildNameTables, typeKey } from './names.ts';
 import { wireDiffersFromDomain } from './zod-codec.ts';
 import { toposortZodTypes } from './zod-types.ts';
@@ -25,6 +27,7 @@ export interface ZodPeerEntry {
   readonly exportedKeys: ReadonlySet<string>;
   readonly recursiveKeys: ReadonlySet<string>;
   readonly domainKeys: ReadonlySet<string>;
+  readonly isExternal?: boolean;
 }
 
 export type ZodPeerCatalog = ReadonlyMap<string, ZodPeerEntry>;
@@ -64,22 +67,36 @@ export function buildZodPeerCatalog(
     readonly defaultOut: string;
     readonly pubOnly: boolean;
     readonly areaDirs?: Readonly<Record<string, string>>;
+    readonly importsCfg?: Readonly<Record<string, string>>;
     readonly manifestCodec?: CodecOptions;
     readonly compatCfg?: TsFamilyCodegenConfig;
   },
 ): ZodPeerCatalog {
   const catalog = new Map<string, ZodPeerEntry>();
-  for (const area of areas) {
+  const catalogAreas: AreaEnv[] = [...areas];
+  const seen = new Set(areas.map(a => a.areaName));
+  for (const area of program.areas.values()) {
+    if (seen.has(area.areaName) || !isExternalArea(area)) continue;
+    const mode = resolveDepCodegenLinkMode(area.origin ?? 'area_local', hasImportMappingForArea(opts.importsCfg, area.areaName));
+    if (mode === 'dep_link_external_import') {
+      catalogAreas.push(area);
+      seen.add(area.areaName);
+    }
+  }
+  for (const area of catalogAreas) {
     const irArea = strippedIr.areas.get(area.areaName)!;
     const tables = buildNameTables(area, program, irArea);
     const meta = resolveAreaAppCodec(area, opts.manifestCodec, 'typescript', program, opts.compatCfg);
     const { sorted, recursiveKeys } = toposortZodTypes(tables.orderedTypes);
-    const pubNames = collectAreaPubSurface(area).pubTypes;
+    const pub = collectAreaPubSurface(area);
+    const pubNames = pub.pubTypes;
+    const isExt = isExternalArea(area);
+    const filterByPub = opts.pubOnly || (isExt && pub.areaHasPub);
     const exportedKeys = new Set<string>();
     const domainKeys = new Set<string>();
     for (const td of sorted) {
       const k = typeKey(td.areaName, td.origName);
-      if (td.areaName === area.areaName && (!opts.pubOnly || pubNames.has(td.origName))) {
+      if (td.areaName === area.areaName && (!filterByPub || pubNames.has(td.origName))) {
         exportedKeys.add(k);
       }
       const tOpts = td.semType.kind === 'subset' ? codecForType(td.semType, meta) : codecForTypeEntry(td.areaName, td.origName, meta);
@@ -96,6 +113,7 @@ export function buildZodPeerCatalog(
       exportedKeys,
       recursiveKeys,
       domainKeys,
+      ...(isExt ? { isExternal: true } : {}),
     });
   }
   return catalog;
@@ -198,13 +216,14 @@ export function buildZodImportLines(params: {
 
   const fromDir = normalizeDir(params.currentOutDir);
   for (const [k, ext] of params.externalOwners) {
-    const wirePath = resolveCrossAreaImport(fromDir, ext.owner.outDir, ext.owner.areaName, ext.owner.wireFileName, params.importsCfg);
+    const sameRoot = ext.owner.isExternal === true ? false : fromDir === ext.owner.outDir;
+    const wirePath = resolveCrossAreaImport(fromDir, ext.owner.outDir, ext.owner.areaName, ext.owner.wireFileName, params.importsCfg, sameRoot);
     addImport(wirePath, { ownerName: `${ext.ownerTsName}WireSchema`, localName: `${ext.localTsName}WireSchema`, isTypeOnly: false });
     if (ext.owner.recursiveKeys.has(k)) {
       addImport(wirePath, { ownerName: `${ext.ownerTsName}Wire`, localName: `${ext.localTsName}Wire`, isTypeOnly: true });
     }
     if (params.fileKind !== 'wire' && ext.owner.domainKeys.has(k)) {
-      const codecPath = resolveCrossAreaImport(fromDir, ext.owner.outDir, ext.owner.areaName, ext.owner.codecFileName, params.importsCfg);
+      const codecPath = resolveCrossAreaImport(fromDir, ext.owner.outDir, ext.owner.areaName, ext.owner.codecFileName, params.importsCfg, sameRoot);
       addImport(codecPath, { ownerName: `${ext.ownerTsName}Domain`, localName: `${ext.localTsName}Domain`, isTypeOnly: true });
       addImport(codecPath, { ownerName: `${ext.ownerTsName}Codec`, localName: `${ext.localTsName}Codec`, isTypeOnly: false });
     }

@@ -15,7 +15,7 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { ensureCachedBaseWorktree } from './task-git.ts';
-import { isPythonTargetId } from './workspace.ts';
+import { isPythonTargetId, isRustTargetId } from './workspace.ts';
 
 /** Returns `true` when `entry` uses external TS bindings (`on binds`, or `on spec` with `binds fn` / `binds schema`). */
 export function isBindsReproCandidate(
@@ -68,15 +68,18 @@ export async function verifyBindsReproEntries(params: {
   void resolveTsTargetConfig(config);
   const wsTargets = resolveWorkspaceTargets(config);
   const wsHasPy = wsTargets.some(t => isPythonTargetId(t));
-  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t));
+  const wsHasRs = wsTargets.some(t => isRustTargetId(t));
+  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t) && !isRustTargetId(t));
   const diags: Diagnostic[] = [];
   const pyEntries: ReproEntry[] = [];
+  const rsEntries: ReproEntry[] = [];
   const tsEntries: ReproEntry[] = [];
   for (const r of contract.repro) {
     if (r.kind === 'law' || (r.target.kind !== 'binds' && r.target.kind !== 'spec')) continue;
     const forPy = wsHasPy && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python');
+    const forRs = wsHasRs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'rust');
     const forTs = wsHasTs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'typescript');
-    if (r.target.kind === 'binds' && !forPy && !forTs) {
+    if (r.target.kind === 'binds' && !forPy && !forRs && !forTs) {
       diags.push(
         makeDiagnostic(
           'E703',
@@ -88,12 +91,17 @@ export async function verifyBindsReproEntries(params: {
       );
     } else {
       if (forPy) pyEntries.push(r);
+      if (forRs) rsEntries.push(r);
       if (forTs) tsEntries.push(r);
     }
   }
   if (pyEntries.length > 0) {
     const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
     diags.push(...(await verifyPythonReproEntries({ ...params, mode: 'binds', onlyEntries: pyEntries })));
+  }
+  if (rsEntries.length > 0) {
+    const { verifyRustReproEntries } = await import('./task-repro-rust.ts');
+    diags.push(...(await verifyRustReproEntries({ ...params, mode: 'binds', onlyEntries: rsEntries })));
   }
   if (tsEntries.length === 0) return diags;
 

@@ -24,6 +24,7 @@ import {
 } from './args.ts';
 import { diffExitCode, governanceVerifierCalled } from './canon_cli.rules.canon.ts';
 import { loadTargetPlugin } from './cmd-check.ts';
+import { loadWorkspaceDependencies } from './dependencies.ts';
 import { runGovernanceVerify } from './governance.ts';
 import {
   collectWorkspaceTargetFiles,
@@ -141,13 +142,27 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const headPaths = discoverCanonFiles(workspaceRoot, cfgRes.config.project.specs_dir);
   const headFiles: SourceFileInput[] = headPaths.map(p => ({ path: p, content: readFileSync(resolve(workspaceRoot, p), 'utf8') }));
 
+  const depRes = cfgRes.hasConfigFile ? loadWorkspaceDependencies(cfgRes.config, workspaceRoot) : undefined;
+  if (depRes !== undefined && !depRes.ok) {
+    console.error(`canon diff: ${depRes.error}`);
+    return 2;
+  }
+  const depSourceFiles: SourceFileInput[] =
+    depRes?.ok === true ? depRes.files.map(f => ({ path: f.file, content: f.content })) : [];
+  const originByFile = depRes?.ok === true && depRes.originByFile.size > 0 ? depRes.originByFile : undefined;
+
   const baseCheckOpts: CheckOptions = {
     strictImportsOnly: cfgRes.hasConfigFile,
     manifestCodec: baseConfigRes.ok ? baseConfigRes.config.codec : cfgRes.config.codec,
+    ...(originByFile !== undefined ? { originByFile } : {}),
   };
-  const headCheckOpts: CheckOptions = { strictImportsOnly: cfgRes.hasConfigFile, manifestCodec: cfgRes.config.codec };
-  const baseChecked = checkInMemorySpecs(baseSpecs, baseCheckOpts);
-  const headChecked = checkInMemorySpecs(headFiles, headCheckOpts);
+  const headCheckOpts: CheckOptions = {
+    strictImportsOnly: cfgRes.hasConfigFile,
+    manifestCodec: cfgRes.config.codec,
+    ...(originByFile !== undefined ? { originByFile } : {}),
+  };
+  const baseChecked = checkInMemorySpecs([...baseSpecs, ...depSourceFiles], baseCheckOpts);
+  const headChecked = checkInMemorySpecs([...headFiles, ...depSourceFiles], headCheckOpts);
   const report = diffPrograms(baseChecked.program, headChecked.program, ref);
 
   const baselineErrors: Diagnostic[] = [];

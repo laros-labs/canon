@@ -1,0 +1,118 @@
+canon 0.9
+
+fragment area canon_rust
+
+grid rs_verification_detects_failure(no_witness_cache: Bool, coverage_report: Bool, law_is_buggy: Bool) -> Bool
+  because "Gate #1: Toggling --no-witness-cache and --coverage-report must never mask or alter failure detection on Rust pure or stateful law runners."
+{
+  | no_witness_cache | coverage_report | law_is_buggy | => detects_failure |
+  | _                | _               | true         | => true            |
+  | _                | _               | false        | => false           |
+}
+
+pub rule rs_oracle_obligation_status(supported: Bool, has_adapter_cap: Bool, panicked_or_failed: Bool, guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> ObligationStatus
+  because "Gate #2: Rust law obligations report ob_covered iff supported, adapter-capable, panic/failure-free, guard-hit positive, consequence-true, and minimal under guard stripping."
+  = obligation_status_from_run(supported, has_adapter_cap, panicked_or_failed, guard_hit, consequence_ok, stripped_still_hits)
+
+pub enum RsCachedWitnessAction = rs_witness_credit_covered | rs_witness_fail_e506 | rs_witness_rescan_fresh
+
+pub rule rs_cached_witness_action(cache_status: WitnessCacheStatus, domain_valid: Bool, handles_live: Bool, trace_legal: Bool, guard_hit: Bool, law_holds: Bool) -> RsCachedWitnessAction
+  because "F18 (G1, G2, G6): Stale or malformed cache entries, out-of-domain Rust inputs, dead handles, illegal traces, or unhit guards always trigger a fresh seeded std-only PRNG search rather than false E506 or fabricated coverage."
+  = if cache_status != cache_fresh or not domain_valid or not handles_live or not trace_legal or not guard_hit then rs_witness_rescan_fresh else if not law_holds then rs_witness_fail_e506 else rs_witness_credit_covered
+
+pub rule rs_task_repro_domain_verdict(fingerprint_matches: Bool, args_in_domain: Bool, handles_live: Bool, target_is_rust: Bool) -> TaskReproDomainStatus
+  because "F18 (G6): canon task repro targeting Rust rejects out-of-domain values, dead handles, or wrong-target witnesses with E703 even when cached fingerprints match."
+  = task_repro_witness_domain_status(fingerprint_matches, args_in_domain, handles_live, target_is_rust)
+
+pub enum RsTaskReproVerdict = rs_repro_verified | rs_repro_base_passes_e707 | rs_repro_head_fails_e708
+
+pub grid rs_task_repro_red_to_green_policy(base_passes: Bool, head_passes: Bool) -> RsTaskReproVerdict
+  because "canon task verify on Rust binds fn, binds schema, and binds adapter targets requires the repro to fail on base (else E707) and pass on HEAD (else E708)."
+{
+  | base_passes | head_passes | => verdict                   |
+  | true        | _           | => rs_repro_base_passes_e707 |
+  | false       | false       | => rs_repro_head_fails_e708  |
+  | false       | true        | => rs_repro_verified         |
+}
+
+law rs_gate1_cache_and_coverage_flags_invariant [pure]
+  because "Gate #1: Failure detection is invariant across all four combinations of --no-witness-cache and --coverage-report."
+{
+  for any c1: Bool, r1: Bool, c2: Bool, r2: Bool, buggy: Bool:
+    rs_verification_detects_failure(c1, r1, buggy) == rs_verification_detects_failure(c2, r2, buggy) and rs_verification_detects_failure(c1, r1, buggy) == buggy
+}
+
+law rs_gate2_positive_guard_hit_required_for_covered [pure]
+  because "Gate #2: Impossible/unhit guards, non-minimal stripped guards, missing capabilities, and panicked Rust subprocess runs never report ob_covered."
+{
+  for any sup: Bool, cap: Bool, fail: Bool, hit: Bool, ok_c: Bool, strip: Bool:
+    (rs_oracle_obligation_status(sup, cap, fail, hit, ok_c, strip) == ob_covered) == (sup and cap and not fail and obligation_counts_as_covered(hit, ok_c, strip))
+}
+
+law rs_f03_guard_lost_never_verifies_red_to_green [pure]
+  because "F03 (G6): A Rust bugfix repro witness whose guard was hit on base but lost on HEAD always yields repro_guard_lost rather than repro_guard_verified_red_to_green."
+{
+  for any w: Bool, bg: Bool, bf: Bool, hg: Bool, hp: Bool:
+    (w and bg and bf and hp and not hg) implies evaluate_guard_repro_verdict(w, bg, bf, hg, hp) == repro_guard_lost
+}
+
+law rs_f18_invalid_cached_witness_always_rescans [pure]
+  because "F18 (G1, G2, G6): Invalid or stale cached witnesses never emit E506 or coverage credit, and task repro domain checks ignore matching fingerprints when inputs leave the domain."
+{
+  for any cs: WitnessCacheStatus, dom: Bool, lv: Bool, tr: Bool, hit: Bool, holds: Bool:
+    ((cs != cache_fresh or not dom or not lv or not tr or not hit) implies rs_cached_witness_action(cs, dom, lv, tr, hit, holds) == rs_witness_rescan_fresh) and (rs_task_repro_domain_verdict(true, dom, lv, tr) == rs_task_repro_domain_verdict(false, dom, lv, tr))
+}
+
+law live_rs_gate1_and_w406_pool_match [pure]
+  because "Gate #1 & W406: Live Rust test runner preserves failure detection across cache/coverage flags and reports vacuous concurrency trial pools with W406."
+{
+  for any nc: Bool, cr: Bool, buggy: Bool, pool: ConcurrencyPoolState:
+    live_rs_gate1_invariance(nc, cr, buggy) == rs_verification_detects_failure(nc, cr, buggy) and live_rs_w406_concurrency_pool(pool) == concurrency_pool_policy(pool)
+}
+
+law live_rs_gate2_coverage_honesty_matches [pure]
+  because "Gate #2: Live Rust oracle/subprocess coverage reporter matches rs_oracle_obligation_status across guard hits, panics, capabilities, and stripped-guard minimality."
+{
+  for any sup: Bool, cap: Bool, fail: Bool, hit: Bool, ok_c: Bool, strip: Bool:
+    live_rs_gate2_coverage_status(sup, cap, fail, hit, ok_c, strip) == rs_oracle_obligation_status(sup, cap, fail, hit, ok_c, strip)
+}
+
+law live_rs_f03_repro_and_f18_domain_match [pure]
+  because "F03 & F18 (G6): Live Rust task repro verifier detects guard-lost regressions and rejects out-of-domain witnesses with E703."
+{
+  for any w: Bool, bg: Bool, bf: Bool, hg: Bool, hp: Bool:
+    live_rs_f03_repro_guard(w, bg, bf, hg, hp) == evaluate_guard_repro_verdict(w, bg, bf, hg, hp) and live_rs_f18_witness_domain(w, bg, bf, hg) == rs_task_repro_domain_verdict(w, bg, bf, hg)
+}
+
+law live_rs_task_repro_red_to_green_matches [pure]
+  because "Live canon task verify on Rust adapters and binds enforces red-to-green E707/E708 transitions across cached base worktrees and HEAD."
+{
+  for any bp: Bool, hp: Bool:
+    live_rs_task_repro_outcome(bp, hp) == rs_task_repro_red_to_green_policy(bp, hp)
+}
+
+example "Rust oracle Gates G1/G2/G6, F03 guard-lost repro, F18 E703 domain validity, and W406 pool"
+  because "Pin positive guard-hit coverage, panic -> ob_failed, unhit -> ob_budget_exhausted, F03 repro_guard_lost, F18 E703, W406 vacuous pool, and seed resolution."
+{
+  expect rs_verification_detects_failure(true, true, true)
+  expect rs_verification_detects_failure(false, false, true)
+  expect not rs_verification_detects_failure(true, false, false)
+  expect rs_oracle_obligation_status(true, true, false, true, true, false) == ob_covered
+  expect rs_oracle_obligation_status(true, true, false, false, true, false) == ob_budget_exhausted
+  expect rs_oracle_obligation_status(true, true, false, true, true, true) == ob_budget_exhausted
+  expect rs_oracle_obligation_status(true, true, true, true, true, false) == ob_failed
+  expect rs_oracle_obligation_status(true, false, false, true, true, false) == ob_missing_adapter_capability
+  expect evidence_contexts_disjoint(ctx_model_only, ctx_adapter_observed)
+  expect witness_cache_verdict(true, true, true) == cache_fresh
+  expect rs_cached_witness_action(cache_fresh, false, true, true, true, false) == rs_witness_rescan_fresh
+  expect rs_cached_witness_action(cache_fresh, true, true, true, true, false) == rs_witness_fail_e506
+  expect rs_cached_witness_action(cache_fresh, true, true, true, true, true) == rs_witness_credit_covered
+  expect evaluate_guard_repro_verdict(true, true, true, false, true) == repro_guard_lost
+  expect rs_task_repro_domain_verdict(true, false, true, true) == task_repro_reject_e703
+  expect rs_task_repro_domain_verdict(true, true, true, true) == task_repro_domain_ok
+  expect concurrency_pool_policy(non_empty_zero_pairs) == emit_vacuous_w406
+  expect effective_fc_seed(none, some(17), some(42)) == 17
+  expect rs_task_repro_red_to_green_policy(true, true) == rs_repro_base_passes_e707
+  expect rs_task_repro_red_to_green_policy(false, false) == rs_repro_head_fails_e708
+  expect rs_task_repro_red_to_green_policy(false, true) == rs_repro_verified
+}

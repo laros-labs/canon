@@ -25,14 +25,19 @@ export function buildPyAppRuntime(
   oracleCtx: PyCompileContext,
   meta: AppCodecMeta,
   usedPublicNames: Set<string>,
+  skipTypeKeys?: ReadonlySet<string>,
+  skipRuleKeys?: ReadonlySet<string>,
+  skipQueryKeys?: ReadonlySet<string>,
 ): { readonly oracleLines: readonly string[]; readonly publicLines: readonly string[] } {
   const rawOracle: string[] = [];
   const { localAtoms, localEntities } = collectLocalHandlesPy(oracleCtx);
 
-  const oracleOrderedTypes = tables.orderedTypes.map(td => ({
-    ...td,
-    tsName: oracleCtx.pyNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}`,
-  }));
+  const oracleOrderedTypes = tables.orderedTypes
+    .filter(td => !skipTypeKeys?.has(td.key))
+    .map(td => ({
+      ...td,
+      tsName: oracleCtx.pyNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}`,
+    }));
 
   const isStateful =
     irArea.stateFields.length > 0 ||
@@ -56,10 +61,13 @@ export function buildPyAppRuntime(
 
   for (const r of tables.rulesToEmit) {
     if (oracleCtx.stripGhost === true && r.irRule.isGhost === true) continue;
+    if (skipRuleKeys?.has(callableKey(r.irRule.area, r.irRule.name))) continue;
     rawOracle.push(...emitPyRuleFunction({ irRule: r.irRule, fnName: r.fnName, exportedName: null }, oracleCtx));
   }
 
-  const mappedQueries = tables.queriesToEmit.map(q => ({ irQuery: q.irQuery, fnName: q.fnName, exportedName: null }));
+  const mappedQueries = tables.queriesToEmit
+    .filter(q => !skipQueryKeys?.has(callableKey(q.irQuery.area, q.irQuery.name)))
+    .map(q => ({ irQuery: q.irQuery, fnName: q.fnName, exportedName: null }));
   if (isStateful) {
     if (mappedQueries.length > 0) emitPyQueries(rawOracle, mappedQueries, irArea.queries, oracleCtx);
     emitPyActions(rawOracle, irArea.actions, localEntities, irArea.stateFields, oracleCtx);

@@ -7,7 +7,7 @@
 
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { DEFAULT_TS_ADAPTER_FILE_SUFFIX, emitGeneralAdapterFile, type TsAdapterCodegenOptions } from './codegen/adapter-factory.ts';
 import { storeAreaDir, storeAreaFilePath } from './codegen/store-types.ts';
@@ -28,6 +28,7 @@ export function generateTsAdapterProgram(program: ProgramEnv, options?: Readonly
 
   const files: EmittedFile[] = [];
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const fullIrArea = fullProgram.areas.get(area.areaName);
     if (fullIrArea === undefined) continue;
     const dir = storeAreaDir(area.areaName, cfg, defaultOutDir);

@@ -3,6 +3,7 @@ import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path'
 import {
   extractRawCodecOpts,
   findMultiCreateAction,
+  isExternalArea,
   mergeCodecOptions,
   parseAstCodecOpts,
   toPosixPath,
@@ -26,10 +27,12 @@ const BIND_CANDIDATE_EXTS = [
   '.mjs',
   '.cjs',
   '.py',
+  '.rs',
   '/index.ts',
   '/index.d.ts',
   '/index.js',
   '/__init__.py',
+  '/mod.rs',
 ];
 
 function stripSpanJson(value: unknown): string {
@@ -204,7 +207,8 @@ export function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonC
   const parts: string[] = [];
   for (const area of program.areaOrder) {
     const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
-    parts.push(`area:${area.areaName}:${toPosixPath(area.file)}:codec=${JSON.stringify(areaCodec)}`);
+    const depCodecTag = isExternalArea(area) ? `:dep=${area.origin}:${JSON.stringify(area.depManifestCodec ?? null)}` : '';
+    parts.push(`area:${area.areaName}:${toPosixPath(area.file)}:codec=${JSON.stringify(areaCodec)}${depCodecTag}`);
     const multiCreate = findMultiCreateAction(area, program);
     if (multiCreate !== null) {
       parts.push(`multi_create:${multiCreate.actionName}:${multiCreate.entityName}:${multiCreate.count}`);
@@ -365,6 +369,7 @@ export function collectExtraBoundaryCacheInputs(
 ): readonly string[] {
   const normId = targetId.trim().toLowerCase();
   const isPython = normId === 'python' || normId === 'py';
+  const isRust = normId === 'rust' || normId === 'rs';
   const extraFiles = new Map<string, string>();
   const tsconfigQueue: string[] = [];
 
@@ -372,7 +377,7 @@ export function collectExtraBoundaryCacheInputs(
     tsconfigQueue.push(resolve(workspaceRoot, rel));
   }
 
-  if (!isPython) {
+  if (!isPython && !isRust) {
     const walk = (absDir: string, relDir: string): void => {
       let entries;
       try {
@@ -418,6 +423,7 @@ export function collectExtraBoundaryCacheInputs(
   }
 
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     for (const c of area.header.clauses) {
       if (c.kind !== 'binds_schema' && c.kind !== 'binds_fn' && c.kind !== 'binds_adapter') continue;
       const absBound = resolveBoundModuleFile(workspaceRoot, c.endpoint.module.value);

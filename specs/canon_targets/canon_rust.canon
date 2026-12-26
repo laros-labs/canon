@@ -1,0 +1,262 @@
+canon 0.9
+
+area canon_rust
+  owns code "src/targets/rust/"
+  imports only canon_core, canon_targets, canon_task
+  binds fn live_rs_cargo_edition_policy(edition: RsCargoEditionInput, forbids_unsafe: Bool) -> RsEditionVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsCargoEditionPolicy
+  binds fn live_rs_schema_binding_check(crate_found: Bool, item_exported: Bool, shape_matches: Bool, inspectable: Bool) -> SchemaCheckResult = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsSchemaBindingCheck
+  binds fn live_rs_import_boundary(kind: ImportKind, is_authorized: Bool) -> BoundaryDiagnostic = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsImportBoundary
+  binds fn live_rs_enum_match_boundary(is_owner_area: Bool, in_allow_scope: Bool, has_wildcard_arm: Bool, matches_owned_enum: Bool) -> BoundaryDiagnostic = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsEnumMatchBoundary
+  binds fn live_rs_banned_call_check(in_restricted_folder: Bool, matches_pattern: Bool, shadowed_by_local: Bool) -> BoundaryDiagnostic = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsBannedCallCheck
+  binds fn live_rs_mod_cycle_check(has_runtime_cycle: Bool, cfg_test_only: Bool, no_cycles_enabled: Bool) -> StructuralBoundaryVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsModCycleCheck
+  binds fn live_rs_barrel_entry_check(importer: ImporterScope, via_mod_or_lib_root: Bool, barrel_enabled: Bool) -> StructuralBoundaryVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsBarrelEntryCheck
+  binds fn live_rs_hygiene_exemption(has_canon_rs_suffix: Bool, in_codegen_dir: Bool, lock_hash_matches: Bool) -> Bool = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsHygieneExemption
+  binds fn live_rs_skeleton_self_clone_pct(seed: RsCloneSeed) -> Int = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsSkeletonSelfClonePct
+  binds fn live_rs_unused_pub_check(mode: RsUnusedPubMode, kind: RsPubItemKind, area_ignored: Bool, referenced_in_caller_roots: Bool) -> RsUnusedPubVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsUnusedPubCheck
+  binds fn live_rs_extended_boundary(in_scope: Bool, unclaimed_owned: Bool, test_outside_patterns: Bool, forbidden_import: Bool) -> RsExtendedBoundaryVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsExtendedBoundary
+  binds fn live_rs_adapter_hygiene(over_adapter_limit: Bool, clones_production_fn: Bool, pair_allowlisted: Bool, forbid_reimpl: Bool) -> RsCloneHygieneVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsAdapterHygiene
+  binds fn live_rs_code_surface_delta() -> Bool = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsCodeSurfaceDelta
+  binds fn live_rs_feature_isolation(has_app: Bool, has_serde: Bool, has_store: Bool, has_oracle: Bool, has_adapter: Bool) -> RsEmissionPlan = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsFeatureIsolation
+  binds fn live_rs_app_byte_invariance(extra_serde: Bool, extra_store: Bool, reversed_feature_order: Bool) -> Bool = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsAppByteInvariance
+  binds fn live_rs_ident_escape(cls: RsIdentClass, role: RsIdentRole, collides_existing_escaped: Bool) -> RsIdentEscapeMode = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsIdentEscape
+  binds fn live_rs_int_repr(type_bigint: Bool, area_bigint: Bool, codec_bigint: Bool) -> RsIntRepr = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsIntRepr
+  binds fn live_rs_companion_and_freshness(is_lattice: Bool, is_partial_lattice: Bool, codegen_flag: Bool, has_stale_file: Bool) -> RsCompanionFreshnessVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsCompanionAndFreshness
+  binds fn live_rs_f04_decimal_from_int(p: Int, s: Int, is_zero: Bool, int_digits: Int) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsF04DecimalFromInt
+  binds fn live_rs_f04_decimal_div(p: Int, s: Int, den_is_zero: Bool, rounded_is_zero: Bool, rounded_digits: Int) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsF04DecimalDiv
+  binds fn live_rs_f04_sum_transient_wide_ok(transient_exceeds_38: Bool, final_fits_38: Bool) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsF04SumTransientWideOk
+  binds fn live_rs_f05_fold_closure(p_acc: Int, s_acc: Int, p_body: Int, s_body: Int) -> FoldClosureVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsF05FoldClosure
+  binds fn live_rs_f19_fold_widening_cast(helper_accepts_widened: Bool, body_subtypes_widened: Bool) -> FoldAccRecheckVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsF19FoldWideningCast
+  binds fn live_rs_int_visitor(token: RsWireScalarToken, repr: RsIntRepr, member_exists_if_enum: Bool) -> RsWireDecodeVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsIntVisitor
+  binds fn live_rs_f13_nested_roundtrip(shape: RsNestedWireShape, via_serde: Bool) -> Bool = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF13NestedRoundtrip
+  binds fn live_rs_gate5_decoder_closure(dom: RsDecoderClosureDomain, is_valid_payload: Bool) -> Bool = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsGate5DecoderClosure
+  binds fn live_rs_f14_map_access(key_kind: RsSemanticKeyKind, values_equal: Bool) -> MapKeyInsertVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF14MapAccess
+  binds fn live_rs_f15_field_default(presence: DefaultPresence, has_default: Bool, is_closed: Bool, is_optional: Bool, opt_mode: WireOptionMode, wire_require_defaults: Bool) -> DefaultResolution = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF15FieldDefault
+  binds fn live_rs_gate7_default_eval(expr_kind: RsDefaultValueKind, via_serde: Bool) -> String = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsGate7DefaultEval
+  binds fn live_rs_union_decode(style: RsUnionWireStyle, matching_branches: Int, has_extra_key: Bool, extra_strict: Bool) -> RsWireDecodeVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsUnionDecode
+  binds fn live_rs_union_discriminator(has_named_variant: Bool, via_serde: Bool) -> TaggedDiscriminator = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsUnionDiscriminator
+  binds fn live_rs_f12_positional_variant(has_named_fields: Bool, collides_disc: Bool) -> PositionalVariantVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF12PositionalVariant
+  binds fn live_rs_rec_depth_decode(max_depth: Int, actual_depth: Int) -> RsWireDecodeVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsRecDepthDecode
+  binds fn live_rs_f16_iso_duration(vec: RsDurationSample, via_serde: Bool) -> Bool = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF16IsoDuration
+  binds fn live_rs_f16_interval_check(kind: IntervalOrderKind, rel: IntervalBoundRelation, via_serde: Bool) -> IntervalBoundVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF16IntervalCheck
+  binds fn live_rs_f17_timestamp_decode(sample: RsTimestampSample, ctx: RsTimestampContext, via_serde: Bool) -> RsWireDecodeVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF17TimestampDecode
+  binds fn live_rs_f17_timestamp_offset_equiv(via_serde: Bool) -> Bool = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF17TimestampOffsetEquiv
+  binds fn live_rs_enum_wire_mode(is_int_enum: Bool, has_explicit_map: Bool, has_strip_prefix: Bool, auto_strip: Bool, has_common_prefix: Bool) -> RsEnumWireMode = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsEnumWireMode
+  binds fn live_rs_export_visibility(wire_only: Bool, pub_only: Bool, area_has_pub: Bool, item_is_pub: Bool, item_is_wire_type: Bool) -> Bool = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsExportVisibility
+  binds fn live_rs_catchall_rest_check(has_duplicate_rest: Bool, key_is_string_domain: Bool, collides_fixed_wire_key: Bool) -> RsCatchallVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsCatchallRestCheck
+  binds fn live_rs_store_access_trait(is_owning_area: Bool, is_reads_dep: Bool) -> RsStoreTraitMode = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsStoreAccessTrait
+  binds fn live_rs_f01_ghost_erasure(ctx: ErasedContextKind, eff: EffectKind) -> GhostEffectVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF01GhostErasure
+  binds fn live_rs_gate3_tx_commit(requires_ok: Bool, refuses: Bool, has_dup_effect_write: Bool) -> RsTxCommitVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate3TxCommit
+  binds fn live_rs_gate3_same_key_create_destroy(pre: RsPreKeyState, create_then_destroy: Bool) -> RsPostKeyState = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate3SameKeyCreateDestroy
+  binds fn live_rs_gate4_subset_auth(role: RsAuthPrincipal, subset_only: Bool) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate4SubsetAuth
+  binds fn live_rs_gate4_exact_set_match(has_read: Bool, has_write: Bool, pattern: RsSetPatternKind) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate4ExactSetMatch
+  binds fn live_rs_index_dispatch(has_covering_index: Bool, kind: IndexKind, has_eq_prefix: Bool, has_in_only: Bool, scan_all_opt_in: Bool) -> RsIndexDispatchPlan = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsIndexDispatch
+  binds fn live_rs_f06_union_query(layout: UnionVariantLayout, is_alt_variant: Bool, is_nested: Bool) -> VariantFieldAccessMode = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF06UnionQuery
+  binds fn live_rs_f07_f09_enum_set(op: SetAlgebraOp, via_to_set: Bool, has_dups: Bool, is_reversed: Bool, is_subset: Bool) -> EnumSetOrderBasis = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF07F09EnumSet
+  binds fn live_rs_f08_choose_store(has_eligible: Bool, has_witness: Bool, witness_valid: Bool, has_dom_binding: Bool) -> ChooseOutcome = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF08ChooseStore
+  binds fn live_rs_f08_choose_order(is_keyed_entity: Bool) -> ChooseOrderBasis = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF08ChooseOrder
+  binds fn live_rs_adapter_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsAdapterGhostWitness
+  binds fn live_rs_adapter_step_verdict(outcome_matches: Bool, is_refused: Bool, has_creates: Bool, queue_matches: Bool, projection_matches: Bool) -> RsAdapterStepVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsAdapterStepVerdict
+  binds fn live_rs_adapter_capabilities(needs_project: Bool, has_project: Bool, needs_hydrate: Bool, has_hydrate: Bool) -> AdapterCapVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsAdapterCapabilities
+  binds fn live_rs_f02_projection_pair(same_entity_kind: Bool, first_key: RsProjKeyClass, second_key: RsProjKeyClass, same_canonical_handle: Bool) -> RsProjBatchVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF02ProjectionPair
+  binds fn live_rs_f10_remap_value(channel: RsAdapterChannel, role: RsValueRemapRole, matches_db_id_text: Bool) -> RsRemapAction = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF10RemapValue
+  binds fn live_rs_gate1_invariance(no_witness_cache: Bool, coverage_report: Bool, law_is_buggy: Bool) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate1Invariance
+  binds fn live_rs_gate2_coverage_status(supported: Bool, has_cap: Bool, panicked_or_failed: Bool, guard_hit: Bool, consequence_ok: Bool, stripped_hits: Bool) -> ObligationStatus = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate2CoverageStatus
+  binds fn live_rs_f03_repro_guard(witness_valid: Bool, base_guard_hit: Bool, base_failed: Bool, head_guard_hit: Bool, head_passed: Bool) -> ReproGuardOutcome = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF03ReproGuard
+  binds fn live_rs_f18_witness_domain(fingerprint_matches: Bool, args_in_domain: Bool, handles_live: Bool, target_is_rust: Bool) -> TaskReproDomainStatus = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF18WitnessDomain
+  binds fn live_rs_w406_concurrency_pool(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsW406ConcurrencyPool
+  binds fn live_rs_task_repro_outcome(base_passes: Bool, head_passes: Bool) -> RsTaskReproVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsTaskReproOutcome
+
+use canon_core::{ AcyclicCheckVerdict, BranchErasureAction, ChooseOrderBasis, ChooseOutcome, DecimalBoundOutcome, DefaultPresence, DefaultResolution, EffectKind, EnumSetOrderBasis, ErasedContextKind, EvidenceContext, FoldAccRecheckVerdict, FoldClosureVerdict, GhostEffectVerdict, IndexKind, IntervalBoundRelation, IntervalBoundVerdict, IntervalCompareStrategy, IntervalOrderKind, MapKeyInsertVerdict, ObligationStatus, PositionalPayloadMode, PositionalVariantVerdict, SetAlgebraOp, StepCheckVerdict, TaggedDiscriminator, UnionVariantLayout, VariantFieldAccessMode, WireOptionMode, WitnessCacheStatus, acyclic_max_hops_valid, adapter_step_error_precedence, choose_order_basis, choose_semantics_outcome, decimal_div_result_fits, decimal_fold_closed, decimal_from_int_fits, decimal_params_valid, decimal_unscaled_fits, evidence_contexts_disjoint, fold_acc_recheck_policy, ghost_branch_erasure_policy, ghost_effect_policy, interval_bound_verdict, map_key_insert_decision, obligation_counts_as_covered, obligation_status_from_run, positional_payload_mode, resolve_positional_variant, resolve_wire_default, set_element_order_basis, store_index_rank, store_prefer_candidate, tagged_union_default_discriminator, variant_field_access_mode, wire_interval_compare_strategy, witness_cache_verdict }
+use canon_targets::{ AdapterCapVerdict, BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, ImporterScope, SchemaCheckResult, StructuralBoundaryVerdict, adapter_capability_verdict, banned_call_policy, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict, schema_binding_verdict }
+use canon_task::{ DuplicatePromotionVerdict, ReproGuardOutcome, TaskReproDomainStatus, duplicate_promotion_verdict, evaluate_guard_repro_verdict, task_repro_witness_domain_status }
+
+type RsCloneSeed = Int where self >= 1 and self <= 8
+
+pub enum RsCargoEditionInput = edition_2024 | edition_2021 | edition_2018 | edition_2015 | edition_missing | edition_unknown
+
+pub enum RsEditionVerdict = rs_edition_ok | rs_reject_legacy_edition | rs_reject_missing_edition | rs_reject_unsafe_allowed
+
+pub grid rs_edition_and_safety_policy(edition: RsCargoEditionInput, forbids_unsafe: Bool) -> RsEditionVerdict
+  because "Canon Rust targets Edition 2024 exclusively (Rust 1.85+, zero legacy edition fallback) and requires #![forbid(unsafe_code)] on emitted crates and modules."
+{
+  | edition                                  | forbids_unsafe | => verdict                   |
+  | edition_2024                             | true           | => rs_edition_ok             |
+  | edition_2024                             | false          | => rs_reject_unsafe_allowed  |
+  | edition_2021, edition_2018, edition_2015 | _              | => rs_reject_legacy_edition  |
+  | edition_missing, edition_unknown         | _              | => rs_reject_missing_edition |
+}
+
+pub grid rs_enum_match_boundary_policy(is_owner_area: Bool, in_allow_scope: Bool, has_wildcard_arm: Bool, matches_owned_enum: Bool) -> BoundaryDiagnostic
+  because "Exhaustive match or matches! on an owned Rust enum outside its owning area and outside enum_branch_allow emits E505; wildcard guards stay allowed."
+{
+  | is_owner_area | in_allow_scope | has_wildcard_arm | matches_owned_enum | => diagnostic       |
+  | true          | _              | _                | _                  | => boundary_ok      |
+  | false         | true           | _                | _                  | => boundary_ok      |
+  | false         | false          | true             | _                  | => boundary_ok      |
+  | false         | false          | false            | false              | => boundary_ok      |
+  | false         | false          | false            | true               | => enum_branch_e505 |
+}
+
+pub grid rs_mod_cycle_policy(has_runtime_cycle: Bool, cfg_test_only: Bool, no_cycles_enabled: Bool) -> StructuralBoundaryVerdict
+  because "With boundaries.no_cycles = true, non-test Rust mod/use cycles emit E516 while #[cfg(test)]-only back-edges and acyclic module trees stay clean."
+{
+  | has_runtime_cycle | cfg_test_only | no_cycles_enabled | => verdict        |
+  | _                 | _             | false             | => boundary_clean |
+  | false             | _             | true              | => boundary_clean |
+  | true              | true          | true              | => boundary_clean |
+  | true              | false         | true              | => error_e516     |
+}
+
+pub grid rs_barrel_entry_policy(importer: ImporterScope, via_mod_or_lib_root: Bool, barrel_enabled: Bool) -> StructuralBoundaryVerdict
+  because "When boundaries.barrel is configured, cross-area production use paths bypassing mod.rs or lib.rs emit E517 while same-area and test imports remain allowed."
+{
+  | importer                   | via_mod_or_lib_root | barrel_enabled | => verdict        |
+  | _                          | _                   | false          | => boundary_clean |
+  | _                          | true                | true           | => boundary_clean |
+  | same_area, cross_area_test | false               | true           | => boundary_clean |
+  | cross_area_src             | false               | true           | => error_e517     |
+}
+
+pub grid rs_hygiene_exempt_policy(has_canon_rs_suffix: Bool, in_codegen_dir: Bool, lock_hash_matches: Bool) -> Bool
+  because "Generated *.canon.rs files, files under configured [codegen.rust] or gen_dir roots, and files matching canon.lock.json SHA-256 hashes bypass W514 and W515."
+{
+  | has_canon_rs_suffix | in_codegen_dir | lock_hash_matches | => exempt |
+  | true                | _              | _                 | => true   |
+  | false               | true           | _                 | => true   |
+  | false               | false          | true              | => true   |
+  | false               | false          | false             | => false  |
+}
+
+pub enum RsUnusedPubMode = rs_unused_off | rs_unused_warn | rs_unused_error
+
+pub enum RsPubItemKind = rs_pub_rule | rs_pub_grid | rs_pub_action | rs_pub_query | rs_pub_type | rs_pub_companion
+
+pub enum RsUnusedPubVerdict = rs_pub_ok | rs_pub_warn_w518 | rs_pub_err_e518
+
+pub grid rs_unused_pub_policy(mode: RsUnusedPubMode, kind: RsPubItemKind, area_ignored: Bool, referenced_in_caller_roots: Bool) -> RsUnusedPubVerdict
+  because "Unused pub Rust contracts emit W518 or E518 unless unused_pub is off, the area is ignored, a caller under caller_roots references the symbol, or the item is a generated companion."
+{
+  | mode                            | kind                                                               | area_ignored | referenced_in_caller_roots | => verdict          |
+  | rs_unused_off                   | _                                                                  | _            | _                          | => rs_pub_ok        |
+  | rs_unused_warn, rs_unused_error | rs_pub_companion                                                   | _            | _                          | => rs_pub_ok        |
+  | rs_unused_warn, rs_unused_error | rs_pub_rule, rs_pub_grid, rs_pub_action, rs_pub_query, rs_pub_type | true         | _                          | => rs_pub_ok        |
+  | rs_unused_warn, rs_unused_error | rs_pub_rule, rs_pub_grid, rs_pub_action, rs_pub_query, rs_pub_type | false        | true                       | => rs_pub_ok        |
+  | rs_unused_warn                  | rs_pub_rule, rs_pub_grid, rs_pub_action, rs_pub_query, rs_pub_type | false        | false                      | => rs_pub_warn_w518 |
+  | rs_unused_error                 | rs_pub_rule, rs_pub_grid, rs_pub_action, rs_pub_query, rs_pub_type | false        | false                      | => rs_pub_err_e518  |
+}
+
+pub enum RsExtendedBoundaryVerdict = rs_ext_clean | rs_ext_unowned_e519 | rs_ext_test_loc_e521 | rs_ext_forbid_import_e522
+
+pub grid rs_extended_boundary_policy(in_scope: Bool, unclaimed_owned: Bool, test_outside_patterns: Bool, forbidden_import: Bool) -> RsExtendedBoundaryVerdict
+  because "Scoped Rust folder rules report unclaimed non-test/non-generated files (E519), #[test]/#[cfg(test)] items outside test_patterns under test_location_strict (E521), and forbidden crate/module imports (E522)."
+{
+  | in_scope | unclaimed_owned | test_outside_patterns | forbidden_import | => verdict                   |
+  | false    | _               | _                     | _                | => rs_ext_clean              |
+  | true     | true            | _                     | _                | => rs_ext_unowned_e519       |
+  | true     | false           | true                  | _                | => rs_ext_test_loc_e521      |
+  | true     | false           | false                 | true             | => rs_ext_forbid_import_e522 |
+  | true     | false           | false                 | false            | => rs_ext_clean              |
+}
+
+pub enum RsCloneHygieneVerdict = rs_hygiene_clean | rs_hygiene_only_w514 | rs_hygiene_only_w515 | rs_hygiene_only_e709 | rs_hygiene_w514_and_w515 | rs_hygiene_w514_and_e709
+
+pub grid rs_clone_and_line_hygiene_policy(over_line_limit: Bool, has_clone: Bool, pair_allowlisted: Bool, forbid_reimpl: Bool) -> RsCloneHygieneVerdict
+  because "Rust source and adapter files independently enforce W514 line budgets and normalized AST skeleton clone checks (W515, promoted to E709 under forbid_reimplementation unless covered by clone_allowlist)."
+{
+  | over_line_limit | has_clone | pair_allowlisted | forbid_reimpl | => verdict                  |
+  | false           | false     | _                | _             | => rs_hygiene_clean         |
+  | false           | true      | true             | _             | => rs_hygiene_clean         |
+  | false           | true      | false            | false         | => rs_hygiene_only_w515     |
+  | false           | true      | false            | true          | => rs_hygiene_only_e709     |
+  | true            | false     | _                | _             | => rs_hygiene_only_w514     |
+  | true            | true      | true             | _             | => rs_hygiene_only_w514     |
+  | true            | true      | false            | false         | => rs_hygiene_w514_and_w515 |
+  | true            | true      | false            | true          | => rs_hygiene_w514_and_e709 |
+}
+
+law rs_edition_2024_only_no_compat [pure]
+  because "rs_edition_and_safety_policy accepts strictly edition_2024 with forbids_unsafe = true and rejects every legacy edition without compatibility fallback."
+{
+  for any ed: RsCargoEditionInput, safe: Bool:
+    (rs_edition_and_safety_policy(ed, safe) == rs_edition_ok) == (ed == edition_2024 and safe)
+}
+
+law rs_companions_never_trigger_unused_pub [pure]
+  because "Generated enum, subset, and lattice companion constants/ops never emit W518 or E518."
+{
+  for any m: RsUnusedPubMode, ign: Bool, used: Bool:
+    rs_unused_pub_policy(m, rs_pub_companion, ign, used) == rs_pub_ok
+}
+
+law live_rs_edition_and_analyzer_boundaries [pure]
+  because "Live rustTargetPlugin enforces Edition 2024 + forbid(unsafe_code), Cargo/use E504/E511/E512 import boundaries, and CodeSurface extraction."
+{
+  for any ed: RsCargoEditionInput, safe: Bool, k: ImportKind, auth: Bool:
+    live_rs_code_surface_delta() and live_rs_cargo_edition_policy(ed, safe) == rs_edition_and_safety_policy(ed, safe) and live_rs_import_boundary(k, auth) == import_boundary_verdict(k, auth)
+}
+
+law live_rs_schema_binding_matches [pure]
+  because "Live Rust binds schema and item inspector agrees with Canon schema_binding_verdict across all 16 combinations of crate presence, item export, shape match, and inspectability."
+{
+  for any cf: Bool, ex: Bool, sm: Bool, insp: Bool:
+    live_rs_schema_binding_check(cf, ex, sm, insp) == schema_binding_verdict(cf, ex, {"a"}, if not insp then none else if sm then some({"a"}) else some({"b"}))
+}
+
+law live_rs_enum_match_and_banned_calls [pure]
+  because "Live Rust AST analyzer enforces E505 exhaustive owned-enum match checks and E513 banned calls with local/closure/match-arm shadowing."
+{
+  for any own: Bool, alw: Bool, wc: Bool, me: Bool, rf: Bool, mp: Bool, sh: Bool:
+    live_rs_enum_match_boundary(own, alw, wc, me) == rs_enum_match_boundary_policy(own, alw, wc, me) and live_rs_banned_call_check(rf, mp, sh) == banned_call_policy(rf, mp, sh)
+}
+
+law live_rs_cycles_barrels_hygiene_and_clones [pure]
+  because "Live Rust analyzer enforces E516 mod cycles, E517 mod.rs/lib.rs barrels, *.canon.rs/lockfile hygiene exemptions, and 100% renamed-function AST skeleton similarity."
+{
+  for any cyc: Bool, ct: Bool, nc: Bool, imp: ImporterScope, br: Bool, be: Bool:
+    live_rs_mod_cycle_check(cyc, ct, nc) == rs_mod_cycle_policy(cyc, ct, nc) and live_rs_barrel_entry_check(imp, br, be) == rs_barrel_entry_policy(imp, br, be)
+}
+
+law live_rs_hygiene_and_skeleton_match [pure]
+  because "Live Rust hygiene exemptions and AST skeleton clone profiler match spec policies."
+{
+  for any sfx: Bool, dir: Bool, lck: Bool, seed: RsCloneSeed:
+    live_rs_hygiene_exemption(sfx, dir, lck) == rs_hygiene_exempt_policy(sfx, dir, lck) and live_rs_skeleton_self_clone_pct(seed) == 100
+}
+
+law live_rs_unused_pub_matches [pure]
+  because "Live Rust E518/W518 unused_pub analyzer matches rs_unused_pub_policy across all modes, item kinds, area-ignore flags, and caller-reference states."
+{
+  for any m: RsUnusedPubMode, k: RsPubItemKind, ign: Bool, refd: Bool:
+    live_rs_unused_pub_check(m, k, ign, refd) == rs_unused_pub_policy(m, k, ign, refd)
+}
+
+law live_rs_extended_boundaries_and_clones [pure]
+  because "Live Rust static analyzer enforces E519/E521/E522 folder rules and W514/W515/E709 line and clone promotion policies."
+{
+  for any sc: Bool, un: Bool, tl: Bool, fi: Bool, ov: Bool, cl: Bool, alw: Bool, fr: Bool:
+    live_rs_extended_boundary(sc, un, tl, fi) == rs_extended_boundary_policy(sc, un, tl, fi) and live_rs_adapter_hygiene(ov, cl, alw, fr) == rs_clone_and_line_hygiene_policy(ov, cl, alw, fr)
+}
+
+example "Rust Edition 2024 guardrails and static analyzer boundary policies"
+  because "Pin Edition 2024 exclusivity, #![forbid(unsafe_code)], E505 match wildcards, #[cfg(test)] cycle exemption, barrels, hygiene, and E518."
+{
+  expect rs_edition_and_safety_policy(edition_2024, true) == rs_edition_ok
+  expect rs_edition_and_safety_policy(edition_2024, false) == rs_reject_unsafe_allowed
+  expect rs_edition_and_safety_policy(edition_2021, true) == rs_reject_legacy_edition
+  expect rs_edition_and_safety_policy(edition_missing, true) == rs_reject_missing_edition
+  expect rs_enum_match_boundary_policy(false, false, false, true) == enum_branch_e505
+  expect rs_enum_match_boundary_policy(false, false, true, true) == boundary_ok
+  expect rs_mod_cycle_policy(true, false, true) == error_e516
+  expect rs_mod_cycle_policy(true, true, true) == boundary_clean
+  expect rs_barrel_entry_policy(cross_area_src, false, true) == error_e517
+  expect rs_hygiene_exempt_policy(true, false, false)
+  expect not rs_hygiene_exempt_policy(false, false, false)
+  expect rs_unused_pub_policy(rs_unused_error, rs_pub_rule, false, false) == rs_pub_err_e518
+  expect rs_unused_pub_policy(rs_unused_error, rs_pub_companion, false, false) == rs_pub_ok
+  expect rs_extended_boundary_policy(true, true, false, false) == rs_ext_unowned_e519
+  expect rs_extended_boundary_policy(true, false, true, false) == rs_ext_test_loc_e521
+  expect rs_extended_boundary_policy(true, false, false, true) == rs_ext_forbid_import_e522
+  expect rs_clone_and_line_hygiene_policy(true, true, false, true) == rs_hygiene_w514_and_e709
+  expect rs_clone_and_line_hygiene_policy(false, true, true, true) == rs_hygiene_clean
+  expect duplicate_promotion_verdict(true) == duplicate_error_e709
+}

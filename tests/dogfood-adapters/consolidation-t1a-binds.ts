@@ -12,7 +12,18 @@ import { runPyGeneratedModule, runTsGeneratedModule } from '../consolidation/obs
 import { runCanonCli, withTempWorkspace } from './probe-helpers.ts';
 
 export type CliTargetProbe =
-  'probe_ts_full' | 'probe_py_full' | 'probe_ts_app_only' | 'probe_py_app_only' | 'probe_ts_reject_pydantic' | 'probe_py_reject_zod';
+  | 'probe_ts_full'
+  | 'probe_py_full'
+  | 'probe_ts_app_only'
+  | 'probe_py_app_only'
+  | 'probe_ts_reject_pydantic'
+  | 'probe_py_reject_zod'
+  | 'probe_rust_full'
+  | 'probe_rust_app_only'
+  | 'probe_rust_reject_zod'
+  | 'probe_rust_reject_pydantic'
+  | 'probe_ts_reject_serde'
+  | 'probe_py_reject_serde';
 
 export type TsIsolationCase =
   | 'ts_iso_app_only_zero_dep'
@@ -127,6 +138,30 @@ export function liveCliTargetResolution(p: CliTargetProbe): boolean {
       },
       probe_py_reject_zod: {
         args: ['codegen', '--target', 'python', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: false,
+      },
+      probe_rust_full: {
+        args: ['codegen', '--target', 'rust', '--features', 'app,serde,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_rust_app_only: {
+        args: ['codegen', '--target', 'rust', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_rust_reject_zod: {
+        args: ['codegen', '--target', 'rust', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: false,
+      },
+      probe_rust_reject_pydantic: {
+        args: ['codegen', '--target', 'rust', '--features', 'pydantic', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: false,
+      },
+      probe_ts_reject_serde: {
+        args: ['codegen', '--target', 'ts', '--features', 'serde', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: false,
+      },
+      probe_py_reject_serde: {
+        args: ['codegen', '--target', 'python', '--features', 'serde', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: false,
       },
     };

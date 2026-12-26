@@ -1,7 +1,16 @@
 import type { SpecFile } from './ast.ts';
 import { canonicalTargetId, isKnownTargetAlias } from './target.ts';
 import type { Diagnostic, Span } from './diagnostics.ts';
-import { addDiag, fileForSpan, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
+import {
+  addDiag,
+  checkCrossPackageAreaRef,
+  checkCrossPackageTypeRef,
+  fileForSpan,
+  type AreaEnv,
+  type CheckedFileInput,
+  type CheckOptions,
+  type ProgramEnv,
+} from './env.ts';
 import { partitionAndMergeAreaFiles } from './resolver/fragments.ts';
 import { allEntitiesAllowedInArea, checkCrossAreaQualifiedTypeRefs, detectReadsCycles } from './resolver/cross-area.ts';
 import { collectAreaCrossRefs } from './resolver/cross-refs.ts';
@@ -29,8 +38,8 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
   const areas = new Map<string, AreaEnv>();
 
   // Step 1: Partition primary/fragment files, merge area specs, and create AreaEnvs
-  for (const merged of partitionAndMergeAreaFiles(inputs, diags)) {
-    const { areaName, primary, fragments, files, fileSet, mergedSpec: spec } = merged;
+  for (const merged of partitionAndMergeAreaFiles(inputs, diags, options?.originByFile)) {
+    const { areaName, originMeta, primary, fragments, files, fileSet, mergedSpec: spec } = merged;
     const file = primary.file;
 
     let importsOnly: Set<string> | null = null;
@@ -50,7 +59,7 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
           'E508',
           file,
           c.forTarget.span,
-          `Unknown target "${c.forTarget.name}" in "for ${c.forTarget.name}" binding clause (expected ts/typescript or py/python).`,
+          `Unknown target "${c.forTarget.name}" in "for ${c.forTarget.name}" binding clause (expected ts/typescript, py/python, or rs/rust).`,
           { area: areaName },
         );
       }
@@ -101,6 +110,10 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
       fragments,
       spec,
       areaName,
+      origin: originMeta.origin,
+      ...(originMeta.depKey !== undefined ? { depKey: originMeta.depKey } : {}),
+      ...(originMeta.canonicalPackageId !== undefined ? { canonicalPackageId: originMeta.canonicalPackageId } : {}),
+      ...(originMeta.depManifestCodec !== undefined ? { depManifestCodec: originMeta.depManifestCodec } : {}),
       header: spec.area,
       types: new Map(),
       callables: new Map(),
@@ -134,6 +147,12 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
         if (a.name === area.areaName) continue;
         if (!areas.has(a.name)) {
           addDiag(diags, 'E201', area.file, a.span, `Unknown area "${a.name}" in "reads" clause.`, { area: area.areaName });
+          continue;
+        }
+        const readsAreaEnv = areas.get(a.name)!;
+        const depReadsErr = checkCrossPackageAreaRef(area, readsAreaEnv, true);
+        if (depReadsErr !== null) {
+          addDiag(diags, depReadsErr.code, area.file, a.span, depReadsErr.message, { area: area.areaName });
           continue;
         }
         if (area.importsOnly !== null && !area.importsOnly.has(a.name)) {
@@ -185,6 +204,20 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
       for (const dep of area.importsOnly) {
         if (dep !== area.areaName && areas.has(dep)) {
           deps.add(dep);
+        }
+      }
+      const checkedImpOnly = new Set<string>();
+      for (const c of area.header.clauses) {
+        if (c.kind !== 'imports_only') continue;
+        for (const a of c.areas) {
+          if (a.name === area.areaName || checkedImpOnly.has(a.name)) continue;
+          checkedImpOnly.add(a.name);
+          const targetAreaEnv = areas.get(a.name);
+          if (targetAreaEnv === undefined) continue;
+          const depImpErr = checkCrossPackageAreaRef(area, targetAreaEnv, false);
+          if (depImpErr !== null) {
+            addDiag(diags, depImpErr.code, fileForSpan(area, a.span), a.span, depImpErr.message, { area: area.areaName });
+          }
         }
       }
     }
@@ -239,6 +272,15 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
   // Step 5b: Reject imported types & cross-area qualified TypeRefs that reference entity types outside `reads` closure (`E220`)
   for (const area of areaOrder) {
     for (const [symName, typeEntry] of area.importedTypes) {
+      const targetArea = program.areas.get(typeEntry.area);
+      if (targetArea !== undefined) {
+        const depTypeErr = checkCrossPackageTypeRef(area, targetArea, typeEntry, symName);
+        if (depTypeErr !== null) {
+          const span = area.importedTypeSpans.get(symName) ?? typeEntry.span;
+          addDiag(diags, depTypeErr.code, fileForSpan(area, span), span, depTypeErr.message, { area: area.areaName });
+          continue;
+        }
+      }
       if (containsEntityType(typeEntry.semType) && !allEntitiesAllowedInArea(typeEntry.semType, area)) {
         const span = area.importedTypeSpans.get(symName) ?? typeEntry.span;
         addDiag(

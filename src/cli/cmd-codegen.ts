@@ -32,6 +32,7 @@ import {
   resolveRequestedCodegenTargets,
 } from './codegen-check.ts';
 import { buildTargetLockEntries, resolveCodegenLockTargetKey, verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
+import { loadWorkspaceDependencies } from './dependencies.ts';
 import { parseCliFeaturesFlag, resolveCliCodegenTarget, validateFeaturesForTarget } from './target-resolve.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
@@ -47,6 +48,7 @@ export interface ParsedCodegenArgs {
   readonly listTargets: boolean;
   readonly draft?: boolean;
   readonly check?: boolean;
+  readonly config?: import('../core/index.ts').CanonConfig;
   readonly files: readonly string[];
   readonly filesBaseDir: string;
   readonly usedExplicitFiles: boolean;
@@ -215,7 +217,7 @@ export function executeCodegen(
 
   if (parsed.features !== undefined) {
     for (const id of resolvedTargetIds) {
-      if (id !== 'ts' && id !== 'python') continue;
+      if (id !== 'ts' && id !== 'python' && id !== 'rust') continue;
       const featCheck = validateFeaturesForTarget(id, parsed.features);
       if (!featCheck.ok) {
         console.error(`canon codegen: ${featCheck.error}`);
@@ -252,11 +254,35 @@ export function executeCodegen(
       .map(e => ({ file: e.file, ast: e.ast }));
   }
 
+  const depRes =
+    parsed.hasConfigFile && parsed.workspaceRoot !== undefined && parsed.config !== undefined
+      ? loadWorkspaceDependencies(parsed.config, parsed.workspaceRoot)
+      : undefined;
+  if (depRes !== undefined && !depRes.ok) {
+    console.error(`canon codegen: ${depRes.error}`);
+    return 2;
+  }
+  const originByFile = depRes?.ok ? depRes.originByFile : undefined;
+  if (depRes !== undefined && depRes.ok && depRes.checkedSpecs.length > 0) {
+    const seenFiles = new Set(parsedSpecs.map(s => s.file));
+    for (const s of depRes.checkedSpecs) {
+      if (!seenFiles.has(s.file)) {
+        seenFiles.add(s.file);
+        parsedSpecs.push(s);
+      }
+    }
+    for (const [k, v] of depRes.contents) {
+      if (!contents.has(k)) contents.set(k, v);
+    }
+    allDiags.push(...depRes.diagnostics);
+  }
+
   const manifestCodec = targetOptions?.ts?.codec as CodecOptions | undefined;
   const checkRes = checkProgram(parsedSpecs, {
     draft: parsed.draft === true,
     strictImportsOnly: parsed.hasConfigFile && !parsed.usedExplicitFiles,
     ...(manifestCodec !== undefined ? { manifestCodec } : {}),
+    ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
   });
   allDiags.push(...checkRes.diagnostics);
   if (allDiags.some(d => d.severity === 'error')) {
@@ -392,6 +418,7 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
   if (parsedRaw === null) return 2;
   const parsed: ParsedCodegenArgs = {
     ...parsedRaw,
+    config: cfgRes.config,
     specsDir: cfgRes.config.project.specs_dir,
     projectGenDir: cfgRes.config.project.gen_dir,
   };
@@ -420,6 +447,10 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
   if ((parsed.listTargets || resolvedSet.has('python')) && !registry.has('python')) {
     const { pythonFamilyEmitter } = await import('../targets/python/family.ts');
     registry.register(pythonFamilyEmitter);
+  }
+  if ((parsed.listTargets || resolvedSet.has('rust')) && !registry.has('rust')) {
+    const { rustFamilyEmitter } = await import('../targets/rust/family.ts');
+    registry.register(rustFamilyEmitter);
   }
   const lowerTargets = new Set(effectiveTargets.map(t => t.trim().toLowerCase()));
   if ((parsed.listTargets || lowerTargets.has('json-schema') || lowerTargets.has('jsonschema')) && !registry.has('json-schema')) {

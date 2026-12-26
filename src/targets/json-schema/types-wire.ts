@@ -32,6 +32,28 @@ export interface JsonSchemaEmitContext {
   readonly defs: Record<string, JsonSchemaObj>;
   readonly emittedDefs: Set<string>;
   readonly visiting: Set<string>;
+  readonly defNameByKey?: Map<string, string>;
+  readonly defOwnerByName?: Map<string, string>;
+}
+
+/** Resolves a collision-safe `$defs` key for a named type (unprefixed for local area types). */
+export function resolveJsonSchemaDefName(origName: string, ownerArea: string | undefined, ctx: JsonSchemaEmitContext): string {
+  const area = ownerArea ?? ctx.area.areaName;
+  if (area === ctx.area.areaName) return origName;
+  const key = `${area}::${origName}`;
+  const existing = ctx.defNameByKey?.get(key);
+  if (existing !== undefined) return existing;
+  let candidate = origName;
+  const claimedBy = ctx.defOwnerByName?.get(candidate);
+  if (claimedBy !== undefined && claimedBy !== area) {
+    candidate = `${area.replace(/[^A-Za-z0-9_]/g, '_')}__${origName}`;
+    while (ctx.defOwnerByName?.has(candidate) && ctx.defOwnerByName.get(candidate) !== area) {
+      candidate += '_';
+    }
+  }
+  ctx.defOwnerByName?.set(candidate, area);
+  ctx.defNameByKey?.set(key, candidate);
+  return candidate;
 }
 
 /** Returns a child context with `codec` updated for propagating record/variant codec options. */

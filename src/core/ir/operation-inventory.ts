@@ -32,6 +32,7 @@ export interface OperationInventoryEntry {
 const ALL_SUPPORTED: Readonly<Record<TargetFamily, OpCapabilityStatus>> = Object.freeze({
   fam_ts: 'cap_supported',
   fam_python: 'cap_supported',
+  fam_rust: 'cap_supported',
 });
 
 /** Single source of truth for all 12 tracked Canon 0.9 semantic operations. */
@@ -218,12 +219,12 @@ export function checkTargetCapabilities(usedOps: readonly PlanOpUsage[], capabil
 /** Renders a deterministic Markdown capability matrix derived directly from `OPERATION_INVENTORY`. */
 export function deriveSupportMatrix(): string {
   const header = [
-    '| Operation | Layer | TS (`fam_ts`) | Python (`fam_python`) | Owner | Findings | Gates |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| Operation | Layer | TS (`fam_ts`) | Python (`fam_python`) | Rust (`fam_rust`) | Owner | Findings | Gates |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   const rows = ORDERED_OP_IDS.map(opId => {
     const entry = OPERATION_INVENTORY[opId];
-    return `| \`${entry.id}\` | \`${entry.layer}\` | \`${entry.capabilities.fam_ts}\` | \`${entry.capabilities.fam_python}\` | \`${entry.semanticsOwner}\` | ${entry.findings.join(', ')} | ${entry.gates.join(', ')} |`;
+    return `| \`${entry.id}\` | \`${entry.layer}\` | \`${entry.capabilities.fam_ts}\` | \`${entry.capabilities.fam_python}\` | \`${entry.capabilities.fam_rust}\` | \`${entry.semanticsOwner}\` | ${entry.findings.join(', ')} | ${entry.gates.join(', ')} |`;
   });
   return [...header, ...rows].join('\n');
 }

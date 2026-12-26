@@ -10,6 +10,7 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Severity, type Span } from '../../core/diagnostics.ts';
+import { isExternalArea } from '../../core/env.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import { clauseMatchesTarget, type SourceFileInput, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
@@ -242,6 +243,7 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
   };
 
   for (const area of ctx.program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const areaCodecClause = area.header.clauses.find(c => (c as { kind: string }).kind === 'codec');
     const areaCodecLayer = parseAstCodecOpts(extractRawCodecOpts(areaCodecClause));
 

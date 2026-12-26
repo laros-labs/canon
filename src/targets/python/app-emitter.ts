@@ -6,6 +6,7 @@ import { buildNameTables } from '../../core/ir/name-tables.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { PY_KEYWORDS, type PyCompileContext } from './codegen/context.ts';
 import { emitPyPreamble } from './codegen/preamble.ts';
+import { buildPyMappedAppDepPlan } from './codegen/dep-links.ts';
 import { emitPyAppCodecDecls } from './codegen/app-codec-decls.ts';
 import { emitPyAppContracts, emitPyCodecPrimitives } from './codegen/app-contracts.ts';
 import { buildPyAppRuntime } from './codegen/app-runtime.ts';
@@ -40,6 +41,7 @@ function buildPyWireNamesWithoutCollisions(
 export function generatePythonAppCode(ctx: EmitContext): string {
   const { area, program } = ctx;
   const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
+  const codegenCfg = ctx.options?.codegen as { readonly imports?: Readonly<Record<string, string>> } | undefined;
   const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea, PY_KEYWORDS);
   const oraclePyNameByKey = new Map<string, string>();
@@ -77,6 +79,16 @@ export function generatePythonAppCode(ctx: EmitContext): string {
     `check_${areaStem}_invariants`,
     ...orderedTypes.map(td => td.tsName),
   ]);
+  const depPlan = buildPyMappedAppDepPlan(
+    area,
+    program,
+    orderedTypes,
+    wirePyNameByKey,
+    oraclePyNameByKey,
+    tables.rulesToEmit,
+    tables.queriesToEmit,
+    codegenCfg?.imports,
+  );
   const codecDeclLines: string[] = [];
   const recordFieldAliasByKey = collectNamedFieldAliasMap(area, program, wirePyNameByKey);
   emitPyAppCodecDecls(
@@ -89,6 +101,7 @@ export function generatePythonAppCode(ctx: EmitContext): string {
     area.areaName,
     usedPublicNames,
     recordFieldAliasByKey,
+    depPlan.externalTypeKeys,
   );
 
   const lines: string[] = [
@@ -96,8 +109,21 @@ export function generatePythonAppCode(ctx: EmitContext): string {
   ];
   emitPyPreamble(lines, false);
   lines.push('from types import SimpleNamespace', 'from typing import Protocol', '');
+  if (depPlan.importLines.length > 0) lines.push(...depPlan.importLines, '');
 
-  const rtOut = buildPyAppRuntime(area, program, irArea, tables, wireCtx, oracleCtx, meta, usedPublicNames);
+  const rtOut = buildPyAppRuntime(
+    area,
+    program,
+    irArea,
+    tables,
+    wireCtx,
+    oracleCtx,
+    meta,
+    usedPublicNames,
+    depPlan.externalTypeKeys,
+    depPlan.externalRuleKeys,
+    depPlan.externalQueryKeys,
+  );
   lines.push(...rtOut.oracleLines);
 
   emitPyCodecPrimitives(lines);

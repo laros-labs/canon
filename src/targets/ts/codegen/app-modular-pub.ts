@@ -8,6 +8,7 @@ import { createIrWalker } from '../../../core/ir/name-walk.ts';
 import type { IrAction, IrArea } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
 import { tsAppExportFilterActive } from '../canon_typescript.rules.canon.ts';
+import { isMappedExternalType, isPrivateOfMappedExternalArea } from './dep-external.ts';
 import { isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
 import { typeKey } from './names.ts';
 
@@ -335,7 +336,10 @@ export function applyCatalogPubVisibility(
   return prelim.map(p => {
     const e = p.entry;
     const isEmittedLocal = (td: OrderedTypeEntry): boolean =>
-      isLocallyEmittedModularType(td, e.areaName, program) && (!p.filtered || requiredTypeKeys.has(typeKey(td.areaName, td.origName)));
+      (isLocallyEmittedModularType(td, e.areaName, program, tsAppCfg?.imports) ||
+        isMappedExternalType(td, e.externalDepExports) ||
+        isPrivateOfMappedExternalArea(td, program, tsAppCfg?.imports, e.externalDepExports)) &&
+      (!p.filtered || requiredTypeKeys.has(typeKey(td.areaName, td.origName)));
     const emittedLocalCount = e.tables.orderedTypes.filter(isEmittedLocal).length;
     const emittedTypeKeys = p.filtered
       ? new Set(e.tables.orderedTypes.filter(isEmittedLocal).map(td => typeKey(td.areaName, td.origName)))

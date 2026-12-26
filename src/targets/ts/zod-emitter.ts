@@ -2,7 +2,7 @@ import { codecForType, codecForTypeEntry, resolveAreaAppCodec, wireEnumMembers }
 import { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX, type TsFamilyCodegenConfig, type TsZodCodecsMode } from '../../core/config-codegen-family.ts';
 import { resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import type { IrProgram } from '../../core/ir/types.ts';
@@ -198,13 +198,18 @@ function generateTsZodFiles(
 
   const pubOnly = cfg?.pub_only === true;
   const pubNames = collectAreaPubSurface(area).pubTypes;
+  const isPrivateOfMappedExt = (td: (typeof localSorted)[number]): boolean => {
+    if (td.areaName === area.areaName || peerCatalog === undefined) return false;
+    const depArea = program.areas.get(td.areaName);
+    return depArea !== undefined && isExternalArea(depArea) && peerCatalog.has(td.areaName);
+  };
   const exportedKeys = new Set(
     localSorted
-      .filter(td => !pubOnly || (td.areaName === area.areaName && pubNames.has(td.origName)))
+      .filter(td => (pubOnly ? td.areaName === area.areaName && pubNames.has(td.origName) : !isPrivateOfMappedExt(td)))
       .map(td => typeKey(td.areaName, td.origName)),
   );
   const emittedKeys = new Set<string>(exportedKeys);
-  if (pubOnly) {
+  if (pubOnly || localSorted.some(isPrivateOfMappedExt)) {
     const byKey = new Map(localSorted.map(td => [typeKey(td.areaName, td.origName), td] as const));
     const queue = [...exportedKeys];
     while (queue.length > 0) {
@@ -371,7 +376,8 @@ export const tsZodEmitter: CanonEmitter = {
     const codecSuffix = cfg?.zod_codec_file_suffix ?? DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX;
     const codecsMode = resolveCodecsMode(cfg);
     const defaultOut = cfg?.out_dir ?? (typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '');
-    const areas = cfg?.pub_only === true ? program.areaOrder.filter(a => collectAreaPubSurface(a).pubTypes.size > 0) : program.areaOrder;
+    const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
+    const areas = cfg?.pub_only === true ? localAreas.filter(a => collectAreaPubSurface(a).pubTypes.size > 0) : localAreas;
     const strippedIr = stripGhostIr(lowerProgram(program));
     const peerCatalog = buildZodPeerCatalog(program, strippedIr, areas, {
       wireSuffix,
@@ -380,6 +386,7 @@ export const tsZodEmitter: CanonEmitter = {
       defaultOut,
       pubOnly: cfg?.pub_only === true,
       ...(cfg?.areas !== undefined ? { areaDirs: cfg.areas } : {}),
+      ...(cfg?.imports !== undefined ? { importsCfg: cfg.imports } : {}),
       ...(options?.codec !== undefined ? { manifestCodec: options.codec as CodecOptions } : {}),
       ...(toCompatAppCfg(cfg) !== undefined ? { compatCfg: toCompatAppCfg(cfg) } : {}),
     });

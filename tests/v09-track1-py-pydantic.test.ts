@@ -366,7 +366,7 @@ pub rec type Expr depth 2 =
       expect(pyStrCode).toContain('from __future__ import annotations');
       expect(pyStrCode).toContain('ConfigDict(frozen=True, extra="forbid"');
       expect(pyStrCode).toContain('populate_by_name=True');
-      expect(pyStrCode).toContain('type PositiveInt = Annotated[int, Field(ge=1, le=1000)]');
+      expect(pyStrCode).toContain('type PositiveInt = Annotated[StrictInt, Field(ge=1, le=1000)]');
       expect(pyStrCode).toContain('type EvenPositive = Annotated[PositiveInt, Field(multiple_of=2)]');
       expect(pyStrCode).toContain('min_length=2, max_length=12');
       expect(pyStrCode).toContain('AfterValidator(_check_ResidualEvenOdd)');

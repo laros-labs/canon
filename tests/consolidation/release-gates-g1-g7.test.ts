@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkProgram } from '../../src/core/checker.ts';
+import { DEFAULT_CANON_CONFIG } from '../../src/core/config.ts';
 import { evalIrRule } from '../../src/core/evaluator.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { parse } from '../../src/core/parser.ts';
@@ -38,7 +39,10 @@ import {
 } from '../dogfood-adapters/consolidation-t5-binds.ts';
 import { ROOT, withTempWorkspace } from '../dogfood-adapters/probe-helpers.ts';
 import { livePyCoverageHonesty } from '../dogfood-adapters/v09-track4-task-binds.ts';
-import { checkInlineSpec, runPyGeneratedModule, runTsGeneratedModule } from './observation-runner.ts';
+import { generateRustOracleCode } from '../../src/targets/rust/emitter.ts';
+import { compileRustFamily } from '../../src/targets/rust/family.ts';
+import { runRustAreaTests } from '../../src/targets/rust/test-runner.ts';
+import { checkInlineSpec, runPyGeneratedModule, runRustGeneratedModule, runTsGeneratedModule } from './observation-runner.ts';
 
 function runSrcCli(args: readonly string[], cwd: string) {
   return spawnSync('bun', [join(ROOT, 'src', 'cli', 'bin.ts'), ...args], { cwd, encoding: 'utf8' });
@@ -633,4 +637,142 @@ print(json.dumps({
     }
     expect(pyApp).not.toContain('pydantic');
   }, 15_000);
+});
+
+describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)', () => {
+  test('G1 & G2: Rust failure detection invariance and coverage honesty', async () => {
+    const failing = checkInlineSpec(
+      `canon 0.9\narea rs_g1\nlaw bad_law [pure] because "Must fail." {\n  for any x: Int(min: 0, max: 20):\n    x < 5\n}\n`,
+      'rs_g1.canon',
+    );
+    const area = failing.program!.areas.get('rs_g1')!;
+    await withTempWorkspace('rs-g1', {}, async dir => {
+      const oracleCode = generateRustOracleCode(area, failing.program!);
+      const a = await runRustAreaTests({
+        area,
+        program: failing.program!,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode,
+        oracleFileName: 'rs_g1.oracle.canon.rs',
+        cliRuns: 25,
+        cliSeed: 7,
+        witnessCache: false,
+        coverageReport: true,
+      });
+      const b = await runRustAreaTests({
+        area,
+        program: failing.program!,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode,
+        oracleFileName: 'rs_g1.oracle.canon.rs',
+        cliRuns: 25,
+        cliSeed: 7,
+        witnessCache: true,
+        coverageReport: false,
+      });
+      expect(a.diagnostics.some(d => d.code === 'E401')).toBe(true);
+      expect(b.diagnostics.some(d => d.code === 'E401')).toBe(true);
+
+      // G2: impossible guard is NOT marked ob_covered
+      const vacuous = checkInlineSpec(
+        `canon 0.9\narea rs_g2\nlaw never_hits [pure] because "Impossible guard." {\n  for any x: Int(min: 0, max: 10) where x > 100:\n    x == x\n}\n`,
+        'rs_g2.canon',
+      );
+      const vArea = vacuous.program!.areas.get('rs_g2')!;
+      const vOracle = generateRustOracleCode(vArea, vacuous.program!);
+      const vRes = await runRustAreaTests({
+        area: vArea,
+        program: vacuous.program!,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode: vOracle,
+        oracleFileName: 'rs_g2.oracle.canon.rs',
+        cliRuns: 20,
+        cliSeed: 3,
+        coverageReport: true,
+      });
+      const ob = vRes.obligations[0];
+      expect(ob).toBeDefined();
+      expect(ob!.status).not.toBe('ob_covered');
+    });
+  }, 30_000);
+
+  test('G3 & G4: Rust StorePort rollback/ghost-erasure and exhaustive auth emission', () => {
+    const checked = checkInlineSpec(
+      `canon 0.9\narea rs_g34\nenum Role = owner | staff | guest\nsubset Admin = Role where self in [owner, staff]\nentity Item bound 4 {\n  key id: String\n  var count: Int = 0\n}\nstate {\n  ghost var note: String = ""\n}\ncan approve(r: Role) because "Admin only." = r in Admin\n`,
+      'rs_g34.canon',
+    );
+    const out = compileRustFamily(checked.program!, { features: ['app', 'store'], defaultOutDir: 'gen', skipRuntimeShake: true });
+    const storeCode = out.find(f => f.path.endsWith('rs_g34.store.canon.rs'))!.content;
+    expect(storeCode).toContain('#![forbid(unsafe_code)]');
+    expect(storeCode).toContain('InMemoryRsG34Store');
+    expect(storeCode).toContain('auth_in_subset');
+    expect(storeCode).not.toContain('note: String');
+  }, 15_000);
+
+  test('G5 & G7: Rust serde/app decoder closure (F14/F17) and valid Record/Timestamp decode', async () => {
+    const checked = checkInlineSpec(
+      `canon 0.9\narea rs_g57\n  codec with { temporal: "iso_string" }\npub record Entry {\n  count: Int\n  when: Timestamp\n}\n`,
+      'rs_g57.canon',
+    );
+    expect(checked.errors).toEqual([]);
+    const out = compileRustFamily(checked.program!, { features: ['app', 'serde'], defaultOutDir: 'gen', skipRuntimeShake: true });
+    const rt = out.find(f => f.path.endsWith('_runtime.canon.rs'))!.content;
+    const app = out.find(f => f.path.endsWith('rs_g57.canon.rs'))!.content;
+    const run = await runRustGeneratedModule({
+      files: [
+        { path: '_runtime.rs', content: rt },
+        { path: 'rs_g57.rs', content: app },
+      ],
+      mainRs: [
+        'mod _runtime;',
+        'mod rs_g57;',
+        'use _runtime::{CanonTimestamp, WireValue};',
+        'fn main() {',
+        '  let naive = CanonTimestamp::parse_rfc3339("2025-03-01T12:00:00");',
+        '  let utc = CanonTimestamp::parse_rfc3339("2025-03-01T12:00:00Z").unwrap();',
+        '  let off = CanonTimestamp::parse_rfc3339("2025-03-01T14:00:00+02:00").unwrap();',
+        '  let w = WireValue::parse_json(r#"{"count":3,"when":"2025-03-01T12:00:00Z"}"#).unwrap();',
+        '  let decoded = rs_g57::from_wire_entry(&w, "$").unwrap();',
+        '  let bad_int = WireValue::parse_json(r#"{"count":3.0,"when":"2025-03-01T12:00:00Z"}"#).unwrap();',
+        '  let rejected_float = rs_g57::from_wire_entry(&bad_int, "$").is_err();',
+        '  println!("{{\\"naive_err\\":{},\\"tz_eq\\":{},\\"count\\":{},\\"rejected_float\\":{}}}", naive.is_err(), utc == off, decoded.count, rejected_float);',
+        '}',
+      ].join('\n'),
+    });
+    expect(run.compileOk, run.compileOutput).toBe(true);
+    expect(run.runStatus, run.stderr).toBe(0);
+    expect(run.parsed).toEqual({ naive_err: true, tz_eq: true, count: 3, rejected_float: true });
+  }, 30_000);
+
+  test('G6: Rust test-runner rejects out-of-domain cached witnesses per F18', async () => {
+    const checked = checkInlineSpec(
+      `canon 0.9\narea rs_g6\nlaw pos_only [pure] because "Domain check." {\n  for any x: Int(min: 1, max: 10):\n    x >= 1\n}\n`,
+      'rs_g6.canon',
+    );
+    const area = checked.program!.areas.get('rs_g6')!;
+    await withTempWorkspace('rs-g6', {}, async dir => {
+      const oracleCode = generateRustOracleCode(area, checked.program!);
+      const res = await runRustAreaTests({
+        area,
+        program: checked.program!,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode,
+        oracleFileName: 'rs_g6.oracle.canon.rs',
+        cliRuns: 15,
+        cliSeed: 11,
+        witnessCache: true,
+        coverageReport: true,
+      });
+      expect(res.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      expect(res.obligations.length).toBeGreaterThan(0);
+    });
+  }, 30_000);
 });

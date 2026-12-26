@@ -1,10 +1,12 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_CANON_CONFIG, parseCanonConfig, type CanonConfig, type ChangedSourceFile, type SourceFileInput } from '../core/index.ts';
+import { DEFAULT_CANON_CONFIG, parseCanonConfig, type CanonConfig, type CanonDependencyEntry, type ChangedSourceFile, type SourceFileInput } from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
+import { configSectionInherits } from './canon_cli_workspace.rules.canon.ts';
+import { resolveInheritedDepEntry } from './canon_cli.rules.canon.ts';
 import { bunGlobFilesSync } from './runtime-primitives.ts';
-import { resolveMemberExtendsConfig } from './workspace-members.ts';
+import { findWorkspaceRootManifest, resolveMemberExtendsConfig } from './workspace-members.ts';
 import {
   listGitTreeBlobs,
   parseGitNameStatusZ,
@@ -101,13 +103,90 @@ export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string):
     targetPath = ancestorConfig;
   }
 
+function stampDeclaredInDir(
+  deps: Readonly<Record<string, CanonDependencyEntry>>,
+  manifestDir: string,
+): Record<string, CanonDependencyEntry> {
+  const out: Record<string, CanonDependencyEntry> = Object.create(null) as Record<string, CanonDependencyEntry>;
+  const absDir = resolve(manifestDir);
+  for (const [k, entry] of Object.entries(deps)) {
+    out[k] = entry.declaredInDir !== undefined ? entry : { ...entry, declaredInDir: absDir };
+  }
+  return out;
+}
+
+function resolveInheritedDependencies(
+  manifestPath: string,
+  config: CanonConfig,
+  visited: ReadonlySet<string> = new Set(),
+): Readonly<Record<string, CanonDependencyEntry>> {
+  const absManifest = resolve(manifestPath);
+  const manifestDir = dirname(absManifest);
+  const localDeps = stampDeclaredInDir(config.dependencies ?? {}, manifestDir);
+  const ext = config.extends;
+  if (ext === undefined || ext === false || !configSectionInherits('sec_dependencies')) {
+    return localDeps;
+  }
+
+  let selfCanon = absManifest;
+  try {
+    selfCanon = realpathSync(absManifest);
+  } catch {
+    // keep resolved path
+  }
+  const rawTarget = ext === '//' ? findWorkspaceRootManifest(dirname(manifestDir)) : resolve(manifestDir, ext);
+  if (rawTarget === null) return localDeps;
+  let targetPath = rawTarget;
+  try {
+    if (statSync(rawTarget).isDirectory()) targetPath = join(rawTarget, 'canon.toml');
+  } catch {
+    // keep rawTarget
+  }
+  if (!existsSync(targetPath)) return localDeps;
+  let targetCanon = resolve(targetPath);
+  try {
+    targetCanon = realpathSync(targetCanon);
+  } catch {
+    // keep resolved path
+  }
+  if (targetCanon === selfCanon || visited.has(targetCanon)) return localDeps;
+
+  const nextVisited = new Set(visited);
+  nextVisited.add(selfCanon);
+  const parentCfg = parseCanonConfig(readFileSync(targetPath, 'utf8'));
+  const rootDeps = resolveInheritedDependencies(targetPath, parentCfg, nextVisited);
+
+  const merged: Record<string, CanonDependencyEntry> = Object.create(null) as Record<string, CanonDependencyEntry>;
+  const allKeys = new Set([...Object.keys(rootDeps), ...Object.keys(localDeps)]);
+  for (const key of allKeys) {
+    const inRoot = Object.hasOwn(rootDeps, key);
+    const inMember = Object.hasOwn(localDeps, key);
+    const winner = resolveInheritedDepEntry(true, inRoot, inMember);
+    if (winner === 'dep_win_member') merged[key] = localDeps[key]!;
+    else if (winner === 'dep_win_root') merged[key] = rootDeps[key]!;
+  }
+  return merged;
+}
+
   const workspaceRoot = dirname(targetPath);
   try {
     const rawText = readFileSync(targetPath, 'utf8');
     const parsedConfig = parseCanonConfig(rawText);
-    const extRes = resolveMemberExtendsConfig(targetPath, rawText, parsedConfig);
+    const stampedParsed: CanonConfig = {
+      ...parsedConfig,
+      dependencies: stampDeclaredInDir(parsedConfig.dependencies ?? {}, workspaceRoot),
+    };
+    const extRes = resolveMemberExtendsConfig(targetPath, rawText, stampedParsed);
     if (!extRes.ok) return fail(extRes.error, true, workspaceRoot);
-    return { ok: true, config: extRes.config, hasConfigFile: true, configFileName, workspaceRoot, restArgs };
+    const mergedDeps = resolveInheritedDependencies(targetPath, stampedParsed);
+    return {
+      ok: true,
+      config: { ...extRes.config, dependencies: mergedDeps },
+      hasConfigFile: true,
+      configFileName,
+      workspaceRoot,
+      restArgs,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return fail(`Failed to parse config "${targetPath}": ${msg}`, true, workspaceRoot);
@@ -150,6 +229,7 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
 }
 
 const PYTHON_SKIP_DIRS = new Set(['.venv', 'venv', '__pycache__', '.pytest_cache', '.hypothesis', '.mypy_cache', '.ruff_cache']);
+const RUST_SKIP_DIRS = new Set(['target']);
 
 /** Returns `true` when `targetId` selects the built-in Python target plugin. */
 export function isPythonTargetId(targetId: string): boolean {
@@ -157,24 +237,34 @@ export function isPythonTargetId(targetId: string): boolean {
   return clean === 'python' || clean === 'py';
 }
 
-function isTargetSourcePath(filePath: string, isPython: boolean): boolean {
+/** Returns `true` when `targetId` selects the built-in Rust target plugin. */
+export function isRustTargetId(targetId: string): boolean {
+  const clean = targetId.trim().toLowerCase();
+  return clean === 'rust' || clean === 'rs';
+}
+
+function isTargetSourcePath(filePath: string, isPython: boolean, isRust = false): boolean {
   if (isPython) return filePath.endsWith('.py');
+  if (isRust) return filePath.endsWith('.rs');
   return /\.(ts|tsx|mts|cts)$/.test(filePath) && !filePath.endsWith('.d.ts');
 }
 
-function shouldSkipTargetDir(name: string, isPython: boolean): boolean {
+function shouldSkipTargetDir(name: string, isPython: boolean, isRust = false): boolean {
   if (name === 'node_modules' || name === '.git' || name === 'dist' || name === '.canon' || name.startsWith('.tmp-')) {
     return true;
   }
-  return isPython && PYTHON_SKIP_DIRS.has(name);
+  if (isPython && PYTHON_SKIP_DIRS.has(name)) return true;
+  if (isRust && RUST_SKIP_DIRS.has(name)) return true;
+  return false;
 }
 
 /**
- * Walks target-language workspace source files (`.ts`/`.tsx`/`.mts`/`.cts` for TS, `.py` for Python),
- * skipping dependency/cache directories and generated oracle output (`gen_dir`).
+ * Walks target-language workspace source files (`.ts`/`.tsx`/`.mts`/`.cts` for TS, `.py` for Python, `.rs` for Rust),
+ * skipping dependency/cache/build directories and generated oracle output (`gen_dir`).
  */
 export function collectWorkspaceTargetFiles(cwd: string, genDir: string, targetId: string): SourceFileInput[] {
   const isPython = isPythonTargetId(targetId);
+  const isRust = isRustTargetId(targetId);
   const out: SourceFileInput[] = [];
   const skipPrefix = toPosixRel(genDir);
 
@@ -186,14 +276,14 @@ export function collectWorkspaceTargetFiles(cwd: string, genDir: string, targetI
       return;
     }
     for (const entry of entries) {
-      if (shouldSkipTargetDir(entry.name, isPython)) continue;
+      if (shouldSkipTargetDir(entry.name, isPython, isRust)) continue;
       const abs = join(absDir, entry.name);
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
       if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) continue;
       if (entry.isDirectory()) {
         if (existsSync(join(abs, 'canon.toml'))) continue;
         walk(abs, rel);
-      } else if (entry.isFile() && isTargetSourcePath(entry.name, isPython)) {
+      } else if (entry.isFile() && isTargetSourcePath(entry.name, isPython, isRust)) {
         try {
           out.push({ path: rel, content: readFileSync(abs, 'utf8') });
         } catch {
@@ -347,6 +437,7 @@ export function readChangedTargetFiles(
   | { readonly ok: true; readonly files: readonly ChangedSourceFile[] }
   | { readonly ok: false; readonly error: string; readonly files: readonly ChangedSourceFile[] } {
   const isPython = isPythonTargetId(targetId);
+  const isRust = isRustTargetId(targetId);
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
   const diffRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', baseRef]);
   if (!diffRes.ok) {
@@ -359,12 +450,12 @@ export function readChangedTargetFiles(
 
   const byRepoRel = new Map<string, string | undefined>();
   for (const ch of parseGitNameStatusZ(diffRes.stdout)) {
-    if (isTargetSourcePath(ch.repoRel, isPython)) {
+    if (isTargetSourcePath(ch.repoRel, isPython, isRust)) {
       byRepoRel.set(ch.repoRel, ch.status.startsWith('R') ? ch.oldRepoRel : undefined);
     }
   }
   for (const p of untrackedRes.stdout.split('\0')) {
-    if (p.length > 0 && isTargetSourcePath(p, isPython) && !byRepoRel.has(p)) {
+    if (p.length > 0 && isTargetSourcePath(p, isPython, isRust) && !byRepoRel.has(p)) {
       byRepoRel.set(p, undefined);
     }
   }
@@ -375,6 +466,7 @@ export function readChangedTargetFiles(
     const oldRepoRel = byRepoRel.get(repoRel);
     if (repoRel === '.canon' || repoRel.startsWith('.canon/')) continue;
     if (isPython && repoRel.split('/').some(seg => PYTHON_SKIP_DIRS.has(seg))) continue;
+    if (isRust && repoRel.split('/').some(seg => RUST_SKIP_DIRS.has(seg))) continue;
     if (skipPrefix !== '' && (repoRel === skipPrefix || repoRel.startsWith(`${skipPrefix}/`))) continue;
     if (isInsideNestedCanonWorkspace(join(repoRoot, repoRel), cwd)) continue;
     const wsRel = fromRepoRelToCwd(cwd, repoRoot, repoRel);

@@ -11,13 +11,39 @@ import {
   type EmittedFile,
 } from '../core/index.ts';
 
+import { depMutationInvalidatesConsumer } from './canon_cli.rules.canon.ts';
+import type { DepDigestInput } from './dependencies.ts';
+
 function normalizeLf(content: string): string {
   return content.replaceAll('\r\n', '\n');
 }
 
-/** Returns true when a `canon.lock.json` target key is feature-scoped (e.g. `ts:zod`, `python:pydantic`). */
+/** Returns true when upstream dependency `.canon` spec or `[codec]` digests changed in a way that invalidates lock outputs. */
+export function hasDependencyLockInvalidation(
+  prev: readonly DepDigestInput[],
+  next: readonly DepDigestInput[],
+): boolean {
+  const prevByPkg = new Map(prev.map(d => [d.canonicalPackageId, d]));
+  const nextByPkg = new Map(next.map(d => [d.canonicalPackageId, d]));
+  let specChanged = prevByPkg.size !== nextByPkg.size;
+  let codecChanged = false;
+  for (const [pkgId, n] of nextByPkg) {
+    const p = prevByPkg.get(pkgId);
+    if (p === undefined) {
+      specChanged = true;
+      continue;
+    }
+    if (p.codecDigest !== n.codecDigest) codecChanged = true;
+    const pSpecs = p.specFileDigests.map(s => `${s.file}:${s.sha256}`).join('\n');
+    const nSpecs = n.specFileDigests.map(s => `${s.file}:${s.sha256}`).join('\n');
+    if (pSpecs !== nSpecs) specChanged = true;
+  }
+  return depMutationInvalidatesConsumer(specChanged, codecChanged, false);
+}
+
+/** Returns true when a `canon.lock.json` target key is feature-scoped (e.g. `ts:zod`, `python:pydantic`, `rust:serde`). */
 export function isFeatureScopedLockKey(key: string): boolean {
-  return /^(ts|python):[a-z0-9_+]+$/.test(key);
+  return /^(ts|python|rust):[a-z0-9_+]+$/.test(key);
 }
 
 function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
@@ -26,14 +52,14 @@ function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
   return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
-/** Resolves the `canon.lock.json` target key, preserving `ts`/`python` for default runs and scoping overrides (`ts:zod`). */
+/** Resolves the `canon.lock.json` target key, preserving `ts`/`python`/`rust` for default runs and scoping overrides (`ts:zod`, `rust:serde`). */
 export function resolveCodegenLockTargetKey(
   targetId: string,
   cliFeatures: readonly string[] | undefined,
   manifestFeatures: readonly string[] | undefined,
   usedExplicitOutDir: boolean,
 ): string {
-  if (targetId !== 'ts' && targetId !== 'python') return targetId;
+  if (targetId !== 'ts' && targetId !== 'python' && targetId !== 'rust') return targetId;
   if (
     !usedExplicitOutDir &&
     (cliFeatures === undefined || (manifestFeatures !== undefined && sameFeatures(cliFeatures, manifestFeatures)))

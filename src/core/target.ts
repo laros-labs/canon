@@ -110,13 +110,16 @@ export function canonicalTargetId(raw: string): string {
   if (clean === 'py' || clean === 'python') {
     return 'python';
   }
+  if (clean === 'rs' || clean === 'rust') {
+    return 'rust';
+  }
   return clean;
 }
 
 /** Returns `true` when `raw` matches any known built-in Canon target/emitter alias. */
 export function isKnownTargetAlias(raw: string): boolean {
   const canon = canonicalTargetId(raw);
-  return canon === 'typescript' || canon === 'python';
+  return canon === 'typescript' || canon === 'python' || canon === 'rust';
 }
 
 /** Returns `true` when a `binds ...` clause's optional `for <target>` applies to `activeTarget`. */
@@ -124,10 +127,17 @@ export function clauseMatchesTarget(clauseTarget: string | undefined, activeTarg
   const canonActive = canonicalTargetId(activeTarget);
   const canonClause = clauseTarget === undefined ? undefined : canonicalTargetId(clauseTarget);
   if (
-    (canonActive === 'typescript' || canonActive === 'python') &&
-    (canonClause === undefined || canonClause === 'typescript' || canonClause === 'python')
+    (canonActive === 'typescript' || canonActive === 'python' || canonActive === 'rust') &&
+    (canonClause === undefined || canonClause === 'typescript' || canonClause === 'python' || canonClause === 'rust')
   ) {
-    const q = canonClause === undefined ? 'unqualified' : canonClause === 'typescript' ? 'for_typescript' : 'for_python';
+    const q =
+      canonClause === undefined
+        ? 'unqualified'
+        : canonClause === 'typescript'
+          ? 'for_typescript'
+          : canonClause === 'python'
+            ? 'for_python'
+            : 'for_rust';
     return clauseMatchesTargetPolicy(q, canonActive);
   }
   return canonClause === undefined || canonClause === canonActive;

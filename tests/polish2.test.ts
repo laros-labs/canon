@@ -703,6 +703,9 @@ describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
 
       const srcCli = join(ROOT, 'src/cli/bin.ts');
       writeFileSync(join(tmpPkg, 'canon.toml'), '[project]\ntarget = "rust"\n', 'utf8');
+      expect(spawnSync(process.execPath, [srcCli, 'check'], { cwd: tmpPkg, encoding: 'utf8' }).status).toBe(0);
+
+      writeFileSync(join(tmpPkg, 'canon.toml'), '[project]\ntarget = "cobol"\n', 'utf8');
       const unkTarget = spawnSync(process.execPath, [srcCli, 'check'], { cwd: tmpPkg, encoding: 'utf8' });
       expect(unkTarget.status).toBe(2);
       expect(unkTarget.stderr).toContain('Unknown target plugin');

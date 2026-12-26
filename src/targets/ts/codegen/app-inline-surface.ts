@@ -2,7 +2,7 @@ import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
 import type { TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
-import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../../core/env.ts';
 import { lowerProgram } from '../../../core/ir/lower.ts';
 import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
@@ -40,7 +40,8 @@ export interface InlineAreaSurface {
 
 /** Filters areas emitted by inline monolithic `ts-app` codegen under `exports` visibility. */
 export function resolveInlineEmittedAreas(program: ProgramEnv, tsAppCfg?: TsFamilyCodegenConfig): readonly AreaEnv[] {
-  return tsAppCfg?.exports === 'pub_only' ? program.areaOrder.filter(area => collectAreaPubSurface(area).areaHasPub) : program.areaOrder;
+  const localAreas = program.areaOrder.filter(area => !isExternalArea(area));
+  return tsAppCfg?.exports === 'pub_only' ? localAreas.filter(area => collectAreaPubSurface(area).areaHasPub) : localAreas;
 }
 
 /** Resolves naming, codec metadata, visibility filter, and companion names for inline `ts-app` emission. */

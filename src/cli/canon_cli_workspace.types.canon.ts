@@ -30,8 +30,8 @@ export const MEMBER_EXTENDS_VERDICT_MEMBERS: readonly ["ext_inherit", "ext_opt_o
 export function decodeMemberExtendsVerdict(raw: unknown): DecodeResult<MemberExtendsVerdict> { return _runDecoder(_dec_MemberExtendsVerdict, raw); }
 export function assertMemberExtendsVerdict(raw: unknown): MemberExtendsVerdict { return _runAsserter("MemberExtendsVerdict", decodeMemberExtendsVerdict, raw); }
 
-export type ConfigSectionKey = "sec_codec" | "sec_hygiene" | "sec_governance" | "sec_boundaries" | "sec_verification" | "sec_hook" | "sec_targets" | "sec_specs_dir" | "sec_gen_dir" | "sec_codegen";
-export const CONFIG_SECTION_KEY_MEMBERS: readonly ["sec_codec", "sec_hygiene", "sec_governance", "sec_boundaries", "sec_verification", "sec_hook", "sec_targets", "sec_specs_dir", "sec_gen_dir", "sec_codegen"] = /* @__PURE__ */ Object.freeze(["sec_codec", "sec_hygiene", "sec_governance", "sec_boundaries", "sec_verification", "sec_hook", "sec_targets", "sec_specs_dir", "sec_gen_dir", "sec_codegen"] as const);
+export type ConfigSectionKey = "sec_codec" | "sec_hygiene" | "sec_governance" | "sec_boundaries" | "sec_verification" | "sec_hook" | "sec_targets" | "sec_dependencies" | "sec_specs_dir" | "sec_gen_dir" | "sec_codegen";
+export const CONFIG_SECTION_KEY_MEMBERS: readonly ["sec_codec", "sec_hygiene", "sec_governance", "sec_boundaries", "sec_verification", "sec_hook", "sec_targets", "sec_dependencies", "sec_specs_dir", "sec_gen_dir", "sec_codegen"] = /* @__PURE__ */ Object.freeze(["sec_codec", "sec_hygiene", "sec_governance", "sec_boundaries", "sec_verification", "sec_hook", "sec_targets", "sec_dependencies", "sec_specs_dir", "sec_gen_dir", "sec_codegen"] as const);
 export function decodeConfigSectionKey(raw: unknown): DecodeResult<ConfigSectionKey> { return _runDecoder(_dec_ConfigSectionKey, raw); }
 export function assertConfigSectionKey(raw: unknown): ConfigSectionKey { return _runAsserter("ConfigSectionKey", decodeConfigSectionKey, raw); }
 
@@ -47,7 +47,7 @@ type _O_MemberFilterVerdict = "member_included" | "member_excluded" | "member_un
 type _O_WorkspaceValidationVerdict = "ws_valid" | "ws_reject_empty_members" | "ws_reject_traversal" | "ws_reject_absolute_path" | "ws_reject_nested_workspace";
 type _O_ExtendsSource = "ext_absent" | "ext_false" | "ext_workspace_root" | "ext_relative_path";
 type _O_MemberExtendsVerdict = "ext_inherit" | "ext_opt_out" | "ext_reject_missing_target" | "ext_reject_cycle";
-type _O_ConfigSectionKey = "sec_codec" | "sec_hygiene" | "sec_governance" | "sec_boundaries" | "sec_verification" | "sec_hook" | "sec_targets" | "sec_specs_dir" | "sec_gen_dir" | "sec_codegen";
+type _O_ConfigSectionKey = "sec_codec" | "sec_hygiene" | "sec_governance" | "sec_boundaries" | "sec_verification" | "sec_hook" | "sec_targets" | "sec_dependencies" | "sec_specs_dir" | "sec_gen_dir" | "sec_codegen";
 type _O_MemberSelectVerdict = "select_ok" | "select_all" | "select_reject_no_match";
 const _mapTo_TestCliExitCode: Readonly<Record<string, _O_TestCliExitCode>> = { test_ok_0: "test_ok_0", test_failure_1: "test_failure_1", test_usage_2: "test_usage_2", test_crash_3: "test_crash_3" };
 function _dec_TestCliExitCode(raw: unknown, path: string, errs: DecodeError[]): TestCliExitCode { return _dEnum(raw, path, errs, _mapTo_TestCliExitCode, TEST_CLI_EXIT_CODE_MEMBERS, "TestCliExitCode") as TestCliExitCode; }
@@ -59,7 +59,7 @@ const _mapTo_ExtendsSource: Readonly<Record<string, _O_ExtendsSource>> = { ext_a
 function _dec_ExtendsSource(raw: unknown, path: string, errs: DecodeError[]): ExtendsSource { return _dEnum(raw, path, errs, _mapTo_ExtendsSource, EXTENDS_SOURCE_MEMBERS, "ExtendsSource") as ExtendsSource; }
 const _mapTo_MemberExtendsVerdict: Readonly<Record<string, _O_MemberExtendsVerdict>> = { ext_inherit: "ext_inherit", ext_opt_out: "ext_opt_out", ext_reject_missing_target: "ext_reject_missing_target", ext_reject_cycle: "ext_reject_cycle" };
 function _dec_MemberExtendsVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberExtendsVerdict { return _dEnum(raw, path, errs, _mapTo_MemberExtendsVerdict, MEMBER_EXTENDS_VERDICT_MEMBERS, "MemberExtendsVerdict") as MemberExtendsVerdict; }
-const _mapTo_ConfigSectionKey: Readonly<Record<string, _O_ConfigSectionKey>> = { sec_codec: "sec_codec", sec_hygiene: "sec_hygiene", sec_governance: "sec_governance", sec_boundaries: "sec_boundaries", sec_verification: "sec_verification", sec_hook: "sec_hook", sec_targets: "sec_targets", sec_specs_dir: "sec_specs_dir", sec_gen_dir: "sec_gen_dir", sec_codegen: "sec_codegen" };
+const _mapTo_ConfigSectionKey: Readonly<Record<string, _O_ConfigSectionKey>> = { sec_codec: "sec_codec", sec_hygiene: "sec_hygiene", sec_governance: "sec_governance", sec_boundaries: "sec_boundaries", sec_verification: "sec_verification", sec_hook: "sec_hook", sec_targets: "sec_targets", sec_dependencies: "sec_dependencies", sec_specs_dir: "sec_specs_dir", sec_gen_dir: "sec_gen_dir", sec_codegen: "sec_codegen" };
 function _dec_ConfigSectionKey(raw: unknown, path: string, errs: DecodeError[]): ConfigSectionKey { return _dEnum(raw, path, errs, _mapTo_ConfigSectionKey, CONFIG_SECTION_KEY_MEMBERS, "ConfigSectionKey") as ConfigSectionKey; }
 const _mapTo_MemberSelectVerdict: Readonly<Record<string, _O_MemberSelectVerdict>> = { select_ok: "select_ok", select_all: "select_all", select_reject_no_match: "select_reject_no_match" };
 function _dec_MemberSelectVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberSelectVerdict { return _dEnum(raw, path, errs, _mapTo_MemberSelectVerdict, MEMBER_SELECT_VERDICT_MEMBERS, "MemberSelectVerdict") as MemberSelectVerdict; }

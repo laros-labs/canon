@@ -8,11 +8,15 @@
 import {
   DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX,
   PY_FEATURE_NAMES,
+  RUST_FEATURE_NAMES,
   TS_FEATURE_NAMES,
   parsePythonFamilyCodegenConfig,
+  parseRustFamilyCodegenConfig,
   parseTsFamilyCodegenConfig,
   type PyFeatureName,
   type PythonFamilyCodegenConfig,
+  type RustFamilyCodegenConfig,
+  type RustFeatureName,
   type TsAppExportMode,
   type TsAppFunctionCase,
   type TsAppRuntimeMode,
@@ -30,6 +34,11 @@ import {
   DEFAULT_PY_PYDANTIC_PUB_ONLY,
   DEFAULT_PY_STORE_FILE_SUFFIX,
   DEFAULT_PY_STORE_PUB_ONLY,
+  DEFAULT_RS_ADAPTER_FILE_SUFFIX,
+  DEFAULT_RS_FILE_SUFFIX,
+  DEFAULT_RS_ORACLE_FILE_SUFFIX,
+  DEFAULT_RS_SERDE_FILE_SUFFIX,
+  DEFAULT_RS_STORE_FILE_SUFFIX,
   DEFAULT_TS_ADAPTER_FILE_SUFFIX,
   DEFAULT_TS_ADAPTER_PUB_ONLY,
   DEFAULT_TS_APP_FILE_SUFFIX,
@@ -51,6 +60,11 @@ export {
   DEFAULT_PY_PYDANTIC_PUB_ONLY,
   DEFAULT_PY_STORE_FILE_SUFFIX,
   DEFAULT_PY_STORE_PUB_ONLY,
+  DEFAULT_RS_ADAPTER_FILE_SUFFIX,
+  DEFAULT_RS_FILE_SUFFIX,
+  DEFAULT_RS_ORACLE_FILE_SUFFIX,
+  DEFAULT_RS_SERDE_FILE_SUFFIX,
+  DEFAULT_RS_STORE_FILE_SUFFIX,
   DEFAULT_TS_ADAPTER_FILE_SUFFIX,
   DEFAULT_TS_ADAPTER_PUB_ONLY,
   DEFAULT_TS_APP_FILE_SUFFIX,
@@ -62,11 +76,15 @@ export {
   DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX,
   DEFAULT_TS_ZOD_PUB_ONLY,
   PY_FEATURE_NAMES,
+  RUST_FEATURE_NAMES,
   TS_FEATURE_NAMES,
   parsePythonFamilyCodegenConfig,
+  parseRustFamilyCodegenConfig,
   parseTsFamilyCodegenConfig,
   type PyFeatureName,
   type PythonFamilyCodegenConfig,
+  type RustFamilyCodegenConfig,
+  type RustFeatureName,
   type TsAppExportMode,
   type TsAppFunctionCase,
   type TsAppRuntimeMode,
@@ -81,11 +99,12 @@ export {
 export interface CodegenConfig {
   readonly ts?: TsFamilyCodegenConfig;
   readonly python?: PythonFamilyCodegenConfig;
+  readonly rust?: RustFamilyCodegenConfig;
 }
 
 export const DEFAULT_CODEGEN_CONFIG: CodegenConfig = {};
 
-const ALLOWED_CODEGEN_KEYS = new Set(['ts', 'python']);
+const ALLOWED_CODEGEN_KEYS = new Set(['ts', 'python', 'rust']);
 
 const LEGACY_SECTION_HINTS: Readonly<Record<string, { readonly section: string; readonly feature: string }>> = Object.freeze({
   ts_app: { section: '[codegen.ts]', feature: 'app' },
@@ -96,9 +115,13 @@ const LEGACY_SECTION_HINTS: Readonly<Record<string, { readonly section: string; 
   py_pydantic: { section: '[codegen.python]', feature: 'pydantic' },
   py_store: { section: '[codegen.python]', feature: 'store' },
   py_adapter: { section: '[codegen.python]', feature: 'adapter' },
+  rs_app: { section: '[codegen.rust]', feature: 'app' },
+  rs_serde: { section: '[codegen.rust]', feature: 'serde' },
+  rs_store: { section: '[codegen.rust]', feature: 'store' },
+  rs_adapter: { section: '[codegen.rust]', feature: 'adapter' },
 });
 
-/** Parses and validates the `[codegen]` table in `canon.toml` under Option A (`ts` / `python`). */
+/** Parses and validates the `[codegen]` table in `canon.toml` under Option A (`ts` / `python` / `rust`). */
 export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenConfig {
   if (raw === undefined) return DEFAULT_CODEGEN_CONFIG;
   const codegenT = asTable(raw, 'codegen');
@@ -113,7 +136,12 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
   assertKnownKeys(codegenT, ALLOWED_CODEGEN_KEYS, 'codegen');
   const ts = codegenT.ts !== undefined ? parseTsFamilyCodegenConfig(codegenT.ts) : undefined;
   const python = codegenT.python !== undefined ? parsePythonFamilyCodegenConfig(codegenT.python) : undefined;
-  return { ...(ts !== undefined ? { ts } : {}), ...(python !== undefined ? { python } : {}) };
+  const rust = codegenT.rust !== undefined ? parseRustFamilyCodegenConfig(codegenT.rust) : undefined;
+  return {
+    ...(ts !== undefined ? { ts } : {}),
+    ...(python !== undefined ? { python } : {}),
+    ...(rust !== undefined ? { rust } : {}),
+  };
 }
 
 /** Computes wire enum variant overrides by stripping an explicit prefix or an unambiguous common `prefix_`. */
@@ -184,6 +212,7 @@ export function collectCodegenOutputDirs(config: {
   };
   addFamilyCfg(config.codegen.ts);
   addFamilyCfg(config.codegen.python);
+  addFamilyCfg(config.codegen.rust);
   return [...dirs].sort();
 }
 

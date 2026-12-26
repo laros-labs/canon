@@ -6,6 +6,7 @@ import {
   clauseMatchesTarget,
   formatCoverageReportHuman,
   formatDiagnosticsJson,
+  isExternalArea,
   resolveWorkspaceTargets,
   serializeCoverageJson,
   type Diagnostic,
@@ -15,6 +16,7 @@ import {
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
+import { loadWorkspaceDependencies } from './dependencies.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import {
   coverageFlagOutcome,
@@ -27,9 +29,10 @@ import type { CoverageFlagOutcome, WitnessCacheCliMode } from './canon_cli.types
 import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
+import { executeRustAreasTestRun } from './test-rust.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
 import { collectWitnessFiles, validateLoadedWitnesses } from './witness-loader.ts';
-import { isPythonTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
+import { isPythonTargetId, isRustTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 export interface CanonTestAreaRunnerHooks {
@@ -83,8 +86,8 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   const activeTargets = resolveWorkspaceTargets(cfgRes.config, cliTargets);
   for (const t of activeTargets) {
     const clean = t.trim().toLowerCase();
-    if (!isPythonTargetId(clean) && clean !== 'typescript' && clean !== 'ts' && clean !== 'ts-oracle') {
-      console.error(`canon test: Unknown target plugin "${t}". Available target(s): typescript, python`);
+    if (!isPythonTargetId(clean) && !isRustTargetId(clean) && clean !== 'typescript' && clean !== 'ts' && clean !== 'ts-oracle') {
+      console.error(`canon test: Unknown target plugin "${t}". Available target(s): typescript, python, rust`);
       return 2;
     }
   }
@@ -188,21 +191,55 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     return sel.exitCode;
   }
 
-  const { contents, parsedSpecs, activeAreaNames, isNarrowed } = sel;
+  const { contents, activeAreaNames, isNarrowed } = sel;
+  const parsedSpecs = [...sel.parsedSpecs];
   const specContents = new Map(contents);
   const allDiags: Diagnostic[] = [...sel.parseDiags];
+
+  const depRes = cfgRes.hasConfigFile ? loadWorkspaceDependencies(cfgRes.config, cfgRes.workspaceRoot) : undefined;
+  if (depRes !== undefined && !depRes.ok) {
+    console.error(`canon test: ${depRes.error}`);
+    return 2;
+  }
+  const originByFile = depRes?.ok ? depRes.originByFile : undefined;
+  const depDigestInputs = depRes?.ok ? depRes.depDigestInputs : undefined;
+  if (depRes !== undefined && depRes.ok && depRes.checkedSpecs.length > 0) {
+    const seenFiles = new Set(parsedSpecs.map(s => s.file));
+    for (const s of depRes.checkedSpecs) {
+      if (!seenFiles.has(s.file)) {
+        seenFiles.add(s.file);
+        parsedSpecs.push(s);
+      }
+    }
+    for (const [k, v] of depRes.contents) {
+      if (!contents.has(k)) contents.set(k, v);
+      if (!specContents.has(k)) specContents.set(k, v);
+    }
+    allDiags.push(...depRes.diagnostics);
+  }
 
   const shouldEmitTestDiag = (d: Diagnostic): boolean => {
     const isHygieneWarn = d.severity !== 'error' && (d.code === 'W514' || d.code === 'W515');
     return testEmitsHygieneCode(true, isHygieneWarn) && testEmitsDiagnostic(isHygieneWarn, quietWarnings, d.severity === 'error');
   };
 
-  const checkRes = checkProgram(parsedSpecs, { draft, strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed });
+  const checkRes = checkProgram(parsedSpecs, {
+    draft,
+    strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
+    ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
+  });
   for (const d of checkRes.diagnostics) {
     if (isNarrowed && d.severity !== 'error' && d.area !== undefined && !activeAreaNames.has(d.area)) continue;
     if (!shouldEmitTestDiag(d)) continue;
     allDiags.push(d);
   }
+
+  const localActiveAreaNames = new Set(
+    [...activeAreaNames].filter(name => {
+      const areaEnv = checkRes.program.areas.get(name);
+      return areaEnv === undefined || !isExternalArea(areaEnv);
+    }),
+  );
 
   const targetRes = await runTargetAnalysisChecks({
     hasConfigFile: cfgRes.hasConfigFile,
@@ -213,6 +250,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     targets: cliTargets,
     skipHygiene: true,
     skipImportBoundaries: isNarrowed,
+    ...(depDigestInputs !== undefined && depDigestInputs.length > 0 ? { depDigestInputs } : {}),
   });
   if (!targetRes.ok) {
     console.error(`canon test: ${targetRes.error}`);
@@ -278,10 +316,39 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   try {
     await withWorkspaceLockSlot(cfgRes.workspaceRoot, cfgRes.config.verification.max_parallel_slots, async () => {
       for (const targetId of activeTargets) {
+        if (canonicalTargetId(targetId) === 'rust') {
+          totalRuns += await executeRustAreasTestRun({
+            program: checkRes.program,
+            activeAreaNames: localActiveAreaNames,
+            config: cfgRes.config,
+            workspaceRoot: cfgRes.workspaceRoot,
+            outGenDir,
+            selectedAdapters,
+            ...(cliRuns !== undefined ? { cliRuns } : {}),
+            ...(cliSeed !== undefined ? { cliSeed } : {}),
+            ...(draft ? { draft: true } : {}),
+            ...(concurrency ? { concurrency: true } : {}),
+            ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+            ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+            ...(coverageEnabled ? { coverageEnabled: true } : {}),
+            ...(!json ? { progress: true } : {}),
+            witnesses,
+            allDiags,
+            crashes,
+            onResolvedW411: stripResolvedAreaW411,
+            onObligationOutcomes: outcomes => {
+              obligationOutcomes.push(...outcomes);
+            },
+            onTelemetry: t => {
+              totalConcurrencyTrials += t.concurrencyTrials;
+            },
+          });
+          continue;
+        }
         if (canonicalTargetId(targetId) === 'python') {
           totalRuns += await executePythonAreasTestRun({
             program: checkRes.program,
-            activeAreaNames,
+            activeAreaNames: localActiveAreaNames,
             config: cfgRes.config,
             workspaceRoot: cfgRes.workspaceRoot,
             outGenDir,
@@ -310,7 +377,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
         totalRuns += await executeTsAreasTestRun({
           program: checkRes.program,
           contents: specContents,
-          activeAreaNames,
+          activeAreaNames: localActiveAreaNames,
           config: cfgRes.config,
           workspaceRoot: cfgRes.workspaceRoot,
           outGenDir,
@@ -364,7 +431,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
       const concNote = concurrency
         ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
         : '';
-      console.log(`canon test: ${activeAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
+      console.log(`canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
     }
     if (covOutcome === 'emit_human_report' && coverageReport !== undefined) {
       console.log(formatCoverageReportHuman(coverageReport));

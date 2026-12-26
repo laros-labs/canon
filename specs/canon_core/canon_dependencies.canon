@@ -1,0 +1,165 @@
+canon 0.9
+
+fragment area canon_core
+
+pub enum AreaOrigin = area_local | area_direct_dep | area_transitive_dep
+
+pub enum DepManifestEntryKind = dep_entry_version_str | dep_entry_package_table | dep_entry_path_table | dep_entry_both_pkg_and_path | dep_entry_empty_source | dep_entry_bad_specs_dir
+
+pub enum DepManifestEntryVerdict = dep_entry_ok_package | dep_entry_ok_path | dep_entry_reject_ambiguous | dep_entry_reject_missing_source | dep_entry_reject_specs_dir
+
+pub grid validate_dep_manifest_entry(kind: DepManifestEntryKind, key_non_empty: Bool) -> DepManifestEntryVerdict
+  because "Manifest [dependencies] entries accept version strings, { package = ... }, or { path = ... } under a non-empty key, rejecting ambiguous sources, empty sources, and unsafe specs_dir overrides."
+{
+  | kind                        | key_non_empty | => verdict                         |
+  | _                           | false         | => dep_entry_reject_missing_source |
+  | dep_entry_version_str       | true          | => dep_entry_ok_package            |
+  | dep_entry_package_table     | true          | => dep_entry_ok_package            |
+  | dep_entry_path_table        | true          | => dep_entry_ok_path               |
+  | dep_entry_both_pkg_and_path | true          | => dep_entry_reject_ambiguous      |
+  | dep_entry_empty_source      | true          | => dep_entry_reject_missing_source |
+  | dep_entry_bad_specs_dir     | true          | => dep_entry_reject_specs_dir      |
+}
+
+pub enum DepSymbolSurface = dep_sym_pub_value_type | dep_sym_pub_pure_callable | dep_sym_private | dep_sym_stateful_type | dep_sym_stateful_callable
+
+pub enum CrossPackageImportVerdict = dep_import_ok | dep_reject_transitive_not_direct | dep_reject_private_symbol | dep_reject_stateful_surface | dep_reject_reads_clause
+
+pub grid cross_package_import_policy(consumer_origin: AreaOrigin, provider_origin: AreaOrigin, same_dep_package: Bool, is_reads_clause: Bool, surface: DepSymbolSurface) -> CrossPackageImportVerdict
+  because "One-way read-only [dependencies] allow intra-package imports normally, forbid local areas from importing transitive-only deps, forbid deps from importing local areas, and restrict cross-package imports to pub pure value types and pub pure callables without reads clauses."
+{
+  | consumer_origin                      | provider_origin                      | same_dep_package | is_reads_clause | surface                                           | => verdict                          |
+  | area_local                           | area_local                           | _                | _               | _                                                 | => dep_import_ok                    |
+  | area_direct_dep, area_transitive_dep | area_local                           | _                | _               | _                                                 | => dep_reject_transitive_not_direct |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | true             | _               | _                                                 | => dep_import_ok                    |
+  | area_local                           | area_transitive_dep                  | _                | _               | _                                                 | => dep_reject_transitive_not_direct |
+  | area_local                           | area_direct_dep                      | _                | true            | _                                                 | => dep_reject_reads_clause          |
+  | area_local                           | area_direct_dep                      | _                | false           | dep_sym_private                                   | => dep_reject_private_symbol        |
+  | area_local                           | area_direct_dep                      | _                | false           | dep_sym_stateful_type, dep_sym_stateful_callable  | => dep_reject_stateful_surface      |
+  | area_local                           | area_direct_dep                      | _                | false           | dep_sym_pub_value_type, dep_sym_pub_pure_callable | => dep_import_ok                    |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | false            | true            | _                                                 | => dep_reject_reads_clause          |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | false            | false           | dep_sym_private                                   | => dep_reject_private_symbol        |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | false            | false           | dep_sym_stateful_type, dep_sym_stateful_callable  | => dep_reject_stateful_surface      |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | false            | false           | dep_sym_pub_value_type, dep_sym_pub_pure_callable | => dep_import_ok                    |
+}
+
+pub enum AreaCollisionVerdict = area_collision_none | area_collision_local_vs_dep | area_collision_dep_vs_dep
+
+pub grid area_origin_collision_policy(existing_origin: AreaOrigin, incoming_origin: AreaOrigin, same_canonical_package: Bool) -> AreaCollisionVerdict
+  because "Duplicate area names from the exact same canonical dependency package deduplicate cleanly; collisions between local and dep areas or between distinct dep packages are rejected."
+{
+  | existing_origin                      | incoming_origin                      | same_canonical_package | => verdict                     |
+  | area_local                           | _                                    | _                      | => area_collision_local_vs_dep |
+  | area_direct_dep, area_transitive_dep | area_local                           | _                      | => area_collision_local_vs_dep |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | true                   | => area_collision_none         |
+  | area_direct_dep, area_transitive_dep | area_direct_dep, area_transitive_dep | false                  | => area_collision_dep_vs_dep   |
+}
+
+pub grid merge_diamond_area_origin(existing_origin: AreaOrigin, incoming_origin: AreaOrigin) -> AreaOrigin
+  because "Diamond deduplication joins AreaOrigin values with lattice order area_transitive_dep < area_direct_dep < area_local."
+{
+  | existing_origin     | incoming_origin     | => merged              |
+  | area_local                           | _                   | => area_local          |
+  | area_direct_dep, area_transitive_dep | area_local          | => area_local          |
+  | area_direct_dep     | area_direct_dep     | => area_direct_dep     |
+  | area_direct_dep     | area_transitive_dep | => area_direct_dep     |
+  | area_transitive_dep | area_direct_dep     | => area_direct_dep     |
+  | area_transitive_dep | area_transitive_dep | => area_transitive_dep |
+}
+
+pub record ExternalAreaObligations {
+  emit_codegen: Bool
+  check_binds: Bool
+  check_unused_pub: Bool
+  check_hygiene: Bool
+  run_tests_and_examples: Bool
+  format_files: Bool
+}
+
+pub rule area_obligations_for_origin(origin: AreaOrigin) -> ExternalAreaObligations
+  because "Consumer-side obligations (codegen emission, binds checks, unused_pub, hygiene, tests/examples, fmt) apply strictly to local areas and are skipped for external dependency areas."
+  = { emit_codegen: origin == area_local, check_binds: origin == area_local, check_unused_pub: origin == area_local, check_hygiene: origin == area_local, run_tests_and_examples: origin == area_local, format_files: origin == area_local }
+
+pub enum DepCodegenLinkMode = dep_link_local_area | dep_link_external_import | dep_link_inline_standalone
+
+pub grid resolve_dep_codegen_link_mode(origin: AreaOrigin, has_target_import_mapping: Bool) -> DepCodegenLinkMode
+  because "Local areas emit normally; external dependency areas import from [codegen.<target>.imports] when mapped and inline referenced pub definitions standalone when unmapped."
+{
+  | origin                               | has_target_import_mapping | => mode                       |
+  | area_local                           | _                         | => dep_link_local_area        |
+  | area_direct_dep, area_transitive_dep | true                      | => dep_link_external_import   |
+  | area_direct_dep, area_transitive_dep | false                     | => dep_link_inline_standalone |
+}
+
+law merge_diamond_area_origin_algebraic [pure]
+  because "merge_diamond_area_origin is commutative, idempotent, and upgrades transitive deps to direct when both paths exist."
+{
+  for any a: AreaOrigin, b: AreaOrigin:
+    merge_diamond_area_origin(a, b) == merge_diamond_area_origin(b, a) and merge_diamond_area_origin(a, a) == a
+}
+
+law cross_package_read_only_enforced [pure]
+  because "Any cross-package reads clause, transitive-only import, private symbol, or stateful surface is rejected."
+{
+  for any s: DepSymbolSurface:
+    cross_package_import_policy(area_local, area_direct_dep, false, true, s) == dep_reject_reads_clause and cross_package_import_policy(area_local, area_transitive_dep, false, false, s) == dep_reject_transitive_not_direct and cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_private) == dep_reject_private_symbol and cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_stateful_type) == dep_reject_stateful_surface and cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_stateful_callable) == dep_reject_stateful_surface
+}
+
+law external_areas_skip_all_consumer_obligations [pure]
+  because "External dependency areas have all six consumer-side obligations disabled while local areas have all six enabled."
+{
+  for any o: AreaOrigin:
+    (area_obligations_for_origin(o).emit_codegen == (o == area_local)) and (area_obligations_for_origin(o).check_binds == (o == area_local)) and (area_obligations_for_origin(o).check_unused_pub == (o == area_local)) and (area_obligations_for_origin(o).check_hygiene == (o == area_local)) and (area_obligations_for_origin(o).run_tests_and_examples == (o == area_local)) and (area_obligations_for_origin(o).format_files == (o == area_local))
+}
+
+law live_validate_dep_manifest_entry_matches [pure]
+  because "Live manifest [dependencies] parser matches validate_dep_manifest_entry across all entry kinds."
+{
+  for any k: DepManifestEntryKind, kn: Bool:
+    live_validate_dep_manifest_entry(k, kn) == validate_dep_manifest_entry(k, kn)
+}
+
+law live_cross_package_import_policy_matches [pure]
+  because "Live cross-package import enforcement matches cross_package_import_policy across all origin and surface combinations."
+{
+  for any c: AreaOrigin, p: AreaOrigin, sp: Bool, rd: Bool, s: DepSymbolSurface:
+    live_cross_package_import_policy(c, p, sp, rd, s) == cross_package_import_policy(c, p, sp, rd, s)
+}
+
+law live_area_origin_collision_matches [pure]
+  because "Live area collision check matches area_origin_collision_policy."
+{
+  for any e: AreaOrigin, i: AreaOrigin, sp: Bool:
+    live_area_origin_collision(e, i, sp) == area_origin_collision_policy(e, i, sp)
+}
+
+law live_dep_codegen_link_mode_matches [pure]
+  because "Live codegen dependency link mode matches resolve_dep_codegen_link_mode."
+{
+  for any o: AreaOrigin, hm: Bool:
+    live_dep_codegen_link_mode(o, hm) == resolve_dep_codegen_link_mode(o, hm)
+}
+
+example "one-way read-only dependency policies"
+  because "Verify manifest parsing, cross-package surface gating, diamond dedup, obligations, and codegen link modes."
+{
+  expect validate_dep_manifest_entry(dep_entry_version_str, true) == dep_entry_ok_package
+  expect validate_dep_manifest_entry(dep_entry_path_table, true) == dep_entry_ok_path
+  expect validate_dep_manifest_entry(dep_entry_both_pkg_and_path, true) == dep_entry_reject_ambiguous
+  expect validate_dep_manifest_entry(dep_entry_bad_specs_dir, true) == dep_entry_reject_specs_dir
+  expect cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_pub_value_type) == dep_import_ok
+  expect cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_pub_pure_callable) == dep_import_ok
+  expect cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_private) == dep_reject_private_symbol
+  expect cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_stateful_type) == dep_reject_stateful_surface
+  expect cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_stateful_callable) == dep_reject_stateful_surface
+  expect cross_package_import_policy(area_local, area_direct_dep, false, true, dep_sym_pub_value_type) == dep_reject_reads_clause
+  expect cross_package_import_policy(area_local, area_transitive_dep, false, false, dep_sym_pub_value_type) == dep_reject_transitive_not_direct
+  expect cross_package_import_policy(area_direct_dep, area_direct_dep, true, true, dep_sym_stateful_type) == dep_import_ok
+  expect area_origin_collision_policy(area_direct_dep, area_transitive_dep, true) == area_collision_none
+  expect area_origin_collision_policy(area_local, area_direct_dep, false) == area_collision_local_vs_dep
+  expect area_origin_collision_policy(area_direct_dep, area_direct_dep, false) == area_collision_dep_vs_dep
+  expect merge_diamond_area_origin(area_transitive_dep, area_direct_dep) == area_direct_dep
+  expect resolve_dep_codegen_link_mode(area_local, false) == dep_link_local_area
+  expect resolve_dep_codegen_link_mode(area_direct_dep, true) == dep_link_external_import
+  expect resolve_dep_codegen_link_mode(area_direct_dep, false) == dep_link_inline_standalone
+}

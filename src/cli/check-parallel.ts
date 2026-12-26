@@ -16,8 +16,11 @@ import {
   type CheckedFileInput,
   type Diagnostic,
   type ProgramEnv,
+  type SpecOriginMeta,
 } from '../core/index.ts';
+import { areaObligationsForOrigin } from '../core/canon_core.rules.canon.ts';
 import { computeAreaRuntimeCacheKey, deserializeCachedDiags, serializeCachedDiags, type CheckCacheStore } from './check-cache.ts';
+import type { DepDigestInput } from './dependencies.ts';
 
 export interface CheckWorkerInput {
   readonly files: readonly { readonly file: string; readonly content: string }[];
@@ -25,6 +28,7 @@ export interface CheckWorkerInput {
   readonly draft: boolean;
   readonly strictImportsOnly: boolean;
   readonly collectTimings: boolean;
+  readonly originByFile?: Readonly<Record<string, SpecOriginMeta>>;
 }
 
 export interface CheckWorkerOutput {
@@ -100,6 +104,12 @@ function parseCheckWorkerInput(raw: string): CheckWorkerInput {
   if (typeof obj.draft !== 'boolean' || typeof obj.strictImportsOnly !== 'boolean' || typeof obj.collectTimings !== 'boolean') {
     throw new Error('Invalid __check-worker input: "draft", "strictImportsOnly", and "collectTimings" must be booleans.');
   }
+  if (
+    obj.originByFile !== undefined &&
+    (typeof obj.originByFile !== 'object' || obj.originByFile === null || Array.isArray(obj.originByFile))
+  ) {
+    throw new Error('Invalid __check-worker input: "originByFile" must be a JSON object when provided.');
+  }
   return obj as unknown as CheckWorkerInput;
 }
 
@@ -133,12 +143,15 @@ export async function runCheckWorkerFromStdin(): Promise<number> {
     const res = parse(f.content, f.file);
     if (res.ast !== null) parsedSpecs.push({ file: f.file, ast: res.ast });
   }
+  const originByFile =
+    payload.originByFile !== undefined ? new Map<string, SpecOriginMeta>(Object.entries(payload.originByFile)) : undefined;
   const checkRes = checkProgram(parsedSpecs, {
     draft: payload.draft,
     strictImportsOnly: payload.strictImportsOnly,
     skipStaticChecks: true,
     onlyAreas: new Set(payload.areas),
     collectTimings: payload.collectTimings,
+    ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
   });
   const out: CheckWorkerOutput = { diagnostics: checkRes.diagnostics, areaTimings: checkRes.timings?.areas ?? [] };
   process.stdout.write(JSON.stringify(out));
@@ -215,6 +228,8 @@ export async function runParallelAreaRuntimeChecks(params: {
   readonly jobs: number;
   readonly collectTimings: boolean;
   readonly cache?: CheckCacheStore;
+  readonly originByFile?: ReadonlyMap<string, SpecOriginMeta>;
+  readonly depDigestInputs?: readonly DepDigestInput[];
 }): Promise<{
   readonly diagnostics: readonly Diagnostic[];
   readonly areaTimings: readonly AreaCheckTiming[];
@@ -222,13 +237,16 @@ export async function runParallelAreaRuntimeChecks(params: {
   readonly cacheHits: number;
   readonly cacheTotal: number;
 }> {
-  const { program, parsedSpecs, contents, staticDiags, draft, strictImportsOnly, jobs, collectTimings, cache } = params;
+  const { program, parsedSpecs, contents, staticDiags, draft, strictImportsOnly, jobs, collectTimings, cache, originByFile, depDigestInputs } =
+    params;
   const isBlocked = (area: AreaEnv): boolean =>
     staticDiags.some(
       d => d.severity === 'error' && (d.area === area.areaName || area.fileSet.has(d.file)) && !(draft && d.code === 'E305'),
     );
 
-  const runtimeAreas = program.areaOrder.filter(a => !isBlocked(a) && areaNeedsRuntimeCheck(a));
+  const runtimeAreas = program.areaOrder.filter(
+    a => !isBlocked(a) && areaObligationsForOrigin(a.origin ?? 'area_local').run_tests_and_examples && areaNeedsRuntimeCheck(a),
+  );
   if (runtimeAreas.length === 0) {
     return { diagnostics: [], areaTimings: [], workerCount: 0, cacheHits: 0, cacheTotal: 0 };
   }
@@ -240,7 +258,7 @@ export async function runParallelAreaRuntimeChecks(params: {
 
   for (const area of runtimeAreas) {
     if (cache !== undefined) {
-      const key = computeAreaRuntimeCacheKey(area, program, contents, draft, strictImportsOnly);
+      const key = computeAreaRuntimeCacheKey(area, program, contents, draft, strictImportsOnly, depDigestInputs);
       keyByArea.set(area.areaName, key);
       const cached = cache.data.areaRuntime[key];
       if (cached !== undefined) {
@@ -268,15 +286,25 @@ export async function runParallelAreaRuntimeChecks(params: {
         skipStaticChecks: true,
         onlyAreas: new Set(missAreas.map(a => a.areaName)),
         collectTimings,
+        ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
       });
       missOutputs.push({ diagnostics: res.diagnostics, areaTimings: res.timings?.areas ?? [] });
     } else {
       const buckets = partitionAreasLpt(missAreas, Math.min(jobs, missAreas.length));
       workerCount = buckets.length;
       const files = parsedSpecs.map(s => ({ file: s.file, content: contents.get(s.file) ?? '' }));
+      const originRecord =
+        originByFile !== undefined && originByFile.size > 0 ? Object.fromEntries(originByFile.entries()) : undefined;
       const outputs = await Promise.all(
         buckets.map(areas =>
-          spawnCheckWorker(workerCmd.cmd, workerCmd.prefixArgs, { files, areas, draft, strictImportsOnly, collectTimings }),
+          spawnCheckWorker(workerCmd.cmd, workerCmd.prefixArgs, {
+            files,
+            areas,
+            draft,
+            strictImportsOnly,
+            collectTimings,
+            ...(originRecord !== undefined ? { originByFile: originRecord } : {}),
+          }),
         ),
       );
       missOutputs.push(...outputs);

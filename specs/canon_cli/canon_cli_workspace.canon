@@ -313,10 +313,10 @@ pub rule resolve_member_extends(source: ExtendsSource, target_exists: Bool, has_
   because "Absent or false extends opt out; workspace-root ('//') or relative-path extends rejects missing targets or cycles and inherits otherwise."
   = if source == ext_absent or source == ext_false then ext_opt_out else if not target_exists then ext_reject_missing_target else if has_cycle then ext_reject_cycle else ext_inherit
 
-pub enum ConfigSectionKey = sec_codec | sec_hygiene | sec_governance | sec_boundaries | sec_verification | sec_hook | sec_targets | sec_specs_dir | sec_gen_dir | sec_codegen
+pub enum ConfigSectionKey = sec_codec | sec_hygiene | sec_governance | sec_boundaries | sec_verification | sec_hook | sec_targets | sec_dependencies | sec_specs_dir | sec_gen_dir | sec_codegen
 
 pub rule config_section_inherits(section: ConfigSectionKey) -> Bool
-  because "Member extends inherits codec, hygiene, governance, boundaries, verification, hook, and targets while keeping specs_dir, gen_dir, and codegen member-local."
+  because "Member extends inherits codec, hygiene, governance, boundaries, verification, hook, targets, and dependencies while keeping specs_dir, gen_dir, and codegen member-local."
   = section != sec_specs_dir and section != sec_gen_dir and section != sec_codegen
 
 pub enum MemberSelectVerdict = select_ok | select_all | select_reject_no_match

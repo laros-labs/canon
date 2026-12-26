@@ -1,6 +1,6 @@
 # Getting Started with Canon
 
-Write a decision grid, check its coverage, and test a TypeScript or Python implementation against it.
+Write a decision grid, check its coverage, and test a TypeScript, Python, or Rust (Edition 2024) implementation against it.
 
 > Want to try totality and disjointness checks before installing? Open the [Browser Playground](https://laros.systems/canon/#playground) and remove a row from a decision grid.
 
@@ -82,7 +82,7 @@ Removing a row reports the exact uncovered input combination. Adding an overlapp
 
 ## Bind a TypeScript implementation
 
-Add `canon.toml` at the project root using Canon 0.9 Option A target tables (`[codegen.ts]`, `[codegen.python]`, and direct `--target json-schema` emission):
+Add `canon.toml` at the project root using Canon 0.9 Option A target tables (`[codegen.ts]`, `[codegen.python]`, `[codegen.rust]`, and direct `--target json-schema` emission):
 
 ```toml
 [project]
@@ -97,6 +97,16 @@ exports = "pub_only" # emit only pub symbols and their transitive type dependenc
 ```
 
 For multi-package monorepos, declare a root `[workspace]` section with `members`, `exclude`, and `extends = "//"` in member manifests, then target packages with `canon check -p <member>` or `canon codegen -p <member>`.
+
+To consume `pub` pure types and rules from another package without copying specs, declare `[dependencies]` in `canon.toml`:
+
+```toml
+[dependencies]
+protocol = { package = "@laros/protocol" }
+shared = { path = "../shared-specs" }
+```
+
+External dependency areas are one-way and read-only (no `reads`, no private/stateful leaks, no tests or `binds` run on deps). Map an area under `[codegen.<target>.imports]` to emit external package imports, or leave it unmapped to inline referenced definitions standalone.
 
 To emit standalone Draft 2020-12 JSON Schema directly from your specs without intermediate TypeScript or Zod files:
 
@@ -133,6 +143,10 @@ def route_parcel(
 ```
 
 Use the Python binding in the spec header.
+
+## Bind a Rust implementation (Edition 2024)
+
+For Rust, set `target = "rust"` and `[targets.rust] edition = "2024"` (Edition 2024 only; legacy editions are rejected). Configure `[codegen.rust]` with composable features (`app`, `serde`, `store`, `oracle`, `adapter`): `app`, `store`, `oracle`, and `adapter` are 100% `std`-only and compile with bare `rustc --edition 2024` (zero external crates). Only `serde` requires `serde = "1.0.229"` and `serde_json = "1.0.154"`. See [examples/rust-ledger](../examples/rust-ledger) for a complete workspace.
 
 ```canon
 area parcel_route

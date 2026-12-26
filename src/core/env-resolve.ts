@@ -4,7 +4,10 @@ import { BUILTIN_TYPE_NAMES, formatSemType, type SemType } from './types.ts';
 import {
   addDiag,
   checkAreaImportAllowed,
+  checkCrossPackageAreaRef,
+  checkCrossPackageTypeRef,
   fileForSpan,
+  isCrossPackageRef,
   lookupType,
   type AreaEnv,
   type ProgramEnv,
@@ -137,9 +140,22 @@ function lookupTypeEntry(area: AreaEnv, program: ProgramEnv, ref: TypeRef, diags
     }
     const importErr = checkAreaImportAllowed(area, ref.area.name);
     if (importErr !== null) areaDiag(diags, area, 'E504', ref.span, importErr);
+    if (isCrossPackageRef(area, targetArea)) {
+      const areaErr = checkCrossPackageAreaRef(area, targetArea, false);
+      if (areaErr !== null) {
+        areaDiag(diags, area, areaErr.code, ref.area.span, areaErr.message);
+        return undefined;
+      }
+    }
     const found = targetArea.types.get(ref.name.name);
     if (found === undefined) {
       areaDiag(diags, area, 'E201', ref.span, `Unknown type "${ref.name.name}" in area "${ref.area.name}".`);
+      return undefined;
+    }
+    const depTypeErr = checkCrossPackageTypeRef(area, targetArea, found, `${ref.area.name}::${ref.name.name}`);
+    if (depTypeErr !== null) {
+      areaDiag(diags, area, depTypeErr.code, ref.span, depTypeErr.message);
+      return undefined;
     }
     return found;
   }

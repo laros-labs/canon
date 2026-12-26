@@ -50,7 +50,7 @@ export function resolveRequestedCodegenTargets(
       pushUnique(custom.id);
       continue;
     }
-    const available = [...new Set(['ts', 'python', 'json-schema', ...registry.list().map(e => e.id)])].join(', ');
+    const available = [...new Set(['ts', 'python', 'rust', 'json-schema', ...registry.list().map(e => e.id)])].join(', ');
     return { ok: false, error: `canon codegen: unknown target "${t}". Available target(s): ${available}` };
   }
   return { ok: true, ids };
@@ -73,7 +73,7 @@ export function applyCliCodegenFeatures(
   if (cliFeatures !== undefined) {
     out ??= {};
     for (const id of targetIds) {
-      if (id !== 'ts' && id !== 'python') continue;
+      if (id !== 'ts' && id !== 'python' && id !== 'rust') continue;
       const prev = out[id] ?? {};
       const prevCodegen = (typeof prev.codegen === 'object' && prev.codegen !== null ? prev.codegen : {}) as Record<string, unknown>;
       const { area_features: _overrideAreaFeatures, ...restCodegen } = prevCodegen;
@@ -161,6 +161,8 @@ export function buildCodegenTargetOptions(
   const tsCodegen = rawTs !== undefined && usedExplicitOutDir ? { ...stripRouting(rawTs), runtime_roots: [] } : rawTs;
   const rawPy = config.codegen.python;
   const pyCodegen = rawPy !== undefined && usedExplicitOutDir ? stripRouting(rawPy) : rawPy;
+  const rawRust = config.codegen.rust;
+  const rustCodegen = rawRust !== undefined && usedExplicitOutDir ? { ...stripRouting(rawRust), runtime_roots: [] } : rawRust;
 
   return {
     ts: {
@@ -174,6 +176,11 @@ export function buildCodegenTargetOptions(
       ...(pyCodegen !== undefined ? { codegen: pyCodegen } : {}),
       ...(needsFallbackDir(rawPy) ? { defaultOutDir: config.project.gen_dir } : {}),
     },
+    rust: {
+      codec: config.codec,
+      ...(rustCodegen !== undefined ? { codegen: rustCodegen } : {}),
+      ...(needsFallbackDir(rawRust) ? { defaultOutDir: config.project.gen_dir } : {}),
+    },
     'json-schema': { codec: config.codec, ...(usedExplicitOutDir ? {} : { defaultOutDir: config.project.gen_dir }) },
   };
 }
@@ -184,7 +191,7 @@ export function isRoutedCodegenTarget(
   targetOptions: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined,
   usedExplicitOutDir: boolean,
 ): boolean {
-  if (targetId !== 'ts' && targetId !== 'python') return false;
+  if (targetId !== 'ts' && targetId !== 'python' && targetId !== 'rust') return false;
   const cfg = targetOptions?.[targetId]?.codegen as
     { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
   return (
@@ -210,7 +217,7 @@ export function splitCheckAndCodegenTargets(
     if (res.resolution === 'res_rejected_legacy') {
       return { ok: false, error: `canon check: ${res.error}` };
     }
-    return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ts, python` };
+    return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ts, python, rust` };
   }
   return { ok: true, analyzerTargets, skipTargetAnalysis: cliTargets.length > 0 && analyzerTargets.length === 0 };
 }
@@ -238,6 +245,7 @@ function resolveCheckCodegenTargetIds(
   }
   if (config.codegen.ts !== undefined) addId('ts');
   if (config.codegen.python !== undefined) addId('python');
+  if (config.codegen.rust !== undefined) addId('rust');
   let corruptLock = false;
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   if (existsSync(lockPath)) {
@@ -258,7 +266,8 @@ function resolveCheckCodegenTargetIds(
   if (out.length > 0) return { targetIds: out, corruptLock };
   const defaults = hasConfigFile ? resolveWorkspaceTargets(config) : ['ts'];
   for (const t of defaults) {
-    addId(canonicalTargetId(t) === 'python' ? 'python' : 'ts');
+    const canon = canonicalTargetId(t);
+    addId(canon === 'python' ? 'python' : canon === 'rust' ? 'rust' : 'ts');
   }
   return { targetIds: out, corruptLock };
 }
@@ -291,6 +300,9 @@ export async function checkWorkspaceCodegenFreshness(params: {
   }
   if (targetIds.includes('python')) {
     registry.register((await import('../targets/python/family.ts')).pythonFamilyEmitter);
+  }
+  if (targetIds.includes('rust')) {
+    registry.register((await import('../targets/rust/family.ts')).rustFamilyEmitter);
   }
 
   const scopedLockTargets = targetIds.filter(id => isFeatureScopedLockKey(id));

@@ -1,6 +1,7 @@
 import { builtinModules } from 'node:module';
 import ts from 'typescript';
 import type { Diagnostic } from '../../core/diagnostics.ts';
+import { isExternalArea } from '../../core/env.ts';
 import {
   matchesOwnedPathPattern,
   normalizeFolderPrefix,
@@ -71,6 +72,7 @@ export function buildOwnedFolders(ctx: TargetAnalysisContext): OwnedFoldersInfo 
 
   const sharedSet = new Set(ctx.config.boundaries.shared_areas ?? []);
   for (const area of ctx.program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const allowed = new Set<string>([area.areaName]);
     if (!sharedSet.has(area.areaName)) {
       for (const shared of sharedSet) allowed.add(shared);
