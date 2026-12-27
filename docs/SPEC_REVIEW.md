@@ -67,8 +67,8 @@ Use this checklist for human spec PR reviews, automated review passes, or `canon
 ## 8. Hygiene, Provenance, and Diff Review
 
 - **Write informative `because` rationales.** Each `because "..."` should document the domain rationale (and provenance tags such as `["ADR-012"]` when applicable) rather than restating the symbol name.
-- **Enforce line and clone ratchets (`W514` / `W515`).** Keep `.canon` specs and `SpecAdapter` files at or below 400 lines (`[hygiene] max_spec_lines` and `max_adapter_lines`) and run `canon check --ratchet` in CI so size and duplicate AST skeletons never regress.
-- **Require clean formatting and clean verification gates.** Before approving, confirm all gates pass with no unexplained warnings (`W230`, `W307`, `W309`, `W406`, `W415`, `W503`, `W514`, `W515`, `W518`, `W525`, `W526`; see [Diagnostic Codes](./reference/diagnostics.md) and [CLI and Manifest](./reference/cli-and-manifest.md)):
+- **Enforce semantic hygiene, line, and clone ratchets (`W514` / `W515` / `W528`–`W533`).** Keep `.canon` specs and `SpecAdapter` files at or below 400 lines (`[hygiene] max_spec_lines` and `max_adapter_lines`), enable `spec_strictness = "strict"` (or `"warn"` with a downward-only ratchet) for semantic checks, and run `canon check --ratchet` in CI so size, duplicate AST skeletons, and semantic hygiene findings never regress. See [Spec Hygiene](./reference/spec-hygiene.md).
+- **Require clean formatting and clean verification gates.** Before approving, confirm all gates pass with no unexplained warnings (`W230`, `W307`, `W309`, `W406`, `W415`, `W503`, `W514`, `W515`, `W518`, `W525`, `W526`, `W528`–`W533`; see [Diagnostic Codes](./reference/diagnostics.md), [Spec Hygiene](./reference/spec-hygiene.md), and [CLI and Manifest](./reference/cli-and-manifest.md)):
 
 ```bash
 canon fmt --check

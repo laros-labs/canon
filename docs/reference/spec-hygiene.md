@@ -1,0 +1,195 @@
+# Semantic Spec Hygiene
+
+Canon's semantic spec hygiene engine detects redundant laws, dead islands, cross-area domain leakage, unfactored boilerplate, oversized examples, and duplicate AST skeletons across `.canon` specifications.
+
+All six semantic checks (`W528`–`W533`) are off by default under `spec_strictness = "standard"` and opt in cleanly via `canon.toml`, per-check overrides, `deny` promotions, and downward-only ratchets.
+
+## Configuration
+
+Configure the hygiene profile and thresholds under `[hygiene]` in `canon.toml`:
+
+```toml
+[hygiene]
+spec_strictness = "strict"     # "standard" (default) | "warn" | "strict"
+law_recitation = "error"       # W528: optional override ("off" | "warn" | "error")
+spec_islands = "error"         # W529
+domain_opacity = "warn"        # W530
+unfactored_laws = "warn"       # W531 (LGG anti-unification)
+example_bloat = "warn"         # W532
+witness_redundancy = "warn"    # W533
+
+max_example_lines = 80         # default: 80
+max_example_steps = 15         # default: 15
+min_canon_clone_nodes = 12     # minimum AST nodes for general W515 clones
+deny = ["W515", "W528"]        # promote specific codes to error
+ratchet_file = ".canon/hygiene-baseline.json"
+spec_hygiene_allowlist = [
+  "W530|billing_ui::badge_color",
+]
+```
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `spec_strictness` | `"standard"` | `"standard"` disables `W528`–`W533`; `"warn"` emits warnings; `"strict"` emits errors |
+| `law_recitation` | profile | Per-check override for `W528` (`"off"`, `"warn"`, or `"error"`) |
+| `spec_islands` | profile | Per-check override for `W529` |
+| `domain_opacity` | profile | Per-check override for `W530` |
+| `unfactored_laws` | profile | Per-check override for `W531` |
+| `example_bloat` | profile | Per-check override for `W532` |
+| `witness_redundancy` | profile | Per-check override for `W533` |
+| `max_example_lines` | `80` | Maximum source lines per `example` block before `W532` fires |
+| `max_example_steps` | `15` | Maximum `step` calls per `example` block before `W532` fires |
+| `min_canon_clone_nodes` | config | Minimum canonical AST size for general `W515` duplicate checks |
+| `deny` | `[]` | List of diagnostic codes promoted to error regardless of profile or ratchet |
+| `ratchet_file` | unset | Path to a downward-only JSON baseline for CI adoption |
+| `spec_hygiene_allowlist` | `[]` | Targeted exemptions keyed by `<CODE>|<area>::<decl>` |
+
+Cross-area ownership policies live under `[boundaries]`:
+
+```toml
+[boundaries]
+shared_areas = ["core_types", "common_rules"]
+
+[[boundaries.enum_branch_allow]]
+enum = "OrderStatus"
+area = "orders"
+areas = ["order_reports"]
+folders = ["src/reports/"]
+```
+
+- `shared_areas` marks foundational areas whose nominal types and pure rules may be branched on by consumer areas without triggering `W530`.
+- `enum_branch_allow.areas` grants targeted `.canon` consumer areas permission to branch on a specific foreign enum without firing `W530`.
+
+## Downward-Only Ratchet and `deny`
+
+Adopt hygiene checks incrementally in existing repositories with the downward-only ratchet:
+
+```bash
+# Write or tighten the baseline from current warnings (exits 0 on success, 2 on denied errors)
+canon check --ratchet-update
+
+# Fail only on new or regressed findings (existing baseline warnings are grandfathered)
+canon check --ratchet
+
+# Use an explicit baseline file path
+canon check --ratchet --ratchet-file .canon/hygiene-baseline.json
+```
+
+Key guarantees:
+
+- **`deny` runs before the ratchet consistently** across `--ratchet`, `--ratchet-file`, and `ratchet_file` in `canon.toml`. Existing `error`-severity findings are never downgraded by a baseline.
+- **Monotonic shrinkage is rewarded, not punished:**
+  - `W515` clone groups allow shrinking member lists.
+  - `W531` unrolled-law groups (`W531|<area>|<kind>|<csvMembers>`) treat strict subsets of baseline members as improvements (`0` regressions, tightening hint).
+  - `W530` gravity findings use the 3-part key `W530|<area>::<rule>|<dominantArea>` (no `::` in the third segment) and allow dominant-owner drift for the same rule. New `W530` constructor-branch keys (`W530|<area>::<decl>|<owner>::<Type>`) contain `::` in the third segment and are never grandfathered by gravity keys.
+
+## E-Graph `W515` Canonicalization
+
+Before grouping duplicate `.canon` declarations for `W515` (and checking `W528` tautologies), Canon lowers pure expressions into a bounded canonical e-graph IR:
+
+- **Algebraic and control-flow folding:** normalizes `and`/`or`/`implies`, commutativity, `match` guards lifted into `member_set`, integer and cross-scale `Decimal` literals (`1.5 == 1.50` folds to `true`, `1.0 != 1.00` folds to `false`), and simple literal/constructor `match` reduction.
+- **Binder and traversal fidelity:** preserves distinct structured nodes for `combinator` (`list_map`, `list_fold`, `list_any`, `list_all`, and siblings), `list_comp`, `set_comp`, `map_of`, `closure`, `terminal`, and `join_over` with fresh alpha-renamed binders so distinct bodies never collapse together.
+- **Full 14-kind pattern keys:** encodes `wildcard`, `bool`, `none`, `in_subset`, `binder` (with `subsetTypeKey` unwrapping aliases), `some`, `ok`, `err`, sorted `set`, `tuple`, sorted `record`, `variant` (including `typeName.variantName`), `any_of`, and `paren`.
+- **Capture-avoiding beta-inlining:** alpha-renames callee binders whenever an argument could capture a free variable, and shares a bounded `unrollBudget = 64` across nested literal-list `quantified` and `list_any`/`list_all` unrolling to prevent exponential blowup.
+- **Cross-area domain clones:** flags `>= 6`-node normalized clones across distinct areas when guarded by nominal domain types (even if individual companion rules are smaller than `min_canon_clone_nodes`), while ignoring trivial generic `Int`/`Bool` predicates.
+
+## Check Reference (`W528`–`W533`)
+
+### `W528` — Law Recitation and CKV Vacuity
+
+Detects `[pure]` laws that merely restate their implementation, prove a constant ground check, claim live parity without binding any external function, or carry vacuous/redundant antecedents.
+
+Flags:
+
+- **Pure recitation:** a law whose body beta-inlines to `true` via a single local pure callee (or a chain of trivial pass-through forwarder rules resolved by root callee).
+- **Isolated non-interference slice exemption:** a single slice law smaller than half its callee that eliminates at least one quantified variable is exempted when it is the sole slice for that root callee; multiple slices targeting the same root callee (even via a pass-through alias) are flagged.
+- **Ground constant tautologies:** zero-quantifier `[pure]` laws that fold to `true` under beta-inlining (even across multiple local calls such as `score(free) < score(pro) and score(pro) < score(ent)`). Move concrete value checks into `example { expect ... }`.
+- **Conjoined recitations:** a `[pure]` law with no `where` guard whose top-level `and` conjuncts each independently qualify as a non-exempt pure recitation.
+- **Fake parity names:** laws naming parity, live binding, or language-target checks (`*_matches_ts`, `*_parity`, `*_impl`, `live_*`, `*_live`, `*_bound_to`, `*_ts_oracle`) without calling any `binds fn` or adapter.
+- **CKV subformula vacuity:** an implication whose antecedent contains `false`, a contradictory pair `p` and `not p`, or already entails every consequent conjunct.
+- **Tautological `unchanged_all`:** asserting `unchanged_all` on a query or error path.
+- **Refuse recitation:** a law that only restates a single action `refuse when` guard.
+
+```canon
+canon 0.9
+
+area pricing
+
+type Tier = free | pro | ent
+
+rule score(t: Tier) -> Int
+  because "Rank subscription tiers for quota priority."
+  = match t {
+    | free => 1
+    | pro => 2
+    | ent => 3
+  }
+
+-- W528: ground constant check belongs in an example block
+law score_order [pure]
+  because "Higher tiers outrank lower tiers."
+{
+  score(free) < score(pro) and score(pro) < score(ent)
+}
+
+-- Remediation: verify concrete values in an example
+example "tier ranking"
+  because "Confirm concrete ordering of subscription tiers."
+{
+  expect score(free) < score(pro)
+  expect score(pro) < score(ent)
+}
+```
+
+### `W529` — Spec Islands and Shadow Twins
+
+Detects unreachable declarations and near-duplicate nominal types:
+
+- **Mainland and Law Verification-Bridge islands:** non-`pub` declarations unreachable from live roots (laws and examples alone do not keep declarations alive). External `binds fn` calls inside paths matching `[hygiene].test_patterns` are treated as test-only bridges rather than production roots.
+- **Record shadow twins:** local and cross-area records with at least 4 shared fields after transitively subtracting shared mixins (`...MixIn`) when Jaccard similarity is `>= 0.7` or containment is `>= 0.85`.
+- **Enum shadow twins:** cross-area enums sharing at least 2 members at `>= 0.6` ratio (matching stem) or at least 3 members at `>= 0.75` ratio (distinct stem).
+
+Remediation: extract shared fields into a structural mixin, reuse the owning area's type via `use`, or delete unused internal helpers.
+
+### `W530` — Domain Opacity and Footprint Gravity
+
+Detects areas that reach inside another area's nominal types instead of calling exported rules:
+
+- **Foreign constructor branching:** patterns (`match`, `in_subset`, subset binders, `set`, `variant`) and `==`/`!=`/`in`/`not in` comparisons inspecting foreign `ctor_ref` or `type_ref` values — including inside `paren`, `labeled`, `some`/`ok`/`err`, union variant calls, `set_lit`, `list_lit`, `tuple_lit`, `record_lit`, and `record_update` wrappers.
+- **Foreign-footprint gravity:** pure non-reader rules whose nominal domain type footprint belongs solely to foreign workspace-local areas (zero local domain types).
+
+Remediation: move the predicate or rule into the owning area, add the owning area to `[boundaries].shared_areas`, or grant a scoped exemption in `[boundaries].enum_branch_allow`.
+
+### `W531` — Unfactored Law Boilerplate (LGG Anti-Unification)
+
+Uses least-general-generalization anti-unification to group repetitive laws that should be collapsed into a single quantified law or `on @tag` rule:
+
+- **Unrolled enum laws:** separate laws instantiating each member of a finite enum across identical alpha-normalized skeletons. Distinct `where` guards are kept in separate buckets, and nested `match` arm binders receive monotonic offsets so structurally different bodies (`a - b` vs `b - a`) do not collide.
+- **Sibling subset expansion:** skips expansion when a multi-variable subset product exceeds `256` to avoid Cartesian blowups.
+- **Repeated action and refuse-guard laws:** groups laws with LGG body similarity `>= 0.7` over distinct actions or duplicated `refuse when` guards.
+
+Remediation: collapse repeated per-variant laws into one `for any v: MyEnum:` law, or target shared action contracts with `law ... [reachable on @tag]`.
+
+### `W532` — Example Bloat
+
+Caps oversized `example` blocks so specifications stay readable and maintainable:
+
+- Total lines exceeding `max_example_lines` (default `80`).
+- Total `step` calls exceeding `max_example_steps` (default `15`).
+- Pure examples (zero `step` calls) containing more than `15` `expect` assertions.
+
+Remediation: split long scenarios into focused single-property examples or replace repetitive pure value dumps with a compact `grid` or quantified `law`.
+
+### `W533` — Witness Redundancy
+
+Executes examples with dynamic `onTraceHit` tracking over branches, match arms, grid rows, loops, and quantifiers to detect examples whose assertions add zero new branch or trace coverage beyond earlier examples in the same area.
+
+Post-witness `EvalAbortError` exceptions inside traced `exists(...)` probes are caught safely so coverage tracing never alters short-circuit evaluation semantics.
+
+Remediation: drop redundant duplicate examples or adjust inputs so each example exercises a distinct branch, edge case, or refusal path.
+
+## Related Documentation
+
+- [Diagnostic Codes](./diagnostics.md)
+- [CLI and Manifest](./cli-and-manifest.md)
+- [Spec Review Checklist](../SPEC_REVIEW.md)

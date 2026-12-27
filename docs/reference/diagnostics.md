@@ -141,7 +141,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E512`          | Package boundary violation                                                                                                                                |
 | `E513`          | Banned call violation                                                                                                                                     |
 | `W514`          | File size exceeded (source, test, spec, or bound adapter; error on `--ratchet` regression)                                                                |
-| `W515`          | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; error on `--ratchet` regression)                                                |
+| `W515`          | Duplicate or near-duplicate AST skeleton (source, spec, or bound adapter; e-graph canonicalized with cross-area domain-rule clones; error on `--ratchet` regression; see [Spec Hygiene](./spec-hygiene.md)) |
 | `E516`          | Circular import cycle (`[boundaries] no_cycles`, boolean or scoped `{ folders?, except? }`)                                                               |
 | `E517`          | Non-barrel cross-area import (`[boundaries] barrel`, string, scoped table, or array of rules)                                                             |
 | `W518` / `E518` | Unused `pub` rule, grid, action, query, or type with zero callers under `caller_roots` (Zod companion imports satisfy usage; companions are not subjects) |
@@ -152,8 +152,14 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E523`          | Missing, stale, orphaned, or invalid generated codegen artifact or `canon.lock.json` (`canon check --codegen`)                                            |
 | `W524`          | Custom `--emitter` target in `canon.lock.json` skipped by built-in `canon check --codegen`                                                                |
 | `W525`          | Handwritten TypeScript literal union or string enum duplicates a generated contract type (Zod companion imports recognized)                               |
-| `W526`          | Handwritten TypeScript member array or inline `z.enum([...])` duplicates a generated enum/subset/lattice (`*Wire`/`*Domain` type annotations exempt)      |
+| `W526`          | Handwritten TypeScript member array or inline `z.enum([...])` duplicates a generated enum/subset/lattice (`*Wire`/`*Domain` exemptions; external `[dependencies]` owner emissions indexed) |
 | `E527`          | Secret or forbidden filename detected by `@laros/celo/ci` when `[hygiene] scan_secrets = true` (masked preview and 64-hex SHA-256 fingerprint only)       |
+| `W528`          | Law recitation, ground constant tautology, conjoined recitation, fake parity name, CKV vacuous antecedent, or refuse restatement (opt-in via `[hygiene].spec_strictness`; see [Spec Hygiene](./spec-hygiene.md)) |
+| `W529`          | Unreachable spec island or structural shadow twin after shared-mixin subtraction (see [Spec Hygiene](./spec-hygiene.md))                                |
+| `W530`          | Foreign domain constructor/wrapper branching or foreign-footprint gravity (respects `[boundaries].shared_areas` and `enum_branch_allow.areas`; see [Spec Hygiene](./spec-hygiene.md)) |
+| `W531`          | Unfactored law boilerplate detected via LGG anti-unification across enum variants, actions, or refuse guards (see [Spec Hygiene](./spec-hygiene.md))     |
+| `W532`          | Oversized `example` exceeding `max_example_lines`, `max_example_steps`, or 15 pure `expect` assertions (see [Spec Hygiene](./spec-hygiene.md))          |
+| `W533`          | Redundant `example` adding zero dynamic branch/trace coverage beyond earlier examples (see [Spec Hygiene](./spec-hygiene.md))                           |
 
 ## Governance and tasks
 

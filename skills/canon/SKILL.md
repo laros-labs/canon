@@ -52,6 +52,7 @@ Follow these rules closely — they eliminate almost every agent parse/check err
 - **Action return state (`W230`)**: Field reads in `action` return expressions read pre-state unless wrapped in `next(...)` (`return next(state.total)`).
 - **Avoid Cartesian `W415` blowups**: Split unrelated quantified variables into separate laws or dispatch over one scenario enum. Disjoint products `> 256` and finite domains `> 1024` emit `W415`.
 - **Secret scanning (`E527`)**: Enable `[hygiene] scan_secrets = true` (`@laros/celo/ci`) and run `canon check --changed` in CI; allowlist intentional fixtures only by 64-hex SHA-256 fingerprint in `allowlist_fingerprints`.
+- **Semantic spec hygiene (`W528`–`W533` + e-graph `W515`)**: Enable `[hygiene] spec_strictness = "warn" | "strict"` (with per-check overrides `law_recitation`, `spec_islands`, `domain_opacity`, `unfactored_laws`, `example_bloat`, `witness_redundancy`, `deny`, and downward-only `--ratchet` / `--ratchet-update`). Use `[boundaries] shared_areas` and `enum_branch_allow` (`areas` or `folders`) for deliberate cross-area sharing. See `docs/reference/spec-hygiene.md`.
 
 ## 3. Binding Live Code (TypeScript & Python 3.12+)
 

@@ -34,7 +34,7 @@ Canon 0.9 centralizes backend semantics in pure Core IR plans under `src/core/ir
 - **`validatePlan` (`plan-validate.ts`)**: checks plan consistency and cross-target invariants before code emission.
 - **Witness decoding (`decodeWitness`)**: validates replayed coverage and failure witnesses against declared input domains in `src/core/runtime/witness-decode.ts`.
 
-The core also provides semantic diffs, contract parsing, scope and reuse checks, and hook rule evaluation. It has zero Node, Bun, or TypeScript compiler imports and zero `Bun.*` globals.
+The core also provides semantic diffs, contract parsing, scope and reuse checks, [semantic spec hygiene](./reference/spec-hygiene.md) (`W528`–`W533` and e-graph `W515`), and hook rule evaluation. It has zero Node, Bun, or TypeScript compiler imports and zero `Bun.*` globals.
 
 ## Target plugins
 
@@ -45,7 +45,7 @@ The core also provides semantic diffs, contract parsing, scope and reuse checks,
 | `rust`        | `app`, `serde`, `store`, `adapter`, `oracle` (`.canon.rs`, Edition 2024 only)   | Pure-TS Rust AST analyzer, zero-dep `std`-only core/store/oracle/adapter, offline `serde` |
 | `json-schema` | Direct Draft 2020-12 `.schema.json` (`best_effort` or `strict`)                 | Sequential `grid`/`match`, `list_*`, `size(...)`, `some(<lit>)`, depth-unrolled `rec` |
 
-`CanonEmitter` defines the public pluggable code generation interface—Canon uses the same emitter API internally for its `ts`, `python`, and `json-schema` targets, so additional languages can plug into the same pipeline. `CanonTargetPlugin` defines target-specific analysis (`skipImportBoundaries` lets narrowed `canon test --area <name>` skip workspace-wide ownership checks while preserving `binds` verification). The CLI handles `[workspace]` discovery, lockfile verification (`canon.lock.json`), hygiene secret scanning, module loading, test scheduling, and subprocesses. It runs as a standalone native AOT binary (~9–12ms startup) or on Node.js 24+ and Bun.
+`CanonEmitter` defines the public pluggable code generation interface—Canon uses the same emitter API internally for its `ts`, `python`, `rust`, and `json-schema` targets, so additional languages can plug into the same pipeline. `CanonTargetPlugin` defines target-specific analysis (`skipImportBoundaries` lets narrowed `canon test --area <name>` skip workspace-wide ownership checks while preserving `binds` verification). The CLI handles `[workspace]` discovery, one-way read-only `[dependencies]`, lockfile verification (`canon.lock.json`), hygiene secret scanning, module loading, test scheduling, and subprocesses. It runs as a standalone native AOT binary (~9–12ms startup) or on Node.js 24+ and Bun.
 
 ## Canon's own specs
 

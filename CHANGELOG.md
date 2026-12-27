@@ -4,6 +4,12 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1-next4] - 2026-12-27
+
+### Added
+
+- **0.9.1 Documentation & Embedded Offline Corpus Refresh**: Added `docs/reference/spec-hygiene.md` (`W528`–`W533`, `unfactored_laws`, `[hygiene]` and `[boundaries]` manifest options, `--ratchet` / `deny` precedence, and e-graph `W515` normalization), updated `docs/docs.manifest.json`, `docs/reference/diagnostics.md` (incl. `W526` external dependency `emissions`), `docs/SPECIFICATION.md`, `docs/SPEC_REVIEW.md`, `docs/reference/cli-and-manifest.md`, `docs/INDEX.md`, `docs/GETTING_STARTED.md`, `docs/ARCHITECTURE.md`, `docs/TESTING_AND_ADAPTERS.md`, `README.md`, `LLMS.md`, `skills/canon/SKILL.md`, and `package.json` description for full 3-target parity (TypeScript, Python 3.12+, Rust Edition 2024) and `[dependencies]`, and synced the embedded offline docs corpus (`bun run sync:docs`).
+
 ## [0.9.1-next3] - 2026-12-27
 
 ### Added

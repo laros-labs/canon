@@ -96,7 +96,7 @@ features = ["app", "zod"]
 exports = "pub_only" # emit only pub symbols and their transitive type dependencies
 ```
 
-For multi-package monorepos, declare a root `[workspace]` section with `members`, `exclude`, and `extends = "//"` in member manifests, then target packages with `canon check -p <member>` or `canon codegen -p <member>`.
+For multi-package monorepos, declare a root `[workspace]` section with `members`, `exclude`, and `extends = "//"` in member manifests, then target packages with `canon check -p <member>` or `canon codegen -p <member>`. Enable semantic spec hygiene (`W528`–`W533` and e-graph `W515`) under `[hygiene]` with `spec_strictness = "warn"` or `"strict"` — see [Spec Hygiene](./reference/spec-hygiene.md).
 
 To consume `pub` pure types and rules from another package without copying specs, declare `[dependencies]` in `canon.toml`:
 

@@ -13,6 +13,7 @@ Find the language, command, and verification references for Canon.
 
 - [State and laws](./reference/state-and-laws.md)
 - [Diagnostic codes](./reference/diagnostics.md)
+- [Semantic spec hygiene](./reference/spec-hygiene.md)
 
 ## Tooling
 

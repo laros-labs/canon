@@ -23,8 +23,8 @@ Worse, when you ask an agent to test its own work, it bluffs: it writes **tautol
 1. **You don't spec your whole codebase.** Drop Canon onto _one_ gnarly area (billing rules, permissions, rate limiters, sync state machines) and ignore the boring CRUD glue.
 2. **Let a cheap, fast model translate your `.md` or existing code into `.canon`.** Canon’s compiler immediately flags missing input combinations, overlapping rules, and broken state invariants at compile time.
 3. **Force rationale with `because` clauses.** Agents can't silently guess missing business rules just to appease the compiler. Canon enforces `because "..."` justifications on decisions—making contradictions and hallucinated assumptions jump off the page during human or multi-model review.
-4. **Slash reasoning tokens and review loops.** Implementation agents code against emitted TypeScript/Python types and a compact, unambiguous spec instead of burning context tokens parsing 3,000 lines of prose.
-5. **Test live code with shrinking oracles—and lock the agent in a box.** Canon generates stateful property-based tests (`fast-check` + Zod for TypeScript, `Hypothesis` + Pydantic for Python 3.12+) and ships a **~12ms native pre-tool hook** that blocks agents from weakening specs, bypassing adapters, or editing out of scope.
+4. **Slash reasoning tokens and review loops.** Implementation agents code against emitted TypeScript, Python, or Rust (Edition 2024) types and a compact, unambiguous spec instead of burning context tokens parsing 3,000 lines of prose.
+5. **Test live code with shrinking oracles—and lock the agent in a box.** Canon generates stateful property-based tests (`fast-check` + Zod for TypeScript, `Hypothesis` + Pydantic for Python 3.12+, zero-dep `std`-only + offline `serde` for Rust Edition 2024), supports one-way read-only `[dependencies]` across packages, enforces [semantic spec hygiene](./docs/reference/spec-hygiene.md) (`W528`–`W533`, e-graph `W515`, `spec_strictness`, `--ratchet`), and ships a **~12ms native pre-tool hook** that blocks agents from weakening specs, bypassing adapters, or editing out of scope.
 
 ---
 
@@ -112,7 +112,7 @@ Coding agents love taking shortcuts when tests fail. Canon closes every escape h
 - **Blind-to-Code Oracles:** A spec agent (or human) authors the `.canon` spec and `SpecAdapter` against your public API boundary _without_ reading implementation internals.
 - **Scoped Task Contracts (`.canon/task.canon`):** Lock the implementation agent to `allow_code: [owns(<area>)]`, keeping `specs/`, `canon.toml`, and adapters strictly read-only.
 - **~12ms Pre-Tool Hook (`canon hook pre-tool`):** Intercepts `Edit`, `Write`, `MultiEdit`, and heredoc/shell write commands in **Claude Code** and **Antigravity** _before_ disk mutation. Because the native binary starts in ~12ms, you get zero `npx` lag on tool calls.
-- **Anti-Duplication Catalog (`canon task context` & `canon exports`):** Deterministically scans your TypeScript and Python exports for callables matching the types in your task so subagents reuse existing helpers instead of inventing duplicate utilities, and prints barrel signatures and JSDoc summaries standalone via `canon exports`.
+- **Anti-Duplication Catalog (`canon task context` & `canon exports`):** Deterministically scans your TypeScript, Python, and Rust exports for callables matching the types in your task so subagents reuse existing helpers instead of inventing duplicate utilities, and prints barrel signatures and JSDoc/doc-comment summaries standalone via `canon exports`.
 - **Behavioral PR Diffs:** See exact decision-table and contract changes per commit/PR so silent scope creep never slips through code review.
 
 ---
