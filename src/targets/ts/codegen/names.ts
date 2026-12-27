@@ -254,6 +254,8 @@ export function resolveTypeNameTS(t: SemType, ctx: NameLookupCtx): string {
       return `CanonInterval<${resolveTypeNameTS(t.elem, ctx)}>`;
     case 'string':
       return 'string';
+    case 'bytes':
+      return 'Uint8Array';
     case 'never':
       return 'never';
     case 'error':

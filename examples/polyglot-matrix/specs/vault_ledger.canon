@@ -1,0 +1,179 @@
+canon 0.10
+
+area vault_ledger
+  imports only shared_wire, vault_policy
+  reads vault_policy
+
+use shared_wire::{ Tier, can_read_tier }
+use vault_policy::effective_fee
+
+pub const MAX_PARENT_HOPS: Int = 8
+
+atom Region bound 8 {
+  code: String
+}
+
+pub mixin TenantAudit {
+  var tenant_id: String
+  var rev: Int = 0
+  ghost internal_tag: Int = 0
+  ghost var last_actor: String = "system"
+}
+
+pub record DisplayMeta {
+  label: String
+}
+
+pub entity ChildEntry bound 16 {
+  key id: String
+  label: String
+  secret: String?
+  var hidden_sort_key: Int = 0
+}
+
+pub entity Account bound 16 {
+  ...TenantAudit
+  ...DisplayMeta
+  key id: String
+  parent: Account?
+  tier: Tier
+  var balance: Decimal(18, 4)
+  secret_note: String?
+  digest: Bytes(len: 4)
+  index by_tenant(tenant_id)
+  unique tenant_label(tenant_id, label)
+  acyclic parent (max_hops: MAX_PARENT_HOPS)
+}
+
+state {
+  var next_id: Int = 1
+  ghost audit_count: Int = 0
+}
+
+invariant non_negative_balances
+  because "Every live account maintains a non-negative balance."
+{
+  all(a in instances(Account): a.balance >= 0.0000)
+}
+
+check can_afford(acct: Account, amount: Decimal(18, 4)) ! String
+  because "Withdrawals require sufficient balance."
+{
+  refuse when acct.balance < amount => "insufficient_funds"
+}
+
+effect record_audit()
+  because "Tracks ghost audit counter increments."
+{
+  ghost {
+    state.audit_count := state.audit_count + 1
+  }
+}
+
+@read query get_balance(acct: Account) -> Decimal(18, 4) ! String
+  because "Reads current account balance."
+{
+  return acct.balance
+}
+
+pub action open_account(tenant_id: String, label: String, tier: Tier, initial: Decimal(18, 4), secret_note: String?, digest: Bytes(len: 4)) -> Account ! String
+  because "Opens a new tenant-scoped account with initial deposit."
+{
+  refuse when initial < 0.0000 => "negative_initial"
+  let id_num = next_seq(state.next_id)
+  let acct = create Account {
+    id: label,
+    tenant_id: tenant_id,
+    label: label,
+    parent: none,
+    tier: tier,
+    balance: initial,
+    secret_note: secret_note,
+    digest: digest,
+  }
+  effect record_audit()
+  return acct
+}
+
+pub action charge_fee(acct: Account, gross: Decimal(18, 4)) -> Decimal(18, 4) ! String
+  because "Charges rounded fee if balance covers it."
+{
+  refuse when gross < 0.0000 => "negative_gross"
+  let fee = effective_fee(gross)
+  check can_afford(acct, fee)
+  let updated = match fit_decimal(acct.balance - fee, 18, 4) {
+    | ok(let v) => v
+    | err(_) => 0.0000
+  }
+  acct.balance := updated
+  acct.rev := acct.rev + 1
+  effect record_audit()
+  return fee
+}
+
+pub env action rotate_audit_tag(acct: Account) -> Unit ! String
+  because "Simulates external audit counter rotation."
+{
+  ghost {
+    state.audit_count := state.audit_count + 1
+  }
+}
+
+pub rule region_code(r: Region) -> String
+  because "Exercises atom Region field read across targets."
+  = r.code
+
+pub rule ancestor_chain(a: Account) -> Set<Account>
+  because "Computes transitive parent chain for an account."
+  = closure(x in {a}: match x.parent {
+    | some(let p) => {p}
+    | none => {}
+  })
+
+pub rule root_account(a: Account) -> Account?
+  because "Finds the root ancestor along the parent chain."
+  = terminal(x in a: x.parent)
+
+ghost rule total_audit_count() -> Int
+  because "Reads ghost audit counter for specification laws."
+  = state.audit_count
+
+pub action batch_seed(tenant_id: String, labels: Set<String>, tier: Tier) -> Unit ! String
+  because "Exercises create_each across a bounded label set."
+{
+  let batch = create_each lbl in labels => Account {
+    id: lbl,
+    tenant_id: tenant_id,
+    label: lbl,
+    parent: none,
+    tier: tier,
+    balance: 0.0000,
+    secret_note: none,
+    digest: bytes_hex("00000000"),
+  }
+  effect record_audit()
+}
+
+pub action close_account(acct: Account) -> Unit ! String
+  because "Exercises destroy on zero-balance accounts."
+{
+  refuse when acct.balance > 0.0000 => "non_zero_balance"
+  destroy acct
+  effect record_audit()
+}
+
+pub action waive_any_guest(tenant_id: String) -> Account ! String
+  because "Exercises choose selecting a canonical eligible guest account."
+{
+  let picked = choose a: Account where a.tenant_id == tenant_id and a.tier == guest and a.balance == 0.0000
+  picked.rev := picked.rev + 1
+  return picked
+}
+
+pub action bulk_bump_rev(tenant_id: String) -> Unit ! String
+  because "Exercises for each mutation loop over tenant accounts."
+{
+  for each a: Account where a.tenant_id == tenant_id {
+    a.rev := a.rev + 1
+  }
+}

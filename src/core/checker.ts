@@ -3,6 +3,8 @@ import { areaObligationsForOrigin } from './canon_core.rules.canon.ts';
 import { checkActionDecl, checkEffectDeclWithBody } from './checker/actions.ts';
 import { checkAreaAlloySubset } from './checker/alloy-subset.ts';
 import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
+import { checkAreaConsts } from './checker/const-eval.ts';
+import { checkAreaViews } from './checker/views-check.ts';
 import {
   checkAssumeDecl,
   checkInvariantDecl,
@@ -23,7 +25,7 @@ import type { OnMatchExpr } from './checker/shared.ts';
 import { checkSweepDecl } from './checker/sweeps.ts';
 import { checkDecisions, type CollectedMatch } from './decision.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import { addDiag, fileForSpan, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
+import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
 import { resolveProgram } from './resolver.ts';
 import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from './runtime.ts';
 
@@ -80,6 +82,14 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
 
   const tDeclsStart = collectTimings ? Date.now() : 0;
   if (options?.skipStaticChecks !== true) {
+    // Pass 1: evaluate all consts and views across every area BEFORE any checkDecl can trigger lowerProgram().
+    for (const area of program.areaOrder) {
+      checkAreaConsts(area, program, diags);
+    }
+    for (const area of program.areaOrder) {
+      checkAreaViews(area, program, (te, ds) => resolveTypeExpr(area, program, te, ds), diags);
+    }
+    // Pass 2: check all other declarations across every area.
     for (const area of program.areaOrder) {
       const onMatchExpr: OnMatchExpr = (expr, scrutineeType) => {
         const key = `${fileForSpan(area, expr.span)}:${expr.span.start.offset}:${expr.span.end.offset}`;
@@ -175,6 +185,10 @@ function checkDecl(decl: Decl, area: AreaEnv, program: ProgramEnv, diags: Diagno
       break;
     case 'EntityDecl':
       checkEntityDefaults(decl, area, program, diags, onMatchExpr);
+      break;
+    case 'ConstDecl':
+    case 'MixinDecl':
+    case 'ViewDecl':
       break;
     case 'StateDecl':
       checkStateDecl(decl, area, program, diags, onMatchExpr);

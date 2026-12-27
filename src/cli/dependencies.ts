@@ -346,3 +346,26 @@ export function loadWorkspaceDependencies(config: CanonConfig, workspaceRoot: st
   const { depDigestInputs, combinedDigest } = computeDepDigests(loadedPackages, loadedFiles);
   return { ok: true, files: loadedFiles, checkedSpecs, originByFile, contents, diagnostics, depDigestInputs, combinedDigest };
 }
+
+/** Merges loaded workspace dependency specs, file contents, and diagnostics into local CLI arrays. */
+export function mergeLoadedWorkspaceDependencies(
+  depRes: LoadedDependenciesResult | undefined,
+  parsedSpecs: CheckedFileInput[],
+  contents: Map<string, string>,
+  allDiags: Diagnostic[],
+  extraContents?: Map<string, string>,
+): void {
+  if (depRes === undefined || !depRes.ok || depRes.checkedSpecs.length === 0) return;
+  const seenFiles = new Set(parsedSpecs.map(s => s.file));
+  for (const s of depRes.checkedSpecs) {
+    if (!seenFiles.has(s.file)) {
+      seenFiles.add(s.file);
+      parsedSpecs.push(s);
+    }
+  }
+  for (const [k, v] of depRes.contents) {
+    if (!contents.has(k)) contents.set(k, v);
+    if (extraContents !== undefined && !extraContents.has(k)) extraContents.set(k, v);
+  }
+  allDiags.push(...depRes.diagnostics);
+}

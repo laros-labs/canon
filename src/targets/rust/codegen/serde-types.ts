@@ -21,9 +21,10 @@ export function emitSerdeTypeCodecs(
   visForEntry: (td: OrderedTypeEntry) => string,
   codecStemByKey?: ReadonlyMap<string, string>,
   skipTypeKeys?: ReadonlySet<string>,
+  viewTypeKeys?: ReadonlySet<string>,
 ): void {
   for (const td of orderedTypes) {
-    if (skipTypeKeys?.has(td.key)) continue;
+    if (skipTypeKeys?.has(td.key) || viewTypeKeys?.has(td.key)) continue;
     const vis = visForEntry(td);
     const rsName = rsNameByKey.get(td.key) ?? escapeRustIdent(td.tsName);
     const stem = resolveRsTypeKeyStem(codecStemByKey, td.areaName, td.origName);

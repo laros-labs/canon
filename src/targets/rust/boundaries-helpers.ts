@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
-import { flattenGeneratedLock, GENERATED_LOCK_REL_PATH, parseGeneratedLock } from '../../core/generated-lock.ts';
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
-import { matchesFolderPrefix, normalizeOwnedPattern, ownedPathSpecificity, toPosixPath } from '../../core/paths.ts';
+import {
+  isConventionalGeneratedFilePath,
+  matchesFolderPrefix,
+  normalizeOwnedPattern,
+  ownedPathSpecificity,
+  toPosixPath,
+} from '../../core/paths.ts';
+import { loadWorkspaceGeneratedLockMap } from '../shared-lock.ts';
 import { rsHygieneExemptPolicy } from './canon_rust.rules.canon.ts';
 import {
   parseCargoToml,
@@ -84,15 +88,7 @@ export function makeRsDiag(
 }
 
 export function loadRustLockMap(workspaceRoot: string | undefined): ReadonlyMap<string, string> | null {
-  if (!workspaceRoot || workspaceRoot.trim().length === 0) return null;
-  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
-  if (!existsSync(lockPath)) return null;
-  try {
-    const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
-    return parsed === null ? null : flattenGeneratedLock(parsed);
-  } catch {
-    return null;
-  }
+  return workspaceRoot ? loadWorkspaceGeneratedLockMap(workspaceRoot) : null;
 }
 
 export function isGeneratedExempt(
@@ -102,7 +98,7 @@ export function isGeneratedExempt(
   lockMap: ReadonlyMap<string, string> | null,
 ): boolean {
   const norm = toPosixPath(filePath);
-  const hasSuffix = isGeneratedRustPath(norm);
+  const hasSuffix = isGeneratedRustPath(norm) || isConventionalGeneratedFilePath(norm);
   const inCodegenDir = genDirs.some(dir => matchesFolderPrefix(norm, dir));
   let lockHashMatches = false;
   if (!hasSuffix && !inCodegenDir && lockMap !== null && content !== undefined) {
@@ -192,14 +188,18 @@ export function flattenUseTree(tree: RsUseTree, leadingColon = false): Flattened
       out.push({ fullPath: segs.join('::'), segments: segs, root: segs[0] ?? 'self', name: segs[segs.length - 1], isGlob: false, leadingColon, span: node.span });
       return;
     }
-    if (node.kind === 'name') {
+    if (node.kind === 'name' || node.kind === 'alias') {
       const segs = node.name ? [...prefix, node.name] : [...prefix];
-      out.push({ fullPath: segs.join('::'), segments: segs, root: segs[0] ?? '', name: node.name, isGlob: false, leadingColon, span: node.span });
-      return;
-    }
-    if (node.kind === 'alias') {
-      const segs = node.name ? [...prefix, node.name] : [...prefix];
-      out.push({ fullPath: segs.join('::'), segments: segs, root: segs[0] ?? '', name: node.name, alias: node.alias, isGlob: false, leadingColon, span: node.span });
+      out.push({
+        fullPath: segs.join('::'),
+        segments: segs,
+        root: segs[0] ?? '',
+        name: node.name,
+        ...(node.kind === 'alias' ? { alias: node.alias } : {}),
+        isGlob: false,
+        leadingColon,
+        span: node.span,
+      });
       return;
     }
     if (node.kind === 'path') {

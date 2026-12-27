@@ -1,7 +1,7 @@
 import type { IrArea, IrLaw } from '../../../core/ir/types.ts';
 import { irExprUsesExternalBindsFn } from '../../../core/runtime/examples.ts';
 import { hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
-import { emitLawOptionsSetup, emitQuantLoopAndBody, emitWithAdapterGuard } from './laws.ts';
+import { buildGuardedLawBodyLines, emitLawOptionsSetup, emitQuantLoopAndBody, emitWithAdapterGuard } from './laws.ts';
 
 function lawUsesExternalBindsFn(law: IrLaw, irArea: IrArea, baseCtx: CompileContext): boolean {
   if (law.where !== undefined && irExprUsesExternalBindsFn(law.where, irArea, baseCtx.program)) return true;
@@ -28,24 +28,12 @@ export function emitPureAndAnyLawEvaluators(lines: string[], irArea: IrArea, bas
     lines.push('  void options;');
     lines.push('  return null;');
   } else {
-    const bodyLines: string[] = [];
-    for (const law of pureLaws) {
-      emitWithAdapterGuard(bodyLines, law.adapters, '  ', (inner, indent) =>
-        emitQuantLoopAndBody({
-          lines: inner,
-          lawName: law.name,
-          quantifiers: law.quantifiers,
-          whereExpr: law.where,
-          bodyExpr: law.body,
-          isStep: false,
-          indent,
-          baseCtx,
-          prevCtxVar: 'pureCtx',
-          nextCtxVar: 'pureCtx',
-          statsVar: '_stats',
-        }),
-      );
-    }
+    const bodyLines = buildGuardedLawBodyLines(pureLaws, baseCtx, {
+      isStep: false,
+      prevCtxVar: 'pureCtx',
+      nextCtxVar: 'pureCtx',
+      statsVar: '_stats',
+    });
     const bodyText = bodyLines.join('\n');
     emitLawOptionsSetup(lines, bodyText, 64);
     if (hasIdentUsage(bodyText, 'pureCtx')) lines.push('  const pureCtx: EvalCtx = { state: createInitialState() };');

@@ -283,13 +283,13 @@ export function emitPyAppContracts(
       const params = [
         'self',
         ...pyParamNames.map(
-          (name, idx) => `${name}: ${wireTypePy(act.params[idx]!.type, wireCtx, codecForType(act.params[idx]!.type, meta))}`,
+          (name, idx) => `${name}: ${wireTypePy(act.params[idx]!.type, wireCtx, codecForType(act.params[idx]!.type, meta), meta)}`,
         ),
       ];
       const retAnn =
         act.errorType.kind !== 'never'
-          ? `CanonResult[${wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta))}, ${wireTypePy(act.errorType, wireCtx, codecForType(act.errorType, meta))}]`
-          : wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta));
+          ? `CanonResult[${wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta), meta)}, ${wireTypePy(act.errorType, wireCtx, codecForType(act.errorType, meta), meta)}]`
+          : wireTypePy(act.returnType, wireCtx, codecForType(act.returnType, meta), meta);
       lines.push(`    def ${mName}(${params.join(', ')}) -> ${retAnn}: ...`);
     });
   }

@@ -189,6 +189,7 @@ export function emitRustWireCodecs(
 
   for (const td of orderedTypes) {
     if (skipTypeKeys?.has(td.key)) continue;
+    if (ctx.program.areas.get(td.areaName)?.types.get(td.origName)?.decl.kind === 'ViewDecl') continue;
     const vis = visForEntry(td);
     const rsName = ctx.rsNameByKey.get(td.key) ?? escapeRustIdent(td.tsName);
     const stem = rsCodecStem(ctx, td.areaName, td.origName);
@@ -211,6 +212,12 @@ export function emitRustWireCodecs(
       lines.push('    match w { WireValue::Str(s) if !s.is_empty() => Ok(s.clone()), WireValue::Str(_) => Err(DecodeError::new(path, "min_len", "handle string must be non-empty")), _ => Err(DecodeError::new(path, "expected_string", "expected handle string")) }');
       lines.push('}');
       lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.clone()) }`, '');
+      continue;
+    }
+
+    if (u.kind === 'opaque') {
+      lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, _path: &str) -> DecodeResult<${rsName}> { Ok(w.clone()) }`);
+      lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { v.clone() }`, '');
       continue;
     }
 

@@ -6,6 +6,7 @@
 import type { CodecOpts, Expr, FieldInit } from './ast.ts';
 import { unwrapParen } from './refinement-atoms.ts';
 import type {
+  CodecBytesEncoding,
   CodecDecimalMode,
   CodecExtraKeysMode,
   CodecFieldCase,
@@ -219,6 +220,7 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
   let wire_require_defaults: boolean | undefined;
   let decimal: CodecDecimalMode | undefined;
   let temporal: CodecTemporalMode | undefined;
+  let bytes_encoding: CodecBytesEncoding | undefined;
   let json_schema: CodecJsonSchemaMode | undefined;
   let json_schema_recursion: CodecJsonSchemaRecursionMode | undefined;
 
@@ -306,6 +308,11 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
         if (v === 'iso_string' || v === 'epoch_ms' || v === 'temporal_api') temporal = v;
         break;
       }
+      case 'bytes_encoding': {
+        const v = asStrLit(f.value);
+        if (v === 'base64' || v === 'base64url' || v === 'hex' || v === 'raw') bytes_encoding = v;
+        break;
+      }
       case 'json_schema': {
         const v = asStrLit(f.value);
         if (v === 'best_effort' || v === 'strict') json_schema = v;
@@ -335,6 +342,7 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
     ...(wire_require_defaults !== undefined ? { wire_require_defaults } : {}),
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
+    ...(bytes_encoding !== undefined ? { bytes_encoding } : {}),
     ...(json_schema !== undefined ? { json_schema } : {}),
     ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };

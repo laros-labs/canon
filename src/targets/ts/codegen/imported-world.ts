@@ -137,7 +137,7 @@ function emitDepStepRunner(
   }
   const effInfo = collectEffectFlags(act.effects);
   const hasEntMut = hasCreates || effInfo.updated.size > 0 || effInfo.destroyed.size > 0;
-  if (effInfo.hasStateAssign) {
+  if (effInfo.hasStateAssign || hasIdentUsage(stepText, 'stateWriteKeys') || hasIdentUsage(stepText, 'nextStateFields')) {
     lines.push('  const stateWriteKeys = new Set<string>();');
     lines.push('  const nextStateFields = { ...state.state };');
   }

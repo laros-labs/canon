@@ -12,6 +12,32 @@ const LAW_OPTS_TYPE =
   '{ readonly seed?: number; readonly numRuns?: number; readonly hits?: Record<string, number>; readonly cov?: Record<string, { attempts: number; fullHits: number; evals: number[]; hits: number[] }>; readonly adapter?: string }';
 
 /** Emits `LawFailure`, `CONDITIONAL_LAWS`, `checkInitialLaws`, `checkStepLaws`, and `diagnoseLaw`. */
+export function buildGuardedLawBodyLines(
+  laws: readonly IrLaw[],
+  baseCtx: CompileContext,
+  opts: { readonly isStep: boolean; readonly prevCtxVar?: string; readonly nextCtxVar?: string; readonly statsVar?: string },
+): string[] {
+  const bodyLines: string[] = [];
+  for (const law of laws) {
+    emitWithAdapterGuard(bodyLines, law.adapters, '  ', (inner, indent) =>
+      emitQuantLoopAndBody({
+        lines: inner,
+        lawName: law.name,
+        quantifiers: law.quantifiers,
+        whereExpr: law.where,
+        bodyExpr: law.body,
+        isStep: opts.isStep,
+        indent,
+        baseCtx,
+        ...(opts.prevCtxVar !== undefined ? { prevCtxVar: opts.prevCtxVar } : {}),
+        ...(opts.nextCtxVar !== undefined ? { nextCtxVar: opts.nextCtxVar } : {}),
+        ...(opts.statsVar !== undefined ? { statsVar: opts.statsVar } : {}),
+      }),
+    );
+  }
+  return bodyLines;
+}
+
 export function emitLawEvaluators(
   lines: string[],
   invariants: readonly IrInvariant[],
@@ -113,21 +139,7 @@ export function emitLawEvaluators(
   if (stepLaws.length === 0) {
     lines.push('  void prevState; void call; void outcome;');
   } else {
-    const stepBodyLines: string[] = [];
-    for (const law of stepLaws) {
-      emitWithAdapterGuard(stepBodyLines, law.adapters, '  ', (inner, indent) =>
-        emitQuantLoopAndBody({
-          lines: inner,
-          lawName: law.name,
-          quantifiers: law.quantifiers,
-          whereExpr: law.where,
-          bodyExpr: law.body,
-          isStep: true,
-          indent,
-          baseCtx,
-        }),
-      );
-    }
+    const stepBodyLines = buildGuardedLawBodyLines(stepLaws, baseCtx, { isStep: true });
     const stepBodyText = stepBodyLines.join('\n');
     lines.push('  const prevCtx: EvalCtx = { state: prevState, mem: nextMem };');
     lines.push('  const nextCtx: EvalCtx = { state: nextState, mem: nextMem };');

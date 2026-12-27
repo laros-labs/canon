@@ -247,7 +247,7 @@ def _build_py_failure_witness(om, area_name: str, s0, shrunk_steps: list, failed
         steps.append(step_obj)
     if failed_qcall is not None:
         steps.append({"kind": "query", "query": _get(failed_qcall, "query"), "args": _to_trace_json(_extract_dict(_get(failed_qcall, "args", default={})))})
-    tr: dict = {"version": "0.8", "area": area_name}
+    tr: dict = {"version": 1, "area": area_name}
     if bounds: tr["bounds"] = bounds
     af_s0 = _get(s0, "atom_fields", "atomFields")
     if af_s0 is not None and (default_s0 is None or not ceq(_to_json_safe(af_s0), _to_json_safe(_get(default_s0, "atom_fields", "atomFields")))):

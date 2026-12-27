@@ -5,11 +5,12 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
+import { resolvePyMapKeyMode } from '../shared/map-key-mode.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { allocateUniquePyIdents, pyTypeKey } from './context.ts';
 import { formatFieldConstraintArgs, pyStr, STRING_FORMAT_PATTERNS } from './pydantic-refinements.ts';
 import type { PydanticEmitState } from './pydantic-types.ts';
+import { emitPyPydanticBytesType } from './v010-emit.ts';
 import { emitPydanticDecimalType, emitPydanticDurationType, emitPydanticIntervalType, emitPydanticTimestampType } from './pydantic-v09.ts';
 
 function typeRefName(t: SemType, state: PydanticEmitState): string | undefined {
@@ -24,31 +25,12 @@ function typeRefName(t: SemType, state: PydanticEmitState): string | undefined {
   return undefined;
 }
 
-function pydanticMapKeyMode(t: SemType, meta: AppCodecMeta, opts: CodecOptions, seen: Set<SemType> = new Set()): unknown {
-  if (seen.has(t)) return 'default';
-  seen.add(t);
-  const u = unwrapType(t);
-  if (u.kind === 'record') {
-    const rOpts = codecForType(u, meta, opts);
+function pydanticMapKeyMode(t: SemType, meta: AppCodecMeta, opts: CodecOptions): unknown {
+  return resolvePyMapKeyMode(t, meta, opts, u => {
     const names = [...u.fields.keys()].filter(fn => u.restField === undefined || fn !== u.restField.name);
     const attrs = allocateUniquePyIdents(names, new Set(['model_config', 'model_fields', 'model_validate', 'model_dump']));
-    const fields: Record<string, unknown> = {};
-    names.forEach((fn, i) => {
-      const ft = u.fields.get(fn)!;
-      const m = pydanticMapKeyMode(ft, meta, codecForType(ft, meta, rOpts), seen);
-      if (m !== 'default') fields[attrs[i]!] = m;
-    });
-    return Object.keys(fields).length > 0 ? { fields } : 'default';
-  }
-  if (u.kind === 'tuple') {
-    const elems = u.elems.map(el => pydanticMapKeyMode(el, meta, codecForType(el, meta, opts), seen));
-    return elems.some(m => m !== 'default') ? { tuple: elems } : 'default';
-  }
-  if (u.kind === 'list' || u.kind === 'set') {
-    const inner = pydanticMapKeyMode(u.elem, meta, codecForType(u.elem, meta, opts), seen);
-    return inner !== 'default' ? { list: inner } : 'default';
-  }
-  return mapKeyModeSpec(t, meta, opts);
+    return names.map((fn, i) => ({ type: u.fields.get(fn)!, keys: [attrs[i]!] }));
+  });
 }
 
 /** Converts a Canon `SemType` into a Pydantic v2 / Python 3.12+ type annotation string. */
@@ -97,6 +79,8 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
       return emitPydanticDecimalType(u.precision, u.scale, opts, state);
     case 'interval':
       return emitPydanticIntervalType(semTypeToPydanticExpr(u.elem, codecForType(u.elem, state.meta, opts), state), state, u.elem, opts);
+    case 'bytes':
+      return emitPyPydanticBytesType(u, opts, state);
     case 'string':
       return 'str';
     case 'opaque':

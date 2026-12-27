@@ -59,16 +59,23 @@ function isValidChooseTypeDomain(t: SemType, area: AreaEnv, program: ProgramEnv)
   }
 }
 
+function resolveSetOrListDomain(
+  sourceExpr: Parameters<typeof synthExpr>[0],
+  ctx: CheckContext,
+  errMsg: (got: SemType) => string,
+): { readonly elem: SemType; readonly collKind: 'set' | 'list' | 'error' } {
+  const t = unwrapType(synthExpr(sourceExpr, ctx));
+  if (t.kind === 'set' || t.kind === 'list') return { elem: t.elem, collKind: t.kind };
+  if (t.kind !== 'error') diag(ctx, 'E205', sourceExpr.span, errMsg(t));
+  return { elem: { kind: 'error' }, collKind: 'error' };
+}
+
 function checkCreateEachExpr(expr: CreateEachExpr, ctx: CheckContext): SemType {
-  const iterT = unwrapType(synthExpr(expr.iter, ctx));
-  let itemT: SemType = { kind: 'error' };
-  let collKind: 'set' | 'list' | 'error' = 'error';
-  if (iterT.kind === 'set' || iterT.kind === 'list') {
-    itemT = iterT.elem;
-    collKind = iterT.kind;
-  } else if (iterT.kind !== 'error') {
-    diag(ctx, 'E205', expr.iter.span, `"create_each" source must be Set or List, got ${formatSemType(iterT)}.`);
-  }
+  const { elem: itemT, collKind } = resolveSetOrListDomain(
+    expr.iter,
+    ctx,
+    t => `"create_each" source must be Set or List, got ${formatSemType(t)}.`,
+  );
   const loopCtx = cloneContext(ctx);
   bindLocal(loopCtx, expr.item, itemT, 'Create-each item');
   const entT = checkCreateExprType(expr.entityRef, expr.fields, expr.span, loopCtx);
@@ -77,15 +84,9 @@ function checkCreateEachExpr(expr: CreateEachExpr, ctx: CheckContext): SemType {
   return { kind: 'error' };
 }
 
-function checkChooseExpr(expr: ChooseExpr, ctx: CheckContext, seenBinders: Set<string>): SemType {
-  if (seenBinders.has(expr.item.name)) {
-    diag(ctx, 'E202', expr.item.span, `Duplicate "choose" witness binder "${expr.item.name}" in the same callable.`);
-  } else {
-    seenBinders.add(expr.item.name);
-  }
-  let domT: SemType = { kind: 'error' };
+function checkChooseDomainType(expr: ChooseExpr, ctx: CheckContext): SemType {
   if (expr.domain.kind === 'type') {
-    domT = resolveTypeExpr(ctx.area, ctx.program, expr.domain.type, ctx.diags);
+    const domT = resolveTypeExpr(ctx.area, ctx.program, expr.domain.type, ctx.diags);
     if (domT.kind !== 'error' && !isValidChooseTypeDomain(domT, ctx.area, ctx.program)) {
       diag(
         ctx,
@@ -94,19 +95,159 @@ function checkChooseExpr(expr: ChooseExpr, ctx: CheckContext, seenBinders: Set<s
         `"choose ${expr.item.name}: ${formatSemType(domT)}" requires a finite, entity, atom, or bounded domain; use "choose ${expr.item.name} in <collection>" instead.`,
       );
     }
-  } else {
-    const collT = unwrapType(synthExpr(expr.domain.expr, ctx));
-    if (collT.kind === 'set' || collT.kind === 'list') domT = collT.elem;
-    else if (collT.kind !== 'error') {
-      diag(ctx, 'E205', expr.domain.expr.span, `"choose ... in" requires Set or List, got ${formatSemType(collT)}.`);
-    }
+    return domT;
   }
+  return resolveSetOrListDomain(
+    expr.domain.expr,
+    ctx,
+    t => `"choose ... in" requires Set or List, got ${formatSemType(t)}.`,
+  ).elem;
+}
+
+function checkChooseExpr(expr: ChooseExpr, ctx: CheckContext, seenBinders: Set<string>): SemType {
+  if (seenBinders.has(expr.item.name)) {
+    diag(ctx, 'E202', expr.item.span, `Duplicate "choose" witness binder "${expr.item.name}" in the same callable.`);
+  } else {
+    seenBinders.add(expr.item.name);
+  }
+  const domT = checkChooseDomainType(expr, ctx);
   if (expr.where !== undefined) {
     const wCtx = cloneContext(ctx);
     bindLocal(wCtx, expr.item, domT, 'Choose binder');
     checkExpr(expr.where, { kind: 'bool' }, wCtx);
   }
   return domT;
+}
+
+function checkOptionalLetAnnotation(
+  typeAnn: import('../ast.ts').TypeExpr | undefined,
+  inferred: SemType,
+  span: import('../diagnostics.ts').Span,
+  ctx: CheckContext,
+): SemType {
+  if (typeAnn === undefined) return inferred;
+  const annT = resolveTypeExpr(ctx.area, ctx.program, typeAnn, ctx.diags);
+  if (annT.kind !== 'error' && inferred.kind !== 'error' && !isSubtype(inferred, annT)) {
+    diag(ctx, 'E205', span, `Expected ${formatSemType(annT)}, got ${formatSemType(inferred)}.`);
+    return { kind: 'error' };
+  }
+  return annT;
+}
+
+export function checkTypedOrInferredLetValue(
+  name: string,
+  typeAnn: import('../ast.ts').TypeExpr | undefined,
+  valueExpr: Parameters<typeof synthExpr>[0],
+  ctx: CheckContext,
+): SemType {
+  if (typeAnn !== undefined) {
+    const annT = resolveTypeExpr(ctx.area, ctx.program, typeAnn, ctx.diags);
+    checkExpr(valueExpr, annT, ctx);
+    return annT;
+  }
+  const valT = synthExpr(valueExpr, ctx);
+  if (valT.kind !== 'error' && containsNeverType(valT)) {
+    diag(ctx, 'E208', valueExpr.span, `Cannot infer type for "${name}" (${formatSemType(valT)}); add a type annotation.`);
+  }
+  return valT;
+}
+
+function checkPreEffectLetValue(
+  l: Extract<PreEffectStmt, { kind: 'let' }>['stmt'],
+  allowAlloc: boolean,
+  seenChooseBinders: Set<string>,
+  curCtx: CheckContext,
+): SemType {
+  if (l.value.kind === 'CreateExpr') {
+    const crT = allowAlloc
+      ? checkCreateExprType(l.value.entityRef, l.value.fields, l.value.span, curCtx, { when: l.value.when })
+      : { kind: 'error' as const };
+    return checkOptionalLetAnnotation(l.type, crT, l.value.span, curCtx);
+  }
+  if (l.value.kind === 'CreateEachExpr') {
+    const ceT = allowAlloc ? checkCreateEachExpr(l.value, curCtx) : { kind: 'error' as const };
+    return checkOptionalLetAnnotation(l.type, ceT, l.value.span, curCtx);
+  }
+  if (l.value.kind === 'ChooseExpr') {
+    const chT = allowAlloc ? checkChooseExpr(l.value, curCtx, seenChooseBinders) : { kind: 'error' as const };
+    return checkOptionalLetAnnotation(l.type, chT, l.value.span, curCtx);
+  }
+  return checkTypedOrInferredLetValue(l.name.name, l.type, l.value, curCtx);
+}
+
+function checkPreEffectRefuse(
+  clause: Extract<PreEffectStmt, { kind: 'refuse' }>['clause'],
+  callerErrorType: SemType,
+  callerLabel: string,
+  curCtx: CheckContext,
+): CheckContext {
+  checkExpr(clause.condition, { kind: 'bool' }, curCtx);
+  if (callerErrorType.kind === 'never') {
+    diag(curCtx, 'E205', clause.errorExpr.span, `${callerLabel} uses "refuse" without declaring an error type ("! ErrorType").`);
+    synthExpr(clause.errorExpr, curCtx);
+  } else {
+    checkExpr(clause.errorExpr, callerErrorType, curCtx);
+  }
+  return narrowCondition(clause.condition, curCtx).elseCtx;
+}
+
+/** Looks up a `check` or `effect` callable statement target, checks kind/area/arity/args, and returns its entry on success. */
+export function resolveAndCheckCallableStmtArgs<K extends 'check' | 'effect'>(
+  expectedKind: K,
+  target: import('../ast.ts').CheckCallStmt['target'],
+  args: readonly import('../ast.ts').Expr[],
+  span: import('../diagnostics.ts').Span,
+  ctx: CheckContext,
+  checkAreaAllowed: (entry: Extract<import('../env.ts').CallableEntry, { readonly kind: K }>) => void,
+): { readonly entry: Extract<import('../env.ts').CallableEntry, { readonly kind: K }>; readonly arityOk: boolean } | null {
+  const label = expectedKind === 'check' ? 'Check' : 'Effect';
+  const lookup = lookupCallable(ctx.area, ctx.program, target);
+  if (lookup.entry === undefined) {
+    diag(ctx, lookup.code ?? 'E201', target.span, lookup.error ?? `Unknown ${expectedKind} "${qnameText(target)}".`);
+    for (const a of args) synthExpr(a, ctx);
+    return null;
+  }
+  const entry = lookup.entry;
+  if (entry.kind !== expectedKind) {
+    diag(ctx, 'E205', target.span, `"${expectedKind}" statement requires a${expectedKind === 'effect' ? 'n' : ''} ${expectedKind} declaration, got ${entry.kind} "${entry.name}".`);
+    for (const a of args) synthExpr(a, ctx);
+    return null;
+  }
+  const typed = entry as Extract<import('../env.ts').CallableEntry, { readonly kind: K }>;
+  checkAreaAllowed(typed);
+  const { name, params } = entry as Extract<import('../env.ts').CallableEntry, { readonly kind: 'check' | 'effect' }>;
+  if (args.length !== params.length) {
+    diag(ctx, 'E205', span, `${label} "${name}" expects ${params.length} argument(s), got ${args.length}.`);
+    for (const a of args) synthExpr(a, ctx);
+    return { entry: typed, arityOk: false };
+  }
+  for (let i = 0; i < args.length; i++) checkExpr(args[i]!, params[i]!.type, ctx);
+  return { entry: typed, arityOk: true };
+}
+
+function checkPreEffectCheckCall(
+  pe: import('../ast.ts').CheckCallStmt,
+  callerErrorType: SemType,
+  callerLabel: string,
+  curCtx: CheckContext,
+): void {
+  const resolved = resolveAndCheckCallableStmtArgs('check', pe.target, pe.args, pe.span, curCtx, cEntry => {
+    if (cEntry.area !== curCtx.area.areaName && !curCtx.area.readsAreas.has(cEntry.area)) {
+      diag(curCtx, 'E220', pe.target.span, `Cannot call check "${cEntry.area}::${cEntry.name}" without "reads ${cEntry.area}".`);
+    }
+  });
+  if (resolved === null) return;
+  const cEntry = resolved.entry;
+  if (callerErrorType.kind === 'never') {
+    diag(curCtx, 'E205', pe.span, `${callerLabel} calls check "${cEntry.name}" without declaring an error type ("! ErrorType").`);
+  } else if (!isSubtype(cEntry.errorType, callerErrorType)) {
+    diag(
+      curCtx,
+      'E205',
+      pe.span,
+      `Check "${cEntry.name}" error type ${formatSemType(cEntry.errorType)} is not compatible with ${callerLabel} error type ${formatSemType(callerErrorType)}.`,
+    );
+  }
 }
 
 export function checkPreEffectsSequence(
@@ -121,91 +262,14 @@ export function checkPreEffectsSequence(
   for (const pe of preEffects) {
     if (pe.kind === 'let') {
       const l = pe.stmt;
-      let valT: SemType;
-      if (l.value.kind === 'CreateExpr') {
-        const crT = allowAlloc
-          ? checkCreateExprType(l.value.entityRef, l.value.fields, l.value.span, curCtx, { when: l.value.when })
-          : { kind: 'error' as const };
-        if (l.type !== undefined) {
-          const annT = resolveTypeExpr(curCtx.area, curCtx.program, l.type, curCtx.diags);
-          if (annT.kind !== 'error' && crT.kind !== 'error' && !isSubtype(crT, annT)) {
-            diag(curCtx, 'E205', l.value.span, `Expected ${formatSemType(annT)}, got ${formatSemType(crT)}.`);
-            valT = { kind: 'error' };
-          } else valT = annT;
-        } else valT = crT;
-      } else if (l.value.kind === 'CreateEachExpr') {
-        const ceT = allowAlloc ? checkCreateEachExpr(l.value, curCtx) : { kind: 'error' as const };
-        if (l.type !== undefined) {
-          const annT = resolveTypeExpr(curCtx.area, curCtx.program, l.type, curCtx.diags);
-          if (annT.kind !== 'error' && ceT.kind !== 'error' && !isSubtype(ceT, annT)) {
-            diag(curCtx, 'E205', l.value.span, `Expected ${formatSemType(annT)}, got ${formatSemType(ceT)}.`);
-            valT = { kind: 'error' };
-          } else valT = annT;
-        } else valT = ceT;
-      } else if (l.value.kind === 'ChooseExpr') {
-        const chT = allowAlloc ? checkChooseExpr(l.value, curCtx, seenChooseBinders) : { kind: 'error' as const };
-        if (l.type !== undefined) {
-          const annT = resolveTypeExpr(curCtx.area, curCtx.program, l.type, curCtx.diags);
-          if (annT.kind !== 'error' && chT.kind !== 'error' && !isSubtype(chT, annT)) {
-            diag(curCtx, 'E205', l.value.span, `Expected ${formatSemType(annT)}, got ${formatSemType(chT)}.`);
-            valT = { kind: 'error' };
-          } else valT = annT;
-        } else valT = chT;
-      } else if (l.type !== undefined) {
-        const annT = resolveTypeExpr(curCtx.area, curCtx.program, l.type, curCtx.diags);
-        checkExpr(l.value, annT, curCtx);
-        valT = annT;
-      } else {
-        valT = synthExpr(l.value, curCtx);
-        if (valT.kind !== 'error' && containsNeverType(valT)) {
-          diag(curCtx, 'E208', l.value.span, `Cannot infer type for "${l.name.name}" (${formatSemType(valT)}); add a type annotation.`);
-        }
-      }
+      const valT = checkPreEffectLetValue(l, allowAlloc, seenChooseBinders, curCtx);
       const nextCtx = cloneContext(curCtx);
       bindLocal(nextCtx, l.name, valT, 'Local binding');
       curCtx = nextCtx;
     } else if (pe.kind === 'refuse') {
-      const r = pe.clause;
-      checkExpr(r.condition, { kind: 'bool' }, curCtx);
-      if (callerErrorType.kind === 'never') {
-        diag(curCtx, 'E205', r.errorExpr.span, `${callerLabel} uses "refuse" without declaring an error type ("! ErrorType").`);
-        synthExpr(r.errorExpr, curCtx);
-      } else {
-        checkExpr(r.errorExpr, callerErrorType, curCtx);
-      }
-      curCtx = narrowCondition(r.condition, curCtx).elseCtx;
+      curCtx = checkPreEffectRefuse(pe.clause, callerErrorType, callerLabel, curCtx);
     } else {
-      const lookup = lookupCallable(curCtx.area, curCtx.program, pe.target);
-      if (lookup.entry === undefined) {
-        diag(curCtx, lookup.code ?? 'E201', pe.target.span, lookup.error ?? `Unknown check "${qnameText(pe.target)}".`);
-        for (const a of pe.args) synthExpr(a, curCtx);
-        continue;
-      }
-      const cEntry = lookup.entry;
-      if (cEntry.kind !== 'check') {
-        diag(curCtx, 'E205', pe.target.span, `"check" statement requires a check declaration, got ${cEntry.kind} "${cEntry.name}".`);
-        for (const a of pe.args) synthExpr(a, curCtx);
-        continue;
-      }
-      if (cEntry.area !== curCtx.area.areaName && !curCtx.area.readsAreas.has(cEntry.area)) {
-        diag(curCtx, 'E220', pe.target.span, `Cannot call check "${cEntry.area}::${cEntry.name}" without "reads ${cEntry.area}".`);
-      }
-      if (pe.args.length !== cEntry.params.length) {
-        diag(curCtx, 'E205', pe.span, `Check "${cEntry.name}" expects ${cEntry.params.length} argument(s), got ${pe.args.length}.`);
-        for (const a of pe.args) synthExpr(a, curCtx);
-      } else {
-        for (let i = 0; i < pe.args.length; i++) checkExpr(pe.args[i]!, cEntry.params[i]!.type, curCtx);
-      }
-      if (callerErrorType.kind === 'never') {
-        diag(curCtx, 'E205', pe.span, `${callerLabel} calls check "${cEntry.name}" without declaring an error type ("! ErrorType").`);
-      } else if (!isSubtype(cEntry.errorType, callerErrorType)) {
-        diag(
-          curCtx,
-          'E205',
-          pe.span,
-          `Check "${cEntry.name}" error type ${formatSemType(cEntry.errorType)} is not compatible with ${callerLabel} error type ${formatSemType(callerErrorType)}.`,
-        );
-      }
+      checkPreEffectCheckCall(pe, callerErrorType, callerLabel, curCtx);
     }
   }
   return curCtx;

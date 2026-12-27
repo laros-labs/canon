@@ -6,8 +6,9 @@
 import { areaObligationsForOrigin } from '../canon_core.rules.canon.ts';
 import { classifyLggCompression } from '../canon_guardrails.rules.canon.ts';
 import type { LggCompressionVerdict, LggVariationKind } from '../canon_guardrails.types.canon.ts';
+import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
-import { effectiveSpecHygieneMode } from '../config-hygiene.ts';
+import { effectiveSpecHygieneMode, shouldUseProgressiveBands } from '../config-hygiene.ts';
 import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
 import { fileForSpan, type ProgramEnv } from '../env.ts';
 import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
@@ -482,8 +483,17 @@ export function checkAntiUnifyHygiene(program: ProgramEnv, config: CanonConfig):
     if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
     const irArea = getOrLowerArea(area, program);
     const areaFile = (span: IrLaw['span']) => fileForSpan(area, span);
-    checkAreaUnrolledAndSubsetLaws(irArea, areaFile, config, severity, diags);
-    checkAreaStepAndRefuseLaws(irArea, areaFile, config, severity, diags);
+    const areaDiags: Diagnostic[] = [];
+    checkAreaUnrolledAndSubsetLaws(irArea, areaFile, config, severity, areaDiags);
+    checkAreaStepAndRefuseLaws(irArea, areaFile, config, severity, areaDiags);
+    const scored = areaDiags.map(d => {
+      const m = /Laws \[([^\]]+)\]|Actions \[([^\]]+)\]/.exec(d.message);
+      const list = m?.[1] ?? m?.[2] ?? '';
+      return { diag: d, size: list.length > 0 ? list.split(',').length : 0 };
+    });
+    const minGroupSize = scored.some(s => s.size === 2) ? 2 : 3;
+    const band = selectProgressiveBand(scored, s => s.size, [6, 4, 3], minGroupSize, shouldUseProgressiveBands(config.hygiene));
+    for (const s of band.items) diags.push(s.diag);
   }
   return diags;
 }

@@ -7,11 +7,14 @@
  * - `dep_link_inline_standalone`: external dep unmapped -> inline transitively with collision-safe stems
  */
 
-import { createDepAreaExportLookup, disambiguateAppContractTypeNames, pascalAreaName } from '../../../core/app-codec.ts';
-import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
-import type { AreaOrigin, DepCodegenLinkMode } from '../../../core/canon_core.types.canon.ts';
+import { createDepAreaExportLookup } from '../../../core/app-codec.ts';
+import type { DepCodegenLinkMode } from '../../../core/canon_core.types.canon.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
-import { getOrLowerArea, lowerProgram } from '../../../core/ir/lower.ts';
+import {
+  buildMappedDepPlan,
+  computeDepExportNames,
+  resolveAreaDepLink,
+} from '../../../core/ir/dep-link-plan.ts';
 import {
   buildNameTables,
   callableKey,
@@ -20,7 +23,6 @@ import {
   type QueryToEmit,
   type RuleToEmit,
 } from '../../../core/ir/name-tables.ts';
-import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { escapeRustIdent, rsSnakeName, RUST_KEYWORDS } from './context.ts';
 import { typeHasRustWfValidator } from './refinements.ts';
@@ -52,13 +54,10 @@ export function resolveRsAreaLink(
   program: ProgramEnv,
   imports: Readonly<Record<string, string>> | undefined,
 ): RsAreaLinkInfo {
-  const depArea = program.areas.get(depAreaName);
-  const origin: AreaOrigin = depArea?.origin ?? 'area_local';
-  const raw = imports !== undefined && Object.hasOwn(imports, depAreaName) ? imports[depAreaName] : undefined;
-  const trimmed = raw !== undefined ? raw.trim().replace(/::+$/, '') : '';
-  const hasMapping = trimmed.length > 0;
-  const mode = resolveDepCodegenLinkMode(origin, hasMapping);
-  return hasMapping ? { mode, importPath: trimmed } : { mode };
+  const link = resolveAreaDepLink(depAreaName, program, imports, {
+    normalizeRaw: raw => raw.trim().replace(/::+$/, ''),
+  });
+  return link.importPath !== undefined ? { mode: link.mode, importPath: link.importPath } : { mode: link.mode };
 }
 
 /**
@@ -109,18 +108,22 @@ interface RsDepExportNames {
 }
 
 function computeDepRsExportNames(depArea: AreaEnv, program: ProgramEnv): RsDepExportNames {
-  const irArea = stripGhostIr(lowerProgram(program)).areas.get(depArea.areaName) ?? getOrLowerArea(depArea, program);
-  const tables = buildNameTables(depArea, program, irArea, RUST_KEYWORDS);
-  const areaPascal = pascalAreaName(depArea.areaName);
-  const disambig = disambiguateAppContractTypeNames(
-    tables.orderedTypes,
-    new Set<string>([...RUST_APP_RESERVED, `${areaPascal}State`]),
+  return computeDepExportNames(
+    depArea,
+    program,
+    ctx => buildNameTables(ctx.depArea, ctx.program, ctx.irArea, RUST_KEYWORDS),
+    (ctx, tables, disambiguate) => {
+      const disambig = disambiguate(
+        tables.orderedTypes,
+        new Set<string>([...RUST_APP_RESERVED, `${ctx.areaPascal}State`]),
+      );
+      return {
+        rsNameByKey: disambig.nameByKey,
+        codecStemByKey: buildRsCodecStemMap(disambig.orderedTypes, disambig.nameByKey, ctx.depArea.areaName),
+        ruleFnByKey: tables.ruleFnByKey,
+      };
+    },
   );
-  return {
-    rsNameByKey: disambig.nameByKey,
-    codecStemByKey: buildRsCodecStemMap(disambig.orderedTypes, disambig.nameByKey, depArea.areaName),
-    ruleFnByKey: tables.ruleFnByKey,
-  };
 }
 
 /**
@@ -141,15 +144,7 @@ export function buildRsMappedDepPlan(
   queriesToEmit: readonly QueryToEmit[],
   imports: Readonly<Record<string, string>> | undefined,
 ): RsMappedDepPlan {
-  const externalTypeKeys = new Set<string>();
-  const externalRuleKeys = new Set<string>();
-  const externalQueryKeys = new Set<string>();
-  if (imports === undefined) {
-    return { externalTypeKeys, externalRuleKeys, externalQueryKeys, useLines: [], serdeUseLines: [] };
-  }
-
   const getDep = createDepAreaExportLookup(program, computeDepRsExportNames);
-
   const useLines: string[] = [];
   const serdeUseLines: string[] = [];
   const seenUses = new Set<string>();
@@ -160,103 +155,109 @@ export function buildRsMappedDepPlan(
     target.push(line);
   };
 
-  for (const td of orderedTypes) {
-    if (td.areaName === localArea.areaName) continue;
-    const link = resolveRsAreaLink(td.areaName, program, imports);
-    if (link.mode !== 'dep_link_external_import' || link.importPath === undefined) continue;
-    const depExp = getDep(td.areaName);
-    if (depExp === undefined) continue;
-    const extRsName = depExp.rsNameByKey.get(td.key);
-    const localRsName = rsNameByKey.get(td.key);
-    const extStem = depExp.codecStemByKey.get(td.key);
-    const localStem = localCodecStemByKey.get(td.key);
-    if (!extRsName || !localRsName || !extStem || !localStem) continue;
-
-    externalTypeKeys.add(td.key);
-    const p = link.importPath;
-    pushUse(extRsName === localRsName ? `pub use ${p}::${extRsName};` : `pub use ${p}::${extRsName} as ${localRsName};`, useLines, seenUses);
-    // Bridge cross-crate `WireValue` / `DecodeError` via RFC-8259 JSON so separate
-    // `_runtime` modules still share exact nominal types without E0308/E0277.
-    pushUse(
-      `fn from_wire_${localStem}(w: &WireValue, path: &str) -> DecodeResult<${localRsName}> { ${p}::from_json_${extStem}(&w.to_json_string()).map_err(|_e| { let _p = if _e.path == "$" { path.to_string() } else { let _s = _e.path.trim_start_matches("$.").trim_start_matches('$'); if _s.is_empty() { path.to_string() } else if _s.starts_with('[') { format!("{path}{_s}") } else { format!("{path}.{_s}") } }; DecodeError::new(_p, _e.code, _e.message) }) }`,
-      useLines,
-      seenUses,
-    );
-    pushUse(
-      `fn to_wire_${localStem}(v: &${localRsName}) -> WireValue { WireValue::parse_json(&${p}::to_json_${extStem}(v)).expect("valid canon wire json") }`,
-      useLines,
-      seenUses,
-    );
-    pushUse(extRsName === localRsName ? `use ${p}::${extRsName};` : `use ${p}::${extRsName} as ${localRsName};`, serdeUseLines, seenSerdeUses);
-
-    if (typeHasRustWfValidator(td)) {
-      pushUse(
-        `fn wf_${localStem}(v: &${localRsName}) -> DecodeResult<()> { ${p}::wf_${extStem}(v).map_err(|_e| DecodeError::new(_e.path, _e.code, _e.message)) }`,
-        useLines,
-        seenUses,
-      );
-      pushUse(
-        `fn wf_${localStem}(v: &${localRsName}) -> DecodeResult<()> { ${p}::wf_${extStem}(v).map_err(|_e| DecodeError::new(_e.path, _e.code, _e.message)) }`,
-        serdeUseLines,
-        seenSerdeUses,
-      );
-    }
-
-    const u = unwrapType(td.semType);
-    if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
-      const extUpper = extStem.toUpperCase();
-      const localUpper = localStem.toUpperCase();
-      pushUse(
-        extUpper === localUpper
-          ? `use ${p}::${extUpper}_MEMBERS;`
-          : `use ${p}::${extUpper}_MEMBERS as ${localUpper}_MEMBERS;`,
-        useLines,
-        seenUses,
-      );
-    }
-  }
-
-  for (const r of rulesToEmit) {
-    if (r.irRule.area === localArea.areaName) continue;
-    const link = resolveRsAreaLink(r.irRule.area, program, imports);
-    if (link.mode !== 'dep_link_external_import' || link.importPath === undefined) continue;
-    const depExp = getDep(r.irRule.area);
-    const key = callableKey(r.irRule.area, r.irRule.name);
-    const extFn = depExp?.ruleFnByKey.get(key);
-    if (!extFn) continue;
-    const localFn = escapeRustIdent(r.fnName);
+  const pushCallableUse = (
+    areaName: string,
+    origName: string,
+    localFnName: string,
+    importPath: string,
+    depExp: RsDepExportNames,
+    keys: Set<string>,
+  ): void => {
+    const key = callableKey(areaName, origName);
+    const extFn = depExp.ruleFnByKey.get(key);
+    if (!extFn) return;
+    const localFn = escapeRustIdent(localFnName);
     const extIdent = escapeRustIdent(extFn);
-    externalRuleKeys.add(key);
+    keys.add(key);
     pushUse(
-      extIdent === localFn
-        ? `use ${link.importPath}::${extIdent};`
-        : `use ${link.importPath}::${extIdent} as ${localFn};`,
+      extIdent === localFn ? `use ${importPath}::${extIdent};` : `use ${importPath}::${extIdent} as ${localFn};`,
       useLines,
       seenUses,
     );
-  }
+  };
 
-  for (const q of queriesToEmit) {
-    if (q.irQuery.area === localArea.areaName) continue;
-    const link = resolveRsAreaLink(q.irQuery.area, program, imports);
-    if (link.mode !== 'dep_link_external_import' || link.importPath === undefined) continue;
-    const depExp = getDep(q.irQuery.area);
-    const key = callableKey(q.irQuery.area, q.irQuery.name);
-    const extFn = depExp?.ruleFnByKey.get(key);
-    if (!extFn) continue;
-    const localFn = escapeRustIdent(q.fnName);
-    const extIdent = escapeRustIdent(extFn);
-    externalQueryKeys.add(key);
-    pushUse(
-      extIdent === localFn
-        ? `use ${link.importPath}::${extIdent};`
-        : `use ${link.importPath}::${extIdent} as ${localFn};`,
-      useLines,
-      seenUses,
-    );
-  }
+  const sets = buildMappedDepPlan<RsDepExportNames>(
+    localArea,
+    program,
+    orderedTypes,
+    rulesToEmit,
+    queriesToEmit,
+    imports,
+    {
+      resolveLink: depAreaName => resolveRsAreaLink(depAreaName, program, imports),
+      getDepExports: getDep,
+      onExternalType: (td, link, depExp, externalTypeKeys) => {
+        const extRsName = depExp.rsNameByKey.get(td.key);
+        const localRsName = rsNameByKey.get(td.key);
+        const extStem = depExp.codecStemByKey.get(td.key);
+        const localStem = localCodecStemByKey.get(td.key);
+        if (!extRsName || !localRsName || !extStem || !localStem || !link.importPath) return;
 
-  return { externalTypeKeys, externalRuleKeys, externalQueryKeys, useLines, serdeUseLines };
+        externalTypeKeys.add(td.key);
+        const p = link.importPath;
+        pushUse(
+          extRsName === localRsName ? `pub use ${p}::${extRsName};` : `pub use ${p}::${extRsName} as ${localRsName};`,
+          useLines,
+          seenUses,
+        );
+        // Bridge cross-crate `WireValue` / `DecodeError` via RFC-8259 JSON so separate
+        // `_runtime` modules still share exact nominal types without E0308/E0277.
+        pushUse(
+          `fn from_wire_${localStem}(w: &WireValue, path: &str) -> DecodeResult<${localRsName}> { ${p}::from_json_${extStem}(&w.to_json_string()).map_err(|_e| { let _p = if _e.path == "$" { path.to_string() } else { let _s = _e.path.trim_start_matches("$.").trim_start_matches('$'); if _s.is_empty() { path.to_string() } else if _s.starts_with('[') { format!("{path}{_s}") } else { format!("{path}.{_s}") } }; DecodeError::new(_p, _e.code, _e.message) }) }`,
+          useLines,
+          seenUses,
+        );
+        pushUse(
+          `fn to_wire_${localStem}(v: &${localRsName}) -> WireValue { WireValue::parse_json(&${p}::to_json_${extStem}(v)).expect("valid canon wire json") }`,
+          useLines,
+          seenUses,
+        );
+        pushUse(
+          extRsName === localRsName ? `use ${p}::${extRsName};` : `use ${p}::${extRsName} as ${localRsName};`,
+          serdeUseLines,
+          seenSerdeUses,
+        );
+
+        if (typeHasRustWfValidator(td)) {
+          pushUse(
+            `fn wf_${localStem}(v: &${localRsName}) -> DecodeResult<()> { ${p}::wf_${extStem}(v).map_err(|_e| DecodeError::new(_e.path, _e.code, _e.message)) }`,
+            useLines,
+            seenUses,
+          );
+          pushUse(
+            `fn wf_${localStem}(v: &${localRsName}) -> DecodeResult<()> { ${p}::wf_${extStem}(v).map_err(|_e| DecodeError::new(_e.path, _e.code, _e.message)) }`,
+            serdeUseLines,
+            seenSerdeUses,
+          );
+        }
+
+        const u = unwrapType(td.semType);
+        if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
+          const extUpper = extStem.toUpperCase();
+          const localUpper = localStem.toUpperCase();
+          pushUse(
+            extUpper === localUpper
+              ? `use ${p}::${extUpper}_MEMBERS;`
+              : `use ${p}::${extUpper}_MEMBERS as ${localUpper}_MEMBERS;`,
+            useLines,
+            seenUses,
+          );
+        }
+      },
+      onExternalRule: (r, link, depExp, externalRuleKeys) => {
+        if (link.importPath) {
+          pushCallableUse(r.irRule.area, r.irRule.name, r.fnName, link.importPath, depExp, externalRuleKeys);
+        }
+      },
+      onExternalQuery: (q, link, depExp, externalQueryKeys) => {
+        if (link.importPath) {
+          pushCallableUse(q.irQuery.area, q.irQuery.name, q.fnName, link.importPath, depExp, externalQueryKeys);
+        }
+      },
+    },
+  );
+
+  return { ...sets, useLines, serdeUseLines };
 }
 
 export function collectRsRuntimeHelpersFromType(
@@ -275,6 +276,7 @@ export function collectRsRuntimeHelpersFromType(
   seen.add(u);
   switch (u.kind) {
     case 'decimal': out.add('CanonDecimal'); return;
+    case 'bytes': out.add('CanonBytes'); return;
     case 'timestamp': out.add('CanonTimestamp'); return;
     case 'duration': out.add('CanonDuration'); return;
     case 'interval': out.add('CanonInterval'); collectRsRuntimeHelpersFromType(u.elem, out, seen); return;

@@ -1,15 +1,13 @@
 import { chooseSemanticsOutcome } from '../canon_core.rules.canon.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { evalClosureExpr } from '../eval/builtins-v06.ts';
-import { negDecimal } from '../eval/decimal.ts';
 import { evalCombinatorExpr } from '../eval/eval-v09.ts';
 import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
 import { evalIrBuiltin } from '../eval/builtins.ts';
 import type { EvalIrExprFn } from '../eval/hints.ts';
-import { evalIrBinary } from '../eval/ir-binary.ts';
+import { evalIrOverlayCallOrBuiltin, evalIrOverlayNode } from '../eval/ir-binary.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
 import { evalChooseCandidates } from '../eval/ir-query.ts';
-import { matchIrPattern } from '../eval/patterns.ts';
 import { canonValueEquals, EvalAbortError, makeCanonMap, makeCanonSet, type CanonValue, type StateReaderHooks } from '../eval/values.ts';
 import type { IrArea, IrExpr, IrPreEffect } from '../ir/types.ts';
 import { exprHasAllLocalsBound } from '../ir/tx-plan/analyze.ts';
@@ -207,6 +205,124 @@ function hasNextBuiltin(expr: IrExpr): boolean {
 }
 
 /** Evaluates an action `returnExpr` supporting `next(...)` post-state reads alongside pre-state reads. */
+/** Shared overlay IR evaluator factory for return (`next`) and law (`next`/`once`/`historically`/`unchanged`) contexts. */
+export function createOverlayIrEvaluator(options: {
+  readonly shouldOverlay: (node: IrExpr) => boolean;
+  readonly argPrefix: string;
+  readonly exhaustMsg: string;
+  readonly fixedContext?: { readonly irArea: IrArea; readonly area: AreaEnv; readonly program: ProgramEnv; readonly defaultHooks: StateReaderHooks };
+  readonly onLetBound?: (
+    val: CanonValue,
+    letExpr: Extract<IrExpr, { kind: 'let' }>,
+    area: AreaEnv,
+    program: ProgramEnv,
+    depth: number,
+    stateReader: StateReaderHooks | undefined,
+  ) => void;
+  readonly handleSpecialBuiltin: (
+    bName: string,
+    node: Extract<IrExpr, { kind: 'builtin' | 'call' }>,
+    env: ReadonlyMap<string, CanonValue>,
+    irArea: IrArea,
+    area: AreaEnv,
+    program: ProgramEnv,
+    selfVal: CanonValue | undefined,
+    depth: number,
+    stateReader: StateReaderHooks | undefined,
+    hint: SemType | undefined,
+    evalRec: EvalIrExprFn,
+  ) => CanonValue | null;
+  readonly handleUnionVariant?: (
+    t: Extract<IrExpr, { kind: 'call' }>['target'],
+    node: Extract<IrExpr, { kind: 'call' }>,
+    ev: (e: IrExpr, nextEnv?: ReadonlyMap<string, CanonValue>, hint?: SemType) => CanonValue,
+  ) => CanonValue;
+  readonly handleExtraNode?: (
+    node: IrExpr,
+    env: ReadonlyMap<string, CanonValue>,
+    irArea: IrArea,
+    area: AreaEnv,
+    program: ProgramEnv,
+    selfVal: CanonValue | undefined,
+    depth: number,
+    stateReader: StateReaderHooks | undefined,
+    hint: SemType | undefined,
+    evalRec: EvalIrExprFn,
+    ev: (e: IrExpr, nextEnv?: ReadonlyMap<string, CanonValue>, hint?: SemType) => CanonValue,
+  ) => CanonValue | null;
+}): EvalIrExprFn {
+  const evalOverlay: EvalIrExprFn = (node, curEnv, ia, ar, pr, selfVal, depth = 0, hooks, hint) => {
+    const irArea = options.fixedContext?.irArea ?? ia;
+    const area = options.fixedContext?.area ?? ar;
+    const program = options.fixedContext?.program ?? pr;
+    const stateReader = hooks ?? options.fixedContext?.defaultHooks;
+    if (depth > 256) throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
+    if (!options.shouldOverlay(node)) {
+      return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
+    }
+    const ev = (e: IrExpr, nextEnv: ReadonlyMap<string, CanonValue> = curEnv, h?: SemType): CanonValue =>
+      evalOverlay(e, nextEnv, irArea, area, program, selfVal, depth + 1, stateReader, h);
+
+    const shared = evalIrOverlayNode(
+      node,
+      curEnv,
+      irArea,
+      area,
+      program,
+      selfVal,
+      depth,
+      stateReader,
+      hint,
+      evalOverlay,
+      options.exhaustMsg,
+      options.onLetBound
+        ? (val, letExpr) => options.onLetBound!(val, letExpr, area, program, depth, stateReader)
+        : undefined,
+    );
+    if (shared !== null) return shared;
+
+    if (options.handleExtraNode !== undefined) {
+      const extra = options.handleExtraNode(node, curEnv, irArea, area, program, selfVal, depth, stateReader, hint, evalOverlay, ev);
+      if (extra !== null) return extra;
+    }
+
+    switch (node.kind) {
+      case 'builtin':
+      case 'call':
+        return evalIrOverlayCallOrBuiltin(
+          node,
+          curEnv,
+          `${options.argPrefix}${depth}_`,
+          irArea,
+          area,
+          program,
+          selfVal,
+          depth,
+          stateReader,
+          hint,
+          evalOverlay,
+          evalIrExpr,
+          evalIrBuiltin,
+          bName =>
+            options.handleSpecialBuiltin(bName, node, curEnv, irArea, area, program, selfVal, depth, stateReader, hint, evalOverlay),
+          options.handleUnionVariant !== undefined && node.kind === 'call'
+            ? t => options.handleUnionVariant!(t, node, ev)
+            : undefined,
+        );
+      case 'terminal':
+      case 'join_over':
+        return evalV08BuiltinIrExpr({ expr: node, env: curEnv, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalOverlay });
+      case 'closure':
+        return evalClosureExpr(node, curEnv, irArea, area, program, selfVal, depth, stateReader, evalOverlay);
+      case 'combinator':
+        return evalCombinatorExpr(node, curEnv, irArea, area, program, selfVal, depth, stateReader, evalOverlay);
+      default:
+        return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, stateReader, hint);
+    }
+  };
+  return evalOverlay;
+}
+
 export function evalActionReturnExpr(
   expr: IrExpr,
   env: ReadonlyMap<string, CanonValue>,
@@ -217,123 +333,49 @@ export function evalActionReturnExpr(
   hooksPost: StateReaderHooks,
   expectedHint?: SemType,
 ): CanonValue {
-  const evalRet: EvalIrExprFn = (node, curEnv, _ia, _ar, _pr, selfVal, depth = 0, hooks = hooksPre, hint) => {
-    if (depth > 256) throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
-    if (!hasNextBuiltin(node)) {
-      return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
-    }
-    const ev = (
-      e: IrExpr,
-      nextEnv: ReadonlyMap<string, CanonValue> = curEnv,
-      nextHooks: StateReaderHooks = hooks,
-      h?: SemType,
-    ): CanonValue => evalRet(e, nextEnv, irArea, area, program, selfVal, depth + 1, nextHooks, h);
-
-    switch (node.kind) {
-      case 'paren':
-        return ev(node.inner, curEnv, hooks, hint);
-      case 'labeled':
-        return ev(node.expr, curEnv, hooks, hint);
-      case 'field': {
-        const target = ev(node.target);
-        if (target.kind === 'handle') return hooks.readEntityField(target, node.field, node.targetArea);
-        if (target.kind === 'interval') {
-          if (node.field === 'start') return target.start;
-          if (node.field === 'end') return target.end;
-          throw new EvalAbortError(`Missing field "${node.field}" on Interval.`);
-        }
-        if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record ${target.kind}.`);
-        const f = target.fields.find(x => x.name === node.field);
-        if (f === undefined) throw new EvalAbortError(`Missing field "${node.field}".`);
-        return f.value;
-      }
-      case 'tuple_proj': {
-        const target = ev(node.target);
-        if (target.kind !== 'tuple') throw new EvalAbortError(`Tuple projection on ${target.kind}.`);
-        return target.elements[node.index]!;
-      }
-      case 'tuple_lit':
-        return { kind: 'tuple', elements: node.elements.map((el, i) => ev(el, curEnv, hooks, node.elemTypes[i])) };
-      case 'record_lit':
-        return {
-          kind: 'record',
-          ...(node.typeName !== undefined ? { typeName: node.typeName } : {}),
-          fields: node.fields.map(f => ({ name: f.name, value: ev(f.value, curEnv, hooks, node.schema?.get(f.name)) })),
-        };
-      case 'set_lit':
-        return makeCanonSet(node.elements.map(el => ev(el)));
-      case 'list_lit':
-        return { kind: 'list', elements: node.elements.map(el => ev(el)) };
-      case 'unary': {
-        const v = ev(node.operand);
-        if (node.op === 'not') {
-          if (v.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
-          return { kind: 'bool', value: !v.value };
-        }
-        if (v.kind === 'decimal') return negDecimal(v);
-        return v.kind === 'duration' ? { kind: 'duration', ticks: -v.ticks } : { kind: 'int', value: -(v as { value: bigint }).value };
-      }
-      case 'binary':
-        return evalIrBinary(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
-      case 'if': {
-        const c = ev(node.cond);
-        if (c.kind !== 'bool') throw new EvalAbortError('if condition must be Bool.');
-        return c.value ? ev(node.thenExpr, curEnv, hooks, hint) : ev(node.elseExpr, curEnv, hooks, hint);
-      }
-      case 'let': {
-        const bound = ev(node.value, curEnv, hooks, node.declaredType);
-        const nextEnv = new Map(curEnv);
-        nextEnv.set(node.name, bound);
-        return ev(node.body, nextEnv, hooks, hint);
-      }
-      case 'match': {
-        const sv = ev(node.scrutinee);
-        for (const arm of node.arms) {
-          const m = matchIrPattern(arm.pattern, sv);
-          if (m !== null) {
-            const nextEnv = new Map(curEnv);
-            for (const [k, v] of m) nextEnv.set(k, v);
-            return ev(arm.expr, nextEnv, hooks, hint);
+  const evalRet = createOverlayIrEvaluator({
+    shouldOverlay: hasNextBuiltin,
+    argPrefix: '__ret_arg_',
+    exhaustMsg: 'Non-exhaustive match in return.',
+    fixedContext: { irArea, area, program, defaultHooks: hooksPre },
+    handleSpecialBuiltin: (bName, node, curEnv, ia, ar, pr, sv, depth, _sr, hint, rec) =>
+      bName === 'next' ? rec(node.args[0]!, curEnv, ia, ar, pr, sv, depth + 1, hooksPost, hint) : null,
+    handleExtraNode: (node, curEnv, _ia, _ar, _pr, _sv, _depth, hooks, _hint, _rec, ev) => {
+      switch (node.kind) {
+        case 'field': {
+          const target = ev(node.target);
+          if (target.kind === 'handle') return hooks!.readEntityField(target, node.field, node.targetArea);
+          if (target.kind === 'interval') {
+            if (node.field === 'start') return target.start;
+            if (node.field === 'end') return target.end;
+            throw new EvalAbortError(`Missing field "${node.field}" on Interval.`);
           }
+          if (target.kind !== 'record') throw new EvalAbortError(`Field access on non-record ${target.kind}.`);
+          const f = target.fields.find(x => x.name === node.field);
+          if (f === undefined) throw new EvalAbortError(`Missing field "${node.field}".`);
+          return f.value;
         }
-        throw new EvalAbortError('Non-exhaustive match in return.');
-      }
-      case 'builtin':
-      case 'call': {
-        const bName = node.kind === 'builtin' ? node.name : node.target.kind === 'builtin' ? node.target.name : '';
-        if (bName === 'next') return evalRet(node.args[0]!, curEnv, irArea, area, program, selfVal, depth + 1, hooksPost, hint);
-        if (bName !== '') return evalIrBuiltin(bName, node.args, curEnv, irArea, area, program, selfVal, depth, hint, hooks, evalRet);
-        if (node.kind === 'call') {
-          const subEnv = new Map(curEnv);
-          const dummyArgs: IrExpr[] = node.args.map((a, i) => {
-            const dn = `__ret_arg_${depth}_${i}`;
-            subEnv.set(dn, ev(a, curEnv, hooks, node.target.paramTypes[i]));
-            return { kind: 'local', name: dn, type: a.type, span: a.span };
-          });
-          return evalIrExpr({ ...node, args: dummyArgs }, subEnv, irArea, area, program, selfVal, depth + 1, hooks, hint);
+        case 'tuple_proj': {
+          const target = ev(node.target);
+          if (target.kind !== 'tuple') throw new EvalAbortError(`Tuple projection on ${target.kind}.`);
+          return target.elements[node.index]!;
         }
-        return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
+        case 'tuple_lit':
+          return { kind: 'tuple', elements: node.elements.map((el, i) => ev(el, curEnv, node.elemTypes[i])) };
+        case 'record_lit':
+          return {
+            kind: 'record',
+            ...(node.typeName !== undefined ? { typeName: node.typeName } : {}),
+            fields: node.fields.map(f => ({ name: f.name, value: ev(f.value, curEnv, node.schema?.get(f.name)) })),
+          };
+        case 'set_lit':
+          return makeCanonSet(node.elements.map(el => ev(el)));
+        case 'list_lit':
+          return { kind: 'list', elements: node.elements.map(el => ev(el)) };
+        default:
+          return null;
       }
-      case 'terminal':
-      case 'join_over':
-        return evalV08BuiltinIrExpr({
-          expr: node,
-          env: curEnv,
-          irArea,
-          area,
-          program,
-          selfVal,
-          depth,
-          stateReader: hooks,
-          evalExpr: evalRet,
-        });
-      case 'closure':
-        return evalClosureExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
-      case 'combinator':
-        return evalCombinatorExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, evalRet);
-      default:
-        return evalIrExpr(node, curEnv, irArea, area, program, selfVal, depth, hooks, hint);
-    }
-  };
+    },
+  });
   return evalRet(expr, env, irArea, area, program, undefined, 0, hooksPre, expectedHint);
 }

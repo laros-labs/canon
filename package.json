@@ -1,6 +1,6 @@
 {
   "name": "@laros/canon",
-  "version": "0.9.1",
+  "version": "0.10.0-next1",
   "description": "Canon, by Laros Systems — typed, executable specifications, decision grids, and stateful property verification for TypeScript, Python, and Rust.",
   "author": "Martí Bravo",
   "license": "MIT",
@@ -73,7 +73,7 @@
   "scripts": {
     "clean": "bun -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "sync:docs": "bun scripts/sync-embedded-docs.mjs",
-    "build": "bun run sync:docs && bun run clean && tsc -p tsconfig.build.json && bun -e \"require('node:fs').chmodSync('dist/cli/bin.js',0o755)\"",
+    "build": "bun run sync:docs && bun run clean && tsc -p tsconfig.build.json && bun scripts/bundle-celo-ci.mjs && bun -e \"require('node:fs').chmodSync('dist/cli/bin.js',0o755)\"",
     "build:aot": "bun scripts/build-aot.mjs",
     "prepack": "bun run build",
     "typecheck": "bun check -p tsconfig.json && bun check -p tsconfig.cli.json",

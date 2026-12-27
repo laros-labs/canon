@@ -1,18 +1,20 @@
 import type { GridDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
-import { enumerateFiniteValues, evalPureExpr, EvalAbortError, matchPattern, type CanonValue } from '../evaluator.ts';
+import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { evalPureExpr, EvalAbortError, matchPattern, type CanonValue } from '../evaluator.ts';
 import { formatSemType, GRID_SET_ELEM_MAX_CARDINALITY } from '../types.ts';
 import {
+  beginDecisionCheck,
   buildParamEnv,
   emitGroupedOverlapDiagnostics,
+  enumerateDecisionDomain,
   forEachTuple,
   formatTupleWitness,
   formatUncoveredWitnesses,
   groupOverlapWitnesses,
-  hasPriorErrorInSpan,
   MAX_PRODUCT_DOMAIN,
   recordOverlaps,
+  reportUnenumerableDomain,
   type OverlapWitness,
 } from './common.ts';
 import { checkGridWithMaranget } from './maranget-witness.ts';
@@ -27,8 +29,8 @@ export function checkGridDecision(
   existingDiags: readonly Diagnostic[],
   diags: Diagnostic[],
 ): void {
-  const declFile = fileForSpan(area, decl.span);
-  if (hasPriorErrorInSpan(decl.span, declFile, existingDiags)) return;
+  const declFile = beginDecisionCheck(decl.span, area, existingDiags);
+  if (declFile === null) return;
 
   const entry = area.callables.get(decl.name.name);
   if (entry === undefined || entry.kind !== 'grid') return;
@@ -46,15 +48,14 @@ export function checkGridDecision(
 
   const domains: (readonly CanonValue[])[] = [];
   for (const p of entry.params) {
-    const vals = enumerateFiniteValues(p.type, area, program, { maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
+    const vals = enumerateDecisionDomain(p.type, area, program, maxSetElem);
     if (vals === null) {
-      addDiag(
+      reportUnenumerableDomain(
         diags,
-        'E306',
         declFile,
         p.span,
+        area.areaName,
         `Cannot enumerate finite domain for grid parameter "${p.name}" (${formatSemType(p.type)}) of "${decl.name.name}".`,
-        { area: area.areaName },
       );
       return;
     }
@@ -65,13 +66,12 @@ export function checkGridDecision(
   for (const dom of domains) {
     productSize *= dom.length;
     if (productSize > MAX_PRODUCT_DOMAIN) {
-      addDiag(
+      reportUnenumerableDomain(
         diags,
-        'E306',
         declFile,
         decl.name.span,
+        area.areaName,
         `Grid "${decl.name.name}" uses "skip when" over ${productSize} combinations (exceeds ${MAX_PRODUCT_DOMAIN}); remove "skip when" for symbolic Maranget checking.`,
-        { area: area.areaName },
       );
       return;
     }

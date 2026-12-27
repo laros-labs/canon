@@ -344,34 +344,20 @@ export function searchReachableLawWitness(params: {
         const stepHits: Record<string, number> = {};
         const stepFail = oracle.checkStepLaws(node.state, call, stepRes.nextState, stepRes.outcome, nextMem, { hits: stepHits });
         const conj = scoreConj(node.state, stepRes.nextState);
-        if (stepFail !== null && stepFail.law === irLaw.name) {
-          return {
-            status: 'hit_failed',
-            stateOrigin: origin,
-            seed,
-            attempts,
-            guardHits: 1,
-            conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
-            trace: nextTrace,
-            guardStepIndex: nextTrace.length - 1,
-            initialState: node.root,
-            counterexample: stepFail.witness,
-            message: `Reachable law "${irLaw.name}" failed after ${nextTrace.length} step(s)`,
-          };
-        }
-        if ((stepHits[irLaw.name] ?? 0) > 0) {
-          return {
-            status: 'hit_ok',
-            stateOrigin: origin,
-            seed,
-            attempts,
-            guardHits: 1,
-            conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
-            trace: nextTrace,
-            guardStepIndex: nextTrace.length - 1,
-            initialState: node.root,
-          };
-        }
+        const hit = buildStepHitOutcome(
+          irLaw.name,
+          origin,
+          seed,
+          attempts,
+          plan,
+          evalsCount,
+          hitsCount,
+          stepFail,
+          stepHits,
+          nextTrace,
+          node.root,
+        );
+        if (hit !== null) return hit;
         const sk = oracle.serializeCanonJson(stepRes.nextState);
         if (!visited.has(sk) && visited.size < maxNodes * 4) {
           visited.add(sk);
@@ -459,34 +445,20 @@ export function searchReachableLawWitness(params: {
       const stepHits: Record<string, number> = {};
       const stepFail = oracle.checkStepLaws(curState, call, stepRes.nextState, stepRes.outcome, nextMem, { hits: stepHits });
       const conj = scoreConj(curState, stepRes.nextState);
-      if (stepFail !== null && stepFail.law === irLaw.name) {
-        return {
-          status: 'hit_failed',
-          stateOrigin: origin,
-          seed,
-          attempts,
-          guardHits: 1,
-          conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
-          trace: [...curTrace],
-          guardStepIndex: curTrace.length - 1,
-          initialState: root,
-          counterexample: stepFail.witness,
-          message: `Reachable law "${irLaw.name}" failed after ${curTrace.length} step(s)`,
-        };
-      }
-      if ((stepHits[irLaw.name] ?? 0) > 0) {
-        return {
-          status: 'hit_ok',
-          stateOrigin: origin,
-          seed,
-          attempts,
-          guardHits: 1,
-          conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
-          trace: [...curTrace],
-          guardStepIndex: curTrace.length - 1,
-          initialState: root,
-        };
-      }
+      const hit = buildStepHitOutcome(
+        irLaw.name,
+        origin,
+        seed,
+        attempts,
+        plan,
+        evalsCount,
+        hitsCount,
+        stepFail,
+        stepHits,
+        [...curTrace],
+        root,
+      );
+      if (hit !== null) return hit;
       curState = stepRes.nextState;
       curMem = nextMem;
       outNodes.push({ root, state: curState, mem: curMem, trace: [...curTrace], score: conj.score, depth: curTrace.length, seq: 0 });
@@ -526,4 +498,48 @@ export function searchReachableLawWitness(params: {
     guardHits: 0,
     conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
   };
+}
+
+function buildStepHitOutcome(
+  lawName: string,
+  stateOrigin: LawSearchResult['stateOrigin'],
+  seed: number,
+  attempts: number,
+  plan: Parameters<typeof buildConjunctDetails>[0],
+  evalsCount: readonly number[],
+  hitsCount: readonly number[],
+  stepFail: { readonly law: string; readonly witness: unknown } | null,
+  stepHits: Readonly<Record<string, number>>,
+  trace: readonly ReturnType<typeof makeActionTraceStep>[],
+  initialState: OracleStateLike,
+): LawSearchResult | null {
+  if (stepFail !== null && stepFail.law === lawName) {
+    return {
+      status: 'hit_failed',
+      stateOrigin,
+      seed,
+      attempts,
+      guardHits: 1,
+      conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
+      trace,
+      guardStepIndex: trace.length - 1,
+      initialState,
+      counterexample: stepFail.witness,
+      message: `Reachable law "${lawName}" failed after ${trace.length} step(s)`,
+    };
+  }
+  if ((stepHits[lawName] ?? 0) > 0) {
+    return {
+      status: 'hit_ok',
+      stateOrigin,
+      seed,
+      attempts,
+      guardHits: 1,
+      conjuncts: buildConjunctDetails(plan, attempts, evalsCount, hitsCount),
+      trace,
+      guardStepIndex: trace.length - 1,
+      initialState,
+    };
+  }
+  return null;
 }

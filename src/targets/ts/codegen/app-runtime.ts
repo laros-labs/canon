@@ -181,14 +181,12 @@ export function emitPublicPureRules(
       r.irRule.params.map(p => p.name),
       new Set([...TS_RULE_PARAM_RESERVED, r.fnName]),
     );
-    const params = r.irRule.params.map((p, idx) => {
-      const po = codecForType(p.type, meta);
-      return `${paramNames[idx]}: ${wireTypeTS(p.type, wireCtx, po)}`;
-    });
+    const paramOptsList = r.irRule.params.map(p => codecForType(p.type, meta));
+    const params = r.irRule.params.map((p, idx) => `${paramNames[idx]}: ${wireTypeTS(p.type, wireCtx, paramOptsList[idx]!, false, meta)}`);
     const retOpts = codecForType(r.irRule.returnType, meta);
-    const retW = wireTypeTS(r.irRule.returnType, wireCtx, retOpts, true);
+    const retW = wireTypeTS(r.irRule.returnType, wireCtx, retOpts, true, meta);
     const args = r.irRule.params.map((p, idx) =>
-      compileCodecConvertExpr(paramNames[idx]!, p.type, wireCtx, meta, codecForType(p.type, meta), 'to', oracleCtx),
+      compileCodecConvertExpr(paramNames[idx]!, p.type, wireCtx, meta, paramOptsList[idx]!, 'to', oracleCtx),
     );
     const call = `${r.fnName}(${args.join(', ')})`;
     if (retW === 'void') {
@@ -264,15 +262,7 @@ export function emitPublicStatefulApi(
       ];
       const qCall = `${qFn}(${argsList.join(', ')})`;
       if (iq.errorType.kind !== 'never') {
-        const okC = compileCodecConvertExpr(
-          '_qr.value',
-          iq.returnType,
-          wireCtx,
-          meta,
-          codecForType(iq.returnType, meta),
-          'from',
-          oracleCtx,
-        );
+        const okC = compileCodecConvertExpr('_qr.value', iq.returnType, wireCtx, meta, codecForType(iq.returnType, meta), 'from', oracleCtx);
         const errC = compileCodecConvertExpr('_qr.value', iq.errorType, wireCtx, meta, codecForType(iq.errorType, meta), 'from', oracleCtx);
         lines.push(
           `    case ${JSON.stringify(iq.name)}: { const _qr = ${qCall}; return { query: ${JSON.stringify(iq.name)}, result: _qr.ok ? ok(${okC}) : err(${errC}) }; }`,

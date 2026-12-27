@@ -46,6 +46,9 @@ export function emitRustFieldAccess(
   const targetTy = unwrapType(target.type);
   const rsField = rsSnakeName(field);
   const tgtExpr = emit(target, ctx);
+  if (tgtExpr === 'self_' && ctx.vars.get('self') === 'self_') {
+    return `self_.${rsField}.clone()`;
+  }
   if (targetTy.kind === 'entity') {
     const tbl = entityTableExpr(targetTy.area, targetTy.name, ctx);
     if (tbl !== undefined) {
@@ -56,6 +59,13 @@ export function emitRustFieldAccess(
         return `${tbl}.get(&(${tgtExpr})).or_else(|| _created_snap_${entField}.get(&(${tgtExpr}))).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}.clone()`;
       }
       return `${tbl}.get(&(${tgtExpr})).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}.clone()`;
+    }
+  }
+  if (targetTy.kind === 'atom' && targetTy.fields.size > 0) {
+    const stateVar = ctx.stateVar ?? '_state';
+    const found = ctx.atomFieldTables?.get(typeKey(targetTy.area, targetTy.name));
+    if (found !== undefined) {
+      return `${stateVar}.${found.field}.get(&(${tgtExpr})).expect(${rsStrLit(`atom ${targetTy.name}`)}).${rsField}.clone()`;
     }
   }
   return `${tgtExpr}.${rsField}.clone()`;
@@ -120,6 +130,10 @@ export function emitRustCollectionExpr(
         const bodyExpr = emit(expr.body, ctx);
         if (outTy.kind === 'set') {
           return `{ let mut ${outTmp} = BTreeSet::new(); for ${itemRs} in ${iterExpr} { ${outTmp}.extend(${bodyExpr}); } ${outTmp} }`;
+        }
+        if (outTy.kind === 'lattice' && outTy.members.length > 0) {
+          const latRs = ctx.rsNameByKey.get(typeKey(outTy.area, outTy.name)) ?? rsPascalName(outTy.name);
+          return `{ let mut ${outTmp} = ${latRs}::BOTTOM; for ${itemRs} in (${iterExpr}).iter().cloned() { ${outTmp} = ${outTmp}.join(${bodyExpr}); } ${outTmp} }`;
         }
         return `{ let mut ${outTmp} = Vec::new(); for ${itemRs} in ${iterExpr} { ${outTmp}.extend(${bodyExpr}); } ${outTmp} }`;
       });

@@ -63,9 +63,51 @@ function compilePyCallExpr(expr: Extract<IrExpr, { kind: 'call' }>, ctx: PyCompi
     }
     case 'builtin':
       return compilePyBuiltin(t.name, expr.args, expr.type, ctx, compilePyExpr, expr);
-    case 'unresolved':
+    case 'unresolved': {
+      const sep = t.name.indexOf('::');
+      const qualArea = sep >= 0 ? t.name.slice(0, sep) : undefined;
+      const rawName = sep >= 0 ? t.name.slice(sep + 2) : t.name;
+      const bareName = rawName.startsWith('project_') ? rawName.slice(8) : rawName;
+      const ownerName =
+        qualArea ??
+        t.area ??
+        (ctx.area.views?.has(bareName) ? ctx.area.areaName : ctx.area.importedTypes.get(bareName)?.area) ??
+        ctx.area.areaName;
+      const ownerArea = ctx.program.areas.get(ownerName) ?? ctx.area;
+      const viewName = ownerArea.views?.has(rawName)
+        ? rawName
+        : rawName.startsWith('project_') && ownerArea.views?.has(bareName)
+          ? bareName
+          : undefined;
+      if (viewName !== undefined) {
+        const snake = viewName
+          .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+          .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+          .replace(/[^A-Za-z0-9_]+/g, '_')
+          .toLowerCase();
+        return `project_${snake}(${expr.args.map(a => compilePyExpr(a, ctx)).join(', ')})`;
+      }
       return pyRaiseAbortExpr(`Unresolved call ${t.name}`);
+    }
   }
+}
+
+function compilePyMembershipExpr(expr: Extract<IrExpr, { kind: 'binary' }>, ctx: PyCompileContext): string {
+  const rt = unwrapType(expr.rightType);
+  if (expr.right.kind === 'type_ref' && (rt.kind === 'subset' || rt.kind === 'enum')) {
+    const pyName = ctx.pyNameByKey.get(pyTypeKey(rt.area, rt.name)) ?? pyIdent(rt.name);
+    const l = compilePyExpr(expr.left, ctx);
+    return expr.op === 'in' ? `is_${pyName}(${l})` : `(not is_${pyName}(${l}))`;
+  }
+  const l = compilePyExpr(expr.left, ctx);
+  const r = compilePyExpr(expr.right, ctx);
+  const check =
+    rt.kind === 'string'
+      ? `((${l}) in (${r}))`
+      : rt.kind === 'map'
+        ? ((kv) => `any(canon_eq((${l}), ${kv}) for ${kv}, _ in (${r}))`)(nextPyTmp(ctx, '_in_k'))
+        : ((ev) => `any(canon_eq((${l}), ${ev}) for ${ev} in (${r}))`)(nextPyTmp(ctx, '_in_e'));
+  return expr.op === 'in' ? check : `(not (${check}))`;
 }
 
 function compilePyBinaryExpr(expr: Extract<IrExpr, { kind: 'binary' }>, ctx: PyCompileContext): string {
@@ -134,27 +176,8 @@ function compilePyBinaryExpr(expr: Extract<IrExpr, { kind: 'binary' }>, ctx: PyC
     case 'mod':
       return `mod_int(${compilePyExpr(expr.left, ctx)}, ${compilePyExpr(expr.right, ctx)})`;
     case 'in':
-    case 'not in': {
-      const rt = unwrapType(expr.rightType);
-      if (expr.right.kind === 'type_ref' && (rt.kind === 'subset' || rt.kind === 'enum')) {
-        const pyName = ctx.pyNameByKey.get(pyTypeKey(rt.area, rt.name)) ?? pyIdent(rt.name);
-        const l = compilePyExpr(expr.left, ctx);
-        return expr.op === 'in' ? `is_${pyName}(${l})` : `(not is_${pyName}(${l}))`;
-      }
-      const l = compilePyExpr(expr.left, ctx);
-      const r = compilePyExpr(expr.right, ctx);
-      let check: string;
-      if (rt.kind === 'string') {
-        check = `((${l}) in (${r}))`;
-      } else if (rt.kind === 'map') {
-        const kv = nextPyTmp(ctx, '_in_k');
-        check = `any(canon_eq((${l}), ${kv}) for ${kv}, _ in (${r}))`;
-      } else {
-        const ev = nextPyTmp(ctx, '_in_e');
-        check = `any(canon_eq((${l}), ${ev}) for ${ev} in (${r}))`;
-      }
-      return expr.op === 'in' ? check : `(not (${check}))`;
-    }
+    case 'not in':
+      return compilePyMembershipExpr(expr, ctx);
     case 'union':
     case 'inter':
     case 'diff': {
@@ -213,6 +236,7 @@ export function compilePyExpr(expr: IrExpr, ctx: PyCompileContext): string {
           : expr.target.type;
       const pyField = pyFieldForType(expr.field, targetContainer);
       if (expr.targetKind === 'entity' && expr.targetName !== undefined) {
+        if (ctx.readEntityFn === '__direct__') return `(${targetCode}).${pyField}`;
         return isForeign
           ? `read_imported_entity_field(${ctx.ctxVar}, ${JSON.stringify(expr.targetArea)}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${pyField}`
           : `${ctx.readEntityFn ?? 'read_entity_field'}(${ctx.ctxVar}, ${JSON.stringify(expr.targetName)}, ${targetCode}).${pyField}`;

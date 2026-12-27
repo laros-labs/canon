@@ -75,6 +75,15 @@ area canon_core
   binds fn live_cross_package_import_policy(consumer_origin: AreaOrigin, provider_origin: AreaOrigin, same_dep_package: Bool, is_reads_clause: Bool, surface: DepSymbolSurface) -> CrossPackageImportVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveCrossPackageImportPolicy
   binds fn live_area_origin_collision(existing_origin: AreaOrigin, incoming_origin: AreaOrigin, same_canonical_package: Bool) -> AreaCollisionVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveAreaOriginCollision
   binds fn live_dep_codegen_link_mode(origin: AreaOrigin, has_target_import_mapping: Bool) -> DepCodegenLinkMode = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveDepCodegenLinkMode
+  binds fn live_classify_const_decl(is_constant_expr: Bool, has_cycle: Bool, satisfies_refinement: Bool) -> ConstDeclVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyConstDecl
+  binds fn live_resolve_bytes_encoding(explicit: BytesEncoding?, has_legacy_wire_bytes: Bool) -> BytesEncoding = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveBytesEncoding
+  binds fn live_classify_entity_mixin_spread(has_primary_key_in_mixin: Bool, source: SpreadSourceKind, host: SpreadHostKind, has_cycle: Bool, has_field_collision: Bool) -> EntityMixinVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyEntityMixinSpread
+  binds fn live_classify_view_field_partition(references_ghost_field: Bool, has_duplicate_field: Bool, has_omitted_non_ghost: Bool) -> ViewPartitionVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyViewFieldPartition
+  binds fn live_classify_view_taint_access(field_class: ViewSourceFieldClass, site: ViewAccessSite) -> ViewTaintVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyViewTaintAccess
+  binds fn live_reserved_config_key_verdict(key: ReservedConfigKey, explicitly_authored: Bool) -> ReservedConfigKeyVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveReservedConfigKeyVerdict
+  binds fn live_resolve_default_clone_floor(explicit_min_nodes: Int?) -> Int = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveDefaultCloneFloor
+  binds fn live_resolve_default_near_clone_pct(explicit_near_pct: Int?) -> Int = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveDefaultNearClonePct
+  binds fn live_classify_pipeline_clone(func_already_matched: Bool, is_subblock_match: Bool, upstream_lcs: Int, upstream_distinct: Int, upstream_containment_pct: Int, is_sibling_hooks: Bool, hooks_over_budget: Bool) -> PipelineCloneVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyPipelineClone
 
 enum CheckOutcome = clean | warnings_only | errors_present
 
@@ -120,8 +129,8 @@ record WireFieldSpec {
 }
 
 pub rule supported_header(keyword: String, major: String, minor: String) -> Bool
-  because "The version header accepts canon 0.9 and 0.8 alongside legacy 0.5-0.7 raw integer spellings."
-  = keyword == "canon" and major == "0" and (minor == "9" or minor == "8" or minor == "7" or minor == "6" or minor == "5")
+  because "The version header accepts canon 0.10, 0.9, and 0.8 alongside legacy 0.5-0.7 raw integer spellings."
+  = keyword == "canon" and major == "0" and (minor == "10" or minor == "9" or minor == "8" or minor == "7" or minor == "6" or minor == "5")
 
 pub grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> ActionLivenessVerdict
   because "An action is live if executed in any passing example trace or reached within the bounded BFS horizon; otherwise W412 warns."

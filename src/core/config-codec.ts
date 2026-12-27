@@ -1,3 +1,5 @@
+import { resolveBytesEncoding } from './canon_core.rules.canon.ts';
+import type { BytesEncoding } from './canon_core.types.canon.ts';
 import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
 import { extractRawCodecOpts, parseAstCodecOpts } from './config-codec-parse.ts';
 
@@ -8,6 +10,7 @@ export type CodecOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecFieldOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
 export type CodecIntMode = 'bigint' | 'number';
 export type CodecWireMode = 'string' | 'bytes';
+export type CodecBytesEncoding = 'base64' | 'base64url' | 'hex' | 'raw';
 export type CodecUnionStyle = 'tagged' | 'external' | 'untagged_exclusive' | 'untagged';
 export type CodecExtraKeysMode = 'reject' | 'strip' | 'passthrough';
 export type CodecDecimalMode = 'string' | 'number';
@@ -21,6 +24,7 @@ export interface ManifestCodecConfig {
   readonly int: CodecIntMode;
   readonly decimal?: CodecDecimalMode;
   readonly temporal?: CodecTemporalMode;
+  readonly bytes_encoding?: CodecBytesEncoding;
   readonly json_schema?: CodecJsonSchemaMode;
   readonly json_schema_recursion?: CodecJsonSchemaRecursionMode;
 }
@@ -58,13 +62,23 @@ export interface CodecOptions {
   readonly wire_require_defaults?: boolean;
   readonly decimal?: CodecDecimalMode;
   readonly temporal?: CodecTemporalMode;
+  readonly bytes_encoding?: CodecBytesEncoding;
   readonly json_schema?: CodecJsonSchemaMode;
   readonly json_schema_recursion?: CodecJsonSchemaRecursionMode;
 }
 
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = { field_case: 'preserve', option: 'null', int: 'number' };
 
-const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int', 'decimal', 'temporal', 'json_schema', 'json_schema_recursion']);
+const ALLOWED_CODEC_KEYS = new Set([
+  'field_case',
+  'option',
+  'int',
+  'decimal',
+  'temporal',
+  'bytes_encoding',
+  'json_schema',
+  'json_schema_recursion',
+]);
 
 /** Parses the optional `[codec]` table from `canon.toml`. */
 export function parseManifestCodecConfig(rawVal: TomlValue | undefined): ManifestCodecConfig {
@@ -97,6 +111,16 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
   if (temporal !== undefined && temporal !== 'iso_string' && temporal !== 'epoch_ms' && temporal !== 'temporal_api') {
     throw new CanonConfigError('Invalid "codec.temporal": expected "iso_string", "epoch_ms", or "temporal_api".');
   }
+  const bytesEncoding = rawVal.bytes_encoding;
+  if (
+    bytesEncoding !== undefined &&
+    bytesEncoding !== 'base64' &&
+    bytesEncoding !== 'base64url' &&
+    bytesEncoding !== 'hex' &&
+    bytesEncoding !== 'raw'
+  ) {
+    throw new CanonConfigError('Invalid "codec.bytes_encoding": expected "base64", "base64url", "hex", or "raw".');
+  }
   const jsonSchema = rawVal.json_schema;
   if (jsonSchema !== undefined && jsonSchema !== 'best_effort' && jsonSchema !== 'strict') {
     throw new CanonConfigError('Invalid "codec.json_schema": expected "best_effort" or "strict".');
@@ -111,6 +135,7 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
     int: intMode,
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
+    ...(bytesEncoding !== undefined ? { bytes_encoding: bytesEncoding } : {}),
     ...(jsonSchema !== undefined ? { json_schema: jsonSchema } : {}),
     ...(jsonSchemaRecursion !== undefined ? { json_schema_recursion: jsonSchemaRecursion } : {}),
   };
@@ -119,6 +144,29 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
 /** Converts a Canon `snake_case` field name to `camelCase`. */
 export function snakeToCamel(name: string): string {
   return name.replace(/(?!^)_+([a-zA-Z0-9])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+const BYTES_ENCODING_SPEC: Readonly<Record<CodecBytesEncoding, BytesEncoding>> = {
+  base64: 'bytes_base64',
+  base64url: 'bytes_base64url',
+  hex: 'bytes_hex',
+  raw: 'bytes_raw',
+};
+
+const BYTES_ENCODING_OUT: Readonly<Record<BytesEncoding, CodecBytesEncoding>> = {
+  bytes_base64: 'base64',
+  bytes_base64url: 'base64url',
+  bytes_hex: 'hex',
+  bytes_raw: 'raw',
+};
+
+/** Resolves effective `Bytes` wire encoding via `resolve_bytes_encoding`. */
+export function resolveCodecBytesEncoding(opts?: {
+  readonly bytes_encoding?: CodecBytesEncoding;
+  readonly wire?: CodecWireMode;
+}): CodecBytesEncoding {
+  const spec: BytesEncoding | null = opts?.bytes_encoding !== undefined ? BYTES_ENCODING_SPEC[opts.bytes_encoding] : null;
+  return BYTES_ENCODING_OUT[resolveBytesEncoding(spec, opts?.wire === 'bytes')];
 }
 
 /** Resolves the TypeScript wire field name for a Canon record field using `CodecOptions`. */
@@ -240,6 +288,7 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
   let wire_require_defaults: boolean | undefined;
   let decimal: CodecDecimalMode | undefined;
   let temporal: CodecTemporalMode | undefined;
+  let bytes_encoding: CodecBytesEncoding | undefined;
   let json_schema: CodecJsonSchemaMode | undefined;
   let json_schema_recursion: CodecJsonSchemaRecursionMode | undefined;
 
@@ -263,6 +312,7 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     if (layer.wire_require_defaults !== undefined) wire_require_defaults = layer.wire_require_defaults;
     if (layer.decimal !== undefined) decimal = layer.decimal;
     if (layer.temporal !== undefined) temporal = layer.temporal;
+    if (layer.bytes_encoding !== undefined) bytes_encoding = layer.bytes_encoding;
     if (layer.json_schema !== undefined) json_schema = layer.json_schema;
     if (layer.json_schema_recursion !== undefined) json_schema_recursion = layer.json_schema_recursion;
   }
@@ -285,6 +335,7 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     ...(wire_require_defaults !== undefined ? { wire_require_defaults } : {}),
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
+    ...(bytes_encoding !== undefined ? { bytes_encoding } : {}),
     ...(json_schema !== undefined ? { json_schema } : {}),
     ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };

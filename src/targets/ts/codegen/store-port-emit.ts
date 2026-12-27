@@ -4,7 +4,6 @@
 
 import type { EntityIndexInfo, SemType } from '../../../core/types.ts';
 import { METIOR_TYPE_IMPORT_LINE } from './metior-runtime.ts';
-import { typeKey } from './names.ts';
 import {
   isOrdFieldType,
   pascalIdent,
@@ -16,62 +15,22 @@ import {
   storeListAllMethod,
   storeTerminalMethod,
   storeTypeToTS,
+  walkNominalSemTypes,
   type StoreAreaPlan,
   type StoreEntityPlan,
 } from './store-types.ts';
-import { unwrapType } from '../../../core/types.ts';
 
 function collectReferencedAliasTypes(
   plan: StoreAreaPlan,
 ): readonly { readonly tsName: string; readonly key: string; readonly sem: SemType }[] {
-  const out = new Map<string, { readonly tsName: string; readonly key: string; readonly sem: SemType }>();
-  const walk = (t: SemType, seen = new Set<string>()): void => {
-    if (t.kind === 'refined_alias') {
-      const k = typeKey(t.area, t.name);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const n = plan.tsNameByKey.get(k);
-      if (n !== undefined && !out.has(n)) out.set(n, { tsName: n, key: k, sem: t });
-      walk(t.base, seen);
-      return;
-    }
-    const u = unwrapType(t);
-    if ((u.kind === 'record' && u.area !== undefined && u.name !== undefined) || u.kind === 'union') {
-      const k = typeKey(u.area!, u.name!);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const n = plan.tsNameByKey.get(k);
-      if (n !== undefined && !out.has(n)) out.set(n, { tsName: n, key: k, sem: u });
-      if (u.kind === 'record') for (const ft of u.fields.values()) walk(ft, seen);
-      else for (const [vn, ats] of u.variants) for (const ft of u.namedVariants?.get(vn)?.map(f => f.type) ?? ats) walk(ft, seen);
-      return;
-    }
-    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return walk(u.elem, seen);
-    if (u.kind === 'result') {
-      walk(u.ok, seen);
-      walk(u.err, seen);
-      return;
-    }
-    if (u.kind === 'map') {
-      walk(u.key, seen);
-      walk(u.value, seen);
-      return;
-    }
-    if (u.kind === 'tuple') for (const el of u.elems) walk(el, seen);
-  };
-  for (const e of plan.entities) for (const f of e.physicalFields) walk(f.sem.type);
-  for (const sf of plan.physicalStateFields) walk(sf.type);
-  for (const a of plan.irArea.actions) {
-    for (const p of a.params) walk(p.type);
-    walk(a.returnType);
-    walk(a.errorType);
+  const roots: SemType[] = [];
+  for (const e of plan.entities) for (const f of e.physicalFields) roots.push(f.sem.type);
+  for (const sf of plan.physicalStateFields) roots.push(sf.type);
+  for (const c of [...plan.irArea.actions, ...plan.irArea.queries]) {
+    for (const p of c.params) roots.push(p.type);
+    roots.push(c.returnType, c.errorType);
   }
-  for (const q of plan.irArea.queries) {
-    for (const p of q.params) walk(p.type);
-    walk(q.returnType);
-    walk(q.errorType);
-  }
-  return [...out.values()];
+  return walkNominalSemTypes(roots, plan.tsNameByKey);
 }
 
 function emitIndexQueryTypeLines(lines: string[], e: StoreEntityPlan, idx: EntityIndexInfo, plan: StoreAreaPlan): void {

@@ -13,35 +13,26 @@ export const RUST_STD_SERDE_BUILTINS = new Set(['String', 'Vec', 'Option', 'Resu
 
 const STRIP_KINDS = new Set(['comment', 'doc_outer', 'doc_inner', 'eof']);
 
-export function isTopLevelImplies(expr: unknown): boolean {
-  let cur = expr as Record<string, unknown> | null | undefined;
-  while (cur && typeof cur === 'object') {
-    if (cur.kind === 'paren' && cur.inner) {
-      cur = cur.inner as Record<string, unknown>;
-      continue;
-    }
-    if (cur.kind === 'labeled' && cur.expr) {
-      cur = cur.expr as Record<string, unknown>;
-      continue;
-    }
-    if (cur.kind === 'quantified' && cur.body) {
-      cur = cur.body as Record<string, unknown>;
-      continue;
-    }
-    return cur.kind === 'binary' && cur.op === 'implies';
-  }
-  return false;
-}
-
-function isEqualityOrDirectExhaustiveLaw(expr: unknown): boolean {
+function unwrapLawBody(expr: unknown): Record<string, unknown> | undefined {
   let cur = expr as Record<string, unknown> | null | undefined;
   while (cur && typeof cur === 'object') {
     if (cur.kind === 'paren' && cur.inner) { cur = cur.inner as Record<string, unknown>; continue; }
     if (cur.kind === 'labeled' && cur.expr) { cur = cur.expr as Record<string, unknown>; continue; }
     if (cur.kind === 'quantified' && cur.body) { cur = cur.body as Record<string, unknown>; continue; }
-    return cur.kind === 'binary' ? cur.op === '==' : cur.kind === 'match' || cur.kind === 'if';
+    return cur;
   }
-  return false;
+  return undefined;
+}
+
+export function isTopLevelImplies(expr: unknown): boolean {
+  const inner = unwrapLawBody(expr);
+  return inner !== undefined && inner.kind === 'binary' && inner.op === 'implies';
+}
+
+function isEqualityOrDirectExhaustiveLaw(expr: unknown): boolean {
+  const inner = unwrapLawBody(expr);
+  if (inner === undefined) return false;
+  return inner.kind === 'binary' ? inner.op === '==' : inner.kind === 'match' || inner.kind === 'if';
 }
 
 function astReferencesName(node: unknown, target: string, seen = new Set<object>()): boolean {
@@ -455,22 +446,19 @@ export function findConstBoundFnRecitations(tokens: readonly RsToken[], boundExh
       const close = findMatchingDelim(clean, i + 2, '(', ')');
       if (close <= i + 2) continue;
       const parts = splitTopLevelArgs(clean.slice(i + 3, close));
+      const recordConstCall = (callToks: readonly RsToken[]): void => {
+        if (callToks.length < 3 || !boundExhaustiveFns.has(callToks[0]!.value) || callToks[1]?.value !== '(') return;
+        const closeIdx = findMatchingDelim(callToks, 1, '(', ')');
+        if (closeIdx === callToks.length - 1 && splitTopLevelArgs(callToks.slice(2, closeIdx)).every(isConstArgTokens)) {
+          assertionLevelCalls.add(callToks[0]!.value);
+        }
+      };
       if (t.value === 'assert_eq' && parts.length >= 2) {
         const [l, r] = [parts[0]!, parts[1]!];
-        if (l.length >= 3 && boundExhaustiveFns.has(l[0]!.value) && l[1]?.value === '(' && isConstArgTokens(r)) {
-          const lc = findMatchingDelim(l, 1, '(', ')');
-          if (lc === l.length - 1 && splitTopLevelArgs(l.slice(2, lc)).every(isConstArgTokens)) assertionLevelCalls.add(l[0]!.value);
-        }
-        if (r.length >= 3 && boundExhaustiveFns.has(r[0]!.value) && r[1]?.value === '(' && isConstArgTokens(l)) {
-          const rc = findMatchingDelim(r, 1, '(', ')');
-          if (rc === r.length - 1 && splitTopLevelArgs(r.slice(2, rc)).every(isConstArgTokens)) assertionLevelCalls.add(r[0]!.value);
-        }
+        if (isConstArgTokens(r)) recordConstCall(l);
+        if (isConstArgTokens(l)) recordConstCall(r);
       } else if (t.value === 'assert' && parts.length === 1) {
-        const p = parts[0]!;
-        if (p.length >= 3 && boundExhaustiveFns.has(p[0]!.value) && p[1]?.value === '(') {
-          const pc = findMatchingDelim(p, 1, '(', ')');
-          if (pc === p.length - 1 && splitTopLevelArgs(p.slice(2, pc)).every(isConstArgTokens)) assertionLevelCalls.add(p[0]!.value);
-        }
+        recordConstCall(parts[0]!);
       }
     }
   }

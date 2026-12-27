@@ -2,8 +2,8 @@ import { unionWithUpdateAllowed } from '../canon_core.rules.canon.ts';
 import type { Expr, FieldInit } from '../ast.ts';
 import type { Span } from '../diagnostics.ts';
 import { addDiag, checkAreaImportAllowed, fileForSpan, lookupType, resolveConstructor, resolveTypeExpr } from '../env.ts';
-import { containsNeverType, formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
-import { containsTypeParam, inferTypeParams, instantiateGenericType } from '../resolver/generics.ts';
+import { formatSemType, unwrapType, type SemType } from '../types.ts';
+import { inferTypeParams, instantiateGenericType } from '../resolver/generics.ts';
 import {
   checkAssumeAtomArea,
   checkStateAccessAllowed,
@@ -13,7 +13,14 @@ import {
   type CheckContext,
   type SynthOps,
 } from './context.ts';
-import { isEmptyOrAmbiguousExpr, pathKeyForExpr } from './helpers.ts';
+import {
+  checkNamedLiteralFields,
+  collectGenericFieldInference,
+  matchGenericHintTypeArgs,
+  reportMissingFields,
+  validateInferredGenericExpr,
+} from './field-match.ts';
+import { pathKeyForExpr } from './helpers.ts';
 
 export function checkRecordFieldsWithOps(
   inits: readonly FieldInit[],
@@ -23,27 +30,15 @@ export function checkRecordFieldsWithOps(
   ctx: CheckContext,
   ops: SynthOps,
 ): void {
-  const seen = new Set<string>();
-  for (const f of inits) {
-    const fName = f.name.name;
-    if (seen.has(fName)) {
-      diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in ${formatSemType(ownerType)} literal.`);
-      continue;
-    }
-    seen.add(fName);
-    const expectedFieldT = schemaFields.get(fName);
-    if (expectedFieldT === undefined) {
-      diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on ${formatSemType(ownerType)}.`);
-      ops.synthExpr(f.value, ctx);
-    } else {
-      ops.checkExpr(f.value, expectedFieldT, ctx);
-    }
-  }
-  for (const reqName of schemaFields.keys()) {
-    if (!seen.has(reqName)) {
-      diag(ctx, 'E221', span, `Missing field "${reqName}" in ${formatSemType(ownerType)} literal.`);
-    }
-  }
+  const seen = checkNamedLiteralFields(
+    inits,
+    schemaFields,
+    ctx,
+    ops,
+    fn => `Duplicate field "${fn}" in ${formatSemType(ownerType)} literal.`,
+    fn => `Unknown field "${fn}" on ${formatSemType(ownerType)}.`,
+  );
+  reportMissingFields(seen, schemaFields.keys(), span, ctx, req => `Missing field "${req}" in ${formatSemType(ownerType)} literal.`);
 }
 
 function checkRecordRestCollisions(inits: readonly FieldInit[], rec: Extract<SemType, { kind: 'record' }>, ctx: CheckContext): void {
@@ -174,9 +169,9 @@ export function synthRecordLitExpr(
         }
         return inst;
       }
-      const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
-      if (h?.kind === 'record' && h.area === entry.area && (h.genericBaseName ?? h.name) === entry.name && h.typeArgs !== undefined) {
-        const inst = instantiateGenericType(entry, h.typeArgs, owner, ctx.program, expr.span, ctx.diags);
+      const hintArgs = matchGenericHintTypeArgs(expectedHint, 'record', entry.area, entry.name);
+      if (hintArgs !== undefined) {
+        const inst = instantiateGenericType(entry, hintArgs, owner, ctx.program, expr.span, ctx.diags);
         const instU = unwrapType(inst);
         if (instU.kind === 'record') {
           checkRecordFieldsWithOps(expr.fields, instU.fields, inst, expr.span, ctx, ops);
@@ -186,29 +181,15 @@ export function synthRecordLitExpr(
       }
       // Infer type parameters from fields
       const seen = new Set<string>();
-      const patTypes: SemType[] = [];
-      const argTypes: SemType[] = [];
-      const synthMap = new Map<string, SemType>();
-      for (const f of expr.fields) {
-        const fName = f.name.name;
-        if (seen.has(fName)) {
-          diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in ${entry.name} literal.`);
-          continue;
-        }
-        seen.add(fName);
-        const rawFieldT = baseRec.fields.get(fName);
-        if (rawFieldT === undefined) {
-          diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on ${entry.name}.`);
-          ops.synthExpr(f.value, ctx);
-          continue;
-        }
-        const ft = !containsTypeParam(rawFieldT) ? ops.checkExpr(f.value, rawFieldT, ctx) : ops.synthExpr(f.value, ctx);
-        synthMap.set(fName, ft);
-        if (containsTypeParam(rawFieldT)) {
-          patTypes.push(rawFieldT);
-          argTypes.push(ft);
-        }
-      }
+      const { patTypes, argTypes, synthMap } = collectGenericFieldInference(
+        expr.fields,
+        baseRec.fields,
+        seen,
+        ctx,
+        ops,
+        fn => `Duplicate field "${fn}" in ${entry.name} literal.`,
+        fn => `Unknown field "${fn}" on ${entry.name}.`,
+      );
       const inferred = inferTypeParams(entry.typeParams, patTypes, argTypes);
       if (inferred === null) {
         diag(
@@ -222,22 +203,11 @@ export function synthRecordLitExpr(
       const inst = instantiateGenericType(entry, inferred, owner, ctx.program, expr.span, ctx.diags);
       const instU = unwrapType(inst);
       if (instU.kind === 'record') {
-        for (const reqName of instU.fields.keys()) {
-          if (!seen.has(reqName)) {
-            diag(ctx, 'E221', expr.span, `Missing field "${reqName}" in ${formatSemType(inst)} literal.`);
-          }
-        }
+        reportMissingFields(seen, instU.fields.keys(), expr.span, ctx, req => `Missing field "${req}" in ${formatSemType(inst)} literal.`);
         for (const f of expr.fields) {
           const rawFieldT = baseRec.fields.get(f.name.name);
-          const instFieldT = instU.fields.get(f.name.name);
-          const sType = synthMap.get(f.name.name);
-          if (rawFieldT === undefined || instFieldT === undefined || sType === undefined) continue;
-          if (!containsTypeParam(rawFieldT)) continue;
-          if (isEmptyOrAmbiguousExpr(f.value, ctx) || containsNeverType(sType)) {
-            ops.checkExpr(f.value, instFieldT, ctx);
-          } else if (sType.kind !== 'error' && !isSubtype(sType, instFieldT)) {
-            diag(ctx, 'E205', f.value.span, `Expected ${formatSemType(instFieldT)}, got ${formatSemType(sType)}.`);
-          }
+          if (rawFieldT === undefined) continue;
+          validateInferredGenericExpr(f.value, rawFieldT, synthMap.get(f.name.name), instU.fields.get(f.name.name), ctx, ops);
         }
         checkRecordRestCollisions(expr.fields, instU, ctx);
       }
@@ -324,45 +294,31 @@ export function synthNamedVariantLitExpr(
   let namedFields = baseNamed;
   const tDecl = ctx.program.areas.get(c.area)?.types.get(c.unionName);
   const isGeneric = tDecl?.typeParams !== undefined && tDecl.typeParams.length > 0;
-  const seen = new Set<string>();
+  let seen = new Set<string>();
   if (isGeneric) {
     const owner = ctx.program.areas.get(c.area) ?? ctx.area;
-    const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
-    const hintMatches =
-      h?.kind === 'union' && h.area === c.area && (h.genericBaseName ?? h.name) === c.unionName && h.typeArgs !== undefined;
+    const hintArgs = matchGenericHintTypeArgs(expectedHint, 'union', c.area, c.unionName);
+    const hintMatches = hintArgs !== undefined;
+    const baseTypeSchema = new Map(baseNamed.map(f => [f.name, f.type] as const));
     let typeArgs: readonly SemType[] | null = null;
-    const synthMap = new Map<string, SemType>();
+    let synthMap = new Map<string, SemType>();
     if (hintMatches) {
-      typeArgs = h.typeArgs!;
+      typeArgs = hintArgs;
     } else {
-      const patterns: SemType[] = [];
-      const actuals: SemType[] = [];
-      for (const f of expr.fields) {
-        const fName = f.name.name;
-        if (seen.has(fName)) {
-          diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in variant "${c.name}" literal.`);
-          continue;
-        }
-        seen.add(fName);
-        const bf = baseMap.get(fName);
-        if (bf === undefined) {
-          diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
-          ops.synthExpr(f.value, ctx);
-          continue;
-        }
-        if (!containsTypeParam(bf.type)) {
-          synthMap.set(fName, ops.checkExpr(f.value, bf.type, ctx));
-        } else {
-          const sT = ops.synthExpr(f.value, ctx);
-          synthMap.set(fName, sT);
-          patterns.push(bf.type);
-          actuals.push(sT);
-        }
-      }
+      const inf = collectGenericFieldInference(
+        expr.fields,
+        baseTypeSchema,
+        seen,
+        ctx,
+        ops,
+        fn => `Duplicate field "${fn}" in variant "${c.name}" literal.`,
+        fn => `Unknown field "${fn}" on variant "${c.name}" of ${formatSemType(unionType)}.`,
+      );
+      synthMap = inf.synthMap;
       typeArgs = inferTypeParams(
         tDecl.typeParams!,
-        patterns,
-        actuals,
+        inf.patTypes,
+        inf.argTypes,
         expectedHint !== undefined && expectedHint.kind !== 'error' ? { pat: c.unionType, expected: expectedHint } : undefined,
       );
     }
@@ -375,60 +331,41 @@ export function synthNamedVariantLitExpr(
     if (uInst.kind === 'union') {
       namedFields = uInst.namedVariants?.get(c.name) ?? baseNamed;
     }
-    const instMap = new Map(namedFields.map(f => [f.name, f] as const));
+    const instSchema = new Map(namedFields.map(f => [f.name, f.type] as const));
     if (hintMatches) {
-      for (const f of expr.fields) {
-        const fName = f.name.name;
-        if (seen.has(fName)) {
-          diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in variant "${c.name}" literal.`);
-          continue;
-        }
-        seen.add(fName);
-        const fi = instMap.get(fName);
-        if (fi === undefined) {
-          diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
-          ops.synthExpr(f.value, ctx);
-        } else {
-          ops.checkExpr(f.value, fi.type, ctx);
-        }
-      }
+      seen = checkNamedLiteralFields(
+        expr.fields,
+        instSchema,
+        ctx,
+        ops,
+        fn => `Duplicate field "${fn}" in variant "${c.name}" literal.`,
+        fn => `Unknown field "${fn}" on variant "${c.name}" of ${formatSemType(unionType)}.`,
+      );
     } else {
       for (const f of expr.fields) {
         const bf = baseMap.get(f.name.name);
-        const fi = instMap.get(f.name.name);
-        const sType = synthMap.get(f.name.name);
-        if (bf === undefined || fi === undefined || sType === undefined) continue;
-        if (!containsTypeParam(bf.type)) continue;
-        if (isEmptyOrAmbiguousExpr(f.value, ctx) || containsNeverType(sType)) {
-          ops.checkExpr(f.value, fi.type, ctx);
-        } else if (sType.kind !== 'error' && !isSubtype(sType, fi.type)) {
-          diag(ctx, 'E205', f.value.span, `Expected ${formatSemType(fi.type)}, got ${formatSemType(sType)}.`);
-        }
+        if (bf === undefined) continue;
+        validateInferredGenericExpr(f.value, bf.type, synthMap.get(f.name.name), instSchema.get(f.name.name), ctx, ops);
       }
     }
-    for (const nf of namedFields) {
-      if (!seen.has(nf.name) && nf.defaultValue === undefined) {
-        diag(ctx, 'E221', expr.span, `Missing required field "${nf.name}" in variant "${c.name}" literal.`);
-      }
-    }
+    reportMissingFields(
+      seen,
+      namedFields.filter(nf => nf.defaultValue === undefined).map(nf => nf.name),
+      expr.span,
+      ctx,
+      req => `Missing required field "${req}" in variant "${c.name}" literal.`,
+    );
     return unionType;
   }
-  const instMap = new Map(namedFields.map(f => [f.name, f] as const));
-  for (const f of expr.fields) {
-    const fName = f.name.name;
-    if (seen.has(fName)) {
-      diag(ctx, 'E221', f.name.span, `Duplicate field "${fName}" in variant "${c.name}" literal.`);
-      continue;
-    }
-    seen.add(fName);
-    const fi = instMap.get(fName);
-    if (fi === undefined) {
-      diag(ctx, 'E221', f.name.span, `Unknown field "${fName}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
-      ops.synthExpr(f.value, ctx);
-    } else {
-      ops.checkExpr(f.value, fi.type, ctx);
-    }
-  }
+  const instSchema = new Map(namedFields.map(f => [f.name, f.type] as const));
+  seen = checkNamedLiteralFields(
+    expr.fields,
+    instSchema,
+    ctx,
+    ops,
+    fn => `Duplicate field "${fn}" in variant "${c.name}" literal.`,
+    fn => `Unknown field "${fn}" on variant "${c.name}" of ${formatSemType(unionType)}.`,
+  );
   for (const nf of namedFields) {
     if (!seen.has(nf.name) && nf.defaultValue === undefined) {
       diag(ctx, 'E221', expr.span, `Missing required field "${nf.name}" in variant "${c.name}" literal.`);

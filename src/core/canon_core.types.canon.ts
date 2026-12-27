@@ -146,6 +146,71 @@ export const DEP_CODEGEN_LINK_MODE_MEMBERS: readonly ["dep_link_local_area", "de
 export function decodeDepCodegenLinkMode(raw: unknown): DecodeResult<DepCodegenLinkMode> { return _runDecoder(_dec_DepCodegenLinkMode, raw); }
 export function assertDepCodegenLinkMode(raw: unknown): DepCodegenLinkMode { return _runAsserter("DepCodegenLinkMode", decodeDepCodegenLinkMode, raw); }
 
+export type ConstDeclVerdict = "const_ok" | "const_reject_e231" | "const_reject_e205";
+export const CONST_DECL_VERDICT_MEMBERS: readonly ["const_ok", "const_reject_e231", "const_reject_e205"] = /* @__PURE__ */ Object.freeze(["const_ok", "const_reject_e231", "const_reject_e205"] as const);
+export function decodeConstDeclVerdict(raw: unknown): DecodeResult<ConstDeclVerdict> { return _runDecoder(_dec_ConstDeclVerdict, raw); }
+export function assertConstDeclVerdict(raw: unknown): ConstDeclVerdict { return _runAsserter("ConstDeclVerdict", decodeConstDeclVerdict, raw); }
+
+export type BytesEncoding = "bytes_base64" | "bytes_base64url" | "bytes_hex" | "bytes_raw";
+export const BYTES_ENCODING_MEMBERS: readonly ["bytes_base64", "bytes_base64url", "bytes_hex", "bytes_raw"] = /* @__PURE__ */ Object.freeze(["bytes_base64", "bytes_base64url", "bytes_hex", "bytes_raw"] as const);
+export function decodeBytesEncoding(raw: unknown): DecodeResult<BytesEncoding> { return _runDecoder(_dec_BytesEncoding, raw); }
+export function assertBytesEncoding(raw: unknown): BytesEncoding { return _runAsserter("BytesEncoding", decodeBytesEncoding, raw); }
+
+export type SpreadSourceKind = "spread_src_mixin_pure" | "spread_src_mixin_stateful" | "spread_src_record" | "spread_src_other";
+export const SPREAD_SOURCE_KIND_MEMBERS: readonly ["spread_src_mixin_pure", "spread_src_mixin_stateful", "spread_src_record", "spread_src_other"] = /* @__PURE__ */ Object.freeze(["spread_src_mixin_pure", "spread_src_mixin_stateful", "spread_src_record", "spread_src_other"] as const);
+export function decodeSpreadSourceKind(raw: unknown): DecodeResult<SpreadSourceKind> { return _runDecoder(_dec_SpreadSourceKind, raw); }
+export function assertSpreadSourceKind(raw: unknown): SpreadSourceKind { return _runAsserter("SpreadSourceKind", decodeSpreadSourceKind, raw); }
+
+export type SpreadHostKind = "spread_host_record" | "spread_host_entity" | "spread_host_mixin";
+export const SPREAD_HOST_KIND_MEMBERS: readonly ["spread_host_record", "spread_host_entity", "spread_host_mixin"] = /* @__PURE__ */ Object.freeze(["spread_host_record", "spread_host_entity", "spread_host_mixin"] as const);
+export function decodeSpreadHostKind(raw: unknown): DecodeResult<SpreadHostKind> { return _runDecoder(_dec_SpreadHostKind, raw); }
+export function assertSpreadHostKind(raw: unknown): SpreadHostKind { return _runAsserter("SpreadHostKind", decodeSpreadHostKind, raw); }
+
+export type EntityMixinVerdict = "mixin_ok" | "mixin_reject_e420" | "mixin_reject_e331" | "mixin_reject_e332" | "mixin_reject_e333";
+export const ENTITY_MIXIN_VERDICT_MEMBERS: readonly ["mixin_ok", "mixin_reject_e420", "mixin_reject_e331", "mixin_reject_e332", "mixin_reject_e333"] = /* @__PURE__ */ Object.freeze(["mixin_ok", "mixin_reject_e420", "mixin_reject_e331", "mixin_reject_e332", "mixin_reject_e333"] as const);
+export function decodeEntityMixinVerdict(raw: unknown): DecodeResult<EntityMixinVerdict> { return _runDecoder(_dec_EntityMixinVerdict, raw); }
+export function assertEntityMixinVerdict(raw: unknown): EntityMixinVerdict { return _runAsserter("EntityMixinVerdict", decodeEntityMixinVerdict, raw); }
+
+export type ViewPartitionVerdict = "view_partition_ok" | "view_reject_e320" | "view_reject_e341" | "view_reject_e342";
+export const VIEW_PARTITION_VERDICT_MEMBERS: readonly ["view_partition_ok", "view_reject_e320", "view_reject_e341", "view_reject_e342"] = /* @__PURE__ */ Object.freeze(["view_partition_ok", "view_reject_e320", "view_reject_e341", "view_reject_e342"] as const);
+export function decodeViewPartitionVerdict(raw: unknown): DecodeResult<ViewPartitionVerdict> { return _runDecoder(_dec_ViewPartitionVerdict, raw); }
+export function assertViewPartitionVerdict(raw: unknown): ViewPartitionVerdict { return _runAsserter("ViewPartitionVerdict", decodeViewPartitionVerdict, raw); }
+
+export type ViewSourceFieldClass = "view_field_kept" | "view_field_redacted" | "view_field_dropped" | "view_field_raw_self";
+export const VIEW_SOURCE_FIELD_CLASS_MEMBERS: readonly ["view_field_kept", "view_field_redacted", "view_field_dropped", "view_field_raw_self"] = /* @__PURE__ */ Object.freeze(["view_field_kept", "view_field_redacted", "view_field_dropped", "view_field_raw_self"] as const);
+export function decodeViewSourceFieldClass(raw: unknown): DecodeResult<ViewSourceFieldClass> { return _runDecoder(_dec_ViewSourceFieldClass, raw); }
+export function assertViewSourceFieldClass(raw: unknown): ViewSourceFieldClass { return _runAsserter("ViewSourceFieldClass", decodeViewSourceFieldClass, raw); }
+
+export type ViewAccessSite = "site_own_redact_when" | "site_own_redact_then" | "site_own_redact_else" | "site_other_field_clause" | "site_compute_unguarded" | "site_compute_guarded_by_same_when" | "site_child_view_projection";
+export const VIEW_ACCESS_SITE_MEMBERS: readonly ["site_own_redact_when", "site_own_redact_then", "site_own_redact_else", "site_other_field_clause", "site_compute_unguarded", "site_compute_guarded_by_same_when", "site_child_view_projection"] = /* @__PURE__ */ Object.freeze(["site_own_redact_when", "site_own_redact_then", "site_own_redact_else", "site_other_field_clause", "site_compute_unguarded", "site_compute_guarded_by_same_when", "site_child_view_projection"] as const);
+export function decodeViewAccessSite(raw: unknown): DecodeResult<ViewAccessSite> { return _runDecoder(_dec_ViewAccessSite, raw); }
+export function assertViewAccessSite(raw: unknown): ViewAccessSite { return _runAsserter("ViewAccessSite", decodeViewAccessSite, raw); }
+
+export type ViewTaintVerdict = "view_taint_ok" | "view_reject_e343";
+export const VIEW_TAINT_VERDICT_MEMBERS: readonly ["view_taint_ok", "view_reject_e343"] = /* @__PURE__ */ Object.freeze(["view_taint_ok", "view_reject_e343"] as const);
+export function decodeViewTaintVerdict(raw: unknown): DecodeResult<ViewTaintVerdict> { return _runDecoder(_dec_ViewTaintVerdict, raw); }
+export function assertViewTaintVerdict(raw: unknown): ViewTaintVerdict { return _runAsserter("ViewTaintVerdict", decodeViewTaintVerdict, raw); }
+
+export type ReservedConfigKey = "key_project_locales" | "key_python_test_runner" | "key_verification_alloy" | "key_verification_z3_timeout_ms" | "key_other";
+export const RESERVED_CONFIG_KEY_MEMBERS: readonly ["key_project_locales", "key_python_test_runner", "key_verification_alloy", "key_verification_z3_timeout_ms", "key_other"] = /* @__PURE__ */ Object.freeze(["key_project_locales", "key_python_test_runner", "key_verification_alloy", "key_verification_z3_timeout_ms", "key_other"] as const);
+export function decodeReservedConfigKey(raw: unknown): DecodeResult<ReservedConfigKey> { return _runDecoder(_dec_ReservedConfigKey, raw); }
+export function assertReservedConfigKey(raw: unknown): ReservedConfigKey { return _runAsserter("ReservedConfigKey", decodeReservedConfigKey, raw); }
+
+export type ReservedConfigKeyVerdict = "config_key_ok" | "config_key_warn_w538";
+export const RESERVED_CONFIG_KEY_VERDICT_MEMBERS: readonly ["config_key_ok", "config_key_warn_w538"] = /* @__PURE__ */ Object.freeze(["config_key_ok", "config_key_warn_w538"] as const);
+export function decodeReservedConfigKeyVerdict(raw: unknown): DecodeResult<ReservedConfigKeyVerdict> { return _runDecoder(_dec_ReservedConfigKeyVerdict, raw); }
+export function assertReservedConfigKeyVerdict(raw: unknown): ReservedConfigKeyVerdict { return _runAsserter("ReservedConfigKeyVerdict", decodeReservedConfigKeyVerdict, raw); }
+
+export type CloneScanMode = "clone_progressive" | "clone_all" | "clone_off";
+export const CLONE_SCAN_MODE_MEMBERS: readonly ["clone_progressive", "clone_all", "clone_off"] = /* @__PURE__ */ Object.freeze(["clone_progressive", "clone_all", "clone_off"] as const);
+export function decodeCloneScanMode(raw: unknown): DecodeResult<CloneScanMode> { return _runDecoder(_dec_CloneScanMode, raw); }
+export function assertCloneScanMode(raw: unknown): CloneScanMode { return _runAsserter("CloneScanMode", decodeCloneScanMode, raw); }
+
+export type PipelineCloneVerdict = "pipeline_clone_none" | "pipeline_subblock_w515" | "pipeline_upstream_seq_w515" | "pipeline_sibling_hook_w515";
+export const PIPELINE_CLONE_VERDICT_MEMBERS: readonly ["pipeline_clone_none", "pipeline_subblock_w515", "pipeline_upstream_seq_w515", "pipeline_sibling_hook_w515"] = /* @__PURE__ */ Object.freeze(["pipeline_clone_none", "pipeline_subblock_w515", "pipeline_upstream_seq_w515", "pipeline_sibling_hook_w515"] as const);
+export function decodePipelineCloneVerdict(raw: unknown): DecodeResult<PipelineCloneVerdict> { return _runDecoder(_dec_PipelineCloneVerdict, raw); }
+export function assertPipelineCloneVerdict(raw: unknown): PipelineCloneVerdict { return _runAsserter("PipelineCloneVerdict", decodePipelineCloneVerdict, raw); }
+
 export type StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "step_err_e509"] = /* @__PURE__ */ Object.freeze(["step_ok", "step_err_e506", "step_err_e509"] as const);
 export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
@@ -337,6 +402,19 @@ export interface _O_ExternalAreaObligations {
   readonly format_files: boolean;
 }
 type _O_DepCodegenLinkMode = "dep_link_local_area" | "dep_link_external_import" | "dep_link_inline_standalone";
+type _O_ConstDeclVerdict = "const_ok" | "const_reject_e231" | "const_reject_e205";
+type _O_BytesEncoding = "bytes_base64" | "bytes_base64url" | "bytes_hex" | "bytes_raw";
+type _O_SpreadSourceKind = "spread_src_mixin_pure" | "spread_src_mixin_stateful" | "spread_src_record" | "spread_src_other";
+type _O_SpreadHostKind = "spread_host_record" | "spread_host_entity" | "spread_host_mixin";
+type _O_EntityMixinVerdict = "mixin_ok" | "mixin_reject_e420" | "mixin_reject_e331" | "mixin_reject_e332" | "mixin_reject_e333";
+type _O_ViewPartitionVerdict = "view_partition_ok" | "view_reject_e320" | "view_reject_e341" | "view_reject_e342";
+type _O_ViewSourceFieldClass = "view_field_kept" | "view_field_redacted" | "view_field_dropped" | "view_field_raw_self";
+type _O_ViewAccessSite = "site_own_redact_when" | "site_own_redact_then" | "site_own_redact_else" | "site_other_field_clause" | "site_compute_unguarded" | "site_compute_guarded_by_same_when" | "site_child_view_projection";
+type _O_ViewTaintVerdict = "view_taint_ok" | "view_reject_e343";
+type _O_ReservedConfigKey = "key_project_locales" | "key_python_test_runner" | "key_verification_alloy" | "key_verification_z3_timeout_ms" | "key_other";
+type _O_ReservedConfigKeyVerdict = "config_key_ok" | "config_key_warn_w538";
+export type _O_CloneScanMode = "clone_progressive" | "clone_all" | "clone_off";
+export type _O_PipelineCloneVerdict = "pipeline_clone_none" | "pipeline_subblock_w515" | "pipeline_upstream_seq_w515" | "pipeline_sibling_hook_w515";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
@@ -428,6 +506,32 @@ function _dec_ExternalAreaObligations(raw: unknown, path: string, errs: DecodeEr
 }
 const _mapTo_DepCodegenLinkMode: Readonly<Record<string, _O_DepCodegenLinkMode>> = { dep_link_local_area: "dep_link_local_area", dep_link_external_import: "dep_link_external_import", dep_link_inline_standalone: "dep_link_inline_standalone" };
 function _dec_DepCodegenLinkMode(raw: unknown, path: string, errs: DecodeError[]): DepCodegenLinkMode { return _dEnum(raw, path, errs, _mapTo_DepCodegenLinkMode, DEP_CODEGEN_LINK_MODE_MEMBERS, "DepCodegenLinkMode") as DepCodegenLinkMode; }
+const _mapTo_ConstDeclVerdict: Readonly<Record<string, _O_ConstDeclVerdict>> = { const_ok: "const_ok", const_reject_e231: "const_reject_e231", const_reject_e205: "const_reject_e205" };
+function _dec_ConstDeclVerdict(raw: unknown, path: string, errs: DecodeError[]): ConstDeclVerdict { return _dEnum(raw, path, errs, _mapTo_ConstDeclVerdict, CONST_DECL_VERDICT_MEMBERS, "ConstDeclVerdict") as ConstDeclVerdict; }
+const _mapTo_BytesEncoding: Readonly<Record<string, _O_BytesEncoding>> = { bytes_base64: "bytes_base64", bytes_base64url: "bytes_base64url", bytes_hex: "bytes_hex", bytes_raw: "bytes_raw" };
+function _dec_BytesEncoding(raw: unknown, path: string, errs: DecodeError[]): BytesEncoding { return _dEnum(raw, path, errs, _mapTo_BytesEncoding, BYTES_ENCODING_MEMBERS, "BytesEncoding") as BytesEncoding; }
+const _mapTo_SpreadSourceKind: Readonly<Record<string, _O_SpreadSourceKind>> = { spread_src_mixin_pure: "spread_src_mixin_pure", spread_src_mixin_stateful: "spread_src_mixin_stateful", spread_src_record: "spread_src_record", spread_src_other: "spread_src_other" };
+function _dec_SpreadSourceKind(raw: unknown, path: string, errs: DecodeError[]): SpreadSourceKind { return _dEnum(raw, path, errs, _mapTo_SpreadSourceKind, SPREAD_SOURCE_KIND_MEMBERS, "SpreadSourceKind") as SpreadSourceKind; }
+const _mapTo_SpreadHostKind: Readonly<Record<string, _O_SpreadHostKind>> = { spread_host_record: "spread_host_record", spread_host_entity: "spread_host_entity", spread_host_mixin: "spread_host_mixin" };
+function _dec_SpreadHostKind(raw: unknown, path: string, errs: DecodeError[]): SpreadHostKind { return _dEnum(raw, path, errs, _mapTo_SpreadHostKind, SPREAD_HOST_KIND_MEMBERS, "SpreadHostKind") as SpreadHostKind; }
+const _mapTo_EntityMixinVerdict: Readonly<Record<string, _O_EntityMixinVerdict>> = { mixin_ok: "mixin_ok", mixin_reject_e420: "mixin_reject_e420", mixin_reject_e331: "mixin_reject_e331", mixin_reject_e332: "mixin_reject_e332", mixin_reject_e333: "mixin_reject_e333" };
+function _dec_EntityMixinVerdict(raw: unknown, path: string, errs: DecodeError[]): EntityMixinVerdict { return _dEnum(raw, path, errs, _mapTo_EntityMixinVerdict, ENTITY_MIXIN_VERDICT_MEMBERS, "EntityMixinVerdict") as EntityMixinVerdict; }
+const _mapTo_ViewPartitionVerdict: Readonly<Record<string, _O_ViewPartitionVerdict>> = { view_partition_ok: "view_partition_ok", view_reject_e320: "view_reject_e320", view_reject_e341: "view_reject_e341", view_reject_e342: "view_reject_e342" };
+function _dec_ViewPartitionVerdict(raw: unknown, path: string, errs: DecodeError[]): ViewPartitionVerdict { return _dEnum(raw, path, errs, _mapTo_ViewPartitionVerdict, VIEW_PARTITION_VERDICT_MEMBERS, "ViewPartitionVerdict") as ViewPartitionVerdict; }
+const _mapTo_ViewSourceFieldClass: Readonly<Record<string, _O_ViewSourceFieldClass>> = { view_field_kept: "view_field_kept", view_field_redacted: "view_field_redacted", view_field_dropped: "view_field_dropped", view_field_raw_self: "view_field_raw_self" };
+function _dec_ViewSourceFieldClass(raw: unknown, path: string, errs: DecodeError[]): ViewSourceFieldClass { return _dEnum(raw, path, errs, _mapTo_ViewSourceFieldClass, VIEW_SOURCE_FIELD_CLASS_MEMBERS, "ViewSourceFieldClass") as ViewSourceFieldClass; }
+const _mapTo_ViewAccessSite: Readonly<Record<string, _O_ViewAccessSite>> = { site_own_redact_when: "site_own_redact_when", site_own_redact_then: "site_own_redact_then", site_own_redact_else: "site_own_redact_else", site_other_field_clause: "site_other_field_clause", site_compute_unguarded: "site_compute_unguarded", site_compute_guarded_by_same_when: "site_compute_guarded_by_same_when", site_child_view_projection: "site_child_view_projection" };
+function _dec_ViewAccessSite(raw: unknown, path: string, errs: DecodeError[]): ViewAccessSite { return _dEnum(raw, path, errs, _mapTo_ViewAccessSite, VIEW_ACCESS_SITE_MEMBERS, "ViewAccessSite") as ViewAccessSite; }
+const _mapTo_ViewTaintVerdict: Readonly<Record<string, _O_ViewTaintVerdict>> = { view_taint_ok: "view_taint_ok", view_reject_e343: "view_reject_e343" };
+function _dec_ViewTaintVerdict(raw: unknown, path: string, errs: DecodeError[]): ViewTaintVerdict { return _dEnum(raw, path, errs, _mapTo_ViewTaintVerdict, VIEW_TAINT_VERDICT_MEMBERS, "ViewTaintVerdict") as ViewTaintVerdict; }
+const _mapTo_ReservedConfigKey: Readonly<Record<string, _O_ReservedConfigKey>> = { key_project_locales: "key_project_locales", key_python_test_runner: "key_python_test_runner", key_verification_alloy: "key_verification_alloy", key_verification_z3_timeout_ms: "key_verification_z3_timeout_ms", key_other: "key_other" };
+function _dec_ReservedConfigKey(raw: unknown, path: string, errs: DecodeError[]): ReservedConfigKey { return _dEnum(raw, path, errs, _mapTo_ReservedConfigKey, RESERVED_CONFIG_KEY_MEMBERS, "ReservedConfigKey") as ReservedConfigKey; }
+const _mapTo_ReservedConfigKeyVerdict: Readonly<Record<string, _O_ReservedConfigKeyVerdict>> = { config_key_ok: "config_key_ok", config_key_warn_w538: "config_key_warn_w538" };
+function _dec_ReservedConfigKeyVerdict(raw: unknown, path: string, errs: DecodeError[]): ReservedConfigKeyVerdict { return _dEnum(raw, path, errs, _mapTo_ReservedConfigKeyVerdict, RESERVED_CONFIG_KEY_VERDICT_MEMBERS, "ReservedConfigKeyVerdict") as ReservedConfigKeyVerdict; }
+const _mapTo_CloneScanMode: Readonly<Record<string, _O_CloneScanMode>> = { clone_progressive: "clone_progressive", clone_all: "clone_all", clone_off: "clone_off" };
+export function _dec_CloneScanMode(raw: unknown, path: string, errs: DecodeError[]): CloneScanMode { return _dEnum(raw, path, errs, _mapTo_CloneScanMode, CLONE_SCAN_MODE_MEMBERS, "CloneScanMode") as CloneScanMode; }
+const _mapTo_PipelineCloneVerdict: Readonly<Record<string, _O_PipelineCloneVerdict>> = { pipeline_clone_none: "pipeline_clone_none", pipeline_subblock_w515: "pipeline_subblock_w515", pipeline_upstream_seq_w515: "pipeline_upstream_seq_w515", pipeline_sibling_hook_w515: "pipeline_sibling_hook_w515" };
+function _dec_PipelineCloneVerdict(raw: unknown, path: string, errs: DecodeError[]): PipelineCloneVerdict { return _dEnum(raw, path, errs, _mapTo_PipelineCloneVerdict, PIPELINE_CLONE_VERDICT_MEMBERS, "PipelineCloneVerdict") as PipelineCloneVerdict; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
 function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }
 const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt_null: "opt_null", opt_omit: "opt_omit", opt_undefined: "opt_undefined", opt_nullish: "opt_nullish" };

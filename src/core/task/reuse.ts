@@ -301,18 +301,19 @@ export function checkIrReimplementation(diff: CanonDiffReport, baseProgram: Prog
       const baseArea = baseProgram.areas.get(area.areaName);
       if (baseArea === undefined) continue;
       const irArea = getOrLowerArea(area, headProgram);
-      for (const q of irArea.queries) {
-        const key = `${area.areaName}::${q.name}`;
-        if (addedAqKeys.has(key) || !baseArea.callables.has(q.name)) continue;
-        const alpha = alphaNormalizeIrActionOrQuery(q, 'query');
-        existingAq.push({ key, kind: 'query', area, decl: q, alpha, shingles: buildTokenShingles(alpha.tokens) });
-      }
-      for (const a of irArea.actions) {
-        const key = `${area.areaName}::${a.name}`;
-        if (addedAqKeys.has(key) || !baseArea.callables.has(a.name)) continue;
-        const alpha = alphaNormalizeIrActionOrQuery(a, 'action');
-        existingAq.push({ key, kind: 'action', area, decl: a, alpha, shingles: buildTokenShingles(alpha.tokens) });
-      }
+      const pushExisting = <T extends Parameters<typeof alphaNormalizeIrActionOrQuery>[0] & { readonly name: string }>(
+        kind: 'query' | 'action',
+        items: readonly T[],
+      ): void => {
+        for (const decl of items) {
+          const key = `${area.areaName}::${decl.name}`;
+          if (addedAqKeys.has(key) || !baseArea.callables.has(decl.name)) continue;
+          const alpha = alphaNormalizeIrActionOrQuery(decl, kind);
+          existingAq.push({ key, kind, area, decl, alpha, shingles: buildTokenShingles(alpha.tokens) });
+        }
+      };
+      pushExisting('query', irArea.queries);
+      pushExisting('action', irArea.actions);
     }
     for (const symKey of addedAqKeys) {
       const [areaName, name] = symKey.split('::') as [string, string];

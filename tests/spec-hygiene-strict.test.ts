@@ -243,7 +243,7 @@ law mut_a1 [any] because "Check a1 frozen." { for any s: state, step a1(x) -> r:
 law mut_a2 [any] because "Check a2 frozen." { for any s: state, step a2(x) -> r: at(s, state.frozen) implies is_err(r) }
 law mut_a3 [any] because "Check a3 frozen." { for any s: state, step a3(x) -> r: at(s, state.frozen) implies is_err(r) }
 `;
-    const diags = runHygiene({ 'perms.canon': spec });
+    const diags = runHygiene({ 'perms.canon': spec }, `[hygiene]\npreset = "full"\nspec_strictness = "warn"\n`);
     const w531 = diags.filter(d => d.code === 'W531');
     const msgs = w531.map(d => d.message).join('\n');
     expect(w531.length, msgs).toBeGreaterThanOrEqual(3);

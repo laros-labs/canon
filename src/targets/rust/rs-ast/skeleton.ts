@@ -349,17 +349,22 @@ export function extractRustSkeleton(fn: RsFnDecl, filePath = '<input>.rs'): RsFu
   };
 }
 
-function collectFnDecls(items: readonly RsItem[], prefix: string, out: Array<{ fn: RsFnDecl; qualified: string }>): void {
+export function collectFnDecls(
+  items: readonly RsItem[],
+  prefix: string,
+  out: Array<{ fn: RsFnDecl; qualified: string }>,
+  skipCfgTest = false,
+): void {
   for (const item of items) {
-    if (item.kind === 'fn' && item.hasBody) {
+    if (item.kind === 'fn' && item.hasBody && !(skipCfgTest && item.isCfgTest)) {
       out.push({ fn: item, qualified: prefix ? `${prefix}::${item.name}` : item.name });
     } else if (item.kind === 'impl') {
       const implName = item.traitPath ? `<${item.selfType} as ${item.traitPath}>` : item.selfType;
-      collectFnDecls(item.items, prefix ? `${prefix}::${implName}` : implName, out);
-    } else if (item.kind === 'mod' && item.isInline) {
-      collectFnDecls(item.items, prefix ? `${prefix}::${item.name}` : item.name, out);
+      collectFnDecls(item.items, prefix ? `${prefix}::${implName}` : implName, out, skipCfgTest);
+    } else if (item.kind === 'mod' && item.isInline && !(skipCfgTest && item.isCfgTest)) {
+      collectFnDecls(item.items, prefix ? `${prefix}::${item.name}` : item.name, out, skipCfgTest);
     } else if (item.kind === 'trait') {
-      collectFnDecls(item.items, prefix ? `${prefix}::${item.name}` : item.name, out);
+      collectFnDecls(item.items, prefix ? `${prefix}::${item.name}` : item.name, out, skipCfgTest);
     }
   }
 }

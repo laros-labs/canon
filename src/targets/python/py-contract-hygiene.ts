@@ -13,10 +13,12 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { DEFAULT_PY_PYDANTIC_FILE_SUFFIX } from '../../core/config-codegen.ts';
+import { resolvePresetUnusedPubMode } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
+import { collectTransitiveViewTypeKeys, getViewProjectionSymbols } from '../../core/pub-inventory.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
 import { pyModuleName } from './codegen/context.ts';
@@ -47,6 +49,7 @@ interface CatalogType {
   readonly col: number;
   readonly members: readonly string[];
   readonly memberConstName?: string;
+  readonly aliasSymbols?: readonly string[];
   readonly fields: readonly string[];
   readonly deps: readonly string[];
   readonly moduleStems: readonly string[];
@@ -296,7 +299,7 @@ function buildCatalog(ctx: TargetAnalysisContext): {
     const pubRules = new Set<string>();
     for (const d of area.spec.decls) {
       if ('isPub' in d && d.isPub === true) {
-        if (d.kind === 'TypeDecl' || d.kind === 'RecordDecl' || d.kind === 'EnumDecl' || d.kind === 'LatticeDecl') {
+        if (d.kind === 'TypeDecl' || d.kind === 'RecordDecl' || d.kind === 'EnumDecl' || d.kind === 'LatticeDecl' || d.kind === 'ViewDecl') {
           pubTypes.add(d.name.name);
         } else if (d.kind === 'RuleDecl' || d.kind === 'GridDecl') {
           pubRules.add(d.name.name);
@@ -326,6 +329,8 @@ function buildCatalog(ctx: TargetAnalysisContext): {
         }
       };
       collectDeps(u);
+      const isView = td.decl.kind === 'ViewDecl';
+      if (isView) for (const tk of collectTransitiveViewTypeKeys(area, ctx.program, td.name)) if (tk !== typeKey) deps.push(tk);
       const base = {
         area: area.areaName,
         name: td.name,
@@ -336,6 +341,7 @@ function buildCatalog(ctx: TargetAnalysisContext): {
         col: td.decl.span.start.col,
         deps,
         moduleStems,
+        ...(isView ? { aliasSymbols: getViewProjectionSymbols(td.name) } : {}),
       };
       if (u.kind === 'enum' || u.kind === 'lattice') {
         types.push({
@@ -421,7 +427,7 @@ export function analyzePythonContractHygiene(
   nonGenFiles: readonly { readonly path: string; readonly content: string }[],
 ): readonly Diagnostic[] {
   const pyCfg = ctx.config.codegen.python;
-  const unusedPubMode = pyCfg?.unused_pub ?? 'off';
+  const unusedPubMode = resolvePresetUnusedPubMode(ctx.config.hygiene, pyCfg !== undefined, pyCfg?.unused_pub);
   const typeCloneMode = ctx.config.hygiene.generated_type_clones ?? 'warn';
   const memberCloneMode = ctx.config.hygiene.generated_member_clones ?? 'warn';
   if (unusedPubMode === 'off' && typeCloneMode === 'off' && memberCloneMode === 'off') return [];
@@ -519,7 +525,11 @@ export function analyzePythonContractHygiene(
       }
     }
     for (const t of types) {
-      if (isRef(t.moduleStems, t.name) || (t.memberConstName !== undefined && isRef(t.moduleStems, t.memberConstName))) {
+      if (
+        isRef(t.moduleStems, t.name) ||
+        (t.memberConstName !== undefined && isRef(t.moduleStems, t.memberConstName)) ||
+        t.aliasSymbols?.some(s => isRef(t.moduleStems, s)) === true
+      ) {
         markReachable(t.typeKey);
       }
     }

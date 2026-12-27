@@ -132,13 +132,17 @@ export function emitLawBodyCheck(
       `${pad}    ${lc} = _cov.setdefault(${lawJson}, {'attempts': 0, 'fullHits': 0, 'evals': ${zeros}, 'hits': ${zeros}}) if _cov is not None else None`,
     );
     inner.push(`${pad}    if ${lc} is not None: ${lc}['attempts'] += 1`);
-    let curPad = `${pad}    `;
-    for (let ci = 0; ci < conds.length; ci++) {
-      inner.push(`${curPad}if ${lc} is not None: ${lc}['evals'][${ci}] += 1`);
-      inner.push(`${curPad}if ${conds[ci]}:`);
-      curPad += '    ';
-      inner.push(`${curPad}if ${lc} is not None: ${lc}['hits'][${ci}] += 1`);
-    }
+    const emitGuardedConjunctChecks = (condList: readonly string[], startPad: string): string => {
+      let curPad = startPad;
+      for (let ci = 0; ci < condList.length; ci++) {
+        inner.push(`${curPad}if ${lc} is not None: ${lc}['evals'][${ci}] += 1`);
+        inner.push(`${curPad}if ${condList[ci]}:`);
+        curPad += '    ';
+        inner.push(`${curPad}if ${lc} is not None: ${lc}['hits'][${ci}] += 1`);
+      }
+      return curPad;
+    };
+    const curPad = emitGuardedConjunctChecks(conds, `${pad}    `);
     inner.push(`${curPad}if ${lc} is not None: ${lc}['fullHits'] += 1`);
     inner.push(`${curPad}if _hits is not None: _hits[${lawJson}] = _hits.get(${lawJson}, 0) + 1`);
     inner.push(`${curPad}if not (${check}): ${failStmt}`);

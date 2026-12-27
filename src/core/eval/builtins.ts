@@ -1,3 +1,4 @@
+import { bytesConcat, bytesSlice, bytesToHex, hexToBytes, isValidHexBytes } from '../expr/builtins-bytes.ts';
 import { resolveNamedTypeRef, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
@@ -126,8 +127,53 @@ export function evalIrBuiltin(
     case 'len': {
       const val = ev(args[0]!);
       if (val.kind === 'string') return { kind: 'int', value: BigInt([...val.value].length) };
+      if (val.kind === 'bytes') return { kind: 'int', value: BigInt(val.value.length) };
       if (val.kind === 'list') return { kind: 'int', value: BigInt(val.elements.length) };
-      throw new EvalAbortError(`len expects String or List, got ${val.kind}.`);
+      throw new EvalAbortError(`len expects String, Bytes, or List, got ${val.kind}.`);
+    }
+    case 'declassify':
+      return ev(args[0]!);
+    case 'bytes_empty':
+      return { kind: 'bytes', value: new Uint8Array(0) };
+    case 'bytes_hex': {
+      const s = ev(args[0]!);
+      if (s.kind !== 'string' || !isValidHexBytes(s.value)) {
+        throw new EvalAbortError('bytes_hex expects an even-length hex String.');
+      }
+      return { kind: 'bytes', value: hexToBytes(s.value) };
+    }
+    case 'bytes_from_hex': {
+      const s = ev(args[0]!);
+      if (s.kind !== 'string') throw new EvalAbortError('bytes_from_hex expects String.');
+      if (!isValidHexBytes(s.value)) {
+        return { kind: 'result', ok: false, value: { kind: 'string', value: `Invalid hex string "${s.value}".` } };
+      }
+      return { kind: 'result', ok: true, value: { kind: 'bytes', value: hexToBytes(s.value) } };
+    }
+    case 'bytes_to_hex': {
+      const b = ev(args[0]!);
+      if (b.kind !== 'bytes') throw new EvalAbortError('bytes_to_hex expects Bytes.');
+      return { kind: 'string', value: bytesToHex(b.value) };
+    }
+    case 'byte_len': {
+      const b = ev(args[0]!);
+      if (b.kind !== 'bytes') throw new EvalAbortError('byte_len expects Bytes.');
+      return { kind: 'int', value: BigInt(b.value.length) };
+    }
+    case 'bytes_concat': {
+      const a = ev(args[0]!),
+        b = ev(args[1]!);
+      if (a.kind !== 'bytes' || b.kind !== 'bytes') throw new EvalAbortError('bytes_concat expects two Bytes values.');
+      return { kind: 'bytes', value: bytesConcat(a.value, b.value) };
+    }
+    case 'bytes_slice': {
+      const b = ev(args[0]!),
+        s = ev(args[1]!),
+        e = ev(args[2]!);
+      if (b.kind !== 'bytes' || s.kind !== 'int' || e.kind !== 'int') {
+        throw new EvalAbortError('bytes_slice expects (Bytes, Int, Int).');
+      }
+      return { kind: 'bytes', value: bytesSlice(b.value, Number(s.value), Number(e.value)) };
     }
     case 'contains': {
       const hay = ev(args[0]!),

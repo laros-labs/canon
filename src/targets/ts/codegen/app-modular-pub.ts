@@ -4,7 +4,7 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import { callableKey, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
-import { createIrWalker } from '../../../core/ir/name-walk.ts';
+import { createIrWalker, walkActionBody } from '../../../core/ir/name-walk.ts';
 import type { IrAction, IrArea } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
 import { tsAppExportFilterActive } from '../canon_typescript.rules.canon.ts';
@@ -53,7 +53,11 @@ export function collectAreaPubSurface(area: AreaEnv): AreaPubSurface {
       case 'TypeDecl':
       case 'AtomDecl':
       case 'EntityDecl':
+      case 'ViewDecl':
         if (name !== undefined) pubTypes.add(name);
+        break;
+      case 'ConstDecl':
+        if (name !== undefined) pubRules.add(name);
         break;
     }
   }
@@ -79,40 +83,7 @@ function walkActionSurface(
   walkExpr: (e: Parameters<ReturnType<typeof createIrWalker>['walkExpr']>[0], defArea: string) => void,
   walkEffect: (eff: Parameters<ReturnType<typeof createIrWalker>['walkEffect']>[0], defArea: string) => void,
 ): void {
-  for (const p of act.params) ensureType(p.type);
-  ensureType(act.returnType);
-  ensureType(act.errorType);
-  for (const req of act.requires) walkExpr(req, areaName);
-  for (const pe of act.preEffects) {
-    if (pe.kind === 'create' || pe.kind === 'create_each') {
-      ensureType(pe.entityType);
-      if (pe.kind === 'create_each') {
-        ensureType(pe.itemType);
-        walkExpr(pe.iter, areaName);
-      } else if (pe.when !== undefined) {
-        walkExpr(pe.when, areaName);
-      }
-      for (const f of pe.fields) {
-        ensureType(f.fieldType);
-        walkExpr(f.value, areaName);
-      }
-    } else if (pe.kind === 'let_expr') {
-      ensureType(pe.type);
-      if (pe.declaredType !== undefined) ensureType(pe.declaredType);
-      walkExpr(pe.value, areaName);
-    } else if (pe.kind === 'choose') {
-      ensureType(pe.itemType);
-      if (pe.declaredType !== undefined) ensureType(pe.declaredType);
-      if (pe.domain.kind === 'type') ensureType(pe.domain.domainType);
-      else walkExpr(pe.domain.iter, areaName);
-      if (pe.where !== undefined) walkExpr(pe.where, areaName);
-    } else {
-      walkExpr(pe.condition, areaName);
-      walkExpr(pe.errorExpr, areaName);
-    }
-  }
-  for (const eff of act.effects) walkEffect(eff, areaName);
-  if (act.returnExpr !== undefined) walkExpr(act.returnExpr, areaName);
+  walkActionBody(act, areaName, ensureType, walkExpr, walkEffect, true);
 }
 
 function collectLocalExportedRuleFns(entry: AreaModularEntry, allowedRules: ReadonlySet<string> | undefined): ReadonlySet<string> {
@@ -344,9 +315,16 @@ export function applyCatalogPubVisibility(
     const emittedTypeKeys = p.filtered
       ? new Set(e.tables.orderedTypes.filter(isEmittedLocal).map(td => typeKey(td.areaName, td.origName)))
       : undefined;
+    const hasEmittedConsts = (e.irArea.consts ?? []).some(c => !p.filtered || e.pubSurface.pubRules.has(c.name));
+    const hasEmittedViews = (e.irArea.views ?? []).some(v => !p.filtered || e.pubSurface.pubTypes.has(v.name));
     const hasTypesFile =
       splitSet.has('types') &&
-      (!p.filtered || emittedLocalCount > 0 || p.allowedContractActions.length > 0 || p.allowedContractQueries.length > 0);
+      (!p.filtered ||
+        emittedLocalCount > 0 ||
+        p.allowedContractActions.length > 0 ||
+        p.allowedContractQueries.length > 0 ||
+        hasEmittedConsts ||
+        hasEmittedViews);
     return {
       ...e,
       filtered: p.filtered,

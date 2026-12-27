@@ -74,32 +74,31 @@ export function extractLinearDecimalBounds(
     }
   };
 
-  const walk = (e: Expr): void => {
-    const u = unwrapParen(e);
-    if (u.kind === 'binary' && u.op === 'and') {
-      walk(u.left);
-      walk(u.right);
-      return;
+  const queue: Expr[] = [where];
+  while (queue.length > 0) {
+    const cur = unwrapParen(queue.pop()!);
+    if (cur.kind === 'binary' && cur.op === 'and') {
+      queue.push(cur.right, cur.left);
+      continue;
     }
-    if (u.kind === 'binary' && (u.op === '<' || u.op === '<=' || u.op === '>' || u.op === '>=' || u.op === '==')) {
-      if (isSelfExpr(u.left)) {
-        const lit = decimalLitOf(u.right);
+    if (cur.kind === 'binary' && (cur.op === '<' || cur.op === '<=' || cur.op === '>' || cur.op === '>=' || cur.op === '==')) {
+      if (isSelfExpr(cur.left)) {
+        const lit = decimalLitOf(cur.right);
         if (lit !== null) {
-          apply(u.op, lit);
-          return;
+          apply(cur.op, lit);
+          continue;
         }
       }
-      if (isSelfExpr(u.right)) {
-        const lit = decimalLitOf(u.left);
+      if (isSelfExpr(cur.right)) {
+        const lit = decimalLitOf(cur.left);
         if (lit !== null) {
-          apply(flipComparisonOp(u.op), lit);
-          return;
+          apply(flipComparisonOp(cur.op), lit);
+          continue;
         }
       }
     }
     hasNonLinear = true;
-  };
-  walk(where);
+  }
   return { min, max, hasNonLinear };
 }
 

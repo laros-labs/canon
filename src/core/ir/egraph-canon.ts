@@ -8,11 +8,14 @@ import { renderPatKey, wouldCaptureFreeVar } from './egraph-alpha.ts';
 import { inlineLocalPureCalls, resolveIrProjectionTarget, ruleBodyToExpr, substIrExpr } from './egraph-inline.ts';
 import {
   canonicalizeIfNode,
+  compareNumericLeaves,
   flattenConjunctNodes,
   isBoolLit,
   normalizeCrossAreaDomainNode,
+  normalizeDecimalLeaf,
   normKey,
   normSize,
+  quickNegatedKey,
   type CanonNormNode,
   type CanonNormResult,
 } from './egraph-node.ts';
@@ -75,41 +78,6 @@ export function mkNot(n: CanonNormNode): CanonNormNode {
   return { kind: 'un', op: 'not', operand: n };
 }
 
-function normalizeDecimalLeaf(mantissa: bigint, scale: number): string {
-  if (mantissa === 0n) return 'dec:0e-0';
-  let m = mantissa;
-  let s = scale;
-  while (s > 0 && m % 10n === 0n) {
-    m /= 10n;
-    s--;
-  }
-  return `dec:${m.toString()}e-${s}`;
-}
-
-function parseDecTag(tag: string): { m: bigint; s: number } | null {
-  if (!tag.startsWith('dec:')) return null;
-  const idx = tag.indexOf('e-');
-  if (idx < 0) return null;
-  return { m: BigInt(tag.slice(4, idx)), s: Number(tag.slice(idx + 2)) };
-}
-
-function compareNumericLeaves(a: CanonNormNode, b: CanonNormNode): number | null {
-  if (a.kind !== 'leaf' || b.kind !== 'leaf') return null;
-  if (a.tag.startsWith('int:') && b.tag.startsWith('int:')) {
-    const lv = BigInt(a.tag.slice(4));
-    const rv = BigInt(b.tag.slice(4));
-    return lv < rv ? -1 : lv > rv ? 1 : 0;
-  }
-  const da = parseDecTag(a.tag);
-  const db = parseDecTag(b.tag);
-  if (da !== null && db !== null) {
-    const ma = da.s >= db.s ? da.m : da.m * 10n ** BigInt(db.s - da.s);
-    const mb = db.s >= da.s ? db.m : db.m * 10n ** BigInt(da.s - db.s);
-    return ma < mb ? -1 : ma > mb ? 1 : 0;
-  }
-  return null;
-}
-
 function mkOrd(op: '<' | '<=', left: CanonNormNode, right: CanonNormNode): CanonNormNode {
   const cmp = compareNumericLeaves(left, right);
   if (cmp !== null) return (op === '<' ? cmp < 0 : cmp <= 0) ? BOOL_TRUE : BOOL_FALSE;
@@ -164,7 +132,7 @@ export function mkAnd(raw: readonly CanonNormNode[]): CanonNormNode {
   }
   const uniq = dedupSortNodes(flat);
   const keySet = new Set(uniq.map(normKey));
-  for (const n of uniq) if (keySet.has(normKey(mkNot(n)))) return BOOL_FALSE;
+  for (const n of uniq) if (keySet.has(quickNegatedKey(n))) return BOOL_FALSE;
   if (uniq.length === 0) return BOOL_TRUE;
   if (uniq.length === 1) return uniq[0]!;
   return { kind: 'assoc', op: 'and', items: uniq };
@@ -192,7 +160,7 @@ export function mkOr(raw: readonly CanonNormNode[]): CanonNormNode {
   for (const g of groups.values()) rest.push(mkMemberSet(g.target, g.members));
   const uniq = dedupSortNodes(rest);
   const keySet = new Set(uniq.map(normKey));
-  for (const n of uniq) if (keySet.has(normKey(mkNot(n)))) return BOOL_TRUE;
+  for (const n of uniq) if (keySet.has(quickNegatedKey(n))) return BOOL_TRUE;
   if (uniq.length === 0) return BOOL_FALSE;
   if (uniq.length === 1) return uniq[0]!;
   return { kind: 'assoc', op: 'or', items: uniq };
@@ -308,6 +276,28 @@ function tryLiftSomeMemberMatch(
   if (!otherBool && !pred.negated) return mkMemberSet(scr, pred.members.map(mkSomeNode));
   if (otherBool && pred.negated) return mkNot(mkMemberSet(scr, pred.members.map(mkSomeNode)));
   return null;
+}
+
+function tryUnrollQuantNode(
+  rawIter: IrExpr,
+  itemName: string,
+  body: IrExpr,
+  isAll: boolean,
+  rec: (e: IrExpr) => CanonNormNode,
+  unrollBudget: { n: number },
+): CanonNormNode | null {
+  const iterExpr = resolveIrProjectionTarget(rawIter);
+  if (
+    (iterExpr.kind !== 'list_lit' && iterExpr.kind !== 'set_lit') ||
+    iterExpr.elements.length > MAX_QUANT_UNROLL ||
+    unrollBudget.n < iterExpr.elements.length ||
+    !iterExpr.elements.every(el => !wouldCaptureFreeVar(el, body))
+  ) {
+    return null;
+  }
+  unrollBudget.n -= Math.max(1, iterExpr.elements.length);
+  const parts = iterExpr.elements.map(el => rec(substIrExpr(body, new Map([[itemName, el]]))));
+  return isAll ? mkAnd(parts) : mkOr(parts);
 }
 
 function toNode(
@@ -444,13 +434,15 @@ function toNode(
       }
       const liftedSome = tryLiftSomeMemberMatch(scr, expr.arms, env, counter, letBudget, unrollBudget);
       if (liftedSome !== null) return liftedSome;
+      const cachedArms: (CanonNormNode | undefined)[] = [];
+      const getArmNode = (i: number): CanonNormNode => (cachedArms[i] ??= rec(expr.arms[i]!.expr));
       const trueM: CanonNormNode[] = [];
       const falseM: CanonNormNode[] = [];
       let defVal: boolean | null = null;
       let boolMemberMatch = expr.arms.length >= 2;
       for (let i = 0; i < expr.arms.length && boolMemberMatch; i++) {
         const arm = expr.arms[i]!;
-        const bodyN = rec(arm.expr);
+        const bodyN = getArmNode(i);
         if (!isBoolLit(bodyN)) { boolMemberMatch = false; break; }
         const bv = bodyN.kind === 'leaf' && bodyN.tag === 'bool:true';
         if (i === expr.arms.length - 1 && isCatchAllPat(arm.pattern)) defVal = bv;
@@ -472,25 +464,17 @@ function toNode(
         if (!defVal && falseM.length === 0) return mkMemberSet(scr, trueM);
         if (defVal && trueM.length === 0) return mkNot(mkMemberSet(scr, falseM));
       }
-      const armNodes = expr.arms.map(arm => {
+      const armNodes = expr.arms.map((arm, i) => {
         const subEnv = new Map(env);
         const patKey = renderPatKey(arm.pattern, subEnv, counter);
-        return { kind: 'node' as const, tag: `arm:${patKey}`, args: [rec(arm.expr, subEnv)] };
+        const armBody = subEnv.size === env.size && cachedArms[i] !== undefined ? cachedArms[i]! : rec(arm.expr, subEnv);
+        return { kind: 'node' as const, tag: `arm:${patKey}`, args: [armBody] };
       });
       return { kind: 'node', tag: `match:${expr.byPriority}`, args: [scr, ...armNodes] };
     }
     case 'quantified': {
-      const iterExpr = resolveIrProjectionTarget(expr.iter);
-      if (
-        (iterExpr.kind === 'list_lit' || iterExpr.kind === 'set_lit') &&
-        iterExpr.elements.length <= MAX_QUANT_UNROLL &&
-        unrollBudget.n >= iterExpr.elements.length &&
-        iterExpr.elements.every(el => !wouldCaptureFreeVar(el, expr.body))
-      ) {
-        unrollBudget.n -= Math.max(1, iterExpr.elements.length);
-        const parts = iterExpr.elements.map(el => rec(substIrExpr(expr.body, new Map([[expr.item, el]]))));
-        return expr.quantifier === 'exists' ? mkOr(parts) : mkAnd(parts);
-      }
+      const unrolled = tryUnrollQuantNode(expr.iter, expr.item, expr.body, expr.quantifier === 'all', rec, unrollBudget);
+      if (unrolled !== null) return unrolled;
       const iter = rec(expr.iter);
       const b = `$b${counter.n++}`;
       const subEnv = new Map(env);
@@ -498,17 +482,9 @@ function toNode(
       return { kind: 'node', tag: `q:${expr.quantifier}:${b}`, args: [iter, rec(expr.body, subEnv)] };
     }
     case 'combinator': {
-      const listExpr = resolveIrProjectionTarget(expr.list);
-      if (
-        (expr.combinator === 'list_any' || expr.combinator === 'list_all') &&
-        (listExpr.kind === 'list_lit' || listExpr.kind === 'set_lit') &&
-        listExpr.elements.length <= MAX_QUANT_UNROLL &&
-        unrollBudget.n >= listExpr.elements.length &&
-        listExpr.elements.every(el => !wouldCaptureFreeVar(el, expr.body))
-      ) {
-        unrollBudget.n -= Math.max(1, listExpr.elements.length);
-        const parts = listExpr.elements.map(el => rec(substIrExpr(expr.body, new Map([[expr.itemParam, el]]))));
-        return expr.combinator === 'list_all' ? mkAnd(parts) : mkOr(parts);
+      if (expr.combinator === 'list_any' || expr.combinator === 'list_all') {
+        const unrolled = tryUnrollQuantNode(expr.list, expr.itemParam, expr.body, expr.combinator === 'list_all', rec, unrollBudget);
+        if (unrolled !== null) return unrolled;
       }
       const listNode = rec(expr.list);
       const initNode = expr.init !== undefined ? rec(expr.init) : undefined;

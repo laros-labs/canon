@@ -20,6 +20,34 @@ import { rsStrLit } from './context.ts';
 
 export { collectRecMaxDepthByKey as collectRustMaxDepthByKey };
 
+function resolveDepthTargetStep(
+  valExpr: string,
+  t: SemType,
+  targetKey: string,
+  fnName: string,
+  opts: CodecOptions,
+  meta: AppCodecMeta,
+  seen: ReadonlySet<string>,
+  isRoot: boolean,
+): { readonly immediate?: string | null; readonly seen: ReadonlySet<string>; readonly u: SemType } {
+  if (!isRoot && !semTypeContainsTarget(t, targetKey)) return { immediate: null, seen, u: t };
+  if (!isRoot && t.kind === 'refined_alias') {
+    const immediate =
+      typeKey(t.area, t.name) === targetKey
+        ? `${fnName}(${valExpr}, cur + 1, max, path)?;`
+        : emitDepthChildStmts(valExpr, t.base, targetKey, fnName, opts, meta, seen);
+    return { immediate, seen, u: t };
+  }
+  const u = unwrapType(t);
+  if (!isRoot && 'area' in u && 'name' in u && typeof u.area === 'string' && typeof u.name === 'string') {
+    const k = typeKey(u.area, u.name);
+    if (k === targetKey) return { immediate: `${fnName}(${valExpr}, cur + 1, max, path)?;`, seen, u };
+    if (seen.has(k)) return { immediate: null, seen, u };
+    return { seen: new Set([...seen, k]), u };
+  }
+  return { seen, u };
+}
+
 function emitDepthChildStmts(
   valExpr: string,
   t: SemType,
@@ -30,19 +58,10 @@ function emitDepthChildStmts(
   seen: ReadonlySet<string>,
   isRoot = false,
 ): string | null {
-  if (!isRoot && !semTypeContainsTarget(t, targetKey)) return null;
-  if (!isRoot && t.kind === 'refined_alias') {
-    return typeKey(t.area, t.name) === targetKey
-      ? `${fnName}(${valExpr}, cur + 1, max, path)?;`
-      : emitDepthChildStmts(valExpr, t.base, targetKey, fnName, opts, meta, seen);
-  }
-  const u = unwrapType(t);
-  if (!isRoot && 'area' in u && 'name' in u && typeof u.area === 'string' && typeof u.name === 'string') {
-    const k = typeKey(u.area, u.name);
-    if (k === targetKey) return `${fnName}(${valExpr}, cur + 1, max, path)?;`;
-    if (seen.has(k)) return null;
-    seen = new Set([...seen, k]);
-  }
+  const step = resolveDepthTargetStep(valExpr, t, targetKey, fnName, opts, meta, seen, isRoot);
+  if ('immediate' in step) return step.immediate ?? null;
+  const { u } = step;
+  seen = step.seen;
   switch (u.kind) {
     case 'option': {
       if (needsBoxedOption(u.elem)) {

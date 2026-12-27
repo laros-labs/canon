@@ -163,9 +163,36 @@ export function collectAreaCrossRefs(area: AreaEnv): {
         for (const f of decl.fields) collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
         break;
       case 'EntityDecl':
+        for (const m of decl.mixins ?? []) collectQualifiedTypeRefsFromTypeExpr(m.target, refs);
         for (const f of decl.fields) {
           collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
           if (f.defaultValue !== undefined) collectQualifiedTypeRefsFromExpr(f.defaultValue, refs, qualifiedNames);
+        }
+        break;
+      case 'MixinDecl':
+        for (const m of decl.mixins ?? []) collectQualifiedTypeRefsFromTypeExpr(m.target, refs);
+        for (const f of decl.fields) {
+          collectQualifiedTypeRefsFromTypeExpr(f.type, refs);
+          if (f.defaultValue !== undefined) collectQualifiedTypeRefsFromExpr(f.defaultValue, refs, qualifiedNames);
+        }
+        break;
+      case 'ConstDecl':
+        collectQualifiedTypeRefsFromTypeExpr(decl.type, refs);
+        collectQualifiedTypeRefsFromExpr(decl.value, refs, qualifiedNames);
+        break;
+      case 'ViewDecl':
+        if (decl.source.area !== undefined) refs.push(decl.source);
+        for (const p of decl.params) collectQualifiedTypeRefsFromTypeExpr(p.type, refs);
+        for (const cl of decl.clauses) {
+          if (cl.kind === 'redact') {
+            if (cl.outType !== undefined) collectQualifiedTypeRefsFromTypeExpr(cl.outType, refs);
+            collectQualifiedTypeRefsFromExpr(cl.whenExpr, refs, qualifiedNames);
+            if (cl.thenExpr !== undefined) collectQualifiedTypeRefsFromExpr(cl.thenExpr, refs, qualifiedNames);
+            if (cl.elseExpr !== undefined) collectQualifiedTypeRefsFromExpr(cl.elseExpr, refs, qualifiedNames);
+          } else if (cl.kind === 'compute') {
+            collectQualifiedTypeRefsFromTypeExpr(cl.type, refs);
+            collectQualifiedTypeRefsFromExpr(cl.expr, refs, qualifiedNames);
+          }
         }
         break;
       case 'StateDecl':

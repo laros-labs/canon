@@ -2,7 +2,7 @@ import { clauseMatchesTargetPolicy } from './canon_core.rules.canon.ts';
 import type { CanonConfig } from './config.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { isCanonEmitter, type CanonEmitter } from './emitter.ts';
-import type { ProgramEnv } from './env.ts';
+import { isExternalArea, type ProgramEnv } from './env.ts';
 import { AliasRegistry, hasValidPluginIdentity } from './plugin-registry.ts';
 
 /**
@@ -160,6 +160,19 @@ export function resolveWorkspaceTargets(config: CanonConfig, overrideTargets?: r
     out.push(t);
   }
   return out.length > 0 ? out : [config.project.target];
+}
+
+/** Scopes `program.areaOrder` to `allowedAreas` plus any external dependency areas, preserving object identity when unchanged. */
+export function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
+  const nextOrder = program.areaOrder.filter(a => allowedAreas.has(a.areaName) || isExternalArea(a));
+  if (nextOrder.length === program.areaOrder.length) return program;
+  return { ...program, areaOrder: nextOrder };
+}
+
+/** Joins a POSIX directory prefix and filename without producing duplicate or leading slashes. */
+export function joinDir(dir: string, file: string): string {
+  const clean = dir.replace(/\/+$/, '');
+  return clean.length > 0 ? `${clean}/${file}` : file;
 }
 
 export class TargetRegistry {

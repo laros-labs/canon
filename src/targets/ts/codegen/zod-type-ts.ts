@@ -6,6 +6,7 @@
 
 import { codecForType, codecForTypeEntry, wireEnumMembers } from '../../../core/app-codec.ts';
 import {
+  resolveCodecBytesEncoding,
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
   resolveVariantCodecOptions,
@@ -80,6 +81,21 @@ export function namedCodec(t: SemType, state: ZodEmitState, fallback: CodecOptio
   return codecForType(t, state.meta, fallback);
 }
 
+function resolveNamedZodTypeRef(
+  k: string,
+  n: string,
+  mode: 'wire' | 'domain',
+  sfx: string,
+  state: ZodEmitState,
+): string | null {
+  if (state.availableSchemaKeys?.has(k)) {
+    if (mode === 'wire') return state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
+    return state.domainKeys?.has(k) ? `${n}Domain` : state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
+  }
+  const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
+  return keepRef ? `${n}${sfx}` : null;
+}
+
 /** Emits a TypeScript type expression for either the wire (`*Wire`) or domain (`*Domain`) surface. */
 export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOptions, mode: 'wire' | 'domain', skipNamedRef = false): string {
   const sfx = mode === 'domain' ? 'Domain' : 'Wire';
@@ -88,12 +104,7 @@ export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOption
     const k = typeKey(t.area, t.name);
     const n = state.tsNameByKey.get(k);
     if (n !== undefined) {
-      if (state.availableSchemaKeys?.has(k)) {
-        if (mode === 'wire') return state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
-        return state.domainKeys?.has(k) ? `${n}Domain` : state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
-      }
-      const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
-      return keepRef ? `${n}${sfx}` : emitZodTypeTS(t.base, state, opts, mode, false);
+      return resolveNamedZodTypeRef(k, n, mode, sfx, state) ?? emitZodTypeTS(t.base, state, opts, mode, false);
     }
     return emitZodTypeTS(t.base, state, opts, mode, true);
   }
@@ -101,12 +112,7 @@ export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOption
   const k = !skipNamedRef ? namedKeyOf(u) : undefined;
   if (k !== undefined && state.tsNameByKey.has(k)) {
     const n = state.tsNameByKey.get(k)!;
-    if (state.availableSchemaKeys?.has(k)) {
-      if (mode === 'wire') return state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
-      return state.domainKeys?.has(k) ? `${n}Domain` : state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
-    }
-    const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
-    return keepRef ? `${n}${sfx}` : emitZodTypeTS(u, state, opts, mode, true);
+    return resolveNamedZodTypeRef(k, n, mode, sfx, state) ?? emitZodTypeTS(u, state, opts, mode, true);
   }
   switch (u.kind) {
     case 'unit':
@@ -117,6 +123,8 @@ export function emitZodTypeTS(t: SemType, state: ZodEmitState, opts: CodecOption
     case 'atom':
     case 'entity':
       return 'string';
+    case 'bytes':
+      return mode === 'domain' || resolveCodecBytesEncoding(opts) === 'raw' ? 'Uint8Array' : 'string';
     case 'int':
       return opts.int === 'bigint' ? 'bigint' : 'number';
     case 'decimal':

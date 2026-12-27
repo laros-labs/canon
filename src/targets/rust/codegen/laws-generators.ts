@@ -10,108 +10,13 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../../core/ir/temporal.ts';
 import type { IrArea, IrExpr, IrLaw } from '../../../core/ir/types.ts';
 import { analyzeLawAntecedent } from '../../../core/law-coverage.ts';
-import { typeKey } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { escapeRustIdent, rsPascalName, rsStrLit, type RsCompileContext } from './context.ts';
+import { escapeRustIdent, rsStrLit, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
+import { collectExprOracleEnums, collectRuleOracleEnums, emitOracleEnumDecls, registerOracleEnum } from './oracle-enums.ts';
 import { rsVariantName } from './types-state.ts';
 
-function registerOracleEnum(
-  u: Extract<SemType, { kind: 'enum' | 'subset' | 'lattice' }>,
-  ctx: RsCompileContext,
-  program: ProgramEnv,
-  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }>,
-): { readonly rsName: string; readonly variantByMember: ReadonlyMap<string, string> } {
-  const area = u.kind === 'subset' ? u.parentEnum.area : u.area;
-  const name = u.kind === 'subset' ? u.parentEnum.name : u.name;
-  const key = typeKey(area, name);
-  let info = oracleEnums.get(key);
-  if (info === undefined) {
-    const parentSem = program.areas.get(area)?.types.get(name)?.semType;
-    const parentU = parentSem !== undefined ? unwrapType(parentSem) : u;
-    const allMembers =
-      parentU.kind === 'enum' || parentU.kind === 'lattice' ? parentU.members : u.members;
-    const rsName = ctx.rsNameByKey.get(key) ?? rsPascalName(name);
-    info = { rsName, members: allMembers };
-    oracleEnums.set(key, info);
-  }
-  const used = new Set<string>();
-  const variantByMember = new Map<string, string>();
-  for (const m of info.members) variantByMember.set(m, rsVariantName(m, used));
-  return { rsName: info.rsName, variantByMember };
-}
-
-function collectExprOracleEnums(
-  expr: IrExpr,
-  ctx: RsCompileContext,
-  program: ProgramEnv,
-  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }>,
-): void {
-  const checkType = (t: SemType | undefined) => {
-    if (t === undefined) return;
-    const u = unwrapType(t);
-    if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
-      registerOracleEnum(u, ctx, program, oracleEnums);
-    }
-  };
-  checkType(expr.type);
-  switch (expr.kind) {
-    case 'ctor_ref':
-      checkType(expr.type);
-      break;
-    case 'paren':
-      collectExprOracleEnums(expr.inner, ctx, program, oracleEnums);
-      break;
-    case 'labeled':
-      collectExprOracleEnums(expr.expr, ctx, program, oracleEnums);
-      break;
-    case 'unary':
-      collectExprOracleEnums(expr.operand, ctx, program, oracleEnums);
-      break;
-    case 'binary':
-      collectExprOracleEnums(expr.left, ctx, program, oracleEnums);
-      collectExprOracleEnums(expr.right, ctx, program, oracleEnums);
-      break;
-    case 'if':
-      collectExprOracleEnums(expr.cond, ctx, program, oracleEnums);
-      collectExprOracleEnums(expr.thenExpr, ctx, program, oracleEnums);
-      collectExprOracleEnums(expr.elseExpr, ctx, program, oracleEnums);
-      break;
-    case 'list_lit':
-    case 'set_lit':
-    case 'tuple_lit':
-      for (const el of expr.elements) collectExprOracleEnums(el, ctx, program, oracleEnums);
-      break;
-    default:
-      break;
-  }
-}
-
-/** Emits standalone `enum` declarations with `as_wire_str()` used by compiled pure oracle laws. */
-export function emitOracleEnumDecls(
-  oracleEnums: ReadonlyMap<string, { readonly rsName: string; readonly members: readonly string[] }>,
-): string[] {
-  const lines: string[] = [];
-  for (const { rsName, members } of oracleEnums.values()) {
-    const used = new Set<string>();
-    const vars = members.map(m => ({ m, rv: rsVariantName(m, used) }));
-    lines.push(
-      '#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]',
-      `enum ${rsName} {`,
-      ...vars.map(v => `    ${v.rv},`),
-      '}',
-      `impl ${rsName} {`,
-      "    fn as_wire_str(&self) -> &'static str {",
-      '        match self {',
-      ...vars.map(v => `            Self::${v.rv} => ${rsStrLit(v.m)},`),
-      '        }',
-      '    }',
-      '}',
-      '',
-    );
-  }
-  return lines;
-}
+export { collectRuleOracleEnums, emitOracleEnumDecls };
 
 function genExprForSemType(
   t: SemType,
@@ -135,14 +40,20 @@ function genExprForSemType(
         return `${rngVar}.gen_i64_range(${lo}, ${hi})`;
       }
       if (u.base === 'string') {
-        const maxLen = u.max ?? 12;
-        return `${rngVar}.gen_ascii_string(${Math.min(maxLen, 16)})`;
+        const minLen = u.min !== undefined && Number.isFinite(u.min) ? Math.max(0, Math.min(u.min, 16)) : 0;
+        const maxLen = u.max !== undefined && Number.isFinite(u.max) ? Math.max(minLen, Math.min(u.max, 16)) : Math.max(minLen, 12);
+        return `${rngVar}.gen_ascii_string_range(${minLen}, ${maxLen})`;
       }
       return null;
     case 'refined_alias':
       return genExprForSemType(u.base, rngVar, ctx, program, oracleEnums, depth + 1);
     case 'string':
       return `${rngVar}.gen_ascii_string(12)`;
+    case 'bytes': {
+      const minLen = u.lenBounds?.min !== undefined && Number.isFinite(u.lenBounds.min) ? Math.max(0, u.lenBounds.min) : 0;
+      const maxLen = u.lenBounds?.max !== undefined && Number.isFinite(u.lenBounds.max) ? Math.max(minLen, Math.min(u.lenBounds.max, 32)) : Math.max(minLen, 12);
+      return `${rngVar}.gen_bytes_range(${minLen}, ${maxLen})`;
+    }
     case 'enum':
     case 'subset':
     case 'lattice': {
@@ -171,7 +82,13 @@ function genExprForSemType(
     }
     case 'decimal': {
       const scale = u.scale ?? 2;
-      return `CanonDecimal::new(${rngVar}.gen_i64_range(-10_000, 10_000) as i128, ${scale})`;
+      return `${rngVar}.gen_decimal(${scale}, -10_000, 10_000)`;
+    }
+    case 'map': {
+      const kGen = genExprForSemType(u.key, rngVar, ctx, program, oracleEnums, depth + 1);
+      const vGen = genExprForSemType(u.value, rngVar, ctx, program, oracleEnums, depth + 1);
+      if (!kGen || !vGen) return null;
+      return `${rngVar}.gen_map(4, |${rngVar}| ${kGen}, |${rngVar}| ${vGen})`;
     }
     default:
       return null;
@@ -192,6 +109,8 @@ function wireExprForSemType(t: SemType, valExpr: string, depth = 0): string | nu
       return wireExprForSemType(u.base, valExpr, depth + 1);
     case 'string':
       return `WireValue::Str((${valExpr}).clone())`;
+    case 'bytes':
+      return `WireValue::Str(bytes_encode_base64(&(${valExpr})))`;
     case 'enum':
     case 'subset':
     case 'lattice':
@@ -209,6 +128,12 @@ function wireExprForSemType(t: SemType, valExpr: string, depth = 0): string | nu
     }
     case 'decimal':
       return `WireValue::Str((${valExpr}).to_string())`;
+    case 'map': {
+      const kWire = wireExprForSemType(u.key, 'k', depth + 1);
+      const vWire = wireExprForSemType(u.value, 'v', depth + 1);
+      if (!kWire || !vWire) return null;
+      return `WireValue::Array((${valExpr}).iter().map(|(k, v)| WireValue::Array(vec![${kWire}, ${vWire}])).collect())`;
+    }
     default:
       return null;
   }
@@ -222,6 +147,21 @@ function shrinkExprForSemType(t: SemType, valExpr: string): string {
   }
   if (u.kind === 'string' || (u.kind === 'refined' && u.base === 'string')) {
     return `shrink_string(&${valExpr})`;
+  }
+  if (u.kind === 'bytes') {
+    return `shrink_bytes(&${valExpr})`;
+  }
+  if (u.kind === 'decimal') {
+    return `shrink_decimal(&${valExpr})`;
+  }
+  if (u.kind === 'list') {
+    return `shrink_vec(&${valExpr})`;
+  }
+  if (u.kind === 'set') {
+    return `shrink_btree_set(&${valExpr})`;
+  }
+  if (u.kind === 'map') {
+    return `shrink_btree_map(&${valExpr})`;
   }
   return 'Vec::new()';
 }
@@ -246,6 +186,7 @@ export function compileLawOracleBlock(
   ctx: RsCompileContext,
   program: ProgramEnv,
   oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }> = new Map(),
+  usedPureRules: Set<string> = new Set(),
 ): string[] | null {
   if (law.mode !== 'pure') return null;
   const vars: { readonly name: string; readonly rsName: string; readonly type: SemType }[] = [];
@@ -272,7 +213,7 @@ export function compileLawOracleBlock(
   const guardExpr = guard ?? (ant && ant.conjuncts.length === 1 ? ant.conjuncts[0]!.expr : undefined);
 
   // Reject laws referencing state fields, entity instances, or unhandled binds calls in pure probe.
-  if (containsStatefulOrExternalNode(consequence) || (guardExpr && containsStatefulOrExternalNode(guardExpr))) {
+  if (containsStatefulOrExternalNode(consequence, irArea, program, usedPureRules) || (guardExpr && containsStatefulOrExternalNode(guardExpr, irArea, program, usedPureRules))) {
     return null;
   }
   collectExprOracleEnums(consequence, ctx, program, oracleEnums);
@@ -343,8 +284,11 @@ export function compileLawOracleBlock(
           '                        let mut improved = false;',
           '                        for cand in cands_fn(&best) {',
           `                            let ${destructure} = cand.clone();`,
-          guardRs !== null ? `                            if !(${guardRs}) { continue; }` : '                            ',
-          `                            if !(${consRs}) { best = cand; shrunk = true; improved = true; break; }`,
+          guardRs !== null
+            ? `                            if !std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ${guardRs})).unwrap_or(false) { continue; }`
+            : '                            ',
+          `                            let _c_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ${consRs}));`,
+          '                            if !matches!(_c_ok, Ok(true)) { best = cand; shrunk = true; improved = true; break; }',
           '                        }',
           '                        if !improved { break; }',
           '                    }',
@@ -362,6 +306,7 @@ export function compileLawOracleBlock(
     '                        run_index: run_i,',
     '                        message,',
     `                        input: ${wireBody},`,
+    '                        steps: Vec::new(),',
     '                        shrunk,',
     '                    });',
     '                    break;',
@@ -383,26 +328,171 @@ export function compileLawOracleBlock(
   return lines;
 }
 
-function containsStatefulOrExternalNode(expr: IrExpr): boolean {
+const STATEFUL_BUILTINS = new Set([
+  'next_seq', 'scan_all', 'is_live', 'lookup_by_key', 'lookup_by_unique', 'scan_by_index', 'instances',
+]);
+
+function findPureIrRule(areaName: string, ruleName: string, irArea: IrArea, program: ProgramEnv) {
+  if (areaName === irArea.areaName) {
+    const local = irArea.rules.find(r => r.name === ruleName);
+    if (local && local.purity === 'pure') return local;
+  }
+  const otherArea = program.areas.get(areaName);
+  if (otherArea) {
+    const otherRule = otherArea.callables.get(ruleName);
+    if (otherRule?.kind === 'rule' && otherRule.purity === 'pure') {
+      return irArea.rules.find(r => r.name === ruleName);
+    }
+  }
+  return undefined;
+}
+
+function containsStatefulOrExternalNode(
+  expr: IrExpr,
+  irArea: IrArea,
+  program: ProgramEnv,
+  usedPureRules: Set<string>,
+  visitingRules = new Set<string>(),
+  pureMemo = new Map<string, boolean>(),
+): boolean {
   if (irExprUsesTemporalOrStateRefs(expr)) return true;
   switch (expr.kind) {
     case 'state_field':
-    case 'call':
     case 'unchanged_all':
+    case 'record_lit':
+    case 'record_update':
+      return true;
+    case 'call':
+      if (expr.target.kind === 'builtin' && !STATEFUL_BUILTINS.has(expr.target.name)) {
+        return expr.args.some(a => containsStatefulOrExternalNode(a, irArea, program, usedPureRules, visitingRules, pureMemo));
+      }
+      if (expr.target.kind === 'rule' && !expr.target.isStateReader) {
+        const rArea = expr.target.area ?? irArea.areaName;
+        const rName = expr.target.name;
+        const rKey = `${rArea}::${rName}`;
+        const irRule = findPureIrRule(rArea, rName, irArea, program);
+        if (!irRule || irRule.body.kind !== 'expr') return true;
+        if (visitingRules.has(rKey)) return true;
+        let isUnsafe = pureMemo.get(rKey);
+        if (isUnsafe === undefined) {
+          visitingRules.add(rKey);
+          try {
+            isUnsafe = containsStatefulOrExternalNode(irRule.body.expr, irArea, program, usedPureRules, visitingRules, pureMemo);
+          } finally {
+            visitingRules.delete(rKey);
+          }
+          pureMemo.set(rKey, isUnsafe);
+        }
+        if (isUnsafe) return true;
+        usedPureRules.add(irRule.name);
+        return expr.args.some(a => containsStatefulOrExternalNode(a, irArea, program, usedPureRules, visitingRules, pureMemo));
+      }
       return true;
     case 'paren':
-      return containsStatefulOrExternalNode(expr.inner);
+      return containsStatefulOrExternalNode(expr.inner, irArea, program, usedPureRules, visitingRules, pureMemo);
+    case 'labeled':
+      return containsStatefulOrExternalNode(expr.expr, irArea, program, usedPureRules, visitingRules, pureMemo);
+    case 'field':
+    case 'tuple_proj':
+      return containsStatefulOrExternalNode(expr.target, irArea, program, usedPureRules, visitingRules, pureMemo);
     case 'unary':
-      return containsStatefulOrExternalNode(expr.operand);
+      return containsStatefulOrExternalNode(expr.operand, irArea, program, usedPureRules, visitingRules, pureMemo);
     case 'binary':
-      return containsStatefulOrExternalNode(expr.left) || containsStatefulOrExternalNode(expr.right);
+      return (
+        containsStatefulOrExternalNode(expr.left, irArea, program, usedPureRules, visitingRules, pureMemo) ||
+        containsStatefulOrExternalNode(expr.right, irArea, program, usedPureRules, visitingRules, pureMemo)
+      );
     case 'if':
       return (
-        containsStatefulOrExternalNode(expr.cond) ||
-        containsStatefulOrExternalNode(expr.thenExpr) ||
-        containsStatefulOrExternalNode(expr.elseExpr)
+        containsStatefulOrExternalNode(expr.cond, irArea, program, usedPureRules, visitingRules, pureMemo) ||
+        containsStatefulOrExternalNode(expr.thenExpr, irArea, program, usedPureRules, visitingRules, pureMemo) ||
+        containsStatefulOrExternalNode(expr.elseExpr, irArea, program, usedPureRules, visitingRules, pureMemo)
       );
+    case 'list_lit':
+    case 'set_lit':
+    case 'tuple_lit':
+      return expr.elements.some(el => containsStatefulOrExternalNode(el, irArea, program, usedPureRules, visitingRules, pureMemo));
     default:
       return false;
   }
+}
+
+/**
+ * Generates a `match` arm for `replay_law_witness` dispatching directly to a compiled pure Rust law.
+ */
+export function compileLawReplayArm(
+  law: IrLaw,
+  area: AreaEnv,
+  irArea: IrArea,
+  ctx: RsCompileContext,
+  program: ProgramEnv,
+  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }>,
+  usedPureRules: Set<string> = new Set(),
+): string[] | null {
+  if (law.mode !== 'pure') return null;
+  const vars: { readonly name: string; readonly rsName: string; readonly type: SemType }[] = [];
+  for (const q of law.quantifiers) {
+    if (q.kind !== 'vars') return null;
+    for (const n of q.names) vars.push({ name: n, rsName: escapeRustIdent(n), type: q.varType });
+  }
+  if (vars.length === 0) return null;
+  const { guard, consequence } = rewriteImpliesBody(law.body);
+  if (
+    containsStatefulOrExternalNode(consequence, irArea, program, usedPureRules) ||
+    (guard && containsStatefulOrExternalNode(guard, irArea, program, usedPureRules))
+  ) {
+    return null;
+  }
+  collectExprOracleEnums(consequence, ctx, program, oracleEnums);
+  if (guard) collectExprOracleEnums(guard, ctx, program, oracleEnums);
+  const decodeVar = (v: { name: string; rsName: string; type: SemType }, src: string): string | null => {
+    const u = unwrapType(v.type);
+    if (u.kind === 'int' || (u.kind === 'refined' && u.base === 'int')) {
+      return `match ${src} { WireValue::Int(n) => (*n) as i64, _ => return Err(format!("expected int for ${v.name}")) }`;
+    }
+    if (u.kind === 'bool') {
+      return `match ${src} { WireValue::Bool(b) => *b, _ => return Err(format!("expected bool for ${v.name}")) }`;
+    }
+    if (u.kind === 'string' || (u.kind === 'refined' && u.base === 'string')) {
+      return `match ${src} { WireValue::Str(s) => s.clone(), _ => return Err(format!("expected string for ${v.name}")) }`;
+    }
+    if (u.kind === 'bytes') {
+      return `match ${src} { WireValue::Str(s) => super::_runtime::bytes_decode_base64(s, "$").map_err(|e| e.message)?, _ => return Err(format!("expected bytes string for ${v.name}")) }`;
+    }
+    return null;
+  };
+  const bindings: string[] = [];
+  for (let i = 0; i < vars.length; i++) {
+    const v = vars[i]!;
+    const src =
+      vars.length === 1
+        ? `match input { WireValue::Object(es) => es.iter().find(|(k, _)| k == ${JSON.stringify(v.name)}).map(|(_, w)| w).unwrap_or(input), WireValue::Array(arr) if !arr.is_empty() => &arr[0], other => other }`
+        : `match input { WireValue::Object(es) => es.iter().find(|(k, _)| k == ${JSON.stringify(v.name)}).map(|(_, w)| w).ok_or_else(|| format!("missing field ${v.name}"))?, WireValue::Array(arr) if arr.len() > ${i} => &arr[${i}], _ => return Err(format!("missing witness input index ${i} (${v.name})")) }`;
+    const dec = decodeVar(v, `_w_${i}`);
+    if (!dec) return null;
+    bindings.push(`            let _w_${i} = ${src};`);
+    bindings.push(`            let ${v.rsName} = ${dec};`);
+  }
+  const savedVars = new Map(ctx.vars);
+  for (const v of vars) ctx.vars.set(v.name, v.rsName);
+  let consRs: string;
+  let guardRs: string | null = null;
+  try {
+    consRs = emitRustExpr(consequence, ctx);
+    if (guard) guardRs = emitRustExpr(guard, ctx);
+  } catch {
+    return null;
+  } finally {
+    ctx.vars.clear();
+    for (const [k, val] of savedVars) ctx.vars.set(k, val);
+  }
+  void area;
+  return [
+    `        ${JSON.stringify(law.name)} => {`,
+    ...bindings,
+    ...(guardRs !== null ? [`            if !(${guardRs}) { return Err(String::from("witness did not satisfy law guard")); }`] : []),
+    `            let _ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ${consRs}));`,
+    `            match _ok { Ok(true) => Ok(()), Ok(false) => Err(format!("law '${law.name}' failed on witness input {}", input.to_json_string())), Err(_) => Err(String::from("law '${law.name}' panicked on witness input")) }`,
+    '        }',
+  ];
 }

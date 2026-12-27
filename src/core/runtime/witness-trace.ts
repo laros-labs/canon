@@ -128,7 +128,7 @@ export function buildFailureCanonicalTrace(params: {
       : undefined;
 
   return {
-    version: '0.8',
+    version: 1,
     area: areaName,
     ...(hasBounds ? { bounds: world.bounds } : {}),
     ...(includeAtomFields ? { atomFields: serializePoolMap(world.atomFields) } : {}),

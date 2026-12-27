@@ -24,6 +24,22 @@ import { isTargetFeatureAllowed } from './ir/operation-inventory.ts';
 import type { TargetFamily, TargetFeature } from './ir/plan-types.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
 
+function parseSplitOption(t: Record<string, TomlValue>, section: string): readonly TsAppSplitKind[] | undefined {
+  if (t.split === undefined) return undefined;
+  const rawSplit = asStringArray(t.split, `${section}.split`, []);
+  if (rawSplit.length === 0) {
+    throw new CanonConfigError(`Expected "${section}.split" to contain at least one split kind.`);
+  }
+  const deduped: TsAppSplitKind[] = [];
+  for (const s of rawSplit) {
+    if (!VALID_SPLIT_KINDS.has(s as TsAppSplitKind)) {
+      throw new CanonConfigError(`Invalid "${section}.split" entry "${s}": expected types, rules, transitions, or machine.`);
+    }
+    if (!deduped.includes(s as TsAppSplitKind)) deduped.push(s as TsAppSplitKind);
+  }
+  return deduped;
+}
+
 export type { TsAppSplitKind };
 export type TsAppRuntimeMode = 'shared' | 'inline';
 export type TsAppFunctionCase = 'snake' | 'camel';
@@ -314,21 +330,7 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const rawAdapterOutDir = readTomlScalar(t.adapter_out_dir, `${section}.adapter_out_dir`, 'opt_string');
   const adapterOutDir = rawAdapterOutDir !== undefined ? validateSafeRelDir(rawAdapterOutDir, `${section}.adapter_out_dir`) : undefined;
 
-  let split: readonly TsAppSplitKind[] | undefined;
-  if (t.split !== undefined) {
-    const rawSplit = asStringArray(t.split, `${section}.split`, []);
-    if (rawSplit.length === 0) {
-      throw new CanonConfigError(`Expected "${section}.split" to contain at least one split kind.`);
-    }
-    const deduped: TsAppSplitKind[] = [];
-    for (const s of rawSplit) {
-      if (!VALID_SPLIT_KINDS.has(s as TsAppSplitKind)) {
-        throw new CanonConfigError(`Invalid "${section}.split" entry "${s}": expected types, rules, transitions, or machine.`);
-      }
-      if (!deduped.includes(s as TsAppSplitKind)) deduped.push(s as TsAppSplitKind);
-    }
-    split = deduped;
-  }
+  const split = parseSplitOption(t, section);
 
   const runtimeRoots = parseRelDirList(t.runtime_roots, `${section}.runtime_roots`);
   const callerRoots = t.caller_roots !== undefined ? parseRelDirList(t.caller_roots, `${section}.caller_roots`) : undefined;
@@ -488,21 +490,7 @@ export function parseRustFamilyCodegenConfig(raw: TomlValue): RustFamilyCodegenC
         )
       : undefined;
 
-  let split: readonly TsAppSplitKind[] | undefined;
-  if (t.split !== undefined) {
-    const rawSplit = asStringArray(t.split, `${section}.split`, []);
-    if (rawSplit.length === 0) {
-      throw new CanonConfigError(`Expected "${section}.split" to contain at least one split kind.`);
-    }
-    const deduped: TsAppSplitKind[] = [];
-    for (const s of rawSplit) {
-      if (!VALID_SPLIT_KINDS.has(s as TsAppSplitKind)) {
-        throw new CanonConfigError(`Invalid "${section}.split" entry "${s}": expected types, rules, transitions, or machine.`);
-      }
-      if (!deduped.includes(s as TsAppSplitKind)) deduped.push(s as TsAppSplitKind);
-    }
-    split = deduped;
-  }
+  const split = parseSplitOption(t, section);
 
   return {
     ...(features !== undefined ? { features } : {}),

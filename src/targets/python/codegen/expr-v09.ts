@@ -137,6 +137,22 @@ export function compilePyV09Builtin(
     }
     case 'interval_span':
       return `interval_span(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_hex':
+      return `_canon_bytes_hex(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_from_hex':
+      return `_canon_bytes_from_hex(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_to_hex':
+      return `_canon_bytes_to_hex(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_empty':
+      return '_canon_bytes_empty()';
+    case 'byte_len':
+      return `len(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_concat':
+      return `_canon_bytes_concat(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    case 'bytes_slice':
+      return `_canon_bytes_slice(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)})`;
+    case 'declassify':
+      return compileExpr(args[0]!, ctx);
     default:
       return null;
   }

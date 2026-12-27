@@ -8,6 +8,7 @@ import {
   extractRawCodecOpts,
   mergeCodecOptions,
   parseAstCodecOpts,
+  resolveWireFieldName,
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
@@ -15,6 +16,7 @@ import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import type { JsonSchemaStrictMode } from '../canon_targets.types.canon.ts';
 import { lowerTypeToJsonSchema, type JsonSchemaEmitContext } from './types.ts';
+import { additionalPropertiesForCodec, isFieldRequired, withCodec } from './types-wire.ts';
 
 function resolveJsonSchemaOptions(
   area: AreaEnv,
@@ -75,8 +77,37 @@ export function generateJsonSchemaForArea(
     defNameByKey: new Map(),
     defOwnerByName: new Map([...area.types.keys()].map(n => [n, area.areaName])),
   };
+  if (area.views !== undefined) {
+    for (const [viewName, viewInfo] of area.views) {
+      if (viewInfo.area !== area.areaName || !viewInfo.isPub || ctx.emittedDefs.has(viewName)) continue;
+      const viewCodec = mergeCodecOptions(ctx.areaCodec, parseAstCodecOpts(viewInfo.decl.codecOpts));
+      const viewCtx = withCodec(ctx, viewCodec);
+      const wireAliases = new Map<string, string>();
+      for (const cl of viewInfo.decl.clauses) {
+        if (cl.kind === 'keep' && cl.wireAlias !== undefined) {
+          wireAliases.set(cl.field.name, cl.wireAlias.name);
+        }
+      }
+      const properties: Record<string, Record<string, unknown>> = {};
+      const required: string[] = [];
+      for (const [fn, ft] of viewInfo.outputFields) {
+        const wk = wireAliases.get(fn) ?? resolveWireFieldName(fn, viewCodec);
+        properties[wk] = lowerTypeToJsonSchema(ft, viewCtx);
+        if (isFieldRequired(fn, wk, ft, viewCodec)) required.push(wk);
+      }
+      const schema: Record<string, unknown> = {
+        type: 'object',
+        properties,
+        additionalProperties: additionalPropertiesForCodec(viewCodec),
+      };
+      if (required.length > 0) schema.required = required;
+      ctx.defs[viewName] = schema;
+      ctx.emittedDefs.add(viewName);
+    }
+  }
   for (const [name, td] of area.types) {
     if (td.area !== area.areaName) continue;
+    if (td.decl.kind === 'ViewDecl') continue;
     if (td.semType.kind === 'atom' || td.semType.kind === 'entity') continue;
     if (ctx.emittedDefs.has(name)) continue;
     const refOrInline = lowerTypeToJsonSchema(td.semType, ctx);

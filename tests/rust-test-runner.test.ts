@@ -94,7 +94,7 @@ describe('rust oracle emitter (100% std-only Edition 2024)', () => {
       expect(summary.coverage).toHaveLength(1);
       expect(summary.coverage[0]!.status).toBe('ob_covered');
       expect(summary.coverage[0]!.guardHits).toBeGreaterThanOrEqual(20);
-      expect(summary.concurrencyTrials).toBe(0);
+      expect(summary.concurrencyTrials).toBeGreaterThan(0);
       expect(existsSync(join(outGenDir, '_runtime.canon.rs'))).toBe(true);
       expect(existsSync(join(outGenDir, 'counter.oracle.canon.rs'))).toBe(true);
     });

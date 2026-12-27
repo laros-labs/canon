@@ -241,34 +241,29 @@ export function verifyTaskSpecDiff(
 
   // Completeness check (E706)
   if (checkCompleteness) {
-    for (const req of contract.expectDiff.mustModify) {
-      const hit = diff.changed_symbols.some(s => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'modified');
-      if (!hit) {
-        diags.push(
-          makeDiagnostic(
-            'E706',
-            taskFile,
-            req.span,
-            `Expected modification of "${req.area}::${req.symbol}" (expect_diff.must_modify) did not occur.`,
-            { area: req.area },
-          ),
-        );
+    const checkExpected = (
+      reqs: readonly { readonly area: string; readonly symbol: string; readonly span: Parameters<typeof makeDiagnostic>[2] }[],
+      expectedChange: 'modified' | 'added',
+      noun: string,
+      key: string,
+    ): void => {
+      for (const req of reqs) {
+        const hit = diff.changed_symbols.some(s => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === expectedChange);
+        if (!hit) {
+          diags.push(
+            makeDiagnostic(
+              'E706',
+              taskFile,
+              req.span,
+              `Expected ${noun} of "${req.area}::${req.symbol}" (expect_diff.${key}) did not occur.`,
+              { area: req.area },
+            ),
+          );
+        }
       }
-    }
-    for (const req of contract.expectDiff.mustAdd) {
-      const hit = diff.changed_symbols.some(s => s.area === req.area && symbolMatchesDiff(req.symbol, s) && s.change === 'added');
-      if (!hit) {
-        diags.push(
-          makeDiagnostic(
-            'E706',
-            taskFile,
-            req.span,
-            `Expected addition of "${req.area}::${req.symbol}" (expect_diff.must_add) did not occur.`,
-            { area: req.area },
-          ),
-        );
-      }
-    }
+    };
+    checkExpected(contract.expectDiff.mustModify, 'modified', 'modification', 'must_modify');
+    checkExpected(contract.expectDiff.mustAdd, 'added', 'addition', 'must_add');
   }
 
   return { diff, diagnostics: diags };

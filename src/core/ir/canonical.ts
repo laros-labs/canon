@@ -150,36 +150,26 @@ export function extractLinearIntBounds(
     ub = ub === undefined || v < ub ? v : ub;
   };
 
+  const applyScalarBound = (op: '<=' | '<' | '>=' | '>' | '==', constExpr: Expr): boolean => {
+    const k = extractConstBoundInt(constExpr);
+    if (k === null) return false;
+    const bk = BigInt(k);
+    if (op === '>=') tightenLb(bk);
+    else if (op === '>') tightenLb(bk + 1n);
+    else if (op === '<=') tightenUb(bk);
+    else if (op === '<') tightenUb(bk - 1n);
+    else {
+      tightenLb(bk);
+      tightenUb(bk);
+    }
+    return true;
+  };
   for (const c of conjuncts) {
     if (c.kind === 'binary' && (c.op === '<=' || c.op === '<' || c.op === '>=' || c.op === '>' || c.op === '==')) {
-      if (isSelfExpr(c.left)) {
-        const k = extractConstBoundInt(c.right);
-        if (k !== null) {
-          const bk = BigInt(k);
-          if (c.op === '>=') tightenLb(bk);
-          else if (c.op === '>') tightenLb(bk + 1n);
-          else if (c.op === '<=') tightenUb(bk);
-          else if (c.op === '<') tightenUb(bk - 1n);
-          else {
-            tightenLb(bk);
-            tightenUb(bk);
-          }
-          continue;
-        }
-      } else if (isSelfExpr(c.right)) {
-        const k = extractConstBoundInt(c.left);
-        if (k !== null) {
-          const bk = BigInt(k);
-          if (c.op === '<=') tightenLb(bk);
-          else if (c.op === '<') tightenLb(bk + 1n);
-          else if (c.op === '>=') tightenUb(bk);
-          else if (c.op === '>') tightenUb(bk - 1n);
-          else {
-            tightenLb(bk);
-            tightenUb(bk);
-          }
-          continue;
-        }
+      if (isSelfExpr(c.left) && applyScalarBound(c.op, c.right)) continue;
+      if (isSelfExpr(c.right)) {
+        const flipped = c.op === '<=' ? '>=' : c.op === '<' ? '>' : c.op === '>=' ? '<=' : c.op === '>' ? '<' : '==';
+        if (applyScalarBound(flipped, c.left)) continue;
       }
     }
     nonLinear.push(c);
@@ -229,38 +219,34 @@ export function extractRecordFieldLinearIntBounds(
     const b = get(f);
     b.ub = b.ub === undefined || v < b.ub ? v : b.ub;
   };
+  const applyBoundOp = (field: string, op: '<=' | '<' | '>=' | '>' | '==', constExpr: Expr): void => {
+    const k = extractConstBoundInt(constExpr);
+    if (k === null) return;
+    const bk = BigInt(k);
+    if (op === '>=') tightenLb(field, bk);
+    else if (op === '>') tightenLb(field, bk + 1n);
+    else if (op === '<=') tightenUb(field, bk);
+    else if (op === '<') tightenUb(field, bk - 1n);
+    else {
+      tightenLb(field, bk);
+      tightenUb(field, bk);
+    }
+  };
+  const flipOp = (op: '<=' | '<' | '>=' | '>' | '=='): '<=' | '<' | '>=' | '>' | '==' =>
+    op === '<=' ? '>=' : op === '<' ? '>' : op === '>=' ? '<=' : op === '>' ? '<' : '==';
+
   for (const c of conjuncts) {
     if (c.kind !== 'binary' || (c.op !== '<=' && c.op !== '<' && c.op !== '>=' && c.op !== '>' && c.op !== '==')) continue;
     const lu = unwrapParens(c.left);
     const lf = lu.kind === 'field' && isSelfExpr(lu.target) ? lu.field.name : null;
     if (lf !== null) {
-      const k = extractConstBoundInt(c.right);
-      if (k === null) continue;
-      const bk = BigInt(k);
-      if (c.op === '>=') tightenLb(lf, bk);
-      else if (c.op === '>') tightenLb(lf, bk + 1n);
-      else if (c.op === '<=') tightenUb(lf, bk);
-      else if (c.op === '<') tightenUb(lf, bk - 1n);
-      else {
-        tightenLb(lf, bk);
-        tightenUb(lf, bk);
-      }
+      applyBoundOp(lf, c.op, c.right);
       continue;
     }
     const ru = unwrapParens(c.right);
     const rf = ru.kind === 'field' && isSelfExpr(ru.target) ? ru.field.name : null;
     if (rf !== null) {
-      const k = extractConstBoundInt(c.left);
-      if (k === null) continue;
-      const bk = BigInt(k);
-      if (c.op === '<=') tightenLb(rf, bk);
-      else if (c.op === '<') tightenLb(rf, bk + 1n);
-      else if (c.op === '>=') tightenUb(rf, bk);
-      else if (c.op === '>') tightenUb(rf, bk - 1n);
-      else {
-        tightenLb(rf, bk);
-        tightenUb(rf, bk);
-      }
+      applyBoundOp(rf, flipOp(c.op), c.left);
     }
   }
   const DEFAULT_SPAN = 2000n;

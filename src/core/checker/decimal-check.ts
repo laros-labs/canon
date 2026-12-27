@@ -102,6 +102,7 @@ export function isOrdScalarType(t: SemType): boolean {
     case 'int':
     case 'decimal':
     case 'string':
+    case 'bytes':
     case 'timestamp':
     case 'duration':
     case 'enum':
@@ -128,6 +129,7 @@ export function isEqType(t: SemType, seen: Set<string> = new Set()): boolean {
     case 'int':
     case 'decimal':
     case 'string':
+    case 'bytes':
     case 'timestamp':
     case 'duration':
     case 'refined':
@@ -179,6 +181,7 @@ export function isKeyableType(t: SemType): boolean {
     case 'int':
     case 'decimal':
     case 'string':
+    case 'bytes':
     case 'timestamp':
     case 'duration':
     case 'refined':

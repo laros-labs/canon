@@ -124,12 +124,17 @@ function parseCallableBlockStmts(
   return p.expectPunct('}').span.end;
 }
 
-export function parseCheckDecl(p: ParserCursor): CheckDecl {
-  const start = p.expectKw('check').span.start;
-  const name = p.expectIdent('snake', 'Check name');
+function parseSimpleCallableHeader(p: ParserCursor, kw: 'check' | 'effect', label: string) {
+  const start = p.expectKw(kw).span.start;
+  const name = p.expectIdent('snake', `${label} name`);
   p.expectPunct('(');
   const params = p.atPunct(')') ? [] : parseParamList(p);
   p.expectPunct(')');
+  return { start, name, params };
+}
+
+export function parseCheckDecl(p: ParserCursor): CheckDecl {
+  const { start, name, params } = parseSimpleCallableHeader(p, 'check', 'Check');
   p.expectPunct('!');
   const errorType = parseTypeExpr(p);
   const becauseRes = p.expectBecause();
@@ -171,11 +176,7 @@ export function parseCheckDecl(p: ParserCursor): CheckDecl {
 }
 
 export function parseEffectDecl(p: ParserCursor): EffectDecl {
-  const start = p.expectKw('effect').span.start;
-  const name = p.expectIdent('snake', 'Effect name');
-  p.expectPunct('(');
-  const params = p.atPunct(')') ? [] : parseParamList(p);
-  p.expectPunct(')');
+  const { start, name, params } = parseSimpleCallableHeader(p, 'effect', 'Effect');
   const becauseRes = p.expectBecause();
 
   const effects: EffectStmt[] = [];

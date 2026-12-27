@@ -17,6 +17,13 @@ import { unwrapType, type SemType } from '../../core/types.ts';
 import { resolveImportCandidates, type TsTargetWorkspace } from './ts-program.ts';
 import { checkZodFieldCompatibility, checkZodUnionShape, evalZodEnumMembers, evalZodObjectShape, scanZodRefinements } from './zod-deep.ts';
 
+function formatSchemaKeyDiff(expected: readonly string[], actual: readonly string[]): string | null {
+  const missing = expected.filter(k => !actual.includes(k));
+  const extra = actual.filter(k => !expected.includes(k));
+  if (missing.length === 0 && extra.length === 0) return null;
+  return (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+}
+
 export interface ResolvedBoundExport {
   readonly found: boolean;
   readonly sf: ts.SourceFile;
@@ -324,11 +331,8 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
           continue;
         }
         const wireMembers = u.members.map(k => resolveWireMemberName(k, codecOpts));
-        const missing = wireMembers.filter(k => !members.includes(k));
-        const extra = members.filter(k => !wireMembers.includes(k));
-        if (missing.length > 0 || extra.length > 0) {
-          const diff =
-            (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+        const diff = formatSchemaKeyDiff(wireMembers, members);
+        if (diff !== null) {
           emitTargetDiag(
             diags,
             'E502',
@@ -343,13 +347,8 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
         if (fields === null) continue;
         const canonWire = new Map<string, SemType>();
         for (const [fn, ft] of u.fields) canonWire.set(resolveWireFieldName(fn, codecOpts), ft);
-        const canonKeys = [...canonWire.keys()];
-        const tsKeys = [...fields.keys()];
-        const missing = canonKeys.filter(k => !tsKeys.includes(k));
-        const extra = tsKeys.filter(k => !canonKeys.includes(k));
-        if (missing.length > 0 || extra.length > 0) {
-          const diff =
-            (missing.length > 0 ? ` (missing: ${missing.join(', ')})` : '') + (extra.length > 0 ? ` (extra: ${extra.join(', ')})` : '');
+        const diff = formatSchemaKeyDiff([...canonWire.keys()], [...fields.keys()]);
+        if (diff !== null) {
           emitTargetDiag(
             diags,
             'E502',

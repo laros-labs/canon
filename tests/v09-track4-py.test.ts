@@ -513,7 +513,7 @@ law pure_unsup [pure]
         makeDiagnostic('E403', 'orders.canon', span, 'Pure law wire decode error: bad int', { area: 'orders' }),
       ];
 
-      const sampleTrace = { version: '1', area: 'orders', steps: [{ kind: 'action' as const, action: 'bump', args: { n: 5 } }] };
+      const sampleTrace = { version: 1, area: 'orders', steps: [{ kind: 'action' as const, action: 'bump', args: { n: 5 } }] };
 
       const res1 = buildPythonAreaCoverageReport({
         area,

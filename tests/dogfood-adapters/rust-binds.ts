@@ -96,14 +96,6 @@ export function liveRsExtendedBoundary(inScope: boolean, unclaimedOwned: boolean
   return 'rs_ext_clean';
 }
 
-export function liveRsAdapterHygiene(overAdapterLimit: boolean, clonesProductionFn: boolean, pairAllowlisted: boolean, forbidReimpl: boolean) {
-  const realClone = clonesProductionFn && !pairAllowlisted;
-  if (overAdapterLimit && realClone) return forbidReimpl ? 'rs_hygiene_w514_and_e709' : 'rs_hygiene_w514_and_w515';
-  if (overAdapterLimit) return 'rs_hygiene_only_w514';
-  if (realClone) return forbidReimpl ? 'rs_hygiene_only_e709' : 'rs_hygiene_only_w515';
-  return 'rs_hygiene_clean';
-}
-
 export function liveRsCodeSurfaceDelta(): boolean {
   const parsed = parse('canon 0.9\n\narea app\n  owns code "src/"\n', 'app.canon');
   const { program } = resolveProgram([{ file: 'app.canon', ast: parsed.ast! }]);

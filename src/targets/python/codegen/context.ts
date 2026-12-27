@@ -311,6 +311,8 @@ export function resolveTypeNamePy(t: SemType, ctx: PyCompileContext): string {
       return `CanonInterval[${resolveTypeNamePy(t.elem, ctx)}]`;
     case 'string':
       return 'str';
+    case 'bytes':
+      return 'bytes';
     case 'never':
     case 'error':
     case 'type_param':

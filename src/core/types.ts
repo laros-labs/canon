@@ -35,7 +35,7 @@ function isSelfRefExpr(e: Expr): boolean {
   return e.kind === 'self' || (e.kind === 'paren' && isSelfRefExpr(e.inner));
 }
 
-function extractIntBoundsFromWhere(expr: Expr): { readonly min: number; readonly max: number; readonly exact: boolean } {
+export function extractIntBoundsFromWhere(expr: Expr): { readonly min: number; readonly max: number; readonly exact: boolean } {
   let min = Number.NEGATIVE_INFINITY;
   let max = Number.POSITIVE_INFINITY;
   let exact = true;
@@ -195,6 +195,11 @@ export function isSubtype(sub: SemType, sup: SemType): boolean {
   if (sub.kind === 'set' && sup.kind === 'set') {
     return isSubtype(sub.elem, sup.elem);
   }
+  if (sub.kind === 'bytes' && sup.kind === 'bytes') {
+    if (sup.lenBounds === undefined) return true;
+    if (sub.lenBounds === undefined) return false;
+    return sub.lenBounds.min >= sup.lenBounds.min && sub.lenBounds.max <= sup.lenBounds.max;
+  }
   if (sub.kind === 'list' && sup.kind === 'list') {
     if (!isSubtype(sub.elem, sup.elem)) return false;
     if (sup.lenBounds === undefined) return true;
@@ -333,6 +338,15 @@ export function lub(a: SemType, b: SemType): SemType | null {
   if (a.kind === 'set' && b.kind === 'set') {
     const j = lub(a.elem, b.elem);
     return j === null ? null : { kind: 'set', elem: j };
+  }
+  if (a.kind === 'bytes' && b.kind === 'bytes') {
+    if (a.lenBounds !== undefined && b.lenBounds !== undefined) {
+      return {
+        kind: 'bytes',
+        lenBounds: { min: Math.min(a.lenBounds.min, b.lenBounds.min), max: Math.max(a.lenBounds.max, b.lenBounds.max) },
+      };
+    }
+    return { kind: 'bytes' };
   }
   if (a.kind === 'list' && b.kind === 'list') {
     const j = lub(a.elem, b.elem);

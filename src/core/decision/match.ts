@@ -1,15 +1,16 @@
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, fileForSpan, type ProgramEnv } from '../env.ts';
-import { enumerateFiniteValues, formatCanonValue, matchPattern } from '../evaluator.ts';
+import { addDiag, type ProgramEnv } from '../env.ts';
+import { formatCanonValue, matchPattern } from '../evaluator.ts';
 import { formatSemType, GRID_SET_ELEM_MAX_CARDINALITY } from '../types.ts';
 import {
+  beginDecisionCheck,
   emitGroupedOverlapDiagnostics,
+  enumerateDecisionDomain,
   formatUncoveredSuffix,
   groupOverlapWitnesses,
-  hasPriorErrorInSpan,
-  MAX_PRODUCT_DOMAIN,
   MAX_WITNESS_SAMPLES,
   recordOverlaps,
+  reportUnenumerableDomain,
   type CollectedMatch,
   type OverlapWitness,
 } from './common.ts';
@@ -25,11 +26,11 @@ export function checkMatchDecision(
   diags: Diagnostic[],
 ): void {
   const { expr, scrutineeType, area } = item;
-  const exprFile = fileForSpan(area, expr.span);
-  if (hasPriorErrorInSpan(expr.span, exprFile, existingDiags)) return;
+  const exprFile = beginDecisionCheck(expr.span, area, existingDiags);
+  if (exprFile === null) return;
 
   const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
-  const rawDomain = enumerateFiniteValues(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
+  const rawDomain = enumerateDecisionDomain(scrutineeType, area, program, maxSetElem, true);
   const domain = rawDomain !== null && rawDomain.length === 1 && rawDomain[0]!.kind === 'opaque' ? null : rawDomain;
   if (domain === null) {
     const sym = checkMatchWithMaranget(
@@ -76,13 +77,12 @@ export function checkMatchDecision(
       lastArm !== undefined &&
       (lastArm.pattern.kind === 'wildcard' || (lastArm.pattern.kind === 'binder' && lastArm.pattern.subset === undefined));
     if (!hasCatchAll) {
-      addDiag(
+      reportUnenumerableDomain(
         diags,
-        'E306',
         exprFile,
         expr.span,
+        area.areaName,
         `Non-finite match scrutinee (${formatSemType(scrutineeType)}) cannot be exhaustively verified; use "match by priority" with a trailing "_" arm.`,
-        { area: area.areaName },
       );
     }
     return;

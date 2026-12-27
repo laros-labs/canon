@@ -123,3 +123,10 @@ export function relativePosixPath(fromDir: string, toFile: string): string {
   const rel = [...ups, ...tail].join('/');
   return ups.length === 0 ? `./${rel}` : rel;
 }
+
+const CONVENTIONAL_GENERATED_FILE_RE = /(?:^|\/)[^/]+\.generated\.(?:[mc]?[jt]sx?|d\.[mc]?ts|pyi?|rs)$/i;
+
+/** Returns `true` for conventionally named generated files (`*.generated.{ts,js,d.ts,py,rs,...}`). */
+export function isConventionalGeneratedFilePath(normPath: string): boolean {
+  return CONVENTIONAL_GENERATED_FILE_RE.test(toPosixPath(normPath));
+}

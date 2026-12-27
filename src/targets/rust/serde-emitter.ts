@@ -17,21 +17,13 @@ import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-table
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
+import { joinDir } from '../../core/target.ts';
 import { rsWireItemExported } from './canon_rust.rules.canon.ts';
-import {
-  RUST_KEYWORDS,
-  rsAreaFileStem,
-  rsModuleName,
-  type RustFamilyCodegenConfig,
-} from './codegen/context.ts';
+import { rsAreaFileStem, rsModuleName, rsPascalName, rsSnakeName, type RustFamilyCodegenConfig } from './codegen/context.ts';
+import { RUST_KEYWORDS } from './codegen/context.ts';
 import { buildRsCodecStemMap, buildRsMappedDepPlan } from './codegen/dep-links.ts';
 import { emitSerdePreamble, emitSerdeWireBridge } from './codegen/serde-modular.ts';
 import { emitSerdeTypeCodecs } from './codegen/serde-types.ts';
-
-function joinDir(dir: string, file: string): string {
-  const clean = dir.replace(/\/+$/, '');
-  return clean.length > 0 ? `${clean}/${file}` : file;
-}
 
 export interface RustSerdeEmitOptions {
   readonly area: AreaEnv;
@@ -88,7 +80,40 @@ export function generateRustSerdeCode(opts: RustSerdeEmitOptions): string {
     lines.push(`pub const CLOSED_DEFAULT_COUNT: usize = ${wirePlan.resolvedDefaults.length};`, '');
   }
   emitSerdeWireBridge(lines);
-  emitSerdeTypeCodecs(lines, disambig.orderedTypes, rsNameByKey, visForEntry, codecStemByKey, depPlan.externalTypeKeys);
+  const viewTypeKeys = new Set((irArea.views ?? []).map(v => `${v.area}::${v.name}`));
+  emitSerdeTypeCodecs(lines, disambig.orderedTypes, rsNameByKey, visForEntry, codecStemByKey, depPlan.externalTypeKeys, viewTypeKeys);
+  // Full serde Serialize/Deserialize + Serde<ViewName> wrappers delegating to to_wire_<view>/from_wire_<view>.
+  for (const view of irArea.views ?? []) {
+    const vVis = view.isPub ? 'pub ' : 'pub(crate) ';
+    const vStruct = rsNameByKey.get(`${view.area}::${view.name}`) ?? rsPascalName(view.name);
+    const vSnake = rsSnakeName(view.name);
+    const vWrapper = `Serde${vStruct.replace(/^r#/, '')}`;
+    lines.push(
+      `${vVis}fn serialize_${vSnake}<S: Serializer>(v: &${vStruct}, s: S) -> Result<S::Ok, S::Error> {`,
+      `    let w = to_wire_${vSnake}(v);`,
+      '    _serialize_wire(&w, s)',
+      '}',
+      `${vVis}fn deserialize_${vSnake}<'de, D: Deserializer<'de>>(d: D) -> Result<${vStruct}, D::Error> {`,
+      '    let w = deserialize_wire_value(d)?;',
+      `    from_wire_${vSnake}(&w, "$").map_err(de::Error::custom)`,
+      '}',
+      '#[derive(Debug, Clone, PartialEq)]',
+      `${vVis}struct ${vWrapper}(pub ${vStruct});`,
+      `impl Serialize for ${vWrapper} {`,
+      `    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { serialize_${vSnake}(&self.0, s) }`,
+      '}',
+      `impl<'de> Deserialize<'de> for ${vWrapper} {`,
+      `    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> { deserialize_${vSnake}(d).map(Self) }`,
+      '}',
+      `${vVis}fn to_serde_json_${vSnake}(v: &${vStruct}) -> Result<String, serde_json::Error> {`,
+      `    Ok(to_json_${vSnake}(v))`,
+      '}',
+      `${vVis}fn from_serde_json_${vSnake}(input: &str) -> Result<${vStruct}, serde_json::Error> {`,
+      `    serde_json::from_str::<${vWrapper}>(input).map(|w| w.0)`,
+      '}',
+      '',
+    );
+  }
   return lines.join('\n');
 }
 

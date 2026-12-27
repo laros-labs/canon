@@ -5,7 +5,7 @@ import type { IndexKind as canon_core__IndexKind, ObligationStatus as canon_core
 import { fn_task_repro_witness_domain_status as fn_canon_task__task_repro_witness_domain_status } from "../../core/task/canon_task.rules.canon.ts";
 import type { TaskReproDomainStatus as canon_task__TaskReproDomainStatus } from "../../core/task/canon_task.types.canon.ts";
 import type { BoundaryDiagnostic as canon_targets__BoundaryDiagnostic, ImporterScope as canon_targets__ImporterScope, StructuralBoundaryVerdict as canon_targets__StructuralBoundaryVerdict } from "../canon_targets.types.canon.ts";
-import type { _O_RsEmissionPlan, RsAdapterChannel, RsAdapterReplayVerdict, RsAdapterStepVerdict, RsCachedWitnessAction, RsCargoEditionInput, RsCatchallVerdict, RsCloneHygieneVerdict, RsCompanionFreshnessVerdict, RsDecimalLimbStrategy, RsEditionVerdict, RsEmissionPlan, RsEnumWireMode, RsExtendedBoundaryVerdict, RsIdentClass, RsIdentEscapeMode, RsIdentRole, RsIndexDispatchPlan, RsIntRepr, RsProjBatchVerdict, RsProjKeyClass, RsPubItemKind, RsRemapAction, RsStoreTraitMode, RsTaskReproVerdict, RsUnusedPubMode, RsUnusedPubVerdict, RsValueRemapRole, RsWireDecodeVerdict } from "./canon_rust.types.canon.ts";
+import type { _O_RsEmissionPlan, RsAdapterChannel, RsAdapterReplayVerdict, RsAdapterStepVerdict, RsCachedWitnessAction, RsCargoEditionInput, RsCatchallVerdict, RsCompanionFreshnessVerdict, RsDecimalLimbStrategy, RsEditionVerdict, RsEmissionPlan, RsEnumWireMode, RsExtendedBoundaryVerdict, RsIdentClass, RsIdentEscapeMode, RsIdentRole, RsIndexDispatchPlan, RsIntRepr, RsProjBatchVerdict, RsProjKeyClass, RsPubItemKind, RsRemapAction, RsStoreTraitMode, RsTaskReproVerdict, RsUnusedPubMode, RsUnusedPubVerdict, RsValueRemapRole, RsWireDecodeVerdict } from "./canon_rust.types.canon.ts";
 import { _fromI_RsEmissionPlan } from "./canon_rust.types.canon.ts";
 
 export function planRsFeatureEmission(has_app: boolean, has_serde: boolean, has_store: boolean, has_oracle: boolean, has_adapter: boolean): RsEmissionPlan { return _fromI_RsEmissionPlan(fn_plan_rs_feature_emission(has_app, has_serde, has_store, has_oracle, has_adapter)); }
@@ -48,20 +48,6 @@ export function rsCheckProjectionPair(same_entity_kind: boolean, first_key: RsPr
 }
 export function rsClassifyProjectionKey(is_known_db_id: boolean, is_known_handle: boolean, same_target_handle: boolean): RsProjKeyClass {
   return is_known_db_id && is_known_handle && !same_target_handle ? "rs_pkey_ambiguous" as const : is_known_handle ? "rs_pkey_handle" as const : is_known_db_id ? "rs_pkey_db_id" as const : "rs_pkey_unknown" as const;
-}
-export function rsCloneAndLineHygienePolicy(over_line_limit: boolean, has_clone: boolean, pair_allowlisted: boolean, forbid_reimpl: boolean): RsCloneHygieneVerdict {
-  if (over_line_limit) {
-    if (has_clone) {
-      if (pair_allowlisted) { return "rs_hygiene_only_w514"; }
-      return forbid_reimpl ? "rs_hygiene_w514_and_e709" : "rs_hygiene_w514_and_w515";
-    }
-    return "rs_hygiene_only_w514";
-  }
-  if (has_clone) {
-    if (pair_allowlisted) { return "rs_hygiene_clean"; }
-    return forbid_reimpl ? "rs_hygiene_only_e709" : "rs_hygiene_only_w515";
-  }
-  return "rs_hygiene_clean";
 }
 export function rsCompanionAndFreshnessPolicy(is_lattice: boolean, is_partial_lattice: boolean, codegen_flag: boolean, has_stale_file: boolean): RsCompanionFreshnessVerdict {
   if (codegen_flag) {

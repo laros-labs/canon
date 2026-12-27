@@ -1,0 +1,211 @@
+canon 0.9
+
+fragment area canon_core
+
+pub enum ConstDeclVerdict = const_ok | const_reject_e231 | const_reject_e205
+
+pub grid classify_const_decl(is_constant_expr: Bool, has_cycle: Bool, satisfies_refinement: Bool) -> ConstDeclVerdict
+  because "Const declarations require a constant, acyclic initializer (E231) that satisfies any declared where refinement (E205)."
+{
+  | is_constant_expr | has_cycle | satisfies_refinement | => verdict           |
+  | false            | _         | _                    | => const_reject_e231 |
+  | true             | true      | _                    | => const_reject_e231 |
+  | true             | false     | false                | => const_reject_e205 |
+  | true             | false     | true                 | => const_ok          |
+}
+
+pub enum BytesEncoding = bytes_base64 | bytes_base64url | bytes_hex | bytes_raw
+
+pub rule resolve_bytes_encoding(explicit: BytesEncoding?, has_legacy_wire_bytes: Bool) -> BytesEncoding
+  because "Explicit bytes_encoding wins; otherwise legacy wire: \"bytes\" falls back to raw, and the default is base64."
+  = unwrap_or(explicit, if has_legacy_wire_bytes then bytes_raw else bytes_base64)
+
+pub enum SpreadSourceKind = spread_src_mixin_pure | spread_src_mixin_stateful | spread_src_record | spread_src_other
+
+pub enum SpreadHostKind = spread_host_record | spread_host_entity | spread_host_mixin
+
+pub enum EntityMixinVerdict = mixin_ok | mixin_reject_e420 | mixin_reject_e331 | mixin_reject_e332 | mixin_reject_e333
+
+pub grid classify_entity_mixin_spread(has_primary_key_in_mixin: Bool, source: SpreadSourceKind, host: SpreadHostKind, has_cycle: Bool, has_field_collision: Bool) -> EntityMixinVerdict
+  because "Mixins may not declare a primary key (E420). Only mixins and records may be spread, and stateful mixins cannot be spread into plain records (E331). Spread cycles fail with E332 and field name collisions fail with E333."
+{
+  | has_primary_key_in_mixin | source                                   | host                                  | has_cycle | has_field_collision | => verdict           |
+  | true                     | _                                        | _                                     | _         | _                   | => mixin_reject_e420 |
+  | false                    | spread_src_other                         | _                                     | _         | _                   | => mixin_reject_e331 |
+  | false                    | spread_src_mixin_stateful                | spread_host_record                    | _         | _                   | => mixin_reject_e331 |
+  | false                    | spread_src_mixin_pure, spread_src_record | _                                     | true      | _                   | => mixin_reject_e332 |
+  | false                    | spread_src_mixin_stateful                | spread_host_entity, spread_host_mixin | true      | _                   | => mixin_reject_e332 |
+  | false                    | spread_src_mixin_pure, spread_src_record | _                                     | false     | true                | => mixin_reject_e333 |
+  | false                    | spread_src_mixin_stateful                | spread_host_entity, spread_host_mixin | false     | true                | => mixin_reject_e333 |
+  | false                    | spread_src_mixin_pure, spread_src_record | _                                     | false     | false               | => mixin_ok          |
+  | false                    | spread_src_mixin_stateful                | spread_host_entity, spread_host_mixin | false     | false               | => mixin_ok          |
+}
+
+pub enum ViewPartitionVerdict = view_partition_ok | view_reject_e320 | view_reject_e341 | view_reject_e342
+
+pub grid classify_view_field_partition(references_ghost_field: Bool, has_duplicate_field: Bool, has_omitted_non_ghost: Bool) -> ViewPartitionVerdict
+  because "A view may not reference ghost fields in keep, redact, or compute (E320), may not duplicate a source or output field (E342), and must explicitly partition every non-ghost source field (E341)."
+{
+  | references_ghost_field | has_duplicate_field | has_omitted_non_ghost | => verdict           |
+  | true                   | _                   | _                     | => view_reject_e320  |
+  | false                  | true                | _                     | => view_reject_e342  |
+  | false                  | false               | true                  | => view_reject_e341  |
+  | false                  | false               | false                 | => view_partition_ok |
+}
+
+pub enum ViewSourceFieldClass = view_field_kept | view_field_redacted | view_field_dropped | view_field_raw_self
+
+pub enum ViewAccessSite = site_own_redact_when | site_own_redact_then | site_own_redact_else | site_other_field_clause | site_compute_unguarded | site_compute_guarded_by_same_when | site_child_view_projection
+
+pub enum ViewTaintVerdict = view_taint_ok | view_reject_e343
+
+pub grid classify_view_taint_access(field_class: ViewSourceFieldClass, site: ViewAccessSite) -> ViewTaintVerdict
+  because "Static view taint forbids dropped fields and unprojected raw self everywhere (E343), forbids redacted fields in their own when guard, else branch, other field clauses, or unguarded compute (E343), and allows redacted access only in their own then branch, compute branches dominated by the exact same when guard, or child view projections."
+{
+  | field_class         | site                                                                                                                                                 | => verdict          |
+  | view_field_kept     | _                                                                                                                                                    | => view_taint_ok    |
+  | view_field_dropped  | _                                                                                                                                                    | => view_reject_e343 |
+  | view_field_raw_self | site_child_view_projection                                                                                                                           | => view_taint_ok    |
+  | view_field_raw_self | site_own_redact_when, site_own_redact_then, site_own_redact_else, site_other_field_clause, site_compute_unguarded, site_compute_guarded_by_same_when | => view_reject_e343 |
+  | view_field_redacted | site_own_redact_then, site_compute_guarded_by_same_when, site_child_view_projection                                                                  | => view_taint_ok    |
+  | view_field_redacted | site_own_redact_when, site_own_redact_else, site_other_field_clause, site_compute_unguarded                                                          | => view_reject_e343 |
+}
+
+pub enum ReservedConfigKey = key_project_locales | key_python_test_runner | key_verification_alloy | key_verification_z3_timeout_ms | key_other
+
+pub enum ReservedConfigKeyVerdict = config_key_ok | config_key_warn_w538
+
+pub enum CloneScanMode = clone_progressive | clone_all | clone_off
+
+pub rule resolve_default_clone_floor(explicit_min_nodes: Int?) -> Int
+  because "Default progressive clone floor is 50 AST nodes when omitted; explicit min_clone_nodes overrides it (0 disables)."
+  = unwrap_or(explicit_min_nodes, 50)
+
+pub rule resolve_default_near_clone_pct(explicit_near_pct: Int?) -> Int
+  because "Default near-clone similarity threshold is 80% when omitted; explicit near_clone_pct overrides it (100 = exact-only)."
+  = unwrap_or(explicit_near_pct, 80)
+
+pub enum PipelineCloneVerdict = pipeline_clone_none | pipeline_subblock_w515 | pipeline_upstream_seq_w515 | pipeline_sibling_hook_w515
+
+pub rule classify_pipeline_clone(func_already_matched: Bool, is_subblock_match: Bool, upstream_lcs: Int, upstream_distinct: Int, upstream_containment_pct: Int, is_sibling_hooks: Bool, hooks_over_budget: Bool) -> PipelineCloneVerdict
+  because "Pipeline clone detection suppresses pairs already matched at function level, flags sub-block matches first, then shared-upstream call sequences (LCS >= 6, distinct >= 4, containment >= 80%), then oversized sibling adapter hooks (LCS >= 4, distinct >= 3, containment >= 75%)."
+  = if func_already_matched then pipeline_clone_none else if is_subblock_match then pipeline_subblock_w515 else if upstream_lcs >= 6 and upstream_distinct >= 4 and upstream_containment_pct >= 80 then pipeline_upstream_seq_w515 else if is_sibling_hooks and hooks_over_budget and upstream_lcs >= 4 and upstream_distinct >= 3 and upstream_containment_pct >= 75 then pipeline_sibling_hook_w515 else pipeline_clone_none
+
+pub grid reserved_config_key_verdict(key: ReservedConfigKey, explicitly_authored: Bool) -> ReservedConfigKeyVerdict
+  because "Reserved solver and locale config keys emit W538 when explicitly authored by the user; omitted defaults and active keys remain clean."
+{
+  | key                                                                                                 | explicitly_authored | => verdict              |
+  | key_other                                                                                           | _                   | => config_key_ok        |
+  | key_project_locales, key_python_test_runner, key_verification_alloy, key_verification_z3_timeout_ms | false               | => config_key_ok        |
+  | key_project_locales, key_python_test_runner, key_verification_alloy, key_verification_z3_timeout_ms | true                | => config_key_warn_w538 |
+}
+
+example "canon 0.10.0 core completion decision policies"
+  because "Verify const, Bytes encoding, entity mixin spread, view partition and taint, and reserved config key W538 policies."
+{
+  expect classify_const_decl(true, false, true) == const_ok
+  expect classify_const_decl(false, false, true) == const_reject_e231
+  expect classify_const_decl(true, true, true) == const_reject_e231
+  expect classify_const_decl(true, false, false) == const_reject_e205
+  expect resolve_bytes_encoding(some(bytes_base64url), true) == bytes_base64url
+  expect resolve_bytes_encoding(none, true) == bytes_raw
+  expect resolve_bytes_encoding(none, false) == bytes_base64
+  expect classify_entity_mixin_spread(true, spread_src_mixin_pure, spread_host_entity, false, false) == mixin_reject_e420
+  expect classify_entity_mixin_spread(false, spread_src_other, spread_host_entity, false, false) == mixin_reject_e331
+  expect classify_entity_mixin_spread(false, spread_src_mixin_stateful, spread_host_record, false, false) == mixin_reject_e331
+  expect classify_entity_mixin_spread(false, spread_src_mixin_stateful, spread_host_entity, true, false) == mixin_reject_e332
+  expect classify_entity_mixin_spread(false, spread_src_record, spread_host_entity, false, true) == mixin_reject_e333
+  expect classify_entity_mixin_spread(false, spread_src_mixin_stateful, spread_host_entity, false, false) == mixin_ok
+  expect classify_view_field_partition(true, true, true) == view_reject_e320
+  expect classify_view_field_partition(false, true, true) == view_reject_e342
+  expect classify_view_field_partition(false, false, true) == view_reject_e341
+  expect classify_view_field_partition(false, false, false) == view_partition_ok
+  expect classify_view_taint_access(view_field_dropped, site_child_view_projection) == view_reject_e343
+  expect classify_view_taint_access(view_field_raw_self, site_child_view_projection) == view_taint_ok
+  expect classify_view_taint_access(view_field_raw_self, site_compute_unguarded) == view_reject_e343
+  expect classify_view_taint_access(view_field_redacted, site_own_redact_when) == view_reject_e343
+  expect classify_view_taint_access(view_field_redacted, site_own_redact_then) == view_taint_ok
+  expect classify_view_taint_access(view_field_redacted, site_own_redact_else) == view_reject_e343
+  expect classify_view_taint_access(view_field_redacted, site_other_field_clause) == view_reject_e343
+  expect classify_view_taint_access(view_field_redacted, site_compute_unguarded) == view_reject_e343
+  expect classify_view_taint_access(view_field_redacted, site_compute_guarded_by_same_when) == view_taint_ok
+  expect classify_view_taint_access(view_field_redacted, site_child_view_projection) == view_taint_ok
+  expect reserved_config_key_verdict(key_project_locales, true) == config_key_warn_w538
+  expect reserved_config_key_verdict(key_verification_alloy, false) == config_key_ok
+  expect reserved_config_key_verdict(key_other, true) == config_key_ok
+  expect resolve_default_clone_floor(none) == 50
+  expect resolve_default_clone_floor(some(30)) == 30
+  expect resolve_default_clone_floor(some(0)) == 0
+  expect resolve_default_near_clone_pct(none) == 80
+  expect resolve_default_near_clone_pct(some(90)) == 90
+  expect resolve_default_near_clone_pct(some(100)) == 100
+  expect classify_pipeline_clone(true, true, 10, 8, 95, true, true) == pipeline_clone_none
+  expect classify_pipeline_clone(false, true, 1, 1, 10, false, false) == pipeline_subblock_w515
+  expect classify_pipeline_clone(false, false, 6, 4, 80, false, false) == pipeline_upstream_seq_w515
+  expect classify_pipeline_clone(false, false, 4, 3, 75, true, true) == pipeline_sibling_hook_w515
+  expect classify_pipeline_clone(false, false, 4, 3, 75, true, false) == pipeline_clone_none
+  expect classify_pipeline_clone(false, false, 5, 3, 79, false, false) == pipeline_clone_none
+}
+
+law live_classify_const_decl_matches [pure]
+  because "Live const checker matches classify_const_decl across all purity, cycle, and refinement states."
+{
+  for any is_c: Bool, cyc: Bool, sat: Bool:
+    live_classify_const_decl(is_c, cyc, sat) == classify_const_decl(is_c, cyc, sat)
+}
+
+law live_resolve_bytes_encoding_matches [pure]
+  because "Live resolveCodecBytesEncoding matches resolve_bytes_encoding across all explicit and legacy wire states."
+{
+  for any exp: BytesEncoding?, leg: Bool:
+    live_resolve_bytes_encoding(exp, leg) == resolve_bytes_encoding(exp, leg)
+}
+
+law live_classify_entity_mixin_spread_matches [pure]
+  because "Live record, mixin, and entity spread resolution matches classify_entity_mixin_spread across all 96 combinations."
+{
+  for any pk: Bool, src: SpreadSourceKind, host: SpreadHostKind, cyc: Bool, col: Bool:
+    live_classify_entity_mixin_spread(pk, src, host, cyc, col) == classify_entity_mixin_spread(pk, src, host, cyc, col)
+}
+
+law live_classify_view_field_partition_matches [pure]
+  because "Live view partition checker matches classify_view_field_partition across ghost, duplicate, and omission states."
+{
+  for any g: Bool, d: Bool, o: Bool:
+    live_classify_view_field_partition(g, d, o) == classify_view_field_partition(g, d, o)
+}
+
+law live_classify_view_taint_access_matches [pure]
+  because "Live exhaustive view taint analysis matches classify_view_taint_access across every field class and access site."
+{
+  for any fc: ViewSourceFieldClass, site: ViewAccessSite:
+    live_classify_view_taint_access(fc, site) == classify_view_taint_access(fc, site)
+}
+
+law live_reserved_config_key_verdict_matches [pure]
+  because "Live canon.toml parser explicitReservedKeys tracking matches reserved_config_key_verdict."
+{
+  for any k: ReservedConfigKey, ex: Bool:
+    live_reserved_config_key_verdict(k, ex) == reserved_config_key_verdict(k, ex)
+}
+
+law live_resolve_default_clone_floor_matches [pure]
+  because "Live default clone floor resolution matches resolve_default_clone_floor."
+{
+  for any explicit: Int(min: 0, max: 200)?:
+    live_resolve_default_clone_floor(explicit) == resolve_default_clone_floor(explicit)
+}
+
+law live_resolve_default_near_clone_pct_matches [pure]
+  because "Live default near-clone similarity resolution matches resolve_default_near_clone_pct."
+{
+  for any explicit: Int(min: 51, max: 100)?:
+    live_resolve_default_near_clone_pct(explicit) == resolve_default_near_clone_pct(explicit)
+}
+
+law live_classify_pipeline_clone_matches [pure]
+  because "Live pipeline clone classifier matches classify_pipeline_clone across precedence, threshold, and hook-budget states."
+{
+  for any fm: Bool, sb: Bool, lcs: Int(min: 0, max: 8), dist: Int(min: 0, max: 6), min_len: Int(min: 4, max: 10), sib: Bool, over: Bool:
+    (dist <= lcs and lcs <= min_len and (lcs == 0 or dist >= 1) and (min_len >= 6 or (sib and over))) implies live_classify_pipeline_clone(fm, sb, lcs, dist, (lcs * 100) div min_len, sib, over) == classify_pipeline_clone(fm, sb, lcs, dist, (lcs * 100) div min_len, sib, over)
+}

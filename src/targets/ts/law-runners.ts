@@ -21,7 +21,7 @@ import {
   wireToCanonValue,
 } from './codec-marshal.ts';
 import { evaluateExternalOrHyperLaw, runAdapterAnyLaws } from './law-runners-hyper.ts';
-import { runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
+import { maybeEmitVacuousW406, runUnboundReachableOracleLaws } from './law-runners-reachable.ts';
 import { importBoundExport } from './oracle-loader.ts';
 import { resolveTsTargetConfig } from './config.ts';
 import { runLawObligations } from './law-obligations-runner.ts';
@@ -273,30 +273,40 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const pureFailIdx = pureFail !== null ? oraclePureOrder.indexOf(pureFail.law) : -1;
   const skippedOraclePure = new Set(pureFail === null ? [] : pureFailIdx >= 0 ? oraclePureOrder.slice(pureFailIdx) : oraclePureOrder);
   testsRun += pureStats.runs;
-  if (pureFail !== null) {
-    const failSpan = irArea.laws.find(l => l.name === pureFail.law)?.span ?? area.header.span;
+  const recordOracleLawFailure = (
+    label: string,
+    fail: { readonly law: string; readonly label?: string | null; readonly witness: unknown },
+  ): void => {
+    const failSpan = irArea.laws.find(l => l.name === fail.law)?.span ?? area.header.span;
     diagnostics.push(
       makeDiagnostic(
         'E506',
         fileForSpan(area, failSpan),
         failSpan,
-        `Pure law "${pureFail.law}" failed: ${pureFail.label ?? 'falsified'} (${oracle.serializeCanonJson(pureFail.witness)})`,
+        `${label} "${fail.law}" failed: ${fail.label ?? 'falsified'} (${oracle.serializeCanonJson(fail.witness)})`,
         { area: area.areaName },
       ),
     );
-  }
-  for (const law of irArea.laws.filter(l => l.mode === 'pure' && usesExternal(l))) {
-    if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
-      skippedFailedBindLaws.add(law.name);
-      continue;
+  };
+  if (pureFail !== null) recordOracleLawFailure('Pure law', pureFail);
+  const runExternalLaws = async (laws: typeof irArea.laws, states: readonly Record<string, unknown>[]): Promise<void> => {
+    for (const law of laws) {
+      if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
+        skippedFailedBindLaws.add(law.name);
+        continue;
+      }
+      try {
+        await evaluateExternalOrHyperLaw({ law, ctx, states: states as never, hits, cov, callExternalFn, numRuns, seed, addTestRun });
+      } catch (err) {
+        failedLaws.add(law.name);
+        pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
+      }
     }
-    try {
-      await evaluateExternalOrHyperLaw({ law, ctx, states: [baseState], hits, cov, callExternalFn, numRuns, seed, addTestRun });
-    } catch (err) {
-      failedLaws.add(law.name);
-      pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
-    }
-  }
+  };
+  await runExternalLaws(
+    irArea.laws.filter(l => l.mode === 'pure' && usesExternal(l)),
+    [baseState as never],
+  );
 
   // [any] laws (untargeted oracle check)
   let skippedOracleAny = new Set<string>();
@@ -309,30 +319,11 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     const anyFailIdx = anyFail !== null ? oracleAnyOrder.indexOf(anyFail.law) : -1;
     skippedOracleAny = new Set(anyFail === null ? [] : anyFailIdx >= 0 ? oracleAnyOrder.slice(anyFailIdx) : oracleAnyOrder);
     testsRun += anyStats.runs;
-    if (anyFail !== null) {
-      const failSpan = irArea.laws.find(l => l.name === anyFail.law)?.span ?? area.header.span;
-      diagnostics.push(
-        makeDiagnostic(
-          'E506',
-          fileForSpan(area, failSpan),
-          failSpan,
-          `Any-state law "${anyFail.law}" failed: ${anyFail.label ?? 'falsified'} (${oracle.serializeCanonJson(anyFail.witness)})`,
-          { area: area.areaName },
-        ),
-      );
-    }
-    for (const law of untargetedAny.filter(l => usesExternal(l))) {
-      if ((failedFns.size > 0 && usesExternal(law, failedFns)) || callExternalFn === undefined) {
-        skippedFailedBindLaws.add(law.name);
-        continue;
-      }
-      try {
-        await evaluateExternalOrHyperLaw({ law, ctx, states: baseStates, hits, cov, callExternalFn, numRuns, seed, addTestRun });
-      } catch (err) {
-        failedLaws.add(law.name);
-        pushLawFailureDiagnostic(err, area, law.span, `Law "${law.name}" threw`, diagnostics);
-      }
-    }
+    if (anyFail !== null) recordOracleLawFailure('Any-state law', anyFail);
+    await runExternalLaws(
+      untargetedAny.filter(l => usesExternal(l)),
+      baseStates as never,
+    );
   }
 
   // [any] laws per bound adapter with isolated per-adapter hits/cov
@@ -402,17 +393,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
     if ((law.mode === 'pure' && skippedOraclePure.has(law.name)) || (law.mode === 'any' && skippedOracleAny.has(law.name))) continue;
     if (!isCondLaw(law, condMeta)) continue;
     if (law.mode === 'any' && !runnableAnyLaws.has(law.name)) continue;
-    if ((hits[law.name] ?? 0) === 0) {
-      const wDiag = buildConditionalLawW406Diagnostic({
-        area,
-        program,
-        workspaceRoot: ctx.workspaceRoot,
-        lawName: law.name,
-        runs: numRuns,
-        ...(cov[law.name] !== undefined ? { obs: cov[law.name] } : {}),
-      });
-      if (wDiag !== null) diagnostics.push(wDiag);
-    }
+    maybeEmitVacuousW406(diagnostics, hits, cov, area, program, ctx.workspaceRoot, law.name, numRuns);
   }
 
   const hasConditionalLaws = irArea.laws.some(

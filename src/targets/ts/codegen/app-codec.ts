@@ -1,5 +1,11 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
+import type { TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
+import {
+  resolveCodecBytesEncoding,
+  resolveFieldOptionMode,
+  resolveWireFieldName,
+  type CodecOptions,
+} from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { tsMapKeyModeSpec } from './zod-v09.ts';
@@ -9,12 +15,46 @@ import {
   compileRestRecordToInternalExpr,
   compileTsRecordFromInternalExpr as compileRecordFromInternal,
 } from './app-codec-rest.ts';
-import { formatWireRecordField, tsAppIntervalWireCmpExpr, wireOptionSuffix, wireTypeTS } from './app-codec-wire.ts';
+import {
+  formatWireRecordField,
+  resolveTsBytesCodecPlan,
+  resolveTsNamedCodecRef,
+  tsAppIntervalWireCmpExpr,
+  wireOptionSuffix,
+  wireTypeTS,
+} from './app-codec-wire.ts';
 import { compareFnExprForType, type CompileContext } from './context.ts';
 import { typeKey } from './names.ts';
 import { tsHasOwnProp, tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
 
 export { codecForType, codecForTypeEntry, formatWireRecordField, resolveAreaAppCodec, wireOptionSuffix, wireTypeTS, type AppCodecMeta };
+
+export interface CompatAppCfgInput {
+  readonly areas?: Readonly<Record<string, string>>;
+  readonly imports?: Readonly<Record<string, string>>;
+  readonly int?: 'bigint' | 'number';
+  readonly bigint_types?: readonly string[];
+  readonly bigint_areas?: readonly string[];
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly decimal_runtime?: 'builtin' | 'metior';
+}
+
+/** Projects adapter/zod codegen options onto the shared `TsFamilyCodegenConfig` shape. */
+export function toCompatAppCfg(cfg?: CompatAppCfgInput): TsFamilyCodegenConfig | undefined {
+  if (cfg === undefined) return undefined;
+  return {
+    runtime_roots: [],
+    areas: cfg.areas ?? {},
+    imports: cfg.imports ?? {},
+    ...(cfg.int !== undefined ? { int: cfg.int } : {}),
+    ...(cfg.bigint_types !== undefined ? { bigint_types: cfg.bigint_types } : {}),
+    ...(cfg.bigint_areas !== undefined ? { bigint_areas: cfg.bigint_areas } : {}),
+    ...(cfg.enum_strip_prefix !== undefined ? { enum_strip_prefix: cfg.enum_strip_prefix } : {}),
+    ...(cfg.enum_prefixes !== undefined ? { enum_prefixes: cfg.enum_prefixes } : {}),
+    ...(cfg.decimal_runtime !== undefined ? { decimal_runtime: cfg.decimal_runtime } : {}),
+  };
+}
 
 function optionDefaultExpr(mode: string): string {
   return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';
@@ -67,6 +107,16 @@ export function compileCodecConvertExpr(
     case 'bool':
     case 'string':
       return expr;
+    case 'bytes': {
+      const enc = resolveCodecBytesEncoding(codecForType(u, meta, opts));
+      if (enc === 'raw') return expr;
+      if (dir === 'from') return `encodeBytesWire(${expr}, ${JSON.stringify(enc)}) as string`;
+      const minB = u.lenBounds !== undefined && u.lenBounds.min > 0 ? u.lenBounds.min : 'undefined';
+      const maxB = u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? u.lenBounds.max : 'undefined';
+      return minB === 'undefined' && maxB === 'undefined'
+        ? `decodeBytesWire(${expr}, ${JSON.stringify(enc)})`
+        : `decodeBytesWire(${expr}, ${JSON.stringify(enc)}, ${minB}, ${maxB})`;
+    }
     case 'int':
       return opts.int === 'bigint' ? expr : dir === 'to' ? `_fromSafeNum(${expr})` : `_toSafeNum(${expr})`;
     case 'decimal': {
@@ -226,7 +276,7 @@ export function compileDecodeValueExpr(
   const subDec = (r: string, st: SemType, p: string, subOpts = codecForType(st, meta, opts)) =>
     compileDecodeValueExpr(r, st, p, errsVar, wireCtx, meta, subOpts, false);
   if (!skipNamedRef && t.kind === 'refined_alias') {
-    const fn = wireCtx.tsNameByKey.get(typeKey(t.area, t.name));
+    const fn = resolveTsNamedCodecRef(t, wireCtx.tsNameByKey, false);
     if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
   }
   const u = unwrapType(t);
@@ -237,6 +287,14 @@ export function compileDecodeValueExpr(
       return `_dBool(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'string':
       return `_dStr(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'bytes': {
+      const { encoding: enc, minB, maxB } = resolveTsBytesCodecPlan(u, meta, opts);
+      if (enc === 'raw') {
+        return `((_rv, _rp): Uint8Array => { if (!(_rv instanceof Uint8Array)) { ${errsVar}.push({ path: _rp, message: 'Expected Uint8Array' }); return new Uint8Array(0); }${minB !== undefined ? ` if (_rv.byteLength < ${minB}) ${errsVar}.push({ path: _rp, message: 'Bytes length below ${minB}' });` : ''}${maxB !== undefined ? ` if (_rv.byteLength > ${maxB}) ${errsVar}.push({ path: _rp, message: 'Bytes length exceeds ${maxB}' });` : ''} return _rv; })(${rawExpr}, ${pathExpr})`;
+      }
+      const bArgs = minB !== undefined || maxB !== undefined ? `, ${minB ?? 'undefined'}, ${maxB ?? 'undefined'}` : '';
+      return `((_rv, _rp): string => { if (typeof _rv !== 'string') { ${errsVar}.push({ path: _rp, message: 'Expected ${enc} bytes string' }); return ''; } try { decodeBytesWire(_rv, ${JSON.stringify(enc)}${bArgs}); } catch (e) { ${errsVar}.push({ path: _rp, message: e instanceof Error ? e.message : String(e) }); } return _rv; })(${rawExpr}, ${pathExpr})`;
+    }
     case 'int':
       return opts.int === 'bigint' ? `_dBigInt(${rawExpr}, ${pathExpr}, ${errsVar})` : `_dNumInt(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'decimal': {
@@ -247,7 +305,7 @@ export function compileDecodeValueExpr(
       return `((_rv, _rp): string => { if (typeof _rv !== 'string') { ${errsVar}.push({ path: _rp, message: 'Expected decimal string' }); return ''; } try { parseCanonDecimalFixed(_rv, ${u.precision}, ${u.scale}); } catch (e) { ${errsVar}.push({ path: _rp, message: e instanceof Error ? e.message : String(e) }); } return _rv; })(${rawExpr}, ${pathExpr})`;
     }
     case 'interval': {
-      const wT = wireTypeTS(u, wireCtx, opts);
+      const wT = wireTypeTS(u, wireCtx, opts, false, meta);
       const elOpts = codecForType(u.elem, meta, opts);
       const sDec = subDec(`${tsHasOwnProp('_ro', 'start')} ? _ro.start : undefined`, u.elem, `_jp(_rp, "start")`, elOpts);
       const eDec = subDec(`${tsHasOwnProp('_ro', 'end')} ? _ro.end : undefined`, u.elem, `_jp(_rp, "end")`, elOpts);
@@ -317,7 +375,7 @@ export function compileDecodeValueExpr(
         !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.tsNameByKey.get(typeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
       if (u.kind === 'record') {
-        const wRecT = wireTypeTS(u, wireCtx, opts);
+        const wRecT = wireTypeTS(u, wireCtx, opts, false, meta);
         const rest = u.restField;
         const fixedEntries = [...u.fields.entries()].filter(([fn2]) => rest === undefined || fn2 !== rest.name);
         const fixedWireKeys = fixedEntries.map(([fn2]) => resolveWireFieldName(fn2, opts));
@@ -330,7 +388,7 @@ export function compileDecodeValueExpr(
           const ownRead = `${tsHasOwnProp('_ro', wk)} ? ${tsPropAccess('_ro', wk)} : undefined`;
           if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
             const fMode = resolveFieldOptionMode(fn2, wk, opts);
-            const decExpr = `_dOpt(${ownRead}, _jp(_rp, ${JSON.stringify(wk)}), ${errsVar}, ${JSON.stringify(fMode)}, (_rv, _rp2) => ${subDec('_rv', uf.elem, '_rp2', codecForType(uf.elem, meta, opts))}) as (${wireTypeTS(uf.elem, wireCtx, fOpts)}${wireOptionSuffix(fMode)})`;
+            const decExpr = `_dOpt(${ownRead}, _jp(_rp, ${JSON.stringify(wk)}), ${errsVar}, ${JSON.stringify(fMode)}, (_rv, _rp2) => ${subDec('_rv', uf.elem, '_rp2', codecForType(uf.elem, meta, opts))}) as (${wireTypeTS(uf.elem, wireCtx, codecForType(uf.elem, meta, opts), false, meta)}${wireOptionSuffix(fMode)})`;
             if (fMode === 'omit') {
               omitStmts.push(`{ const _ov = ${decExpr}; if (_ov !== undefined && _ov !== null) _out[${JSON.stringify(wk)}] = _ov; }`);
               return;
@@ -368,7 +426,7 @@ export function compileDecodeValueExpr(
         return `_dBoxOpt(${rawExpr}, ${pathExpr}, ${errsVar}, (_rv, _rp) => ${subDec('_rv', u.elem, '_rp', elemOpts)})`;
       }
       const mode = opts.option ?? 'null';
-      return `(_dOpt(${rawExpr}, ${pathExpr}, ${errsVar}, ${JSON.stringify(mode)}, (_rv, _rp) => ${subDec('_rv', u.elem, '_rp', elemOpts)}) as (${wireTypeTS(u.elem, wireCtx, elemOpts)}${wireOptionSuffix(mode)}))`;
+      return `(_dOpt(${rawExpr}, ${pathExpr}, ${errsVar}, ${JSON.stringify(mode)}, (_rv, _rp) => ${subDec('_rv', u.elem, '_rp', elemOpts)}) as (${wireTypeTS(u.elem, wireCtx, elemOpts, false, meta)}${wireOptionSuffix(mode)}))`;
     }
     case 'result':
       return `_dRes(${rawExpr}, ${pathExpr}, ${errsVar}, (_rv, _rp) => ${subDec('_rv', u.ok, '_rp')}, (_rv, _rp) => ${subDec('_rv', u.err, '_rp')})`;
@@ -380,7 +438,7 @@ export function compileDecodeValueExpr(
     }
     case 'tuple': {
       const decs = u.elems.map((et, i) => `(_rv, _rp) => ${subDec('_rv', et, `_jpi(_rp, ${i})`)}`).join(', ');
-      return `(_dTup(${rawExpr}, ${pathExpr}, ${errsVar}, [${decs}]) as ${wireTypeTS(u, wireCtx, opts)})`;
+      return `(_dTup(${rawExpr}, ${pathExpr}, ${errsVar}, [${decs}]) as ${wireTypeTS(u, wireCtx, opts, false, meta)})`;
     }
     case 'map': {
       const kOpts = codecForType(u.key, meta, opts);

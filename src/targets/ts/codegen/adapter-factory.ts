@@ -4,8 +4,9 @@
  */
 
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import type { TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
-import { extractRawCodecOpts, parseAstCodecOpts, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveEnumWireBijection } from '../../../core/ir/adapter-enum-plan.ts';
+import { extractRawCodecOpts, parseAstCodecOpts, type CodecOptions } from '../../../core/config-codec.ts';
+import { toCompatAppCfg } from './app-codec.ts';
 import { clauseMatchesTarget } from '../../../core/target.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
@@ -22,7 +23,7 @@ import {
 import { collectAreaPubSurface } from './app-modular-pub.ts';
 import { tsTypePropKey } from './app-rewrite.ts';
 import { buildNameTables, sanitizeIdent, typeKey } from './names.ts';
-import { pascalIdent, storeIntUsesBigInt, type TsStoreCodegenOptions } from './store-types.ts';
+import { pascalIdent, storeIntUsesBigInt, walkNominalSemTypes, type TsStoreCodegenOptions } from './store-types.ts';
 
 export const DEFAULT_TS_ADAPTER_FILE_SUFFIX = '.adapter.canon.ts';
 
@@ -37,20 +38,6 @@ export interface TsAdapterCodegenOptions {
   readonly bigint_areas?: readonly string[];
   readonly enum_strip_prefix?: boolean;
   readonly enum_prefixes?: Readonly<Record<string, string>>;
-}
-
-function toCompatAppCfg(cfg?: TsAdapterCodegenOptions): TsFamilyCodegenConfig | undefined {
-  if (cfg === undefined) return undefined;
-  return {
-    runtime_roots: [],
-    areas: cfg.areas ?? {},
-    imports: cfg.imports ?? {},
-    ...(cfg.int !== undefined ? { int: cfg.int } : {}),
-    ...(cfg.bigint_types !== undefined ? { bigint_types: cfg.bigint_types } : {}),
-    ...(cfg.bigint_areas !== undefined ? { bigint_areas: cfg.bigint_areas } : {}),
-    ...(cfg.enum_strip_prefix !== undefined ? { enum_strip_prefix: cfg.enum_strip_prefix } : {}),
-    ...(cfg.enum_prefixes !== undefined ? { enum_prefixes: cfg.enum_prefixes } : {}),
-  };
 }
 
 function collectEntityPlan(ent: Extract<SemType, { kind: 'entity' }>): AdapterEntityPlan {
@@ -92,6 +79,8 @@ function adapterTypeToTS(
     case 'string':
     case 'opaque':
       return 'string';
+    case 'bytes':
+      return 'Uint8Array';
     case 'never':
       return 'never';
     case 'error':
@@ -172,62 +161,27 @@ function collectReferencedTypes(
   readonly referencedTypes: readonly { readonly tsName: string; readonly key: string; readonly sem: SemType }[];
   readonly enumCodecs: readonly AdapterEnumCodecPlan[];
 } {
-  const refOut = new Map<string, { readonly tsName: string; readonly key: string; readonly sem: SemType }>();
   const enumOut = new Map<string, AdapterEnumCodecPlan>();
-  const walk = (t: SemType, seen = new Set<string>()): void => {
-    if (t.kind === 'refined_alias') {
-      const k = typeKey(t.area, t.name);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const n = tsNameByKey.get(k);
-      if (n !== undefined && !refOut.has(n)) refOut.set(n, { tsName: n, key: k, sem: t });
-      return walk(t.base, seen);
-    }
-    const u = unwrapType(t);
-    if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
-      const k = typeKey(u.area, u.name);
-      if (!enumOut.has(k)) {
-        const opts: CodecOptions = u.kind === 'subset' ? codecForType(u, meta) : codecForTypeEntry(u.area, u.name, meta);
-        const wireMembers = u.members.map(m => resolveWireMemberName(m, opts));
-        enumOut.set(k, {
-          tsName: tsNameByKey.get(k) ?? sanitizeIdent(u.name),
-          canonMembers: u.members,
-          wireMembers,
-          renamed: wireMembers.some((wm, i) => wm !== u.members[i]),
-        });
-      }
-      return;
-    }
-    if ((u.kind === 'record' && u.area !== undefined && u.name !== undefined) || u.kind === 'union') {
-      const k = typeKey(u.area!, u.name!);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const n = tsNameByKey.get(k);
-      if (n !== undefined && !refOut.has(n)) refOut.set(n, { tsName: n, key: k, sem: u });
-      if (u.kind === 'record') for (const ft of u.fields.values()) walk(ft, seen);
-      else for (const [vn, ats] of u.variants) for (const ft of u.namedVariants?.get(vn)?.map(f => f.type) ?? ats) walk(ft, seen);
-      return;
-    }
-    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return walk(u.elem, seen);
-    if (u.kind === 'result') {
-      walk(u.ok, seen);
-      return walk(u.err, seen);
-    }
-    if (u.kind === 'map') {
-      walk(u.key, seen);
-      return walk(u.value, seen);
-    }
-    if (u.kind === 'tuple') for (const el of u.elems) walk(el, seen);
-  };
-  for (const e of entities) for (const f of e.allFields) walk(f.type);
-  for (const sf of irArea.stateFields) walk(sf.type);
+  const roots: SemType[] = [];
+  for (const e of entities) for (const f of e.allFields) roots.push(f.type);
+  for (const sf of irArea.stateFields) roots.push(sf.type);
   for (const c of [...actions, ...queries]) {
-    for (const p of c.params) walk(p.type);
-    walk(c.returnType);
-    walk(c.errorType);
+    for (const p of c.params) roots.push(p.type);
+    roots.push(c.returnType, c.errorType);
   }
-  for (const td of area.types.values()) if (td.area === area.areaName) walk(td.semType);
-  return { referencedTypes: [...refOut.values()], enumCodecs: [...enumOut.values()] };
+  for (const td of area.types.values()) if (td.area === area.areaName) roots.push(td.semType);
+  const referencedTypes = walkNominalSemTypes(roots, tsNameByKey, (u, k) => {
+    if (enumOut.has(k)) return;
+    const bij = resolveEnumWireBijection(u, meta);
+    enumOut.set(k, {
+      key: k,
+      tsName: tsNameByKey.get(k) ?? sanitizeIdent(u.name),
+      canonMembers: bij.canonMembers,
+      wireMembers: bij.wireMembers,
+      renamed: bij.renamed,
+    });
+  });
+  return { referencedTypes, enumCodecs: [...enumOut.values()] };
 }
 
 function resolveBoundAdapterInt(area: AreaEnv): 'bigint' | 'number' | undefined {

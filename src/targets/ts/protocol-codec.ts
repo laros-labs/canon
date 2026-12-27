@@ -9,6 +9,7 @@ import type { ProjectionKeyKind, ProtocolChannel, ProtocolValueRole } from '../.
 import { deserializeCanonJsonValue } from '../../core/runtime/witness-replay.ts';
 
 export { deserializeCanonJsonValue as decodeProtocolValue } from '../../core/runtime/witness-replay.ts';
+export { serializeOracleValueForTrace as encodeProtocolValue } from '../../core/runtime/witness-trace.ts';
 
 export interface CreatedHandleRef {
   readonly kind: string;
@@ -21,22 +22,6 @@ const HANDLE_RE = /^[A-Za-z_][A-Za-z0-9_]*#[1-9][0-9]*$/;
 export const isEntityHandle = (val: unknown): val is EntityHandle => typeof val === 'string' && HANDLE_RE.test(val);
 
 export const createdKey = (kind: string, realId: string): string => `${kind}\0${realId}`;
-
-/** Encodes Canon runtime values for JSON-lines RPC (`bigint` -> `{ $int: "..." }`). */
-export function encodeProtocolValue(val: unknown): unknown {
-  if (typeof val === 'bigint') return { $int: val.toString() };
-  if (val === null || typeof val !== 'object') return val;
-  if (Array.isArray(val)) return val.map(encodeProtocolValue);
-  if (val instanceof Map) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of val) if (v !== undefined) out[String(k)] = encodeProtocolValue(v);
-    return out;
-  }
-  if (val instanceof Set) return [...val].map(encodeProtocolValue);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val as Record<string, unknown>)) if (v !== undefined) out[k] = encodeProtocolValue(v);
-  return out;
-}
 
 /** Wraps an explicit entity reference using the tagged `{ $handle: { kind, id } }` wire shape. */
 export function makeTaggedHandleRef(kind: string, id: string): { readonly $handle: { readonly kind: string; readonly id: string } } {

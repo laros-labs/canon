@@ -47,30 +47,15 @@ function formatDecimalForPyWire(val: CanonDecimal, u: SemType, opts: CodecOption
 
 const namedCodec = codecForType;
 
-/** Renders a Core-evaluated `CanonValue` as a Python wire literal plus mutability/validation flags. */
-export function renderPyCanonValueDefault(
+type PyRenderedDefault = { readonly code: string; readonly mutable: boolean; readonly needsValidate: boolean };
+
+function renderPyScalarDefault(
   val: CanonValue,
-  fieldType: SemType,
+  u: SemType,
   meta: AppCodecMeta,
   opts: CodecOptions,
-  target: 'pydantic' | 'app' = 'pydantic',
-): { readonly code: string; readonly mutable: boolean; readonly needsValidate: boolean } {
-  const u = unwrapType(fieldType);
-  if (u.kind === 'option') {
-    if (needsBoxedOption(u.elem)) {
-      if (val.kind === 'option' && val.value === null) {
-        return { code: '{"tag": "none"}', mutable: true, needsValidate: true };
-      }
-      const innerVal = val.kind === 'option' ? val.value! : val;
-      const inner = renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts), target);
-      return { code: `{"tag": "some", "value": ${inner.code}}`, mutable: true, needsValidate: true };
-    }
-    if (val.kind === 'option' && val.value === null) {
-      return { code: 'None', mutable: false, needsValidate: false };
-    }
-    const innerVal = val.kind === 'option' ? val.value! : val;
-    return renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts), target);
-  }
+  target: 'pydantic' | 'app',
+): PyRenderedDefault | null {
   switch (val.kind) {
     case 'unit':
       return { code: 'None', mutable: false, needsValidate: false };
@@ -86,6 +71,10 @@ export function renderPyCanonValueDefault(
       return { code: formatDecimalForPyWire(val, u, opts), mutable: false, needsValidate: true };
     case 'string':
       return { code: pyStr(val.value), mutable: false, needsValidate: false };
+    case 'bytes': {
+      const hex = Array.from(val.value, b => b.toString(16).padStart(2, '0')).join('');
+      return { code: `bytes.fromhex(${pyStr(hex)})`, mutable: false, needsValidate: false };
+    }
     case 'enum':
     case 'lattice': {
       if (val.kind === 'enum' && val.intValue !== undefined) {
@@ -98,6 +87,52 @@ export function renderPyCanonValueDefault(
       const ownerFallback = ('area' in u && u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
       return { code: pyStr(resolveWireMemberName(val.member, namedCodec(u, meta, ownerFallback))), mutable: false, needsValidate: false };
     }
+    case 'timestamp': {
+      if (opts.temporal === 'iso_string') {
+        return { code: pyStr(formatIsoTimestampMs(val.ticks)), mutable: false, needsValidate: false };
+      }
+      if (opts.temporal === 'temporal_api') {
+        if (target === 'app') {
+          return { code: `_canon_from_epoch_ms(${val.ticks.toString()})`, mutable: false, needsValidate: false };
+        }
+        return { code: pyStr(formatIsoTimestampMs(val.ticks)), mutable: false, needsValidate: true };
+      }
+      if (opts.temporal === 'epoch_ms') {
+        return { code: val.ticks.toString(), mutable: false, needsValidate: false };
+      }
+      if (opts.wire === 'bytes') {
+        return { code: `b${pyStr(val.ticks.toString())}`, mutable: false, needsValidate: false };
+      }
+      if (opts.wire === 'string') {
+        return { code: pyStr(val.ticks.toString()), mutable: false, needsValidate: false };
+      }
+      return { code: val.ticks.toString(), mutable: false, needsValidate: false };
+    }
+    case 'duration': {
+      if (opts.temporal === 'iso_string') {
+        return { code: pyStr(formatIsoDurationMs(val.ticks)), mutable: false, needsValidate: false };
+      }
+      if (opts.temporal === 'temporal_api') {
+        if (target === 'app') {
+          return { code: `_td(milliseconds=${val.ticks.toString()})`, mutable: false, needsValidate: false };
+        }
+        return { code: pyStr(formatIsoDurationMs(val.ticks)), mutable: false, needsValidate: true };
+      }
+      return { code: val.ticks.toString(), mutable: false, needsValidate: false };
+    }
+    default:
+      return null;
+  }
+}
+
+function renderPyCollectionDefault(
+  val: CanonValue,
+  u: SemType,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+  target: 'pydantic' | 'app',
+): PyRenderedDefault | null {
+  switch (val.kind) {
     case 'list': {
       const elT = u.kind === 'list' ? u.elem : ({ kind: 'never' } as const);
       const eo = codecForType(elT, meta, opts);
@@ -135,6 +170,19 @@ export function renderPyCanonValueDefault(
       );
       return { code: `[${pairs.join(', ')}]`, mutable: true, needsValidate: false };
     }
+    default:
+      return null;
+  }
+}
+
+function renderPyCompoundDefault(
+  val: CanonValue,
+  u: SemType,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+  target: 'pydantic' | 'app',
+): PyRenderedDefault | null {
+  switch (val.kind) {
     case 'record': {
       const ownerFallback = (u.kind === 'record' && u.area !== undefined ? meta.byAreaName?.get(u.area) : undefined) ?? meta.areaCodec;
       const ro = u.kind === 'record' && u.name !== undefined ? namedCodec(u, meta, ownerFallback) : opts;
@@ -210,46 +258,46 @@ export function renderPyCanonValueDefault(
       }
       return { code: `{"ok": ${val.ok ? 'True' : 'False'}, "value": ${innerCode}}`, mutable: true, needsValidate: true };
     }
-    case 'timestamp': {
-      if (opts.temporal === 'iso_string') {
-        return { code: pyStr(formatIsoTimestampMs(val.ticks)), mutable: false, needsValidate: false };
-      }
-      if (opts.temporal === 'temporal_api') {
-        if (target === 'app') {
-          return { code: `_canon_from_epoch_ms(${val.ticks.toString()})`, mutable: false, needsValidate: false };
-        }
-        return { code: pyStr(formatIsoTimestampMs(val.ticks)), mutable: false, needsValidate: true };
-      }
-      if (opts.temporal === 'epoch_ms') {
-        return { code: val.ticks.toString(), mutable: false, needsValidate: false };
-      }
-      if (opts.wire === 'bytes') {
-        return { code: `b${pyStr(val.ticks.toString())}`, mutable: false, needsValidate: false };
-      }
-      if (opts.wire === 'string') {
-        return { code: pyStr(val.ticks.toString()), mutable: false, needsValidate: false };
-      }
-      return { code: val.ticks.toString(), mutable: false, needsValidate: false };
-    }
-    case 'duration': {
-      if (opts.temporal === 'iso_string') {
-        return { code: pyStr(formatIsoDurationMs(val.ticks)), mutable: false, needsValidate: false };
-      }
-      if (opts.temporal === 'temporal_api') {
-        if (target === 'app') {
-          return { code: `_td(milliseconds=${val.ticks.toString()})`, mutable: false, needsValidate: false };
-        }
-        return { code: pyStr(formatIsoDurationMs(val.ticks)), mutable: false, needsValidate: true };
-      }
-      return { code: val.ticks.toString(), mutable: false, needsValidate: false };
-    }
-    case 'option':
-      return val.value === null
-        ? { code: 'None', mutable: false, needsValidate: false }
-        : renderPyCanonValueDefault(val.value, fieldType, meta, opts, target);
     default:
-      throw new Error(`Unsupported Core ClosedDefaultEntry value kind "${val.kind}" for Python default emission`);
+      return null;
   }
+}
+
+/** Renders a Core-evaluated `CanonValue` as a Python wire literal plus mutability/validation flags. */
+export function renderPyCanonValueDefault(
+  val: CanonValue,
+  fieldType: SemType,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+  target: 'pydantic' | 'app' = 'pydantic',
+): PyRenderedDefault {
+  const u = unwrapType(fieldType);
+  if (u.kind === 'option') {
+    if (needsBoxedOption(u.elem)) {
+      if (val.kind === 'option' && val.value === null) {
+        return { code: '{"tag": "none"}', mutable: true, needsValidate: true };
+      }
+      const innerVal = val.kind === 'option' ? val.value! : val;
+      const inner = renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts), target);
+      return { code: `{"tag": "some", "value": ${inner.code}}`, mutable: true, needsValidate: true };
+    }
+    if (val.kind === 'option' && val.value === null) {
+      return { code: 'None', mutable: false, needsValidate: false };
+    }
+    const innerVal = val.kind === 'option' ? val.value! : val;
+    return renderPyCanonValueDefault(innerVal, u.elem, meta, namedCodec(u.elem, meta, opts), target);
+  }
+  const rendered =
+    renderPyScalarDefault(val, u, meta, opts, target) ??
+    renderPyCollectionDefault(val, u, meta, opts, target) ??
+    renderPyCompoundDefault(val, u, meta, opts, target);
+  if (rendered !== null) return rendered;
+  if (val.kind === 'option') {
+    return val.value === null
+      ? { code: 'None', mutable: false, needsValidate: false }
+      : renderPyCanonValueDefault(val.value, fieldType, meta, opts, target);
+  }
+  throw new Error(`Unsupported Core ClosedDefaultEntry value kind "${val.kind}" for Python default emission`);
 }
 
 /** Renders a Core `ClosedDefaultEntry` as Pydantic `Field(...)` keyword arguments. */

@@ -44,6 +44,8 @@ function emitPyTypeDeclarations(
   compileExpr: (expr: IrExpr, ctx: PyCompileContext) => string,
 ): void {
   for (const td of topoSortPydanticTypes(orderedTypes)) {
+    const ownerEntry = (baseCtx.program.areas.get(td.areaName) ?? baseCtx.area).types.get(td.origName);
+    if (ownerEntry?.decl.kind === 'ViewDecl') continue;
     const pyName = baseCtx.pyNameByKey.get(td.key) ?? pyIdent(td.tsName);
     const u = unwrapType(td.semType);
     if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {

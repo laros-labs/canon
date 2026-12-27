@@ -6,6 +6,7 @@
  * and exposes `lowerAndValidateExecution` backed by `validatePlan`.
  */
 
+import { dualFnv1aHex } from '../hash.ts';
 import type { Span } from '../diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
@@ -27,17 +28,6 @@ import { validatePlan } from './plan-validate.ts';
 import { collectProgramGhostSymbols } from './strip-ghost-symbols.ts';
 import { stripGhostIr } from './strip-ghost.ts';
 import type { IrArea, IrExpr, IrProgram } from './types.ts';
-
-function dualFnv1aHex(input: string): string {
-  let h1 = 0x811c9dc5,
-    h2 = 0x9e3779b1;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ ch ^ ((i & 0xff) + 0x55), 0x01000193) >>> 0;
-  }
-  return `v1:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
-}
 
 function stableSerializeValue(val: CanonValue | undefined): unknown {
   if (val === undefined) return null;

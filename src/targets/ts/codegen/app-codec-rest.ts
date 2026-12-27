@@ -51,18 +51,19 @@ export function compileTsRecordFromInternalExpr(
     const uf = unwrapType(ft);
     if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
       const fMode = resolveFieldOptionMode(fn, wk, opts);
-      const fieldOpts: CodecOptions = { ...opts, option: fMode };
+      const elemOpts = codecForType(uf.elem, meta, opts);
+      const fieldOpts: CodecOptions = { ...elemOpts, option: fMode };
       if (fMode === 'omit') {
-        const elemExpr = compileConvert('_fo', uf.elem, wireCtx, meta, codecForType(uf.elem, meta, opts), 'from', oracleCtx);
+        const elemExpr = compileConvert('_fo', uf.elem, wireCtx, meta, elemOpts, 'from', oracleCtx);
         omitStmts.push(`{ const _fo = ${valExpr}.${fn}; if (_fo !== null) _out[${JSON.stringify(wk)}] = ${elemExpr}; }`);
         continue;
       }
       props.push(`${tsObjPropKey(wk)}: ${compileConvert(`${valExpr}.${fn}`, ft, wireCtx, meta, fieldOpts, 'from', oracleCtx)}`);
       continue;
     }
-    props.push(`${tsObjPropKey(wk)}: ${compileConvert(`${valExpr}.${fn}`, ft, wireCtx, meta, opts, 'from', oracleCtx)}`);
+    props.push(`${tsObjPropKey(wk)}: ${compileConvert(`${valExpr}.${fn}`, ft, wireCtx, meta, codecForType(ft, meta, opts), 'from', oracleCtx)}`);
   }
-  const wType = wireTypeTS(u, wireCtx, opts);
+  const wType = wireTypeTS(u, wireCtx, opts, false, meta);
   if (rest !== undefined) {
     return compileRestRecordFromInternalExpr(valExpr, rest, props, wType, wireCtx, oracleCtx, meta, opts, compileConvert, omitStmts);
   }
@@ -87,7 +88,7 @@ export function compileRestRecordToInternalExpr(
   const kOpts = codecForType(rest.keyType, meta, opts);
   const vOpts = codecForType(rest.valueType, meta, opts);
   const kExpr = compileConvert('_ek', rest.keyType, wireCtx, meta, kOpts, 'to', oracleCtx);
-  const vType = wireTypeTS(rest.valueType, wireCtx, vOpts);
+  const vType = wireTypeTS(rest.valueType, wireCtx, vOpts, false, meta);
   const vExpr = compileConvert(`(_ev as ${vType})`, rest.valueType, wireCtx, meta, vOpts, 'to', oracleCtx);
   const cmpK = compareFnExprForType(rest.keyType, oracleCtx);
   const fixedSet = JSON.stringify(fixedWireKeys);

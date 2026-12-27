@@ -5,6 +5,7 @@
  * Zero external Python dependencies (stdlib only: copy, dataclasses, json, typing).
  */
 
+import { joinDir } from '../../../core/target.ts';
 import { isExternalArea, type ProgramEnv } from '../../../core/env.ts';
 import {
   buildAreaPlan,
@@ -468,11 +469,6 @@ function readPyAdapterOptions(options?: Readonly<Record<string, unknown>>): PyAd
     return nested as PyAdapterCodegenOptions;
   }
   return (options ?? {}) as PyAdapterCodegenOptions;
-}
-
-function joinDir(dir: string, file: string): string {
-  const clean = dir.replace(/\/+$/, '');
-  return clean.length > 0 ? `${clean}/${file}` : file;
 }
 
 /** Generates `<area>_adapter_canon.py` for every logical area in `program`. */

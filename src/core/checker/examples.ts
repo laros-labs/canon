@@ -1,8 +1,9 @@
 import type { ExampleDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { bindLocal, checkExpr, checkRecordFields, diag, makeBaseContext, resolveNamedTypeRefForExpr, synthExpr } from '../expr.ts';
 import { containsNeverType, formatSemType, unwrapType, type SemType } from '../types.ts';
+import { checkTypedOrInferredLetValue } from './callables-v06.ts';
 import { checkCreateExprType, type OnMatchExpr } from './shared.ts';
 
 export function checkExampleDecl(
@@ -90,18 +91,7 @@ export function checkExampleDecl(
   let hasExpect = false;
   for (const s of decl.stmts) {
     if (s.kind === 'let') {
-      let valT: SemType;
-      if (s.type !== undefined) {
-        const annT = resolveTypeExpr(area, program, s.type, diags);
-        checkExpr(s.value, annT, ctx);
-        valT = annT;
-      } else {
-        valT = synthExpr(s.value, ctx);
-        if (valT.kind !== 'error' && containsNeverType(valT)) {
-          diag(ctx, 'E208', s.value.span, `Cannot infer complete type for "${s.name.name}" (${formatSemType(valT)}).`);
-        }
-      }
-      bindLocal(ctx, s.name, valT, 'Local binding');
+      bindLocal(ctx, s.name, checkTypedOrInferredLetValue(s.name.name, s.type, s.value, ctx), 'Local binding');
     } else if (s.kind === 'step') {
       const actEntry = area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
       if (actEntry === undefined) {

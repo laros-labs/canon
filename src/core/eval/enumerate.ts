@@ -272,6 +272,7 @@ export function enumerateFiniteValues(
     case 'timestamp':
     case 'duration':
     case 'string':
+    case 'bytes':
     case 'refined':
     case 'list':
     case 'map':
@@ -314,6 +315,8 @@ export function defaultPlaceholderValue(
     }
     case 'timestamp':
       return { kind: 'timestamp', ticks: 0n };
+    case 'bytes':
+      return { kind: 'bytes', value: new Uint8Array(0) };
     case 'duration':
       return { kind: 'duration', ticks: 0n };
     case 'opaque':

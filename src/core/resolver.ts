@@ -14,7 +14,7 @@ import {
 import { partitionAndMergeAreaFiles } from './resolver/fragments.ts';
 import { allEntitiesAllowedInArea, checkCrossAreaQualifiedTypeRefs, detectReadsCycles } from './resolver/cross-area.ts';
 import { collectAreaCrossRefs } from './resolver/cross-refs.ts';
-import { checkGenericExpandingCycles, checkRecTypes } from './resolver/generics.ts';
+import { checkGenericExpandingCycles, checkRecTypes, resolveRecTypeMaxDepths } from './resolver/generics.ts';
 import { checkAreaRulesAndPurity } from './resolver/purity.ts';
 import { topoSortDag } from './resolver/topo.ts';
 import { populateAreaSkeletons } from './resolver/skeletons.ts';
@@ -63,27 +63,28 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
           { area: areaName },
         );
       }
+      const collectUniqueAreas = (
+        items: readonly { readonly name: string; readonly span: Parameters<typeof addDiag>[3] }[],
+        target: Set<string>,
+        selfCode: 'E504' | 'E229',
+        selfMsg: string,
+        label: string,
+      ): void => {
+        for (const a of items) {
+          if (a.name === areaName) {
+            addDiag(diags, selfCode, file, a.span, selfMsg, { area: areaName });
+          } else if (target.has(a.name)) {
+            addDiag(diags, 'E202', file, a.span, `Duplicate area "${a.name}" in "${label}".`, { area: areaName });
+          } else {
+            target.add(a.name);
+          }
+        }
+      };
       if (c.kind === 'imports_only') {
         if (importsOnly === null) importsOnly = new Set<string>();
-        for (const a of c.areas) {
-          if (a.name === areaName) {
-            addDiag(diags, 'E504', file, a.span, `Area "${areaName}" cannot list itself in "imports only".`, { area: areaName });
-          } else if (importsOnly.has(a.name)) {
-            addDiag(diags, 'E202', file, a.span, `Duplicate area "${a.name}" in "imports only".`, { area: areaName });
-          } else {
-            importsOnly.add(a.name);
-          }
-        }
+        collectUniqueAreas(c.areas, importsOnly, 'E504', `Area "${areaName}" cannot list itself in "imports only".`, 'imports only');
       } else if (c.kind === 'reads') {
-        for (const a of c.areas) {
-          if (a.name === areaName) {
-            addDiag(diags, 'E229', file, a.span, `Area "${areaName}" cannot declare "reads" on itself.`, { area: areaName });
-          } else if (readsAreas.has(a.name)) {
-            addDiag(diags, 'E202', file, a.span, `Duplicate area "${a.name}" in "reads".`, { area: areaName });
-          } else {
-            readsAreas.add(a.name);
-          }
-        }
+        collectUniqueAreas(c.areas, readsAreas, 'E229', `Area "${areaName}" cannot declare "reads" on itself.`, 'reads');
       } else if (c.kind === 'owns_enum') {
         for (const e of c.enums) ownsEnums.add(e.name);
       } else if (c.kind === 'binds_schema') {
@@ -121,6 +122,10 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
       qualifiedConstructors: new Map(),
       partitionsByEnum: new Map(),
       stateFields: new Map(),
+      consts: new Map(),
+      constInts: new Map(),
+      mixins: new Map(),
+      views: new Map(),
       adapters,
       bindsSchemaTargets,
       importsOnly,
@@ -129,6 +134,8 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
       ownsEnums,
       importedTypes: new Map(),
       importedTypeSpans: new Map(),
+      importedConsts: new Map(),
+      importedMixins: new Map(),
       importedCallables: new Map(),
       importedConstructors: new Map(),
       importedQualifiedConstructors: new Map(),
@@ -258,6 +265,11 @@ export function resolveProgram(files: readonly (SpecFile | CheckedFileInput)[], 
   // Step 4: Resolve `use` declarations across areas
   for (const area of areaOrder) {
     resolveUses(area, program, diags);
+  }
+
+  // Step 4b: Resolve `rec ... depth CONST` bounds in place before type/generic resolution copies `semType`
+  for (const area of areaOrder) {
+    resolveRecTypeMaxDepths(area, program);
   }
 
   // Step 5: Resolve type aliases across all areas first, then field types, callable signatures,

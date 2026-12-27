@@ -5,6 +5,11 @@
 import type { AreaEnv } from '../../../core/env.ts';
 import type { IrAction, IrQuery, IrStateField } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
+import {
+  buildAdapterStateTranslatorExpr,
+  buildAdapterWireValueExpr,
+  createAdapterWireTranslatorCtx,
+} from './adapter-factory-wire.ts';
 import { tsObjPropKey, tsTypePropKey } from './app-rewrite.ts';
 
 export interface AdapterEntityPlan {
@@ -16,6 +21,7 @@ export interface AdapterEntityPlan {
 }
 
 export interface AdapterEnumCodecPlan {
+  readonly key: string;
   readonly tsName: string;
   readonly canonMembers: readonly string[];
   readonly wireMembers: readonly string[];
@@ -243,6 +249,64 @@ export function emitAdapterTypesAndHooks(lines: string[], plan: AdapterAreaPlan,
 export function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): void {
   const qCall = plan.queries.length > 0 ? `${plan.pascal}QueryCall` : 'never';
   const qOut = plan.queries.length > 0 ? `${plan.pascal}QueryOutcome` : 'never';
+  const wCtx = createAdapterWireTranslatorCtx(plan);
+  const hasRenamedEnums = wCtx.enumKeyByTypeKey.size > 0;
+  const formatActionArgs = (a: IrAction): string => {
+    if (!hasRenamedEnums) return 'call.args';
+    const updates = a.params
+      .map(p => {
+        const expr = buildAdapterWireValueExpr(`call.args.${p.name}`, p.type, 'toWire', wCtx);
+        return expr === `call.args.${p.name}` ? null : `${tsObjPropKey(p.name)}: ${expr}`;
+      })
+      .filter((x): x is string => x !== null);
+    return updates.length > 0 ? `{ ...call.args, ${updates.join(', ')} }` : 'call.args';
+  };
+  const formatCallableResult = (expr: string, c: { readonly returnType: SemType; readonly errorType: SemType }): string => {
+    if (!hasRenamedEnums) return expr;
+    const sem: SemType = c.errorType.kind !== 'never' ? { kind: 'result', ok: c.returnType, err: c.errorType } : c.returnType;
+    return buildAdapterWireValueExpr(expr, sem, 'toDomain', wCtx);
+  };
+  const hydrateStateExpr = hasRenamedEnums ? buildAdapterStateTranslatorExpr('state', 'toWire', wCtx, true) : 'state';
+  const projectStateExpr = hasRenamedEnums ? buildAdapterStateTranslatorExpr('_assembled', 'toDomain', wCtx, true) : '_assembled';
+  const formatQueryArgs = (q: IrQuery): string => {
+    if (!hasRenamedEnums) return 'call.args';
+    const updates = q.params
+      .map(p => {
+        const expr = buildAdapterWireValueExpr(`call.args.${p.name}`, p.type, 'toWire', wCtx);
+        return expr === `call.args.${p.name}` ? null : `${tsObjPropKey(p.name)}: ${expr}`;
+      })
+      .filter((x): x is string => x !== null);
+    return updates.length > 0 ? `{ ...call.args, ${updates.join(', ')} }` : 'call.args';
+  };
+  const dispatchBodyLines: string[] = [];
+  if (plan.actions.length === 0) {
+    dispatchBodyLines.push(
+      `  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => { void driver; void handles; return call; };`,
+    );
+  } else {
+    const cases = plan.actions
+      .map(a => {
+        const argsExpr = formatActionArgs(a);
+        const callExpr = `await hooks.actions[${JSON.stringify(a.name)}](driver, ${argsExpr}, handles)`;
+        const resExpr = formatCallableResult(callExpr, a);
+        return `      case ${JSON.stringify(a.name)}: return { action: ${JSON.stringify(a.name)}, result: ${resExpr} };`;
+      })
+      .join('\n');
+    dispatchBodyLines.push(
+      `  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => {\n    switch (call.action) {\n${cases}\n    }\n  };`,
+    );
+  }
+  const qCases =
+    plan.queries.length > 0
+      ? plan.queries
+          .map(q => {
+            const argsExpr = formatQueryArgs(q);
+            const callExpr = `await hooks.queries![${JSON.stringify(q.name)}](driver, ${argsExpr}, handles)`;
+            const resExpr = formatCallableResult(callExpr, q);
+            return `          case ${JSON.stringify(q.name)}: return { query: ${JSON.stringify(q.name)}, result: ${resExpr} };`;
+          })
+          .join('\n')
+      : '';
   lines.push(`export interface ${plan.pascal}SpecAdapter<Driver, RawAudit = unknown> {`);
   lines.push(`  readonly name: string; readonly supportsEnvActions?: boolean; readonly capabilities: AdapterCapabilities;`);
   lines.push(
@@ -256,27 +320,14 @@ export function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): vo
     `  hydrate?(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver>; teardown?(driver: Driver): Promise<void>;`,
   );
   lines.push('}', RUNTIME_HELPERS_TEXT);
+  if (wCtx.helperLines.length > 0) lines.push(...wCtx.helperLines);
   lines.push(
     `export function create${plan.pascal}SpecAdapter<Driver, RawAudit = unknown>(hooks: ${plan.pascal}AdapterHooks<Driver, RawAudit>): ${plan.pascal}SpecAdapter<Driver, RawAudit> {`,
   );
   lines.push(
     `  const capabilities: AdapterCapabilities = { concurrency: hooks.capabilities?.concurrency ?? false, hydrate: hooks.capabilities?.hydrate ?? (hooks.hydrate !== undefined), query: hooks.capabilities?.query ?? (${plan.queries.length > 0 ? 'hooks.queries !== undefined' : 'false'}) };`,
   );
-  if (plan.actions.length === 0) {
-    lines.push(
-      `  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => { void driver; void handles; return call; };`,
-    );
-  } else {
-    const cases = plan.actions
-      .map(
-        a =>
-          `      case ${JSON.stringify(a.name)}: return { action: ${JSON.stringify(a.name)}, result: await hooks.actions[${JSON.stringify(a.name)}](driver, call.args, handles) };`,
-      )
-      .join('\n');
-    lines.push(
-      `  const dispatch = async (driver: Driver, call: ${plan.pascal}ActionCall, handles: StepHandles): Promise<${plan.pascal}ActionOutcome> => {\n    switch (call.action) {\n${cases}\n    }\n  };`,
-    );
-  }
+  lines.push(...dispatchBodyLines);
   lines.push(`  const _bindAtoms = (atoms: object, handles: InitHandles): void => {
     for (const list of Object.values(atoms)) if (Array.isArray(list)) for (const h of list) {
       if (typeof h !== "string") continue;
@@ -298,12 +349,6 @@ export function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): vo
     `      const driver = await hooks.init(worldSeed, atoms, handles, imported);\n      _bindAtoms(atoms, handles);\n      return driver;\n    },\n    step: dispatch,\n    apply: dispatch,`,
   );
   if (plan.queries.length > 0) {
-    const qCases = plan.queries
-      .map(
-        q =>
-          `          case ${JSON.stringify(q.name)}: return { query: ${JSON.stringify(q.name)}, result: await hooks.queries![${JSON.stringify(q.name)}](driver, call.args, handles) };`,
-      )
-      .join('\n');
     lines.push(
       `    ...(hooks.queries !== undefined ? { async query(driver: Driver, call: ${qCall}, handles: QueryHandles): Promise<${qOut}> { switch (call.query) {\n${qCases}\n        } } } : {}),`,
     );
@@ -324,14 +369,25 @@ export function emitFactoryAndReplay(lines: string[], plan: AdapterAreaPlan): vo
           ? `{ ...raw.state, ...(await hooks.ghostWitnesses.readStateGhost(raw.state, audit, driver, handles)) }`
           : `await hooks.ghostWitnesses.readStateGhost(audit, driver, handles)`
         : `raw.state`;
+    if (projectStateExpr !== '_assembled') {
+      lines.push(
+        `      const _assembled = { entities: { ${plan.entities.map(e => `${e.name}: ent_${e.name}`).join(', ')} }, state: ${stExpr} };`,
+        `      return ${projectStateExpr};\n    },`,
+      );
+    } else {
+      lines.push(
+        `      return { entities: { ${plan.entities.map(e => `${e.name}: ent_${e.name}`).join(', ')} }, state: ${stExpr} };\n    },`,
+      );
+    }
+  } else if (projectStateExpr !== '_assembled') {
     lines.push(
-      `      return { entities: { ${plan.entities.map(e => `${e.name}: ent_${e.name}`).join(', ')} }, state: ${stExpr} };\n    },`,
+      `    async project(driver, handles, audit) { const _assembled = await hooks.project(driver, handles, audit); return ${projectStateExpr}; },`,
     );
   } else {
     lines.push(`    async project(driver, handles, audit) { return await hooks.project(driver, handles, audit); },`);
   }
   lines.push(
-    `    ...(hooks.hydrate !== undefined ? { async hydrate(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver> { const driver = await hooks.init(undefined, state.atoms, handles, state.imported); _bindAtoms(state.atoms, handles); await hooks.hydrate!(driver, state, handles); return driver; } } : {}),`,
+    `    ...(hooks.hydrate !== undefined ? { async hydrate(state: ${plan.pascal}OracleState, handles: InitHandles): Promise<Driver> { const driver = await hooks.init(undefined, state.atoms, handles, state.imported); _bindAtoms(state.atoms, handles); await hooks.hydrate!(driver, ${hydrateStateExpr}, handles); return driver; } } : {}),`,
   );
   lines.push(
     `    ...(hooks.teardown !== undefined ? { async teardown(driver: Driver): Promise<void> { await hooks.teardown!(driver); } } : {}),`,

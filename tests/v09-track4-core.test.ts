@@ -283,7 +283,7 @@ area demo
       stateOrigin: 'reached',
       guardFingerprint: 'v1:1234567890abcdef',
       seed: 42,
-      trace: { version: '0.8', area: 'billing', steps: [{ action: 'charge', args: { n: { $int: '5' } } }] },
+      trace: { version: 1, area: 'billing', steps: [{ action: 'charge', args: { n: { $int: '5' } } }] },
       guardStepIndex: 0,
       minimalityVerified: true,
     };

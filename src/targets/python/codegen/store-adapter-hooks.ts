@@ -52,43 +52,40 @@ export function emitStoreAdapterHooksPy(meta: StoreAreaMeta, program: ProgramEnv
     '',
   ];
 
+  const emitRowFields = (
+    fields: readonly { readonly pyName: string; readonly field: { readonly type: Parameters<typeof pyStoreType>[0] } }[],
+    emptyPass: boolean,
+  ): void => {
+    if (emptyPass && fields.length === 0) {
+      lines.push('    pass');
+      return;
+    }
+    for (const f of fields) {
+      lines.push(`    ${f.pyName}: ${pyStoreType(f.field.type, program, helperNameByKey, 'oracle')}`);
+    }
+  };
+
   // Ghost fields + Oracle rows for each local entity
   for (const ent of topoEntities) {
     const p = toPascal(ent.name);
     if (ent.ghostFields.length > 0) {
       lines.push('@dataclass(frozen=True, slots=True)', `class ${p}GhostFields:`);
-      for (const gf of ent.ghostFields) {
-        lines.push(`    ${gf.pyName}: ${pyStoreType(gf.field.type, program, helperNameByKey, 'oracle')}`);
-      }
+      emitRowFields(ent.ghostFields, false);
       lines.push('');
     }
     lines.push('@dataclass(frozen=True, slots=True)', `class ${p}OracleRow:`);
-    if (ent.nonGhostFields.length === 0 && ent.ghostFields.length === 0) {
-      lines.push('    pass');
-    } else {
-      for (const f of [...ent.nonGhostFields, ...ent.ghostFields]) {
-        lines.push(`    ${f.pyName}: ${pyStoreType(f.field.type, program, helperNameByKey, 'oracle')}`);
-      }
-    }
+    emitRowFields([...ent.nonGhostFields, ...ent.ghostFields], true);
     lines.push('');
   }
 
   // State GhostFields + OracleStateRow
   if (meta.ghostStateFields.length > 0) {
     lines.push('@dataclass(frozen=True, slots=True)', `class ${meta.stateGhostClass}:`);
-    for (const gf of meta.ghostStateFields) {
-      lines.push(`    ${gf.pyName}: ${pyStoreType(gf.field.type, program, helperNameByKey, 'oracle')}`);
-    }
+    emitRowFields(meta.ghostStateFields, false);
     lines.push('');
   }
   lines.push('@dataclass(frozen=True, slots=True)', `class ${meta.stateOracleClass}:`);
-  if (meta.nonGhostStateFields.length === 0 && meta.ghostStateFields.length === 0) {
-    lines.push('    pass');
-  } else {
-    for (const sf of [...meta.nonGhostStateFields, ...meta.ghostStateFields]) {
-      lines.push(`    ${sf.pyName}: ${pyStoreType(sf.field.type, program, helperNameByKey, 'oracle')}`);
-    }
-  }
+  emitRowFields([...meta.nonGhostStateFields, ...meta.ghostStateFields], true);
   lines.push('');
 
   // AdapterHooks dataclass — conditional ghost_witnesses!

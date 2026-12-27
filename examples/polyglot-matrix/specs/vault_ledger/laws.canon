@@ -1,0 +1,50 @@
+canon 0.10
+
+fragment area vault_ledger
+
+law fee_reduces_balance [any]
+  because "Charging a fee never increases the account balance and leaves tenant unchanged."
+{
+  for any step charge_fee(acct, gross) -> res:
+    match res {
+      | ok(_) => next(acct.balance) <= acct.balance and next(acct.tenant_id) == acct.tenant_id
+      | err(_) => next(acct.balance) == acct.balance and next(acct.rev) == acct.rev
+    }
+}
+
+law audit_monotone [reachable]
+  because "Ghost audit counter never decreases along reachable executions."
+{
+  historically(total_audit_count() >= 0) and (once(total_audit_count() > 0) implies total_audit_count() > 0)
+}
+
+law tenant_unchanged_on_charge [reachable]
+  because "Exercises unchanged() on a reachable step law."
+{
+  for any step rotate_audit_tag(acct) -> res:
+    unchanged(acct)
+}
+
+law bulk_bump_empty_tenant_unchanged_all [reachable]
+  because "Bumping revisions for a tenant with zero matching accounts leaves all state unchanged via unchanged_all."
+{
+  for any step bulk_bump_rev(tenant_id) -> res:
+    all(a in instances(Account): a.tenant_id != tenant_id) implies unchanged_all
+}
+
+law ledger_audit_state_det [any]
+  because "Two states with equal audit counts report identical total_audit_count via at()."
+{
+  for any s1, s2: state:
+    (at(s1, state.audit_count) == at(s2, state.audit_count)) implies (at(s1, total_audit_count()) == at(s2, total_audit_count()))
+}
+
+example "open and charge account"
+  because "Exercises account creation, fee charging, and balance query."
+{
+  step r = open_account("t1", "main", admin, 100.0000, some("top-secret"), bytes_hex("01020304"))
+  expect match r {
+    | ok(let a) => get_balance(a) == ok(100.0000)
+    | err(_) => false
+  }
+}

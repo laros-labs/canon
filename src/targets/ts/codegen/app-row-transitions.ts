@@ -37,7 +37,7 @@ function emitSingleRowTransition(
     const tStr =
       ep !== undefined
         ? specByKey.get(typeKey(ep.entityArea, ep.entityName))!.rowTypeName
-        : wireTypeTS(p.type, wireCtx, codecForType(p.type, meta));
+        : wireTypeTS(p.type, wireCtx, codecForType(p.type, meta), false, meta);
     return `  readonly ${tsTypePropKey(wk)}: ${tStr};`;
   });
   lines.push(`export interface ${actPascal}TransitionInput {`, ...inFields, '}');
@@ -50,7 +50,7 @@ function emitSingleRowTransition(
     cv =>
       `readonly ${tsTypePropKey(resolveWireFieldName(cv.varName, meta.areaCodec))}${cv.conditional ? '?' : ''}: ${specByKey.get(typeKey(cv.entityArea, cv.entityName))!.rowTypeName}`,
   );
-  const retW = wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta), true);
+  const retW = wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta), true, meta);
   const okParts = [`readonly ok: true`, `readonly patches: { ${patchProps.join('; ')} }`];
   if (createdProps.length > 0) okParts.push(`readonly created: { ${createdProps.join('; ')} }`);
   if (an.destroyedParams.length > 0) okParts.push('readonly destroyed: readonly string[]');
@@ -59,7 +59,7 @@ function emitSingleRowTransition(
   const variants = [`  | { ${okParts.join('; ')} }`, `  | { readonly ok: false; readonly reason: 'precondition' }`];
   if (act.errorType.kind !== 'never')
     variants.push(
-      `  | { readonly ok: false; readonly reason: 'refused'; readonly error: ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta))} }`,
+      `  | { readonly ok: false; readonly reason: 'refused'; readonly error: ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta), false, meta)} }`,
     );
   lines.push(`export type ${actPascal}TransitionResult =`, variants.join('\n') + ';', '');
 

@@ -1,10 +1,11 @@
 import type { ActionDecl, EffectStmt, LawDecl, PreEffectStmt, QueryDecl } from '../ast.ts';
 import { lookupCallable, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
-import { callableOutcomeType, containsNeverType, lub, unwrapType, type SemType } from '../types.ts';
+import { callableOutcomeType, lub, unwrapType, type SemType } from '../types.ts';
 import { hasRefinement } from './canonical.ts';
 import { lowerCreateFields } from './lower-create.ts';
 export { lowerCreateFields } from './lower-create.ts';
 import { lowerExpr, subLowerContext, type LowerContext } from './lower-expr.ts';
+import { computeJoinedStepResultType, lookupLawStepCallable, resolveLawHeaderInfo, resolveStepParamAnnotation } from './params.ts';
 import type { IrAction, IrEffect, IrExpr, IrLaw, IrPreEffect, IrQuantItem, IrQuery, IrStepTarget } from './types.ts';
 
 type InlineCounter = { value: number };
@@ -350,14 +351,8 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
     quantifiers: IrQuantItem[] = [];
   let hasStepQuantifier = false,
     hasStateQuantifier = false;
-  const tagNames = decl.tagTargets.map(t => t.name);
-  const tagSet = new Set(tagNames);
-  const matchedTagEntries: TaggedEntry[] =
-    tagSet.size > 0
-      ? [...area.callables.values()].filter(
-          (c): c is TaggedEntry => (c.kind === 'action' || c.kind === 'query') && c.tags.some(t => tagSet.has(t)),
-        )
-      : [];
+  const { tagNames, tagSet, matchedTagCallables: matchedTagEntriesRaw } = resolveLawHeaderInfo(decl, area);
+  const matchedTagEntries: TaggedEntry[] = matchedTagEntriesRaw;
 
   for (const q of decl.quantifiers) {
     if (q.kind === 'vars') {
@@ -387,8 +382,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
       });
     } else {
       hasStepQuantifier = true;
-      const namedEntry =
-        q.action !== undefined ? (area.callables.get(q.action.name) ?? area.importedCallables.get(q.action.name)) : undefined;
+      const namedEntry = q.action !== undefined ? lookupLawStepCallable(area, q.action.name) : undefined;
       const named = namedEntry !== undefined && (namedEntry.kind === 'action' || namedEntry.kind === 'query') ? namedEntry : undefined;
       const rawStepParams = q.stepParams ?? [];
       let targets: IrStepTarget[] | undefined;
@@ -401,7 +395,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
             params: rawStepParams.map((sp, i) => ({
               name: sp.name.name,
               paramName: named.params[i]?.name ?? sp.name.name,
-              type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (named.params[i]?.type ?? { kind: 'error' }),
+              type: resolveStepParamAnnotation(sp, named.params[i]?.type ?? { kind: 'error' }, area, program, []),
             })),
             resultType: callableOutcomeType(named),
           },
@@ -414,7 +408,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
           params: rawStepParams.map((sp, i) => ({
             name: sp.name.name,
             paramName: mc.params[i]?.name ?? sp.name.name,
-            type: sp.type !== undefined ? resolveTypeExpr(area, program, sp.type, []) : (mc.params[i]?.type ?? { kind: 'error' }),
+            type: resolveStepParamAnnotation(sp, mc.params[i]?.type ?? { kind: 'error' }, area, program, []),
           })),
           resultType: callableOutcomeType(mc),
         }));
@@ -435,17 +429,7 @@ export function lowerLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
       if (q.resultVar !== undefined) {
         if (named !== undefined) resultType = callableOutcomeType(named);
         else if (targets !== undefined && targets.length > 0) {
-          let acc: SemType = targets[0]!.resultType;
-          let okAll = true;
-          for (let i = 1; i < targets.length; i++) {
-            const j = lub(acc, targets[i]!.resultType);
-            if (j === null) {
-              okAll = false;
-              break;
-            }
-            acc = j;
-          }
-          resultType = okAll && !containsNeverType(acc) ? acc : { kind: 'any_result' };
+          resultType = computeJoinedStepResultType(targets.map(t => t.resultType));
         } else resultType = { kind: 'any_result' };
         vars.set(q.resultVar.name, resultType);
       }

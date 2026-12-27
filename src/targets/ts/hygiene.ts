@@ -1,12 +1,14 @@
 import ts from 'typescript';
+import type { PipelineFunctionProfile, SubBlockCloneSkeleton } from '../../core/clone-pipeline.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
-import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
-import { collectBoundAdapterCandidatePaths, countLines } from '../../core/hygiene-canon.ts';
-import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
+import { resolvePipelineClonesMode } from '../../core/config-hygiene.ts';
+import { type Diagnostic } from '../../core/diagnostics.ts';
+import { runTargetHygienePipeline, type TargetHygieneFileView } from '../../core/hygiene-pipeline.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type { CodeSurfaceDelta, TargetAnalysisContext, TargetCodeSurfaceContext } from '../../core/target.ts';
-import { findNearTsClonePairs } from './ast-clones.ts';
+import { extractTsPipelineArtifacts } from './ast-pipeline.ts';
+import { extractFunctionSkeletons, findSimilarFunctionsAgainstCorpus, type FunctionSkeleton } from './ast-skeleton.ts';
 import { analyzeTsAdapterHonesty } from './code-hygiene-honesty.ts';
 import { analyzeTsCodeIslands } from './code-hygiene-islands.ts';
 import { analyzeTsPolicyShadows } from './code-hygiene-policy.ts';
@@ -15,12 +17,6 @@ import { analyzeTsContractDuplicates } from './contract-dupes.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
 import { createTsSourceCache, type TsSourceCache } from './ts-source-cache.ts';
-import {
-  extractFunctionSkeletons,
-  findExactCloneGroups,
-  findSimilarFunctionsAgainstCorpus,
-  type FunctionSkeleton,
-} from './ast-skeleton.ts';
 
 function createBackedSourceCache(parsedCache?: Map<string, ts.SourceFile>): TsSourceCache {
   if (parsedCache === undefined) return createTsSourceCache();
@@ -38,96 +34,57 @@ function createBackedSourceCache(parsedCache?: Map<string, ts.SourceFile>): TsSo
   };
 }
 
+interface ParsedTsHygieneFile extends TargetHygieneFileView {
+  readonly sf: ts.SourceFile | null;
+}
+
+const TS_FILE_RE = /\.(ts|tsx|mts|cts)$/;
+
 export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<string, ts.SourceFile>): readonly Diagnostic[] {
-  const diags: Diagnostic[] = [];
-  const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, clone_allowlist } = ctx.config.hygiene;
-  const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, false);
-  const codegenDirs = collectCodegenOutputDirs(ctx.config);
   const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
   const sharedParsedCache = parsedCache ?? (ctx as { readonly tsParsedCache?: Map<string, ts.SourceFile> }).tsParsedCache;
   const sourceCache = createBackedSourceCache(sharedParsedCache);
 
-  if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
-    for (const file of ctx.files) {
-      const normPath = toPosixPath(file.path);
-      if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
-      const isAdapter = adapterCandidates.has(normPath);
-      const isTest = test_patterns.some(pat => matchesGlobPattern(normPath, pat));
-      const limit = isAdapter && max_adapter_lines !== undefined ? max_adapter_lines : isTest ? max_test_lines : max_code_lines;
-      if (limit === undefined) continue;
-      const lines = countLines(file.content);
-      if (lines > limit) {
-        const label = isAdapter && max_adapter_lines !== undefined ? 'Adapter' : isTest ? 'Test' : 'Source';
-        const span = makeSpan({ line: limit + 1, col: 1, offset: 0 }, { line: lines, col: 1, offset: file.content.length });
-        diags.push(
-          makeDiagnostic('W514', file.path, span, `${label} file "${file.path}" has ${lines} lines (limit ${limit}).`, {
-            severity: 'warning',
-          }),
-        );
+  return runTargetHygienePipeline<ParsedTsHygieneFile, FunctionSkeleton>(ctx, {
+    targetId: 'typescript',
+    lockMap,
+    minSizeRatio: 0.7,
+    isExempt: (normPath, content, c, genDirs) => isGeneratedHygieneExempt(normPath, content, c.config, genDirs, lockMap),
+    isCodeFile: normPath => TS_FILE_RE.test(normPath),
+    parseFiles: files =>
+      files.map(file => ({
+        ...file,
+        sf: TS_FILE_RE.test(file.normPath) ? sourceCache.get(file.normPath, file.content) : null,
+      })),
+    extract: (files, floorMinNodes, c) => {
+      const skeletons: FunctionSkeleton[] = [];
+      const subBlocks: SubBlockCloneSkeleton[] = [];
+      const pipelineProfiles: PipelineFunctionProfile[] = [];
+      const pipelineEnabled = resolvePipelineClonesMode(c.config.hygiene) !== 'off';
+      for (const file of files) {
+        if (file.sf === null) continue;
+        if (floorMinNodes > 0) {
+          skeletons.push(...extractFunctionSkeletons(file.normPath, file.content, floorMinNodes, file.sf));
+        }
+        if (pipelineEnabled) {
+          const artifacts = extractTsPipelineArtifacts(file.normPath, file.sf);
+          subBlocks.push(...artifacts.subBlocks);
+          pipelineProfiles.push(...artifacts.pipelineProfiles);
+        }
       }
-    }
-  }
-  if (min_clone_nodes !== undefined) {
-    const skeletons: FunctionSkeleton[] = [];
-    for (const file of ctx.files) {
-      if (!/\.(ts|tsx|mts|cts)$/.test(file.path)) continue;
-      const normPath = toPosixPath(file.path);
-      if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
-      const isAdapter = adapterCandidates.has(normPath);
-      if (!isAdapter && test_patterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
-      skeletons.push(...extractFunctionSkeletons(normPath, file.content, min_clone_nodes, sourceCache.get(normPath, file.content)));
-    }
-    const cloneGroups = findExactCloneGroups(skeletons, { minNodes: min_clone_nodes, allowlist: clone_allowlist });
-    for (const group of cloneGroups) {
-      const anchor = group.members[0]!;
-      const peers = group.members
-        .slice(1, 4)
-        .map(m => `"${m.name}" in "${m.file}:${m.line}"`)
-        .join(', ');
-      const message =
-        group.members.length === 2
-          ? `Duplicate AST skeleton (${anchor.nodeCount} nodes): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}.`
-          : `Duplicate AST skeleton (${anchor.nodeCount} nodes, ${group.members.length} occurrences): "${anchor.name}" in "${anchor.file}:${anchor.line}" matches ${peers}${group.members.length > 4 ? `, and ${group.members.length - 4} more` : ''}.`;
-      diags.push(
-        attachCloneMembers(
-          makeDiagnostic(
-            'W515',
-            anchor.file,
-            makeSpan({ line: anchor.line, col: 1, offset: 0 }, { line: anchor.endLine, col: 1, offset: 0 }),
-            message,
-            { severity: 'warning' },
-          ),
-          group.members.map(m => `${m.file}::${m.name}`),
-        ),
-      );
-    }
-    const nearPct = ctx.config.hygiene.near_clone_pct;
-    if (nearPct !== undefined) {
-      const nearPairs = findNearTsClonePairs(skeletons, min_clone_nodes, nearPct / 100, clone_allowlist);
-      for (const pair of nearPairs) {
-        const pct = Math.round(pair.similarity * 100);
-        diags.push(
-          attachCloneMembers(
-            makeDiagnostic(
-              'W515',
-              pair.a.file,
-              makeSpan({ line: pair.a.line, col: 1, offset: 0 }, { line: pair.a.endLine, col: 1, offset: 0 }),
-              `Near-duplicate AST skeleton (${pct}% similar, ${pair.a.nodeCount}/${pair.b.nodeCount} nodes): "${pair.a.name}" in "${pair.a.file}:${pair.a.line}" resembles "${pair.b.name}" in "${pair.b.file}:${pair.b.line}".`,
-              { severity: 'warning' },
-            ),
-            [`${pair.a.file}::${pair.a.name}`, `${pair.b.file}::${pair.b.name}`],
-          ),
-        );
-      }
-    }
-  }
-  analyzeTsContractDuplicates(ctx, codegenDirs, lockMap, sourceCache, diags);
-  analyzeUnusedPubCallers(ctx, codegenDirs, lockMap, diags, sourceCache);
-  analyzeTsPolicyShadows(ctx, codegenDirs, lockMap, sourceCache, diags);
-  analyzeTsAdapterHonesty(ctx, codegenDirs, lockMap, sourceCache, diags);
-  analyzeTsCodeIslands(ctx, codegenDirs, lockMap, sourceCache, diags);
-  analyzeTsTestHygiene(ctx, codegenDirs, lockMap, sourceCache, diags);
-  return diags;
+      return { skeletons, subBlocks, pipelineProfiles };
+    },
+    analyzeTail: (c, _files, genDirs, lm) => {
+      const diags: Diagnostic[] = [];
+      analyzeTsContractDuplicates(c, genDirs, lm, sourceCache, diags);
+      analyzeUnusedPubCallers(c, genDirs, lm, diags, sourceCache);
+      analyzeTsPolicyShadows(c, genDirs, lm, sourceCache, diags);
+      analyzeTsAdapterHonesty(c, genDirs, lm, sourceCache, diags);
+      analyzeTsCodeIslands(c, genDirs, lm, sourceCache, diags);
+      analyzeTsTestHygiene(c, genDirs, lm, sourceCache, diags);
+      return diags;
+    },
+  });
 }
 
 interface ExtractedSurface {

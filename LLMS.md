@@ -29,7 +29,7 @@ Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "force_ask" | "deny" }
 
 ```toml
 [project]
-spec_version = "0.9"                 # also accepts "0.8"
+spec_version = "0.10"                # also accepts "0.9", "0.8"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"                # or "python" or "rust"
@@ -85,19 +85,22 @@ max_spec_lines = 400
 max_adapter_lines = 400
 scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 # allowlist_fingerprints = ["<64-hex-sha256>"]
-# spec_strictness = "warn"           # "standard" | "warn" | "strict" (W528–W533; docs/reference/spec-hygiene.md)
+# spec_strictness / code_strictness overrides (W528–W537; docs/reference/spec-hygiene.md & code-hygiene.md)
+# preset = "progressive"             # "none" | "progressive" | "full" | "strict"
+# clone_mode = "progressive"         # "progressive" | "all" | "off" (default floor 50 code / 25 spec, near_clone_pct 80)
+# clone_steps = [80, 70, 60, 50]
 # law_recitation = "warn"            # W528; also spec_islands (W529), domain_opacity (W530), unfactored_laws (W531)
 # example_bloat = "warn"             # W532; witness_redundancy (W533), max_example_lines, max_example_steps
-# code_strictness = "warn"           # "standard" | "warn" | "strict" (W534–W537 across TS/Py/Rust; docs/reference/code-hygiene.md)
 # policy_shadow = "warn"             # W534; also adapter_honesty (W535), code_islands (W536), test_hygiene (W537)
 # deny = ["W528", "W530"]            # promote listed codes to error consistently with --ratchet / ratchet_file
 ```
 
 ---
 
-## `canon 0.9` Language Cheat Sheet
+## `canon 0.10` Language Cheat Sheet
 
-- **Header**: `canon 0.9` (also accepts `0.8`), then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`). Split large areas using `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and single-writer `E220` boundary; forbids header clauses `E101`).
+- **Header**: `canon 0.10` (also accepts `0.9`, `0.8`), then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`). Split large areas using `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and single-writer `E220` boundary; forbids header clauses `E101`).
+- **0.10 highlights**: `[pub] const` (`E231`, usable across areas and in bounds/recursion depth), `Bytes` (`bytes_encoding`: `"base64" | "base64url" | "hex" | "raw"`, unsigned lexicographic ordering, `bytes_*` builtins), canonical `mixin` / `entity ...Mixin` (`E420`, `E331`–`E333`), policy-gated `[pub] view` + `declassify(...)` with `because` (`E341`–`E343`, 2-safety non-interference across Core ≡ TS ≡ Python ≡ Rust ≡ JSON Schema), Rust Edition 2024 `canon test` parity, `W538` reserved config key warning, and `"version": 1` witness stamps.
 - **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter`.
 - **Types**:
   - Primitives & numeric: `Unit`, `Bool`, `Int`, `Decimal(P, S)` (`decimal_from_int`, `round_decimal`, `fit_decimal`, `div_decimal`, `abs_decimal`; `E328`–`E330`), `Timestamp`, `Duration` (`Z`/`±HH:MM` strict ISO parsing), `Interval<T>` (`interval_of`, `interval_is_empty`, `interval_overlaps`, `interval_contains`, `interval_adjacent`, `interval_intersect`, `interval_span`).

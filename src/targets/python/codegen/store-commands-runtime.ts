@@ -1,12 +1,20 @@
 import type { TransactionPlan } from '../../../core/ir/plan-types.ts';
-import type { IrAction, IrArea, IrExpr, IrPat, IrPreEffect, IrQuery, IrRule } from '../../../core/ir/types.ts';
-import { visitIrEffect, visitIrExpr, visitIrOutcome } from '../../../core/ir/visit.ts';
+import type { IrPat } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { pySafeIdent } from './store-types.ts';
 
 /** Stdlib-only Python runtime helpers for `<area>_commands_canon.py` (exact prec=76 Decimal, Interval, Map, ordering). */
 export const PY_STORE_COMMANDS_RUNTIME = `
+import re as _canon_re
 _MISSING = object()
+def _canon_bytes_hex(s: str) -> bytes:
+    if not isinstance(s, str) or len(s) % 2 != 0 or _canon_re.fullmatch(r"[0-9a-fA-F]*", s) is None:
+        raise ValueError("Hex byte literal must contain an even number of ASCII hex digits")
+    return bytes.fromhex(s)
+def _canon_bytes_from_hex(s: str) -> dict[str, Any]:
+    if not isinstance(s, str) or len(s) % 2 != 0 or _canon_re.fullmatch(r"[0-9a-fA-F]*", s) is None:
+        return {"ok": False, "value": "Invalid hex string"}
+    return {"ok": True, "value": bytes.fromhex(s)}
 _CANON_DEC_CTX = _DecContext(prec=76)
 _CANON_ROUND_MODES: dict[str, str] = {
     "half_even": ROUND_HALF_EVEN,
@@ -347,74 +355,4 @@ export function compilePatternCondPy(pat: IrPat, target: string, bindings: Map<s
     case 'any_of':
       return `(${pat.items.map(it => compilePatternCondPy(it, target, bindings, txPlan)).join(' or ')})`;
   }
-}
-
-/** Computes transitive closure of local non-ghost rules/grids and helper queries called by exported commands. */
-export function collectPyStoreReachable(
-  irArea: IrArea,
-  rootActions: readonly IrAction[],
-  rootQueries: readonly IrQuery[],
-): { readonly rules: readonly IrRule[]; readonly queries: readonly IrQuery[] } {
-  const ruleMap = new Map(irArea.rules.filter(r => !r.isGhost).map(r => [r.name, r] as const));
-  const queryMap = new Map(irArea.queries.map(q => [q.name, q] as const));
-  const seenR = new Set<string>(),
-    seenQ = new Set<string>();
-  const pendingR: IrRule[] = [],
-    pendingQ: IrQuery[] = [...rootQueries];
-  for (const q of rootQueries) seenQ.add(q.name);
-  const record = (node: IrExpr): void => {
-    if (node.kind !== 'call') return;
-    const nm = node.target.name;
-    if ((node.target.kind === 'rule' || node.target.kind === 'grid') && ruleMap.has(nm) && !seenR.has(nm)) {
-      seenR.add(nm);
-      pendingR.push(ruleMap.get(nm)!);
-    } else if (node.target.kind === 'query' && queryMap.has(nm) && !seenQ.has(nm)) {
-      seenQ.add(nm);
-      pendingQ.push(queryMap.get(nm)!);
-    }
-  };
-  const walkPre = (pes: readonly IrPreEffect[]): void => {
-    for (const pe of pes) {
-      if (pe.kind === 'let_expr') visitIrExpr(pe.value, record);
-      else if (pe.kind === 'refuse') {
-        visitIrExpr(pe.condition, record);
-        visitIrExpr(pe.errorExpr, record);
-      } else if (pe.kind === 'create') {
-        if (pe.when) visitIrExpr(pe.when, record);
-        for (const f of pe.fields) visitIrExpr(f.value, record);
-      } else if (pe.kind === 'create_each') {
-        visitIrExpr(pe.iter, record);
-        for (const f of pe.fields) visitIrExpr(f.value, record);
-      } else if (pe.kind === 'choose') {
-        if (pe.domain.kind === 'in') visitIrExpr(pe.domain.iter, record);
-        if (pe.where) visitIrExpr(pe.where, record);
-      }
-    }
-  };
-  for (const a of rootActions) {
-    for (const req of a.requires) visitIrExpr(req, record);
-    walkPre(a.preEffects);
-    for (const eff of a.effects) visitIrEffect(eff, record);
-    if (a.returnExpr) visitIrExpr(a.returnExpr, record);
-  }
-  while (pendingQ.length > 0 || pendingR.length > 0) {
-    const q = pendingQ.pop();
-    if (q !== undefined) {
-      for (const req of q.requires) visitIrExpr(req, record);
-      walkPre(q.preEffects);
-      if (q.returnExpr) visitIrExpr(q.returnExpr, record);
-      continue;
-    }
-    const r = pendingR.pop()!;
-    if (r.body.kind === 'expr') visitIrExpr(r.body.expr, record);
-    else {
-      for (const sk of r.body.skips) visitIrExpr(sk.condition, record);
-      for (const br of r.body.branches) {
-        if (br.condition) visitIrExpr(br.condition, record);
-        visitIrOutcome(br.outcome, record);
-      }
-      if (r.body.otherwise) visitIrOutcome(r.body.otherwise, record);
-    }
-  }
-  return { rules: irArea.rules.filter(r => !r.isGhost && seenR.has(r.name)), queries: irArea.queries.filter(q => seenQ.has(q.name)) };
 }

@@ -127,10 +127,10 @@ function emitPyPublicPureRules(
     const params = pyParamNames.map((name, idx) => {
       const p = r.irRule.params[idx]!;
       const po = codecForType(p.type, meta);
-      return `${name}: ${wireTypePy(p.type, wireCtx, po)}`;
+      return `${name}: ${wireTypePy(p.type, wireCtx, po, meta)}`;
     });
     const ro = codecForType(r.irRule.returnType, meta);
-    const retAnn = wireTypePy(r.irRule.returnType, wireCtx, ro);
+    const retAnn = wireTypePy(r.irRule.returnType, wireCtx, ro, meta);
     const callArgs = pyParamNames.map((name, idx) => {
       const p = r.irRule.params[idx]!;
       return compilePyCodecConvertExpr(name, p.type, wireCtx, meta, codecForType(p.type, meta), 'to', oracleCtx);
@@ -233,38 +233,16 @@ function emitPyStatefulApi(
         }),
       ];
       const qCall = `${qFn}(${qArgs.join(', ')})`;
+      const ro = codecForType(iq.returnType, meta);
       if (iq.errorType.kind !== 'never') {
-        const okC = compilePyCodecConvertExpr(
-          '_qr.value',
-          iq.returnType,
-          wireCtx,
-          meta,
-          codecForType(iq.returnType, meta),
-          'from',
-          oracleCtx,
-        );
-        const errC = compilePyCodecConvertExpr(
-          '_qr.value',
-          iq.errorType,
-          wireCtx,
-          meta,
-          codecForType(iq.errorType, meta),
-          'from',
-          oracleCtx,
-        );
+        const eo = codecForType(iq.errorType, meta);
+        const okC = compilePyCodecConvertExpr('_qr.value', iq.returnType, wireCtx, meta, ro, 'from', oracleCtx);
+        const errC = compilePyCodecConvertExpr('_qr.value', iq.errorType, wireCtx, meta, eo, 'from', oracleCtx);
         lines.push(
           `    if query_input.query == ${JSON.stringify(iq.name)}: _qr = ${qCall}; return QueryOutcome(${JSON.stringify(iq.name)}, ok(${okC}) if _qr.ok else err(${errC}))`,
         );
       } else {
-        const retExpr = compilePyCodecConvertExpr(
-          qCall,
-          iq.returnType,
-          wireCtx,
-          meta,
-          codecForType(iq.returnType, meta),
-          'from',
-          oracleCtx,
-        );
+        const retExpr = compilePyCodecConvertExpr(qCall, iq.returnType, wireCtx, meta, ro, 'from', oracleCtx);
         lines.push(`    if query_input.query == ${JSON.stringify(iq.name)}: return QueryOutcome(${JSON.stringify(iq.name)}, ${retExpr})`);
       }
     }
@@ -319,9 +297,10 @@ function emitPyActionBridge(
 
   const outcomeMap = irArea.actions.map(act => {
     const ro = codecForType(act.returnType, meta);
+    const eo = codecForType(act.errorType, meta);
     const expr =
       act.errorType.kind !== 'never'
-        ? `ok(${compilePyCodecConvertExpr('out.result.value', act.returnType, wireCtx, meta, ro, 'from', oracleCtx)}) if out.result.ok else err(${compilePyCodecConvertExpr('out.result.value', act.errorType, wireCtx, meta, codecForType(act.errorType, meta), 'from', oracleCtx)})`
+        ? `ok(${compilePyCodecConvertExpr('out.result.value', act.returnType, wireCtx, meta, ro, 'from', oracleCtx)}) if out.result.ok else err(${compilePyCodecConvertExpr('out.result.value', act.errorType, wireCtx, meta, eo, 'from', oracleCtx)})`
         : compilePyCodecConvertExpr('out.result', act.returnType, wireCtx, meta, ro, 'from', oracleCtx);
     return `${JSON.stringify(act.name)}: lambda out: ActionOutcome(${JSON.stringify(act.name)}, ${expr})`;
   });

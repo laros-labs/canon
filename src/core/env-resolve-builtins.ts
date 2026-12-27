@@ -11,6 +11,7 @@ import {
   type StringFormat,
 } from './string-formats.ts';
 import { isOrdScalarType, resolveDecimalTypeExpr } from './checker/decimal-check.ts';
+import { resolveConstIntValue } from './checker/const-eval.ts';
 import { ROUNDING_MODE_TYPE, type SemType, type StringAlphabet } from './types.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from './env-state.ts';
 
@@ -30,27 +31,53 @@ function uniqueBoundKey(seenKeys: Set<string>, b: FieldInit, ownerLabel: string,
   return key;
 }
 
-export function extractConstInt(expr: Expr): number | null {
+export function extractConstInt(
+  expr: Expr,
+  constInts?: ReadonlyMap<string, number>,
+  area?: AreaEnv,
+  program?: ProgramEnv,
+): number | null {
   if (expr.kind === 'int') {
     const n = Number(expr.value);
     return Number.isSafeInteger(n) ? n : null;
   }
+  if (expr.kind === 'ref') {
+    if (expr.name.segments.length === 1) {
+      const name = expr.name.segments[0]!.name;
+      const v = constInts?.get(name) ?? (area !== undefined && program !== undefined ? resolveConstIntValue(area, program, name) : undefined);
+      return v !== undefined && Number.isSafeInteger(v) ? v : null;
+    }
+    if (expr.name.segments.length === 2 && program !== undefined) {
+      const depArea = program.areas.get(expr.name.segments[0]!.name);
+      if (depArea !== undefined) {
+        const cInfo = depArea.consts?.get(expr.name.segments[1]!.name);
+        if (cInfo?.isPub) {
+          const v = resolveConstIntValue(depArea, program, cInfo.name);
+          return v !== undefined && Number.isSafeInteger(v) ? v : null;
+        }
+      }
+    }
+  }
   if (expr.kind === 'unary' && expr.op === '-') {
     let inner = expr.operand;
     while (inner.kind === 'paren') inner = inner.inner;
-    if (inner.kind === 'int') {
-      const n = -Number(inner.value);
-      return Number.isSafeInteger(n) ? n : null;
-    }
+    const pos = extractConstInt(inner, constInts, area, program);
+    return pos !== null && Number.isSafeInteger(-pos) ? -pos : null;
   }
-  if (expr.kind === 'paren') return extractConstInt(expr.inner);
+  if (expr.kind === 'paren') return extractConstInt(expr.inner, constInts, area, program);
   return null;
 }
 
-function parseLenRange(area: AreaEnv, b: FieldInit, ownerLabel: string, diags: Diagnostic[]): { min: number; max: number } | null {
+function parseLenRange(
+  area: AreaEnv,
+  b: FieldInit,
+  ownerLabel: string,
+  diags: Diagnostic[],
+  program?: ProgramEnv,
+): { min: number; max: number } | null {
   if (b.value.kind === 'binary' && b.value.op === '..') {
-    const lo = extractConstInt(b.value.left);
-    const hi = extractConstInt(b.value.right);
+    const lo = extractConstInt(b.value.left, area.constInts, area, program);
+    const hi = extractConstInt(b.value.right, area.constInts, area, program);
     if (lo === null || hi === null || lo < 0 || lo > hi) {
       areaDiag(
         diags,
@@ -63,7 +90,7 @@ function parseLenRange(area: AreaEnv, b: FieldInit, ownerLabel: string, diags: D
     }
     return { min: lo, max: hi };
   }
-  const n = extractConstInt(b.value);
+  const n = extractConstInt(b.value, area.constInts, area, program);
   if (n === null || n < 0) {
     areaDiag(diags, area, 'E205', b.value.span, `${ownerLabel} "len" bound must be a non-negative integer or range lo..hi.`);
     return null;
@@ -74,8 +101,9 @@ function parseLenRange(area: AreaEnv, b: FieldInit, ownerLabel: string, diags: D
 function parseCollectionLenBounds(
   area: AreaEnv,
   bounds: readonly FieldInit[] | undefined,
-  ownerLabel: 'List' | 'Map',
+  ownerLabel: 'List' | 'Map' | 'Bytes',
   diags: Diagnostic[],
+  program?: ProgramEnv,
 ): { readonly min: number; readonly max: number } | undefined {
   if (bounds === undefined || bounds.length === 0) return undefined;
   let lenBounds: { readonly min: number; readonly max: number } | undefined;
@@ -84,7 +112,7 @@ function parseCollectionLenBounds(
     const key = uniqueBoundKey(seenKeys, b, ownerLabel, area, diags);
     if (key === null) continue;
     if (key === 'len') {
-      const parsed = parseLenRange(area, b, ownerLabel, diags);
+      const parsed = parseLenRange(area, b, ownerLabel, diags, program);
       if (parsed !== null) lenBounds = parsed;
     } else {
       areaDiag(diags, area, 'E205', b.span, `Unknown ${ownerLabel} bound "${key}"; expected "len".`);
@@ -93,7 +121,7 @@ function parseCollectionLenBounds(
   return lenBounds;
 }
 
-function resolveIntBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
+function resolveIntBounds(area: AreaEnv, program: ProgramEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
   let min: number | undefined;
   let max: number | undefined;
   const seenKeys = new Set<string>();
@@ -101,19 +129,19 @@ function resolveIntBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Spa
     const key = uniqueBoundKey(seenKeys, b, 'Int', area, diags);
     if (key === null) continue;
     if (key === 'min' || key === 'max') {
-      const val = extractConstInt(b.value);
+      const val = extractConstInt(b.value, area.constInts, area, program);
       if (val === null) {
-        areaDiag(diags, area, 'E205', b.value.span, `Int "${key}" bound must be an integer literal.`);
+        areaDiag(diags, area, 'E205', b.value.span, `Int "${key}" bound must be an integer literal or Int const.`);
       } else if (key === 'min') {
         min = val;
       } else {
         max = val;
       }
     } else if (key === 'range' && b.value.kind === 'binary' && b.value.op === '..') {
-      const lo = extractConstInt(b.value.left);
-      const hi = extractConstInt(b.value.right);
+      const lo = extractConstInt(b.value.left, area.constInts, area, program);
+      const hi = extractConstInt(b.value.right, area.constInts, area, program);
       if (lo === null || hi === null) {
-        areaDiag(diags, area, 'E205', b.value.span, 'Int "range" bounds must be integer literals.');
+        areaDiag(diags, area, 'E205', b.value.span, 'Int "range" bounds must be integer literals or Int consts.');
       } else {
         min = lo;
         max = hi;
@@ -130,7 +158,7 @@ function resolveIntBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Spa
   return { kind: 'refined', base: 'int', min: effMin, max: effMax };
 }
 
-function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
+function resolveStringBounds(area: AreaEnv, program: ProgramEnv, bounds: readonly FieldInit[], span: Span, diags: Diagnostic[]): SemType {
   let minLen = 0;
   let maxLen = Number.MAX_SAFE_INTEGER;
   let alphabet: StringAlphabet | undefined;
@@ -143,7 +171,7 @@ function resolveStringBounds(area: AreaEnv, bounds: readonly FieldInit[], span: 
     const key = uniqueBoundKey(seenKeys, b, 'String', area, diags);
     if (key === null) continue;
     if (key === 'len') {
-      const parsed = parseLenRange(area, b, 'String', diags);
+      const parsed = parseLenRange(area, b, 'String', diags, program);
       if (parsed !== null) {
         minLen = parsed.min;
         maxLen = parsed.max;
@@ -288,17 +316,22 @@ export function resolveBuiltinType(
     case 'Set':
       checkNoBounds();
       return checkArgCount(1) ? { kind: 'set', elem: resolveArg(0) } : { kind: 'error' };
+    case 'Bytes': {
+      checkArgCount(0);
+      const lenBounds = parseCollectionLenBounds(area, bounds, 'Bytes', diags, program);
+      return lenBounds !== undefined ? { kind: 'bytes', lenBounds } : { kind: 'bytes' };
+    }
     case 'List': {
       if (!checkArgCount(1)) return { kind: 'error' };
       const elem = resolveArg(0);
-      const lenBounds = parseCollectionLenBounds(area, bounds, 'List', diags);
+      const lenBounds = parseCollectionLenBounds(area, bounds, 'List', diags, program);
       return lenBounds !== undefined ? { kind: 'list', elem, lenBounds } : { kind: 'list', elem };
     }
     case 'Map': {
       if (!checkArgCount(2)) return { kind: 'error' };
       const key = resolveArg(0);
       const value = resolveArg(1);
-      const lenBounds = parseCollectionLenBounds(area, bounds, 'Map', diags);
+      const lenBounds = parseCollectionLenBounds(area, bounds, 'Map', diags, program);
       return lenBounds !== undefined ? { kind: 'map', key, value, lenBounds } : { kind: 'map', key, value };
     }
     case 'RoundingMode':
@@ -321,10 +354,10 @@ export function resolveBuiltinType(
     }
     case 'Int':
       checkArgCount(0);
-      return bounds === undefined || bounds.length === 0 ? { kind: 'int' } : resolveIntBounds(area, bounds, span, diags);
+      return bounds === undefined || bounds.length === 0 ? { kind: 'int' } : resolveIntBounds(area, program, bounds, span, diags);
     case 'String':
       checkArgCount(0);
-      return bounds === undefined || bounds.length === 0 ? { kind: 'string' } : resolveStringBounds(area, bounds, span, diags);
+      return bounds === undefined || bounds.length === 0 ? { kind: 'string' } : resolveStringBounds(area, program, bounds, span, diags);
     default:
       return { kind: 'error' };
   }

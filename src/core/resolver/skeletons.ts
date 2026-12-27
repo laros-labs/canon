@@ -113,6 +113,68 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
         break;
       }
 
+      case 'ConstDecl': {
+        if (area.consts?.has(decl.name.name)) {
+          addDiag(diags, 'E202', fileForSpan(area, decl.name.span), decl.name.span, `Duplicate const "${decl.name.name}".`, {
+            area: area.areaName,
+          });
+          break;
+        }
+        area.consts?.set(decl.name.name, {
+          name: decl.name.name,
+          area: area.areaName,
+          isPub: decl.isPub === true,
+          type: { kind: 'error' },
+          decl,
+        });
+        break;
+      }
+
+      case 'MixinDecl': {
+        if (area.mixins?.has(decl.name.name)) {
+          addDiag(diags, 'E202', fileForSpan(area, decl.name.span), decl.name.span, `Duplicate mixin "${decl.name.name}".`, {
+            area: area.areaName,
+          });
+          break;
+        }
+        area.mixins?.set(decl.name.name, {
+          name: decl.name.name,
+          area: area.areaName,
+          isPub: decl.isPub === true,
+          decl,
+          fields: new Map(),
+        });
+        break;
+      }
+
+      case 'ViewDecl': {
+        if (area.views?.has(decl.name.name)) {
+          addDiag(diags, 'E202', fileForSpan(area, decl.name.span), decl.name.span, `Duplicate view "${decl.name.name}".`, {
+            area: area.areaName,
+          });
+          break;
+        }
+        const outputFields = new Map<string, SemType>();
+        area.views?.set(decl.name.name, {
+          name: decl.name.name,
+          area: area.areaName,
+          isPub: decl.isPub === true,
+          sourceType: { kind: 'error' },
+          params: [],
+          outputFields,
+          wireNames: new Map(),
+          decl,
+        });
+        addType(decl.name.name, {
+          area: area.areaName,
+          name: decl.name.name,
+          semType: { kind: 'record', area: area.areaName, name: decl.name.name, fields: outputFields },
+          span: decl.name.span,
+          decl,
+        });
+        break;
+      }
+
       case 'TypeDecl': {
         if (decl.def.kind === 'opaque') {
           addType(decl.name.name, {

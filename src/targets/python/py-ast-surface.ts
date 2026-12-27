@@ -269,7 +269,11 @@ def jaccard(a, b):
   inter = sum(min(c, b.get(g, 0)) for g, c in a.items())
   uni = sum(max(c, b.get(g, 0)) for g, c in a.items()) + sum(c for g, c in b.items() if g not in a)
   return 0.0 if uni == 0 else inter / uni
+def is_low_entropy_template(shingles):
+  tot = sum(shingles.values())
+  return tot > 10 and (max(shingles.values()) / tot) > 0.65
 def find_near_clones(skels, allow, min_sim=0.85, min_ratio=0.75):
+  skels = [s for s in skels if not is_low_entropy_template(s["shingles"])]
   posts, out, seen = {}, [], set()
   for i, s in enumerate(skels):
     for g in s["shingles"]: posts.setdefault(g, []).append(i)
@@ -462,45 +466,50 @@ def run_hygiene_reuse(pl):
     buckets = {}
     for s in skels: buckets.setdefault(s["key"], []).append(s)
     if not run_reuse:
-      groups, has_allow = [], bool(allow)
-      for b in buckets.values():
-        if len(b) < 2: continue
-        b.sort(key=lambda s: (s["file"], s["line"]))
-        local_groups = []
-        for cand in b:
-          placed = False
-          for grp in local_groups:
-            anc = grp[0]
-            overlap = anc["file"] == cand["file"] and not (anc["endLine"] < cand["line"] or cand["endLine"] < anc["line"])
-            if not overlap and not allow_pair(anc["file"], anc["name"], cand["file"], cand["name"], allow):
-              if has_allow and placed and len(grp) > 1: continue
-              grp.append(cand)
-              placed = True
-              if not has_allow: break
-          if not placed and has_allow:
+      steps = pl.get("cloneSteps") or [min_nodes]
+      near_thresh = pl.get("nearCloneThreshold")
+      has_allow = bool(allow)
+      def _scan_tier(tier_min):
+        t_skels = [s for s in skels if s["nodeCount"] >= tier_min]
+        t_buckets = {}
+        for s in t_skels: t_buckets.setdefault(s["key"], []).append(s)
+        groups = []
+        for b in t_buckets.values():
+          if len(b) < 2: continue
+          b.sort(key=lambda s: (s["file"], s["line"]))
+          local_groups = []
+          for cand in b:
+            placed = False
             for grp in local_groups:
-              peer = next((m for m in grp[1:] if not (m["file"] == cand["file"] and not (m["endLine"] < cand["line"] or cand["endLine"] < m["line"])) and not allow_pair(m["file"], m["name"], cand["file"], cand["name"], allow)), None)
-              if peer is not None:
-                local_groups.append([peer, cand])
-                placed = True
-                break
-          if not placed: local_groups.append([cand])
-        for grp in local_groups:
-          if len(grp) >= 2: groups.append(grp)
-      groups.sort(key=lambda g: (-g[0]["nodeCount"], -len(g), g[0]["file"], g[0]["line"]))
+              anc = grp[0]
+              overlap = anc["file"] == cand["file"] and not (anc["endLine"] < cand["line"] or cand["endLine"] < anc["line"])
+              if not overlap and not allow_pair(anc["file"], anc["name"], cand["file"], cand["name"], allow):
+                if has_allow and placed and len(grp) > 1: continue
+                grp.append(cand); placed = True
+                if not has_allow: break
+            if not placed and has_allow:
+              for grp in local_groups:
+                peer = next((m for m in grp[1:] if not (m["file"] == cand["file"] and not (m["endLine"] < cand["line"] or cand["endLine"] < m["line"])) and not allow_pair(m["file"], m["name"], cand["file"], cand["name"], allow)), None)
+                if peer is not None: local_groups.append([peer, cand]); placed = True; break
+            if not placed: local_groups.append([cand])
+          for grp in local_groups:
+            if len(grp) >= 2: groups.append(grp)
+        groups.sort(key=lambda g: (-g[0]["nodeCount"], -len(g), g[0]["file"], g[0]["line"]))
+        near = find_near_clones(t_skels, allow, near_thresh) if near_thresh is not None else []
+        return groups, near
+      active_tier, groups, near = steps[-1], [], []
+      for t_min in steps:
+        groups, near = _scan_tier(t_min)
+        if groups or near: active_tier = t_min; break
+      tag = f" [tier >= {active_tier} nodes, floor {min_nodes}]" if active_tier > min_nodes else ""
       for grp in groups:
         a = grp[0]
         peers = ", ".join(f'"{m["name"]}" in "{m["file"]}:{m["line"]}"' for m in grp[1:4])
-        if len(grp) == 2:
-          msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {peers}.'
-        else:
-          more = f', and {len(grp) - 4} more' if len(grp) > 4 else ''
-          msg = f'Duplicate AST skeleton ({a["nodeCount"]} nodes, {len(grp)} occurrences): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {peers}{more}.'
-        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": msg, "cloneMembers": [f"{m['file']}::{m['name']}" for m in grp]})
-      near_thresh = pl.get("nearCloneThreshold")
-      if near_thresh is not None:
-        for sim, a, b in find_near_clones(skels, allow, near_thresh):
-          diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": f'Near-duplicate AST skeleton ({round(sim * 100)}% similar, {a["nodeCount"]}/{b["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" resembles "{b["name"]}" in "{b["file"]}:{b["line"]}".', "cloneMembers": [f"{a['file']}::{a['name']}", f"{b['file']}::{b['name']}"]})
+        more = f', and {len(grp) - 4} more' if len(grp) > 4 else ''
+        occ = "" if len(grp) == 2 else f", {len(grp)} occurrences"
+        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": f'Duplicate AST skeleton ({a["nodeCount"]} nodes{occ}): "{a["name"]}" in "{a["file"]}:{a["line"]}" matches {peers}{more}.{tag}', "cloneMembers": [f"{m['file']}::{m['name']}" for m in grp]})
+      for sim, a, b in near:
+        diags.append({"code": "W515", "severity": "warning", "file": a["file"], "line": a["line"], "col": 1, "endLine": a["endLine"], "endCol": 1, "message": f'Near-duplicate AST skeleton ({round(sim * 100)}% similar, {a["nodeCount"]}/{b["nodeCount"]} nodes): "{a["name"]}" in "{a["file"]}:{a["line"]}" resembles "{b["name"]}" in "{b["file"]}:{b["line"]}".{tag}', "cloneMembers": [f"{a['file']}::{a['name']}", f"{b['file']}::{b['name']}"]})
     else:
       code = "E709" if pl.get("forbidReimplementation") else "W515"
       sev = "error" if pl.get("forbidReimplementation") else "warning"

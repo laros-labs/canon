@@ -1,6 +1,6 @@
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
-import { unwrapType } from '../../../core/types.ts';
+import { unwrapType, type SemType } from '../../../core/types.ts';
 import { compileCallIrExpr, compileCtorRef } from './calls.ts';
 import { cloneCompileCtx, compareFnExprForType, hasIdentUsage, nextTmp, type CompileContext } from './context.ts';
 import { compileBinaryIrExpr, PREC_LOWEST, PREC_OR, PREC_POSTFIX, PREC_TERNARY, PREC_UNARY, wrapPrec } from './expr-binary.ts';
@@ -9,6 +9,43 @@ import { compileMatchStatements } from './expr-match.ts';
 import { compileCombinatorExpr, compileDecimalLiteralExpr, isDecimalSemType } from './expr-v09.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, vName } from './names.ts';
 import { compileRuntimeRefinementCheck } from './refinements.ts';
+
+function bindCompItemCtx(
+  item: string,
+  itemType: SemType,
+  ctx: CompileContext,
+): { readonly itemVar: string; readonly subCtx: CompileContext } {
+  const itemVar = vName(item);
+  return {
+    itemVar,
+    subCtx: {
+      ...ctx,
+      vars: new Map(ctx.vars).set(item, itemVar),
+      varTypes: new Map(ctx.varTypes).set(item, itemType),
+    },
+  };
+}
+
+function emitCompWhereLoop(
+  itemVar: string,
+  iterCode: string,
+  whereCode: string,
+  pushExpr: string,
+  elemTypeTs: string,
+  usageText: string,
+): string {
+  const voidItem = hasIdentUsage(usageText, itemVar) ? '' : `void ${itemVar}; `;
+  return `(() => { const _out: (${elemTypeTs})[] = []; for (const ${itemVar} of ${iterCode}) { ${voidItem}if (${whereCode}) { _out.push(${pushExpr}); } } return _out; })()`;
+}
+
+function wrapRecordRefinement(lit: string, type: SemType, ctx: CompileContext): string {
+  const ru = unwrapType(type);
+  if (ru.kind === 'record' && ru.where !== undefined && ru.name !== undefined) {
+    const tsName = ctx.tsNameByKey.get(typeKey(ru.area ?? ctx.area.areaName, ru.name)) ?? sanitizeIdent(ru.name);
+    return `((_rec: ${tsName}): ${tsName} => { checkRefinement(wf_${tsName}(_rec), ${JSON.stringify(`Record invariant failed for ${ru.name}`)}); return _rec; })(${lit})`;
+  }
+  return lit;
+}
 
 /** Compiles a lowered `IrExpr` node into a TypeScript expression string. */
 export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PREC_LOWEST): string {
@@ -65,24 +102,12 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
     }
     case 'record_lit': {
       const props = expr.fields.map(f => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
-      const lit = `{ ${props.join(', ')} }`;
-      const ru = unwrapType(expr.type);
-      if (ru.kind === 'record' && ru.where !== undefined && ru.name !== undefined) {
-        const tsName = ctx.tsNameByKey.get(typeKey(ru.area ?? ctx.area.areaName, ru.name)) ?? sanitizeIdent(ru.name);
-        return `((_rec: ${tsName}): ${tsName} => { checkRefinement(wf_${tsName}(_rec), ${JSON.stringify(`Record invariant failed for ${ru.name}`)}); return _rec; })(${lit})`;
-      }
-      return lit;
+      return wrapRecordRefinement(`{ ${props.join(', ')} }`, expr.type, ctx);
     }
     case 'record_update': {
       const baseCode = compileIrExpr(expr.target, ctx);
       const updates = expr.fields.map(f => `${f.name}: ${compileIrExpr(f.value, ctx)}`);
-      const upd = `{ ...${baseCode}, ${updates.join(', ')} }`;
-      const ru = unwrapType(expr.type);
-      if (ru.kind === 'record' && ru.where !== undefined && ru.name !== undefined) {
-        const tsName = ctx.tsNameByKey.get(typeKey(ru.area ?? ctx.area.areaName, ru.name)) ?? sanitizeIdent(ru.name);
-        return `((_rec: ${tsName}): ${tsName} => { checkRefinement(wf_${tsName}(_rec), ${JSON.stringify(`Record invariant failed for ${ru.name}`)}); return _rec; })(${upd})`;
-      }
-      return upd;
+      return wrapRecordRefinement(`{ ...${baseCode}, ${updates.join(', ')} }`, expr.type, ctx);
     }
     case 'set_lit': {
       if (expr.elements.length === 0) {
@@ -102,12 +127,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
     case 'map_of': {
       if (expr.comp !== undefined) {
         const c = expr.comp;
-        const itemVar = vName(c.item);
-        const subVars = new Map(ctx.vars);
-        subVars.set(c.item, itemVar);
-        const subTypes = new Map(ctx.varTypes);
-        subTypes.set(c.item, c.itemType);
-        const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+        const { itemVar, subCtx } = bindCompItemCtx(c.item, c.itemType, ctx);
         const iterCode = compileIrExpr(c.iter, ctx, c.where !== undefined ? PREC_LOWEST : PREC_POSTFIX);
         const kCode = compileIrExpr(c.key, subCtx);
         const vCode = compileIrExpr(c.value, subCtx);
@@ -115,8 +135,7 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
         const cmp = compareFnExprForType(expr.keyType, ctx);
         if (c.where !== undefined) {
           const wCode = compileIrExpr(c.where, subCtx);
-          const voidItem = hasIdentUsage(`${wCode}\n${kCode}\n${vCode}`, itemVar) ? '' : `void ${itemVar}; `;
-          return `canonSortEntries((() => { const _out: (${pairTs})[] = []; for (const ${itemVar} of ${iterCode}) { ${voidItem}if (${wCode}) { _out.push([${kCode}, ${vCode}] as const); } } return _out; })(), ${cmp})`;
+          return `canonSortEntries(${emitCompWhereLoop(itemVar, iterCode, wCode, `[${kCode}, ${vCode}] as const`, pairTs, `${wCode}\n${kCode}\n${vCode}`)}, ${cmp})`;
         }
         const voidItem = hasIdentUsage(`${kCode}\n${vCode}`, itemVar) ? '' : `void ${itemVar}; `;
         return `canonSortEntries(${iterCode}.map((${itemVar}) => { ${voidItem}return [${kCode}, ${vCode}] as const; }), ${cmp})`;
@@ -207,19 +226,13 @@ export function compileIrExpr(expr: IrExpr, ctx: CompileContext, parentPrec = PR
       return `((_xs: readonly (${itemTs})[]) => { let _acc: ${tsName} = BOTTOM_${tsName}; for (const ${itemVar} of _xs) { ${voidItem}const _v: ${tsName} = ${bodyCode}; _acc = ${step}; } return _acc; })(${iterCode})`;
     }
     case 'list_comp': {
-      const itemVar = vName(expr.item);
-      const subVars = new Map(ctx.vars);
-      subVars.set(expr.item, itemVar);
-      const subTypes = new Map(ctx.varTypes);
-      subTypes.set(expr.item, expr.itemType);
-      const subCtx = cloneCompileCtx(ctx, { vars: subVars, varTypes: subTypes });
+      const { itemVar, subCtx } = bindCompItemCtx(expr.item, expr.itemType, ctx);
       const iterCode = compileIrExpr(expr.iter, ctx, expr.where !== undefined ? PREC_LOWEST : PREC_POSTFIX);
       const bodyCode = compileIrExpr(expr.expr, subCtx);
       const resT = resolveTypeNameTS(expr.expr.type, ctx);
       if (expr.where !== undefined) {
         const whereCode = compileIrExpr(expr.where, subCtx);
-        const voidItem = hasIdentUsage(`${whereCode}\n${bodyCode}`, itemVar) ? '' : `void ${itemVar}; `;
-        return `(() => { const _out: (${resT})[] = []; for (const ${itemVar} of ${iterCode}) { ${voidItem}if (${whereCode}) { _out.push(${bodyCode}); } } return _out; })()`;
+        return emitCompWhereLoop(itemVar, iterCode, whereCode, bodyCode, resT, `${whereCode}\n${bodyCode}`);
       }
       return `${iterCode}.map((${itemVar}) => ${bodyCode})`;
     }

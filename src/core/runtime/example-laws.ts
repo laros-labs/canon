@@ -1,10 +1,8 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
-import { evalIrBuiltin } from '../eval/builtins.ts';
 import { enumerateFiniteValues } from '../eval/enumerate.ts';
 import type { EvalIrExprFn } from '../eval/hints.ts';
-import { evalIrBinary } from '../eval/ir-binary.ts';
-import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
-import { matchIrPattern } from '../eval/patterns.ts';
+import { createOverlayIrEvaluator } from './pre-effects.ts';
+import { evalPureExpr } from '../eval/ir-exec.ts';
 import { checkValueMatchesType as evalCheckType } from '../eval/refinement.ts';
 import {
   canonValueEquals,
@@ -16,11 +14,9 @@ import {
 } from '../eval/values.ts';
 import type { IrArea, IrExample, IrExpr, IrLaw, IrQuantItem } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
-import { evalClosureExpr, evalMapOfIrExpr } from '../eval/builtins-v06.ts';
-import { negDecimal } from '../eval/decimal.ts';
-import { evalCombinatorExpr } from '../eval/eval-v09.ts';
+import { evalMapOfIrExpr } from '../eval/builtins-v06.ts';
 import { evalV08BuiltinIrExpr } from '../eval/builtins-v08.ts';
-import { unwrapType, type SemType } from '../types.ts';
+import { unwrapType } from '../types.ts';
 import { makeStateReaderHooks, type RuntimeEntityPool, type RuntimeState } from './types.ts';
 
 interface TemporalSubExpr {
@@ -94,138 +90,82 @@ function makeLawEvaluator(
   nextHooks: StateReaderHooks,
   mem: ReadonlyMap<IrExpr, boolean>,
 ): EvalIrExprFn {
-  const evalLaw: EvalIrExprFn = (expr, env, irArea, area, program, selfVal, depth = 0, stateReader, expectedHint) => {
-    if (depth > 256) throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
-    if (!hasStepOrTemporal(expr)) {
-      return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
-    }
-    const ev = (e: IrExpr, nextEnv: ReadonlyMap<string, CanonValue> = env, hint?: SemType): CanonValue =>
-      evalLaw(e, nextEnv, irArea, area, program, selfVal, depth + 1, stateReader, hint);
-
-    switch (expr.kind) {
-      case 'paren':
-        return ev(expr.inner, env, expectedHint);
-      case 'labeled':
-        return ev(expr.expr, env, expectedHint);
-      case 'unchanged_all':
-        return { kind: 'bool', value: runtimeStatesEqual(prevState, nextState) };
-      case 'unary': {
-        const v = ev(expr.operand);
-        if (expr.op === 'not') {
-          if (v.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
-          return { kind: 'bool', value: !v.value };
-        }
-        if (v.kind === 'duration') return { kind: 'duration', ticks: -v.ticks };
-        if (v.kind === 'decimal') return negDecimal(v);
-        if (v.kind !== 'int') throw new EvalAbortError('Unary - requires int, decimal, or duration.');
-        return { kind: 'int', value: -v.value };
+  return createOverlayIrEvaluator({
+    shouldOverlay: hasStepOrTemporal,
+    argPrefix: '__law_arg_',
+    exhaustMsg: 'Non-exhaustive match in law.',
+    onLetBound: (boundVal, letExpr, area, program, depth, stateReader) => {
+      if (letExpr.needsRefinement && letExpr.declaredType !== undefined) {
+        const r = evalCheckType(boundVal, letExpr.declaredType, area, program, stateReader, undefined, (w, owner, prog, sv, h) =>
+          evalPureExpr(w, new Map(), owner, prog, sv, depth + 1, { kind: 'bool' }, h),
+        );
+        if (!r.ok) throw new EvalAbortError(`let ${letExpr.name}: ${r.message}`);
       }
-      case 'binary':
-        return evalIrBinary(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
-      case 'if': {
-        const c = ev(expr.cond);
-        if (c.kind !== 'bool') throw new EvalAbortError('if condition must be Bool.');
-        return c.value ? ev(expr.thenExpr, env, expectedHint) : ev(expr.elseExpr, env, expectedHint);
-      }
-      case 'let': {
-        const boundVal = ev(expr.value, env, expr.declaredType);
-        if (expr.needsRefinement && expr.declaredType !== undefined) {
-          const r = evalCheckType(boundVal, expr.declaredType, area, program, stateReader, undefined, (w, owner, prog, sv, h) =>
-            evalPureExpr(w, new Map(), owner, prog, sv, depth + 1, { kind: 'bool' }, h),
-          );
-          if (!r.ok) throw new EvalAbortError(`let ${expr.name}: ${r.message}`);
-        }
-        const nextEnv = new Map(env);
-        nextEnv.set(expr.name, boundVal);
-        return ev(expr.body, nextEnv, expectedHint);
-      }
-      case 'quantified': {
-        const iterVal = ev(expr.iter);
-        if (iterVal.kind !== 'set' && iterVal.kind !== 'list') throw new EvalAbortError('Quantifier expects Set or List.');
-        const isAll = expr.quantifier === 'all';
-        const nextEnv = new Map(env);
-        for (const item of iterVal.elements) {
-          nextEnv.set(expr.item, item);
-          const b = ev(expr.body, nextEnv);
-          if (b.kind !== 'bool') throw new EvalAbortError('Quantifier body must be Bool.');
-          if (isAll ? !b.value : b.value) return { kind: 'bool', value: !isAll };
-        }
-        return { kind: 'bool', value: isAll };
-      }
-      case 'match': {
-        const scrVal = ev(expr.scrutinee);
-        for (const arm of expr.arms) {
-          const matched = matchIrPattern(arm.pattern, scrVal);
-          if (matched !== null) {
-            const nextEnv = new Map(env);
-            for (const [k, v] of matched) nextEnv.set(k, v);
-            return ev(arm.expr, nextEnv, expectedHint);
-          }
-        }
-        throw new EvalAbortError('Non-exhaustive match in law.');
-      }
-      case 'builtin':
-      case 'call': {
-        const bName = expr.kind === 'builtin' ? expr.name : expr.target.kind === 'builtin' ? expr.target.name : '';
-        if (bName === 'next') return evalLaw(expr.args[0]!, env, irArea, area, program, selfVal, depth + 1, nextHooks, expectedHint);
-        if (bName === 'once' || bName === 'historically') return { kind: 'bool', value: mem.get(expr.args[0]!) ?? false };
-        if (bName === 'unchanged') {
-          for (const a of expr.args) {
-            if (a.kind === 'state_field') {
-              if (!canonValueEquals(prevState.state.get(a.field)!, nextState.state.get(a.field)!)) return { kind: 'bool', value: false };
-            } else if (a.kind === 'type_ref') {
-              const u = unwrapType(a.type);
-              if (u.kind === 'entity' && !entityPoolsEqual(prevState.entities.get(u.name), nextState.entities.get(u.name))) {
-                return { kind: 'bool', value: false };
-              }
-            } else {
-              const h = ev(a);
-              if (
-                h.kind === 'handle' &&
-                !fieldMapsEqual(prevState.entities.get(h.entityKind)?.live.get(h.id), nextState.entities.get(h.entityKind)?.live.get(h.id))
-              ) {
-                return { kind: 'bool', value: false };
-              }
+    },
+    handleSpecialBuiltin: (bName, expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint, evalLaw) => {
+      const ev = (e: IrExpr) => evalLaw(e, env, irArea, area, program, selfVal, depth + 1, stateReader);
+      if (bName === 'next') return evalLaw(expr.args[0]!, env, irArea, area, program, selfVal, depth + 1, nextHooks, expectedHint);
+      if (bName === 'once' || bName === 'historically') return { kind: 'bool', value: mem.get(expr.args[0]!) ?? false };
+      if (bName === 'unchanged') {
+        for (const a of expr.args) {
+          if (a.kind === 'state_field') {
+            if (!canonValueEquals(prevState.state.get(a.field)!, nextState.state.get(a.field)!)) return { kind: 'bool', value: false };
+          } else if (a.kind === 'type_ref') {
+            const u = unwrapType(a.type);
+            if (u.kind === 'entity' && !entityPoolsEqual(prevState.entities.get(u.name), nextState.entities.get(u.name))) {
+              return { kind: 'bool', value: false };
+            }
+          } else {
+            const h = ev(a);
+            if (
+              h.kind === 'handle' &&
+              !fieldMapsEqual(
+                prevState.entities.get(h.entityKind)?.live.get(h.id),
+                nextState.entities.get(h.entityKind)?.live.get(h.id),
+              )
+            ) {
+              return { kind: 'bool', value: false };
             }
           }
-          return { kind: 'bool', value: true };
         }
-        if (bName !== '')
-          return evalIrBuiltin(bName, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalLaw);
-        if (expr.kind === 'call') {
-          if (expr.target.kind === 'union_variant') {
-            return {
-              kind: 'union',
-              typeName: expr.target.typeName ?? '',
-              variant: expr.target.name,
-              ordinal: expr.target.ordinal ?? 0,
-              args: expr.args.map((a, i) => ev(a, env, expr.target.kind === 'union_variant' ? expr.target.paramTypes[i] : undefined)),
-            };
-          }
-          const subEnv = new Map(env);
-          const dummyArgs: IrExpr[] = expr.args.map((a, i) => {
-            const name = `__law_arg_${i}`;
-            subEnv.set(name, ev(a, env, expr.target.paramTypes[i]));
-            return { kind: 'local', name, type: a.type, span: a.span };
-          });
-          return evalIrExpr({ ...expr, args: dummyArgs }, subEnv, irArea, area, program, selfVal, depth + 1, stateReader, expectedHint);
-        }
-        return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
+        return { kind: 'bool', value: true };
       }
-      case 'terminal':
-      case 'join_over':
-        return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalLaw });
-      case 'closure':
-        return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
-      case 'combinator':
-        return evalCombinatorExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
-      case 'map_of':
-        return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
-      default:
-        return evalIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
-    }
-  };
-  return evalLaw;
+      return null;
+    },
+    handleUnionVariant: (t, expr, ev) => ({
+      kind: 'union',
+      typeName: t.typeName ?? '',
+      variant: t.name,
+      ordinal: t.ordinal ?? 0,
+      args: expr.args.map((a, i) => ev(a, undefined, t.paramTypes[i])),
+    }),
+    handleExtraNode: (expr, env, irArea, area, program, selfVal, depth, stateReader, _hint, evalLaw, ev) => {
+      switch (expr.kind) {
+        case 'unchanged_all':
+          return { kind: 'bool', value: runtimeStatesEqual(prevState, nextState) };
+        case 'quantified': {
+          const iterVal = ev(expr.iter);
+          if (iterVal.kind !== 'set' && iterVal.kind !== 'list') throw new EvalAbortError('Quantifier expects Set or List.');
+          const isAll = expr.quantifier === 'all';
+          const nextEnv = new Map(env);
+          for (const item of iterVal.elements) {
+            nextEnv.set(expr.item, item);
+            const b = ev(expr.body, nextEnv);
+            if (b.kind !== 'bool') throw new EvalAbortError('Quantifier body must be Bool.');
+            if (isAll ? !b.value : b.value) return { kind: 'bool', value: !isAll };
+          }
+          return { kind: 'bool', value: isAll };
+        }
+        case 'terminal':
+        case 'join_over':
+          return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalLaw });
+        case 'map_of':
+          return evalMapOfIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalLaw);
+        default:
+          return null;
+      }
+    },
+  });
 }
 
 /** Creates initial temporal memory (`once`/`historically`) for `[reachable]` laws in `irArea`. */

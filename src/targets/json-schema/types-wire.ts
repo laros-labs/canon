@@ -6,6 +6,7 @@
 import { codecForType, codecForTypeEntry, type AppCodecMeta } from '../../core/app-codec.ts';
 import {
   mergeCodecOptions,
+  resolveCodecBytesEncoding,
   resolveFieldOptionMode,
   resolveWireFieldName,
   resolveWireMemberName,
@@ -106,6 +107,37 @@ export function decimalRegex(precision: number, scale: number): string {
 export function decimalSchemaForCodec(precision: number, scale: number, opts: CodecOptions): JsonSchemaObj {
   if (opts.decimal === 'number') return { type: 'number' };
   return { type: 'string', pattern: decimalRegex(precision, scale) };
+}
+
+/** Lowers `Bytes` / `Bytes(len: ...)` honoring `codec.bytes_encoding` and `codec.wire`. */
+export function bytesSchemaForCodec(
+  lenBounds: { readonly min: number; readonly max: number } | undefined,
+  opts: CodecOptions,
+): JsonSchemaObj {
+  const enc = resolveCodecBytesEncoding(opts);
+  if (enc === 'base64') {
+    const schema: JsonSchemaObj = { type: 'string', contentEncoding: 'base64' };
+    if (lenBounds !== undefined) {
+      if (lenBounds.min > 0) schema.minLength = Math.ceil(lenBounds.min / 3) * 4;
+      if (lenBounds.max < Number.MAX_SAFE_INTEGER) schema.maxLength = Math.ceil(lenBounds.max / 3) * 4;
+    }
+    return schema;
+  }
+  if (enc === 'base64url') {
+    const schema: JsonSchemaObj = { type: 'string', contentEncoding: 'base64url' };
+    if (lenBounds !== undefined) {
+      if (lenBounds.min > 0) schema.minLength = Math.ceil((lenBounds.min * 4) / 3);
+      if (lenBounds.max < Number.MAX_SAFE_INTEGER) schema.maxLength = Math.ceil((lenBounds.max * 4) / 3);
+    }
+    return schema;
+  }
+  if (enc === 'raw') return { type: 'string', contentEncoding: 'binary' };
+  const schema: JsonSchemaObj = { type: 'string', pattern: '^[0-9a-fA-F]*$' };
+  if (lenBounds !== undefined) {
+    if (lenBounds.min > 0) schema.minLength = lenBounds.min * 2;
+    if (lenBounds.max < Number.MAX_SAFE_INTEGER) schema.maxLength = lenBounds.max * 2;
+  }
+  return schema;
 }
 
 /** Lowers `Timestamp` / `Duration` honoring `codec.temporal` and `codec.wire`. */

@@ -10,6 +10,7 @@ import type { CodecOptions } from '../../core/config-codec.ts';
 import { normalizeFamilyAreaFeatures } from '../../core/config-codegen-family.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
+import { joinDir, scopeProgramAreas } from '../../core/target.ts';
 import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
@@ -89,11 +90,6 @@ function normalizeRustFeatures(raw: unknown, label = 'Rust target "features"'): 
 
 const normalizeRustAreaFeatures = (raw: unknown): ReadonlyMap<string, readonly RustFeature[]> =>
   normalizeFamilyAreaFeatures(raw, 'Rust', normalizeRustFeatures);
-
-function joinDir(dir: string, file: string): string {
-  const clean = dir.replace(/\/+$/, '');
-  return clean.length > 0 ? `${clean}/${file}` : file;
-}
 
 function resolveOptions(options?: RustFamilyCompileOptions | Readonly<Record<string, unknown>>): {
   readonly codegen: RustFamilyCodegenConfig;
@@ -232,7 +228,7 @@ export function compileRustFamily(
 
   if (plan.emit_store) {
     const storeAreas = new Set(areasByFeature.get('store')!.map(a => a.areaName));
-    const storeProgram = storeAreas.size === program.areaOrder.length ? program : { ...program, areaOrder: program.areaOrder.filter(a => storeAreas.has(a.areaName)) };
+    const storeProgram = scopeProgramAreas(program, storeAreas);
     const storeCfg: Record<string, unknown> = {
       ...(resolved.outDir ? { out_dir: resolved.outDir } : {}),
       ...(resolved.codegen.areas !== undefined ? { areas: resolved.codegen.areas } : {}),

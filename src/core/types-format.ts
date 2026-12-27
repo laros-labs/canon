@@ -38,6 +38,8 @@ export function formatSemType(t: SemType, seen?: ReadonlySet<string>): string {
       return 'Duration';
     case 'string':
       return 'String';
+    case 'bytes':
+      return t.lenBounds !== undefined ? `Bytes(len: ${t.lenBounds.min}..${t.lenBounds.max})` : 'Bytes';
     case 'state':
       return 'state';
     case 'any_result':
@@ -109,6 +111,12 @@ export function typeEquals(a: SemType, b: SemType, seen?: ReadonlySet<string>): 
     case 'state':
     case 'any_result':
       return true;
+    case 'bytes': {
+      const other = b as typeof a;
+      if (a.lenBounds === undefined && other.lenBounds === undefined) return true;
+      if (a.lenBounds === undefined || other.lenBounds === undefined) return false;
+      return a.lenBounds.min === other.lenBounds.min && a.lenBounds.max === other.lenBounds.max;
+    }
     case 'type_param':
       return a.name === (b as typeof a).name;
     case 'decimal': {

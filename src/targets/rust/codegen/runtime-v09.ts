@@ -5,6 +5,7 @@
  */
 
 import { emitRustPreamble } from './preamble.ts';
+import { RUST_BYTES_RUNTIME_BLOCKS } from './runtime-bytes.ts';
 import { RUST_I256_RUNTIME_BLOCKS } from './runtime-i256.ts';
 import { RUST_DECIMAL_RUNTIME_BLOCKS } from './runtime-decimal.ts';
 import { RUST_WIRE_RUNTIME_BLOCKS } from './runtime-wire.ts';
@@ -94,6 +95,7 @@ const CORE_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
 
 export const ALL_RUST_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
   ...CORE_RUNTIME_BLOCKS,
+  ...RUST_BYTES_RUNTIME_BLOCKS,
   ...RUST_I256_RUNTIME_BLOCKS,
   ...RUST_DECIMAL_RUNTIME_BLOCKS,
   ...RUST_WIRE_RUNTIME_BLOCKS,

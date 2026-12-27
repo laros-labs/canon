@@ -16,7 +16,7 @@ import {
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
-import { loadWorkspaceDependencies } from './dependencies.ts';
+import { loadWorkspaceDependencies, mergeLoadedWorkspaceDependencies } from './dependencies.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
 import {
   coverageFlagOutcome,
@@ -203,20 +203,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   }
   const originByFile = depRes?.ok ? depRes.originByFile : undefined;
   const depDigestInputs = depRes?.ok ? depRes.depDigestInputs : undefined;
-  if (depRes !== undefined && depRes.ok && depRes.checkedSpecs.length > 0) {
-    const seenFiles = new Set(parsedSpecs.map(s => s.file));
-    for (const s of depRes.checkedSpecs) {
-      if (!seenFiles.has(s.file)) {
-        seenFiles.add(s.file);
-        parsedSpecs.push(s);
-      }
-    }
-    for (const [k, v] of depRes.contents) {
-      if (!contents.has(k)) contents.set(k, v);
-      if (!specContents.has(k)) specContents.set(k, v);
-    }
-    allDiags.push(...depRes.diagnostics);
-  }
+  mergeLoadedWorkspaceDependencies(depRes, parsedSpecs, contents, allDiags, specContents);
 
   const shouldEmitTestDiag = (d: Diagnostic): boolean => {
     const isHygieneWarn = d.severity !== 'error' && (d.code === 'W514' || d.code === 'W515');

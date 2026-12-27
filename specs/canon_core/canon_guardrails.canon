@@ -26,6 +26,7 @@ area canon_guardrails
   binds fn live_classify_boundary_honesty(in_adapter_or_binds_file: Bool, imports_generated_oracle_or_rules: Bool, has_hollow_hook_or_swallowed_err: Bool, in_owned_prod_file: Bool, has_domain_cast_or_unchecked_parse: Bool) -> AdapterHonestyVerdict = "../../tests/dogfood-adapters/code-hygiene-binds.ts"::liveClassifyBoundaryHonesty
   binds fn live_classify_code_island_or_twin(has_revision_or_structural_twin: Bool, is_entrypoint_or_bound_or_reexported: Bool, has_non_test_caller: Bool) -> CodeIslandVerdict = "../../tests/dogfood-adapters/code-hygiene-binds.ts"::liveClassifyCodeIslandOrTwin
   binds fn live_classify_test_hygiene(has_zero_or_trivial_assertions: Bool, mocks_subject_under_test: Bool, recites_exhaustively_bound_rule: Bool, unrolled_clone_group_ge_3: Bool) -> TestHygieneVerdict = "../../tests/dogfood-adapters/code-hygiene-binds.ts"::liveClassifyTestHygiene
+  binds fn live_resolve_hygiene_preset_modes(preset: HygienePreset?, spec_ov: SpecStrictnessProfile?, code_ov: SpecStrictnessProfile?, unused_pub_ov: SpecHygieneMode?, has_codegen_family: Bool) -> ResolvedHygienePresetModes = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveHygienePresetModes
 
 enum ImportTargetKind = self_area | duplicate_area | known_area | unknown_area
 

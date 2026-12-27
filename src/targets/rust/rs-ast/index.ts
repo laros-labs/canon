@@ -39,5 +39,5 @@ export type {
 export { buildLineOffsets, offsetToLineCol, RUST_2024_KEYWORDS, tokenizeRust } from './lexer.ts';
 export { parseRustFile } from './parser.ts';
 export { collectIdentRefs, extractCallExprs, extractMatchExprs, getBodyLineSpan } from './parser-expr.ts';
-export { buildNormalizedTokens, extractRustFileSkeletons, extractRustSkeleton } from './skeleton.ts';
+export { buildNormalizedTokens, collectFnDecls, extractRustFileSkeletons, extractRustSkeleton } from './skeleton.ts';
 export { parseCargoToml } from './cargo-toml.ts';

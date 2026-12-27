@@ -103,30 +103,22 @@ function extractStringLenBounds(e: Expr, baseMin: number, baseMax: number): { re
   collect(e);
   let lb = baseMin;
   let ub = baseMax;
+  const flipCmpOp = (op: string): string =>
+    op === '<=' ? '>=' : op === '<' ? '>' : op === '>=' ? '<=' : op === '>' ? '<' : op;
   for (const c of conjuncts) {
     if (c.kind !== 'binary') continue;
-    if (isLenSelfExpr(c.left)) {
-      const k = extractConstInt(c.right);
-      if (k === null) continue;
-      if (c.op === '>=') lb = Math.max(lb, k);
-      else if (c.op === '>') lb = Math.max(lb, k + 1);
-      else if (c.op === '<=') ub = Math.min(ub, k);
-      else if (c.op === '<') ub = Math.min(ub, k - 1);
-      else if (c.op === '==') {
-        lb = Math.max(lb, k);
-        ub = Math.min(ub, k);
-      }
-    } else if (isLenSelfExpr(c.right)) {
-      const k = extractConstInt(c.left);
-      if (k === null) continue;
-      if (c.op === '<=') lb = Math.max(lb, k);
-      else if (c.op === '<') lb = Math.max(lb, k + 1);
-      else if (c.op === '>=') ub = Math.min(ub, k);
-      else if (c.op === '>') ub = Math.min(ub, k - 1);
-      else if (c.op === '==') {
-        lb = Math.max(lb, k);
-        ub = Math.min(ub, k);
-      }
+    const isLeft = isLenSelfExpr(c.left);
+    if (!isLeft && !isLenSelfExpr(c.right)) continue;
+    const k = extractConstInt(isLeft ? c.right : c.left);
+    if (k === null) continue;
+    const op = isLeft ? c.op : flipCmpOp(c.op);
+    if (op === '>=') lb = Math.max(lb, k);
+    else if (op === '>') lb = Math.max(lb, k + 1);
+    else if (op === '<=') ub = Math.min(ub, k);
+    else if (op === '<') ub = Math.min(ub, k - 1);
+    else if (op === '==') {
+      lb = Math.max(lb, k);
+      ub = Math.min(ub, k);
     }
   }
   return { min: Math.max(0, lb), max: Math.max(-1, ub) };

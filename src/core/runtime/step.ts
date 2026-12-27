@@ -1,6 +1,6 @@
 import type { AreaEnv, CallableEntry, ProgramEnv } from '../env.ts';
 import { evalIrExpr } from '../eval/ir-exec.ts';
-import { evalIrQuery } from '../eval/ir-query.ts';
+import { bindAndCheckIrParams, evalIrQuery } from '../eval/ir-query.ts';
 import {
   EvalAbortError,
   formatCanonValue,
@@ -175,26 +175,16 @@ export function runRuntimeAction(
   }
 
   const hooksPre = makeStateReaderHooks(preState, area, undefined, callExternalFn, undefined, onTraceHit);
-  const paramEnv = new Map<string, CanonValue>();
-  for (let i = 0; i < irAction.params.length; i++) {
-    const p = irAction.params[i]!;
-    const v = argVals[i]!;
-    const pu = unwrapType(p.type);
-    if (pu.kind === 'entity') {
-      if (v.kind !== 'handle' || v.entityKind !== pu.name || !hooksPre.isLive(v, pu.area)) {
-        return {
-          status: 'disabled',
-          reason: 'requires',
-          detail: `Parameter "${p.name}" (${formatCanonValue(v)}) is not live in pre-state.`,
-        };
-      }
-    } else {
-      const valid = checkValueMatchesType(v, p.type, area, program, hooksPre, preState);
-      if (!valid.ok)
-        return { status: 'disabled', reason: 'requires', detail: `Parameter "${p.name}" violates type/refinement: ${valid.message}` };
-    }
-    paramEnv.set(p.name, v);
-  }
+  const bound = bindAndCheckIrParams(
+    irAction.params,
+    argVals,
+    hooksPre,
+    (v, t) => checkValueMatchesType(v, t, area, program, hooksPre, preState),
+    (paramName, v) => `Parameter "${paramName}" (${formatCanonValue(v)}) is not live in pre-state.`,
+    (paramName, msg) => `Parameter "${paramName}" violates type/refinement: ${msg}`,
+  );
+  if (!bound.ok) return { status: 'disabled', reason: 'requires', detail: bound.detail };
+  const paramEnv = bound.env;
 
   try {
     // Step 1 — Preconditions (requires)

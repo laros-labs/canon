@@ -117,7 +117,7 @@ function emitNamedObjToInternalArgs(
 ): string[] {
   const wireReqDefs = opts.wire_require_defaults === true;
   return resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk, isOpt, fMode, fOpts }) => {
-    const rawRead = `((v as Record<string, unknown>)[${JSON.stringify(wk)}] as ${wireTypeTS(nf.type, wireCtx, fOpts)})`;
+    const rawRead = `((v as Record<string, unknown>)[${JSON.stringify(wk)}] as ${wireTypeTS(nf.type, wireCtx, fOpts, false, meta)})`;
     const srcExpr =
       nf.defaultValue !== undefined && !wireReqDefs
         ? `(${tsHasOwnProp('v', wk)} ? ${rawRead} : ${compileTsClosedDefaultExpr(nf.defaultValue, nf.type, meta, fOpts, `${vn}.${nf.name}`)})`
@@ -153,12 +153,20 @@ export function emitUnionHelpers(
       } else if (argTs.length === 0) {
         toLines.push(`  if (${cond}) return { kind: ${JSON.stringify(vn)} } as ${oName};`);
       } else if (argTs.length === 1) {
-        const a0 = compileCodecConvertExpr(`v as ${wireTypeTS(argTs[0]!, wireCtx, opts)}`, argTs[0]!, wireCtx, meta, opts, 'to', oracleCtx);
+        const a0 = compileCodecConvertExpr(
+          `v as ${wireTypeTS(argTs[0]!, wireCtx, opts, false, meta)}`,
+          argTs[0]!,
+          wireCtx,
+          meta,
+          opts,
+          'to',
+          oracleCtx,
+        );
         toLines.push(`  if (${cond}) return { kind: ${JSON.stringify(vn)}, args: [${a0}] } as ${oName};`);
       } else {
         const args = argTs.map((at, i) =>
           compileCodecConvertExpr(
-            `(v as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts)}`,
+            `(v as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts, false, meta)}`,
             at,
             wireCtx,
             meta,
@@ -181,8 +189,8 @@ export function emitUnionHelpers(
       const argExprs = argTs.map((at, i) => {
         const access =
           vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0
-            ? `(v as Record<string, unknown>)[${JSON.stringify(vCfg.fields[i] ?? resolveWireFieldName(`arg${i}`, opts))}] as ${wireTypeTS(at, wireCtx, opts)}`
-            : `((v as Record<string, unknown>)[${JSON.stringify(contentKey)}] as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts)}`;
+            ? `(v as Record<string, unknown>)[${JSON.stringify(vCfg.fields[i] ?? resolveWireFieldName(`arg${i}`, opts))}] as ${wireTypeTS(at, wireCtx, opts, false, meta)}`
+            : `((v as Record<string, unknown>)[${JSON.stringify(contentKey)}] as readonly unknown[])[${i}] as ${wireTypeTS(at, wireCtx, opts, false, meta)}`;
         return compileCodecConvertExpr(access, at, wireCtx, meta, opts, 'to', oracleCtx);
       });
       const rhs =

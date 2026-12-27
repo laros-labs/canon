@@ -6,11 +6,16 @@ All six semantic checks (`W528`–`W533`) are off by default under `spec_strictn
 
 ## Configuration
 
-Configure the hygiene profile and thresholds under `[hygiene]` in `canon.toml`:
+Configure the hygiene preset, progressive clone thresholds, and per-check overrides under `[hygiene]` in `canon.toml`:
 
 ```toml
 [hygiene]
-spec_strictness = "strict"     # "standard" (default) | "warn" | "strict"
+preset = "progressive"         # "none" | "progressive" | "full" | "strict"
+clone_mode = "progressive"     # "progressive" (default) | "all" | "off"
+clone_steps = [80, 70, 60, 50] # descending node ladder for progressive W515
+min_clone_nodes = 50           # default code floor (0 disables)
+min_canon_clone_nodes = 25     # default .canon spec floor (0 disables)
+near_clone_pct = 80            # default near-clone similarity (100 = exact-only)
 law_recitation = "error"       # W528: optional override ("off" | "warn" | "error")
 spec_islands = "error"         # W529
 domain_opacity = "warn"        # W530
@@ -20,7 +25,6 @@ witness_redundancy = "warn"    # W533
 
 max_example_lines = 80         # default: 80
 max_example_steps = 15         # default: 15
-min_canon_clone_nodes = 12     # minimum AST nodes for general W515 clones
 deny = ["W515", "W528"]        # promote specific codes to error
 ratchet_file = ".canon/hygiene-baseline.json"
 spec_hygiene_allowlist = [
@@ -30,19 +34,25 @@ spec_hygiene_allowlist = [
 
 | Field | Default | Effect |
 | --- | --- | --- |
-| `spec_strictness` | `"standard"` | `"standard"` disables `W528`–`W533`; `"warn"` emits warnings; `"strict"` emits errors |
+| `preset` | unset | `"none"` disables hygiene; `"progressive"` enables warnings with progressive bands; `"full"` disables banding and scans full floors; `"strict"` promotes checks and `unused_pub` to errors |
+| `clone_mode` | preset | `"progressive"` walks `clone_steps` descending and stops at the first tier with hits; `"all"` scans at the floor; `"off"` disables clones |
+| `clone_steps` | `[80, 70, 60, 50]` | Descending AST-node ladder for progressive `W515` scanning (validated ints `>= 4`) |
+| `min_clone_nodes` | `50` | Code `W515` floor (`0` disables) |
+| `min_canon_clone_nodes` | `25` | `.canon` spec `W515` floor (`[40, 35, 30, 25]` ladder when `clone_steps` unset; `0` disables) |
+| `near_clone_pct` | `80` | Near-clone similarity threshold (`100` = exact-only; low-entropy template arrays filtered out when `total > 10` and `max / total > 0.65`) |
 | `law_recitation` | profile | Per-check override for `W528` (`"off"`, `"warn"`, or `"error"`) |
-| `spec_islands` | profile | Per-check override for `W529` |
+| `spec_islands` | profile | Per-check override for `W529` (shadow twins banded `[95, 85, 70]`) |
 | `domain_opacity` | profile | Per-check override for `W530` |
-| `unfactored_laws` | profile | Per-check override for `W531` |
-| `example_bloat` | profile | Per-check override for `W532` |
+| `unfactored_laws` | profile | Per-check override for `W531` (LGG groups banded `[6, 4, 3]`) |
+| `example_bloat` | profile | Per-check override for `W532` (lines `[300, 200, 120, 80]`, steps `[40, 25, 15]`) |
 | `witness_redundancy` | profile | Per-check override for `W533` |
 | `max_example_lines` | `80` | Maximum source lines per `example` block before `W532` fires |
 | `max_example_steps` | `15` | Maximum `step` calls per `example` block before `W532` fires |
-| `min_canon_clone_nodes` | config | Minimum canonical AST size for general `W515` duplicate checks |
 | `deny` | `[]` | List of diagnostic codes promoted to error regardless of profile or ratchet |
 | `ratchet_file` | unset | Path to a downward-only JSON baseline for CI adoption |
 | `spec_hygiene_allowlist` | `[]` | Targeted exemptions keyed by `<CODE>|<area>::<decl>` |
+
+Progressive `W514` line-budget findings band `[600, 500, 400]` clamped to `max_spec_lines` for `.canon` files (and `[1000, 800, 700, 600]` down to `limit` for TS/Python/Rust files).
 
 Cross-area ownership policies live under `[boundaries]`:
 

@@ -17,7 +17,9 @@ import type {
   CodeIslandVerdict,
   TestHygieneVerdict,
 } from '../canon_guardrails.types.canon.ts';
+import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
+import { shouldUseProgressiveBands } from '../config-hygiene.ts';
 import type { ProgramEnv } from '../env.ts';
 import type { IrExpr } from '../ir/types.ts';
 import { toPosixPath } from '../paths.ts';
@@ -31,6 +33,55 @@ const RECORD_JACCARD_THRESHOLD = 0.8;
 const RECORD_CONTAINMENT_THRESHOLD = 0.85;
 const MIN_UNROLLED_TEST_GROUP = 3;
 const MIN_UNROLLED_TEST_NODES = 6;
+const DOM_ELEMENT_BASE_RE = /(?:^|\.)(?:LitElement|ReactiveElement|HTMLElement|HTML[A-Za-z0-9]*Element|SVGElement|Element)$/;
+
+function stripGenericArgs(baseName: string): string {
+  const idx = baseName.indexOf('<');
+  return (idx >= 0 ? baseName.slice(0, idx) : baseName).trim();
+}
+
+function isWebComponentOrDomClass(
+  rec: CodeRecordShape,
+  byName: ReadonlyMap<string, CodeRecordShape>,
+  visiting: Set<string> = new Set(),
+): boolean {
+  if (rec.kind !== 'class') return false;
+  const key = `${rec.file}::${rec.name}`;
+  if (visiting.has(key)) return false;
+  visiting.add(key);
+  for (const rawBase of rec.baseNames) {
+    const clean = stripGenericArgs(rawBase);
+    if (DOM_ELEMENT_BASE_RE.test(clean)) {
+      visiting.delete(key);
+      return true;
+    }
+    const parent = byName.get(clean);
+    if (parent !== undefined && isWebComponentOrDomClass(parent, byName, visiting)) {
+      visiting.delete(key);
+      return true;
+    }
+  }
+  visiting.delete(key);
+  return false;
+}
+
+function isContractAllowlistedTwin(
+  allowlist: readonly string[] | undefined,
+  file: string,
+  declName: string,
+  typeKey: string,
+): boolean {
+  if (allowlist === undefined || allowlist.length === 0) return false;
+  const normFile = toPosixPath(file);
+  const fullPair = `${normFile}::${declName}|${typeKey}`;
+  const namePair = `${declName}|${typeKey}`;
+  const fileDecl = `${normFile}::${declName}`;
+  for (const raw of allowlist) {
+    const entry = raw.trim();
+    if (entry === fullPair || entry === namePair || entry === fileDecl || entry === typeKey) return true;
+  }
+  return false;
+}
 
 function normIdent(raw: string): string {
   return raw.toLowerCase().replace(/[_-]/g, '');
@@ -155,6 +206,7 @@ export function findCodeRecordAndRevisionTwins(
         }
         continue;
       }
+      if (isWebComponentOrDomClass(a, byName) && isWebComponentOrDomClass(b, byName)) continue;
       if (fa.size < MIN_SHARED_RECORD_FIELDS || fb.size < MIN_SHARED_RECORD_FIELDS) continue;
       let shared = 0;
       for (const f of fa) if (fb.has(f)) shared++;
@@ -198,12 +250,14 @@ export function findCodeRecordAndRevisionTwins(
         const jaccard = union === 0 ? 0 : shared / union;
         const containment = shared / Math.min(rf.size, specFields.size);
         if (jaccard >= RECORD_JACCARD_THRESHOLD || containment >= RECORD_CONTAINMENT_THRESHOLD) {
-          const key = `${rec.file}::${rec.name}|${area.areaName}::${td.name}`;
+          const typeKey = `${area.areaName}::${td.name}`;
+          if (isContractAllowlistedTwin(_config?.hygiene.contract_allowlist, rec.file, rec.name, typeKey)) continue;
+          const key = `${rec.file}::${rec.name}|${typeKey}`;
           if (!seenKeys.has(key)) {
             seenKeys.add(key);
             findings.push({
               record: rec,
-              twinName: `${area.areaName}::${td.name}`,
+              twinName: typeKey,
               twinFile: area.file,
               reason: 'canon_record_twin',
               similarity: Math.max(jaccard, containment),
@@ -214,7 +268,13 @@ export function findCodeRecordAndRevisionTwins(
       }
     }
   }
-  return findings;
+  return selectProgressiveBand(
+    findings,
+    f => Math.round(f.similarity * 100),
+    [95, 88, 80],
+    80,
+    _config !== undefined ? shouldUseProgressiveBands(_config.hygiene) : false,
+  ).items;
 }
 
 export interface CodeExportLivenessResult {
@@ -264,6 +324,7 @@ export function isStrongRecitationLawBody(expr: IrExpr): boolean {
 export function analyzeCodeTestBlocks(
   tests: readonly CodeTestBlock[],
   _boundExhaustiveFns: ReadonlySet<string> = new Set(),
+  config?: CanonConfig,
 ): readonly CodeTestHygieneResult[] {
   const groupByFileKey = new Map<string, CodeTestBlock[]>();
   for (const t of tests) {
@@ -273,11 +334,21 @@ export function analyzeCodeTestBlocks(
     list.push(t);
     groupByFileKey.set(gk, list);
   }
+  const eligibleGroups = [...groupByFileKey.entries()].filter(([, g]) => g.length >= MIN_UNROLLED_TEST_GROUP);
+  const bandedKeys = new Set(
+    selectProgressiveBand(
+      eligibleGroups,
+      ([, g]) => g.length,
+      [6, 4, 3],
+      MIN_UNROLLED_TEST_GROUP,
+      config !== undefined ? shouldUseProgressiveBands(config.hygiene) : false,
+    ).items.map(([k]) => k),
+  );
 
   return tests.map(t => {
     const gk = `${toPosixPath(t.file)}|${t.normalizedSkeletonKey}`;
     const group = t.nodeCount >= MIN_UNROLLED_TEST_NODES && t.normalizedSkeletonKey.length > 0 ? groupByFileKey.get(gk) : undefined;
-    const isUnrolled = group !== undefined && group.length >= MIN_UNROLLED_TEST_GROUP;
+    const isUnrolled = group !== undefined && bandedKeys.has(gk);
     const verdict = classifyTestHygiene(
       t.assertionCount === 0 || t.onlyTrivialAssertions,
       t.mocksSubjectUnderTest,

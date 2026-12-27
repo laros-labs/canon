@@ -280,8 +280,8 @@ function checkRuleWildcardAbsorption(
   }
 }
 
-function checkActionWildcardAbsorption(
-  decl: ActionDecl,
+function checkProceduralWildcardAbsorption(
+  decl: ActionDecl | QueryDecl,
   areaName: string,
   headArea: AreaEnv,
   headProgram: ProgramEnv,
@@ -289,42 +289,21 @@ function checkActionWildcardAbsorption(
   wildcardAbsorptions: WildcardAbsorption[],
   diffDiags: Diagnostic[],
 ): void {
-  const aEntry = lookupCallable(headArea, headProgram, {
+  const expectedKind = decl.kind === 'ActionDecl' ? 'action' : 'query';
+  const entry = lookupCallable(headArea, headProgram, {
     segments: [{ name: decl.name.name, span: decl.name.span }],
     span: decl.name.span,
   }).entry;
   const locals = new Map<string, SemType>();
-  if (aEntry?.kind === 'action') {
-    for (const p of aEntry.params) locals.set(p.name, p.type);
+  if (entry?.kind === expectedKind) {
+    for (const p of entry.params) locals.set(p.name, p.type);
   }
   const matches: MatchWithLocals[] = [];
   for (const r of decl.requires) collectMatchesWithLocals(r, locals, headArea, headProgram, matches);
   collectPreEffectMatches(decl.preEffects, locals, headArea, headProgram, matches);
-  collectEffectMatches(decl.effects, locals, headArea, headProgram, matches);
-  if (decl.returnExpr !== undefined) collectMatchesWithLocals(decl.returnExpr, locals, headArea, headProgram, matches);
-  checkMatchesInDecl(decl.name.name, matches, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
-}
-
-function checkQueryWildcardAbsorption(
-  decl: QueryDecl,
-  areaName: string,
-  headArea: AreaEnv,
-  headProgram: ProgramEnv,
-  addedVariantsByEnumKey: ReadonlyMap<string, readonly string[]>,
-  wildcardAbsorptions: WildcardAbsorption[],
-  diffDiags: Diagnostic[],
-): void {
-  const qEntry = lookupCallable(headArea, headProgram, {
-    segments: [{ name: decl.name.name, span: decl.name.span }],
-    span: decl.name.span,
-  }).entry;
-  const locals = new Map<string, SemType>();
-  if (qEntry?.kind === 'query') {
-    for (const p of qEntry.params) locals.set(p.name, p.type);
+  if (decl.kind === 'ActionDecl') {
+    collectEffectMatches(decl.effects, locals, headArea, headProgram, matches);
   }
-  const matches: MatchWithLocals[] = [];
-  for (const r of decl.requires) collectMatchesWithLocals(r, locals, headArea, headProgram, matches);
-  collectPreEffectMatches(decl.preEffects, locals, headArea, headProgram, matches);
   if (decl.returnExpr !== undefined) collectMatchesWithLocals(decl.returnExpr, locals, headArea, headProgram, matches);
   checkMatchesInDecl(decl.name.name, matches, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
 }
@@ -400,10 +379,8 @@ export function checkAreaWildcardAbsorptions(
       checkGridWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
     } else if (decl.kind === 'RuleDecl') {
       checkRuleWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
-    } else if (decl.kind === 'ActionDecl') {
-      checkActionWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
-    } else if (decl.kind === 'QueryDecl') {
-      checkQueryWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
+    } else if (decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl') {
+      checkProceduralWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
     } else if (decl.kind === 'LawDecl') {
       checkLawWildcardAbsorption(decl, areaName, headArea, headProgram, addedVariantsByEnumKey, wildcardAbsorptions, diffDiags);
     } else if (decl.kind === 'InvariantDecl') {

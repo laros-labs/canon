@@ -78,6 +78,32 @@ function looksLikeLambda(p: ParserCursor): boolean {
   return false;
 }
 
+function parseCollectionRest(
+  p: ParserCursor,
+  startPos: Parameters<typeof makeSpan>[0],
+  closePunct: '}' | ']',
+  compKind: 'set_comp' | 'list_comp',
+): Expr {
+  const first = p.hooks.parseExpr(p, true);
+  if (p.matchKw('for')) {
+    const item = p.expectContextualIdent('snake', 'Comprehension variable');
+    p.expectKw('in');
+    const iter = p.hooks.parseExpr(p, true);
+    const where = p.matchKw('where') ? p.hooks.parseExpr(p, true) : undefined;
+    const end = p.expectPunct(closePunct).span.end;
+    return { kind: compKind, expr: first, item, iter, ...(where !== undefined ? { where } : {}), span: makeSpan(startPos, end) };
+  }
+  const elements: Expr[] = [first];
+  while (p.matchPunct(',')) {
+    if (p.atPunct(closePunct)) break;
+    const before = p.pos;
+    elements.push(p.hooks.parseExpr(p, true));
+    if (p.pos === before) p.advance();
+  }
+  const end = p.expectPunct(closePunct).span.end;
+  return { kind: compKind === 'set_comp' ? 'set_lit' : 'list_lit', elements, span: makeSpan(startPos, end) };
+}
+
 export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
   const tok = p.peek();
 
@@ -208,30 +234,27 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
     return { kind: 'builtin', name: tok.text, args, span: makeSpan(tok.span.start, end) };
   }
 
+  const parseBoundExprPair = (label: string) => {
+    p.expectPunct('(');
+    const item = p.expectContextualIdent('snake', label);
+    p.expectKw('in');
+    const first = p.hooks.parseExpr(p, true);
+    p.expectPunct(':');
+    const second = p.hooks.parseExpr(p, true);
+    const end = p.expectPunct(')').span.end;
+    return { item, first, second, end };
+  };
+
   if (p.atKw('all') || p.atKw('exists')) {
     const qTok = p.advance();
-    const quantifier = qTok.text as 'all' | 'exists';
-    p.expectPunct('(');
-    const item = p.expectContextualIdent('snake', 'Quantifier variable');
-    p.expectKw('in');
-    const iter = p.hooks.parseExpr(p, true);
-    p.expectPunct(':');
-    const body = p.hooks.parseExpr(p, true);
-    const end = p.expectPunct(')').span.end;
-    return { kind: 'quantified', quantifier, item, iter, body, span: makeSpan(qTok.span.start, end) };
+    const { item, first: iter, second: body, end } = parseBoundExprPair('Quantifier variable');
+    return { kind: 'quantified', quantifier: qTok.text as 'all' | 'exists', item, iter, body, span: makeSpan(qTok.span.start, end) };
   }
 
   if (p.atKw('closure') || p.atKw('closure_inclusive')) {
     const cTok = p.advance();
-    const inclusive = cTok.text === 'closure_inclusive';
-    p.expectPunct('(');
-    const item = p.expectContextualIdent('snake', 'Closure variable');
-    p.expectKw('in');
-    const roots = p.hooks.parseExpr(p, true);
-    p.expectPunct(':');
-    const step = p.hooks.parseExpr(p, true);
-    const end = p.expectPunct(')').span.end;
-    return { kind: 'closure', inclusive, item, roots, step, span: makeSpan(cTok.span.start, end) };
+    const { item, first: roots, second: step, end } = parseBoundExprPair('Closure variable');
+    return { kind: 'closure', inclusive: cTok.text === 'closure_inclusive', item, roots, step, span: makeSpan(cTok.span.start, end) };
   }
 
   if (tok.kind === 'ident' && (tok.text === 'terminal' || tok.text === 'join_over') && p.atPunct('(', 1) && p.atKw('in', 3)) {
@@ -280,54 +303,14 @@ export function parsePrimary(p: ParserCursor, allowBrace: boolean): Expr {
       }
       return { kind: 'record_lit', fields, span: makeSpan(tok.span.start, end) };
     }
-    const first = p.hooks.parseExpr(p, true);
-    if (p.matchKw('for')) {
-      const item = p.expectContextualIdent('snake', 'Comprehension variable');
-      p.expectKw('in');
-      const iter = p.hooks.parseExpr(p, true);
-      let where: Expr | undefined;
-      if (p.matchKw('where')) {
-        where = p.hooks.parseExpr(p, true);
-      }
-      const end = p.expectPunct('}').span.end;
-      return { kind: 'set_comp', expr: first, item, iter, ...(where !== undefined ? { where } : {}), span: makeSpan(tok.span.start, end) };
-    }
-    const elements: Expr[] = [first];
-    while (p.matchPunct(',')) {
-      if (p.atPunct('}')) break;
-      const before = p.pos;
-      elements.push(p.hooks.parseExpr(p, true));
-      if (p.pos === before) p.advance();
-    }
-    const end = p.expectPunct('}').span.end;
-    return { kind: 'set_lit', elements, span: makeSpan(tok.span.start, end) };
+    return parseCollectionRest(p, tok.span.start, '}', 'set_comp');
   }
 
   if (p.matchPunct('[')) {
     if (p.matchPunct(']')) {
       return { kind: 'list_lit', elements: [], span: makeSpan(tok.span.start, p.prev().span.end) };
     }
-    const first = p.hooks.parseExpr(p, true);
-    if (p.matchKw('for')) {
-      const item = p.expectContextualIdent('snake', 'Comprehension variable');
-      p.expectKw('in');
-      const iter = p.hooks.parseExpr(p, true);
-      let where: Expr | undefined;
-      if (p.matchKw('where')) {
-        where = p.hooks.parseExpr(p, true);
-      }
-      const end = p.expectPunct(']').span.end;
-      return { kind: 'list_comp', expr: first, item, iter, ...(where !== undefined ? { where } : {}), span: makeSpan(tok.span.start, end) };
-    }
-    const elements: Expr[] = [first];
-    while (p.matchPunct(',')) {
-      if (p.atPunct(']')) break;
-      const before = p.pos;
-      elements.push(p.hooks.parseExpr(p, true));
-      if (p.pos === before) p.advance();
-    }
-    const end = p.expectPunct(']').span.end;
-    return { kind: 'list_lit', elements, span: makeSpan(tok.span.start, end) };
+    return parseCollectionRest(p, tok.span.start, ']', 'list_comp');
   }
 
   if (p.atContextualIdent()) {

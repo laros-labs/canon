@@ -9,7 +9,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, posix as pathPosix } from 'node:path';
+import { dirname, join, posix as pathPosix, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { CeloCiConfig, CeloCiFileInput, CeloCiFinding, CeloCiResult } from '@laros/celo/ci';
 import { mapCeloFindingToDiagnostic, toCeloCiConfig, VERSION, type Diagnostic, type HygieneConfig } from '../core/index.ts';
 import { runGit } from './git-batch.ts';
@@ -326,6 +327,64 @@ export function runWorkspaceSecretScanWithCelo(
   }
 }
 
+function findCeloPackageJson(startDir: string): string | undefined {
+  let dir = resolve(startDir);
+  while (true) {
+    const candidate = join(dir, 'node_modules', '@laros', 'celo', 'package.json');
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  try {
+    return createRequire(join(startDir, 'package.json')).resolve('@laros/celo/package.json');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Loads `@laros/celo/ci` with graceful fallback for unbuilt Bun workspace monorepos
+ * running the Node-shebang `dist/cli/bin.js` CLI.
+ */
+export async function loadCeloCiModule(workspaceRoot: string): Promise<CeloCiModule> {
+  const pkgPath = findCeloPackageJson(workspaceRoot);
+  if (pkgPath !== undefined) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+        exports?: Record<string, string | { default?: string; bun?: string }>;
+      };
+      const ciExport = pkg.exports?.['./ci'];
+      const pkgDir = dirname(pkgPath);
+      const defaultRel = typeof ciExport === 'string' ? ciExport : ciExport?.default;
+      if (typeof defaultRel === 'string') {
+        const defaultPath = resolve(pkgDir, defaultRel);
+        if (existsSync(defaultPath)) {
+          return (await import(pathToFileURL(defaultPath).href)) as CeloCiModule;
+        }
+      }
+      const bunRel = typeof ciExport === 'object' && ciExport !== null ? ciExport.bun : undefined;
+      if (typeof bunRel === 'string') {
+        const tsPath = resolve(pkgDir, bunRel);
+        if (existsSync(tsPath)) {
+          try {
+            return (await import(pathToFileURL(tsPath).href)) as CeloCiModule;
+          } catch {
+            // Fall through to bundled or bare specifier fallback.
+          }
+        }
+      }
+    } catch {
+      // Fall through to bundled or bare specifier fallback.
+    }
+  }
+  const bundleUrl = new URL('./celo-ci.bundle.js', import.meta.url);
+  if (existsSync(bundleUrl)) {
+    return (await import(bundleUrl.href)) as CeloCiModule;
+  }
+  return (await import('@laros/celo/ci')) as CeloCiModule;
+}
+
 /**
  * Runs workspace secret scanning when `hygiene.scan_secrets === true`.
  * Lazily imports `@laros/celo/ci` so disabled workspaces pay zero startup or dependency overhead.
@@ -340,7 +399,7 @@ export async function runWorkspaceSecretScan(params: {
     return { ok: true, diagnostics: [] };
   }
   try {
-    const celo = await import('@laros/celo/ci');
+    const celo = await loadCeloCiModule(params.workspaceRoot);
     return runWorkspaceSecretScanWithCelo(params, celo);
   } catch (err) {
     return { ok: false, error: formatSecretScanError(err) };

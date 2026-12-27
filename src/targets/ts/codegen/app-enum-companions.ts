@@ -85,42 +85,43 @@ export function emitEnumCompanionLines(
   if (names.ordinal === undefined) return lines;
   const isPartial = u.isPartial === true;
 
-  if (names.join !== undefined) {
-    const strat = tsAppLatticeOpStrategy(u.joinMatrix !== undefined, isPartial);
+  const emitLatticeOp = (
+    fnName: string | undefined,
+    hasMatrix: boolean,
+    retType: string,
+    tableExpr: string,
+    ordExpr: string,
+  ): void => {
+    if (fnName === undefined) return;
+    const strat = tsAppLatticeOpStrategy(hasMatrix, isPartial);
     if (strat === 'lattice_op_table') {
-      lines.push(
-        `export function ${names.join}(a: ${wName}, b: ${wName}): ${wName} { return ${names.members}[LATTICE_JOIN_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!]!; }`,
-      );
+      lines.push(`export function ${fnName}(a: ${wName}, b: ${wName}): ${retType} { return ${tableExpr}; }`);
     } else if (strat === 'lattice_op_ordinal') {
-      lines.push(
-        `export function ${names.join}(a: ${wName}, b: ${wName}): ${wName} { return ${names.ordinal}[a] >= ${names.ordinal}[b] ? a : b; }`,
-      );
+      lines.push(`export function ${fnName}(a: ${wName}, b: ${wName}): ${retType} { return ${ordExpr}; }`);
     }
-  }
+  };
 
-  if (names.meet !== undefined) {
-    const strat = tsAppLatticeOpStrategy(u.meetMatrix !== undefined, isPartial);
-    if (strat === 'lattice_op_table') {
-      lines.push(
-        `export function ${names.meet}(a: ${wName}, b: ${wName}): ${wName} { return ${names.members}[LATTICE_MEET_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!]!; }`,
-      );
-    } else if (strat === 'lattice_op_ordinal') {
-      lines.push(
-        `export function ${names.meet}(a: ${wName}, b: ${wName}): ${wName} { return ${names.ordinal}[a] <= ${names.ordinal}[b] ? a : b; }`,
-      );
-    }
-  }
-
-  if (names.leq !== undefined) {
-    const strat = tsAppLatticeOpStrategy(u.leqMatrix !== undefined, isPartial);
-    if (strat === 'lattice_op_table') {
-      lines.push(
-        `export function ${names.leq}(a: ${wName}, b: ${wName}): boolean { return LATTICE_LEQ_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!; }`,
-      );
-    } else if (strat === 'lattice_op_ordinal') {
-      lines.push(`export function ${names.leq}(a: ${wName}, b: ${wName}): boolean { return ${names.ordinal}[a] <= ${names.ordinal}[b]; }`);
-    }
-  }
+  emitLatticeOp(
+    names.join,
+    u.joinMatrix !== undefined,
+    wName,
+    `${names.members}[LATTICE_JOIN_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!]!`,
+    `${names.ordinal}[a] >= ${names.ordinal}[b] ? a : b`,
+  );
+  emitLatticeOp(
+    names.meet,
+    u.meetMatrix !== undefined,
+    wName,
+    `${names.members}[LATTICE_MEET_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!]!`,
+    `${names.ordinal}[a] <= ${names.ordinal}[b] ? a : b`,
+  );
+  emitLatticeOp(
+    names.leq,
+    u.leqMatrix !== undefined,
+    'boolean',
+    `LATTICE_LEQ_${oName}[${names.ordinal}[a]]![${names.ordinal}[b]]!`,
+    `${names.ordinal}[a] <= ${names.ordinal}[b]`,
+  );
 
   return lines;
 }

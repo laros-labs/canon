@@ -134,6 +134,15 @@ export function emitRustBuiltinCall(
     case 'duration_of':
       useRuntime(ctx, 'CanonDuration');
       return `CanonDuration { total_millis: (${a(0)}) as i128 }`;
+    case 'ticks_of': {
+      const argU = unwrapType(args[0]!.type);
+      if (argU.kind === 'timestamp') {
+        useRuntime(ctx, 'CanonTimestamp');
+        return `((${a(0)}).to_epoch_millis() as ${ctx.intType})`;
+      }
+      useRuntime(ctx, 'CanonDuration');
+      return `((${a(0)}).total_millis as ${ctx.intType})`;
+    }
     case 'next_seq': {
       const arg0 = args[0];
       if (arg0 && arg0.kind === 'state_field') {
@@ -208,6 +217,27 @@ export function emitRustBuiltinCall(
     }
     case 'list_take':
       return `(${a(0)}).into_iter().take((${a(1)}).max(0) as usize).collect::<Vec<_>>()`;
+    case 'bytes_empty':
+      return 'Vec::<u8>::new()';
+    case 'byte_len':
+      return `(${a(0)}.len() as ${ctx.intType})`;
+    case 'bytes_hex':
+      useRuntime(ctx, 'CanonBytes');
+      return `bytes_from_hex(&${a(0)}).expect(${rsStrLit('invalid hex literal')})`;
+    case 'bytes_from_hex':
+      useRuntime(ctx, 'CanonBytes');
+      return `bytes_from_hex(&${a(0)})`;
+    case 'bytes_to_hex':
+      useRuntime(ctx, 'CanonBytes');
+      return `bytes_to_hex(&${a(0)})`;
+    case 'bytes_concat':
+      useRuntime(ctx, 'CanonBytes');
+      return `bytes_concat(&${a(0)}, &${a(1)})`;
+    case 'bytes_slice':
+      useRuntime(ctx, 'CanonBytes');
+      return `bytes_slice(&${a(0)}, (${a(1)}) as i64, (${a(2)}) as i64)`;
+    case 'declassify':
+      return a(0);
     default:
       return undefined;
   }

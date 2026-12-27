@@ -42,7 +42,16 @@ export interface LiveBindRunOutcome {
   }[];
 }
 
-function findNearestCargoDir(startDir: string): string | undefined {
+export interface ResolvedRustHeaderEndpoint {
+  readonly name: string;
+  readonly rsPath: string;
+  readonly symbol: string;
+  readonly hasCargoToml: boolean;
+  readonly cargoDir?: string;
+}
+
+/** Finds the nearest enclosing directory containing `Cargo.toml` (up to 6 levels up). */
+export function findNearestCargoDir(startDir: string): string | undefined {
   let cur = resolve(startDir);
   for (let i = 0; i < 6; i++) {
     if (existsSync(resolve(cur, 'Cargo.toml'))) return cur;
@@ -53,30 +62,43 @@ function findNearestCargoDir(startDir: string): string | undefined {
   return undefined;
 }
 
-/** Collects `binds fn` clauses targeting Rust (`for rust` / `for rs` or unqualified). */
-export function resolveRustBindFns(area: AreaEnv, workspaceRoot: string): readonly ResolvedRustBindFn[] {
-  const out: ResolvedRustBindFn[] = [];
+/** Shared resolver for `binds fn` and `binds adapter` Rust header clauses. */
+export function resolveRustHeaderEndpoints(
+  area: AreaEnv,
+  workspaceRoot: string,
+  kind: 'binds_fn' | 'binds_adapter',
+): readonly ResolvedRustHeaderEndpoint[] {
+  const out: ResolvedRustHeaderEndpoint[] = [];
   const baseDir = dirname(resolve(workspaceRoot, area.file));
   for (const clause of area.header.clauses) {
-    if (clause.kind !== 'binds_fn') continue;
+    if (clause.kind !== kind) continue;
     if (clause.forTarget !== undefined && !clauseMatchesTarget(clause.forTarget.name, 'rust')) continue;
-    const ep = clause.endpoint;
-    const rawPath = ep.module.value;
+    const rawPath = clause.endpoint.module.value;
     if (!rawPath.endsWith('.rs')) continue;
     const relCandidate = resolve(baseDir, rawPath);
     const wsCandidate = resolve(workspaceRoot, rawPath);
     const rsPath = existsSync(relCandidate) ? relCandidate : existsSync(wsCandidate) ? wsCandidate : relCandidate;
-    const symbol = ep.exportName.name;
     const cargoDir = findNearestCargoDir(dirname(rsPath));
     out.push({
-      specName: clause.name.name,
+      name: clause.name.name,
       rsPath,
-      symbol,
+      symbol: clause.endpoint.exportName.name,
       hasCargoToml: cargoDir !== undefined,
       ...(cargoDir !== undefined ? { cargoDir } : {}),
     });
   }
   return out;
+}
+
+/** Collects `binds fn` clauses targeting Rust (`for rust` / `for rs` or unqualified). */
+export function resolveRustBindFns(area: AreaEnv, workspaceRoot: string): readonly ResolvedRustBindFn[] {
+  return resolveRustHeaderEndpoints(area, workspaceRoot, 'binds_fn').map(ep => ({
+    specName: ep.name,
+    rsPath: ep.rsPath,
+    symbol: ep.symbol,
+    hasCargoToml: ep.hasCargoToml,
+    ...(ep.cargoDir !== undefined ? { cargoDir: ep.cargoDir } : {}),
+  }));
 }
 
 function lawCallsBindFn(expr: IrExpr, bindName: string): boolean {

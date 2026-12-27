@@ -1,0 +1,13 @@
+[project]
+spec_version = "0.10"
+specs_dir = "specs"
+gen_dir = "gen"
+target = "typescript"
+
+[codec]
+field_case = "camel"
+option = "null"
+int = "number"
+decimal = "string"
+temporal = "iso_string"
+bytes_encoding = "base64"

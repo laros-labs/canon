@@ -57,6 +57,7 @@ export function emitAppCodecDecls(
     readonly internalOnlyWireType?: (td: OrderedTypeEntry) => boolean;
     readonly externalDecodeAliasForType?: (td: OrderedTypeEntry) => string | undefined;
     readonly companionNames?: ReadonlyMap<string, EnumCompanionNames>;
+    readonly skipCrossAreaViewKeys?: ReadonlySet<string>;
   },
 ): AppCodecOutput {
   const publicLines: string[] = [];
@@ -77,6 +78,8 @@ export function emitAppCodecDecls(
           ? td.areaName === localAreaName
           : true;
     if (!emitThis) continue;
+    if (td.areaName === localAreaName && wireCtx.area.views?.has(td.origName)) continue;
+    if (options?.skipCrossAreaViewKeys?.has(typeKey(td.areaName, td.origName))) continue;
     const opts = td.semType.kind === 'subset' ? codecForType(td.semType, meta) : codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? wName;
@@ -88,9 +91,9 @@ export function emitAppCodecDecls(
     const wireDeclStart = publicLines.length;
     if (!skipWireDecl) {
       if (td.isAlias && td.semType.kind === 'refined_alias') {
-        publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType.base, wireCtx, opts)};`);
+        publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType.base, wireCtx, opts, false, meta)};`);
       } else if (td.isAlias) {
-        publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts)};`);
+        publicLines.push(`export type ${wName} = ${wireTypeTS(td.semType, wireCtx, opts, false, meta)};`);
       } else if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
         const wireMems = resolveEnumWireMembers(td, meta);
         if (u.intValues !== undefined) {
@@ -112,20 +115,20 @@ export function emitAppCodecDecls(
         const rest = u.restField;
         if (rest !== undefined) {
           const fixed = [...u.fields.entries()].filter(([fn]) => fn !== rest.name);
-          const valTs = wireTypeTS(rest.valueType, wireCtx, codecForType(rest.valueType, meta, opts));
+          const valTs = wireTypeTS(rest.valueType, wireCtx, codecForType(rest.valueType, meta, opts), false, meta);
           if (fixed.length === 0) {
             publicLines.push(`export interface ${wName} { readonly [key: string]: ${valTs}; }`);
           } else {
-            const body = fixed.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ');
+            const body = fixed.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts, meta)).join('; ');
             publicLines.push(`export type ${wName} = { ${body} } & { readonly [key: string]: ${valTs} };`);
           }
         } else {
           publicLines.push(`export interface ${wName} {`);
-          for (const [fn, ft] of u.fields) publicLines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts)};`);
+          for (const [fn, ft] of u.fields) publicLines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts, meta)};`);
           publicLines.push('}');
         }
       } else if (u.kind === 'union') {
-        emitWireUnionDecl(publicLines, wName, u, wireCtx, opts);
+        emitWireUnionDecl(publicLines, wName, u, wireCtx, opts, meta);
       } else if (u.kind === 'opaque') {
         publicLines.push(`export type ${wName} = ${opts.wire === 'bytes' ? 'Uint8Array' : 'string'};`);
       } else if (u.kind === 'atom' || u.kind === 'entity') {
@@ -164,6 +167,7 @@ function emitWireUnionDecl(
   u: Extract<SemType, { kind: 'union' }>,
   wireCtx: CompileContext,
   opts: CodecOptions,
+  meta: AppCodecMeta,
 ): void {
   const branches: string[] = [];
   const isUntagged = opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged';
@@ -173,15 +177,17 @@ function emitWireUnionDecl(
     if (isUntagged) {
       if (namedFields !== undefined) {
         const props = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk, fOpts }) =>
-          formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, fOpts),
+          formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, fOpts, meta),
         );
         branches.push(`{ ${props.join('; ')} }`);
       } else if (argTs.length === 0) {
         branches.push(wireVariantTagLiteral(resolveUnionVariantWireTag(vn, opts)));
       } else if (argTs.length === 1) {
-        branches.push(wireTypeTS(argTs[0]!, wireCtx, opts));
+        branches.push(wireTypeTS(argTs[0]!, wireCtx, codecForType(argTs[0]!, meta, opts), false, meta));
       } else {
-        branches.push(`readonly [${argTs.map(a => wireTypeTS(a, wireCtx, opts)).join(', ')}]`);
+        branches.push(
+          `readonly [${argTs.map(a => wireTypeTS(a, wireCtx, codecForType(a, meta, opts), false, meta)).join(', ')}]`,
+        );
       }
       continue;
     }
@@ -189,12 +195,13 @@ function emitWireUnionDecl(
     const tagProp = `readonly ${tsTypePropKey(tagField)}: ${wireVariantTagLiteral(wireTag)}`;
     if (namedFields !== undefined) {
       const fProps = resolveNamedVariantKeys(vn, namedFields, opts).map(({ nf, wk, fOpts }) =>
-        formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, fOpts),
+        formatWireVariantField(nf.name, wk, nf.type, nf.defaultValue !== undefined, wireCtx, fOpts, meta),
       );
       branches.push(`{ ${[tagProp, ...fProps].join('; ')} }`);
     } else if (vCfg?.fields !== undefined && vCfg.fields.length > 0 && argTs.length > 0) {
       const fProps = argTs.map(
-        (at, i) => `readonly ${tsTypePropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${wireTypeTS(at, wireCtx, opts)}`,
+        (at, i) =>
+          `readonly ${tsTypePropKey(vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts))}: ${wireTypeTS(at, wireCtx, codecForType(at, meta, opts), false, meta)}`,
       );
       branches.push(`{ ${[tagProp, ...fProps].join('; ')} }`);
     } else if (argTs.length === 0) {
@@ -202,7 +209,7 @@ function emitWireUnionDecl(
     } else {
       const contentKey = opts.content_field ?? 'args';
       branches.push(
-        `{ ${tagProp}; readonly ${tsTypePropKey(contentKey)}: readonly [${argTs.map(a => wireTypeTS(a, wireCtx, opts)).join(', ')}] }`,
+        `{ ${tagProp}; readonly ${tsTypePropKey(contentKey)}: readonly [${argTs.map(a => wireTypeTS(a, wireCtx, codecForType(a, meta, opts), false, meta)).join(', ')}] }`,
       );
     }
   }

@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isExternalArea } from '../core/env.ts';
 import {
   clauseMatchesTarget,
   type CanonConfig,
@@ -69,6 +70,7 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
   const emittedByPath = new Map(emittedOracleFiles.map(f => [f.path, f.content] as const));
   const generatedCodes = new Map<string, { readonly fileName: string; readonly code: string }>();
   for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const fileName = `${pyModuleName(area.areaName)}.py`;
     const code = emittedByPath.get(fileName);
     if (code === undefined) {

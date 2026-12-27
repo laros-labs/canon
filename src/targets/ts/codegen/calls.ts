@@ -42,7 +42,23 @@ export function compileCallIrExpr(
     }
     case 'builtin':
       return compileBuiltin(t.name, expr.args, expr.type, ctx, parentPrec);
-    case 'unresolved':
+    case 'unresolved': {
+      const qualIdx = t.name.lastIndexOf('::');
+      const qualArea = qualIdx >= 0 ? t.name.slice(0, qualIdx) : undefined;
+      const bareName = qualIdx >= 0 ? t.name.slice(qualIdx + 2) : t.name;
+      const viewName = bareName.startsWith('project_') ? bareName.slice('project_'.length) : bareName;
+      const resolvedAreaName = t.area ?? qualArea ?? ctx.area.importedTypes.get(viewName)?.area;
+      const targetArea = (resolvedAreaName !== undefined ? ctx.program.areas.get(resolvedAreaName) : undefined) ?? ctx.area;
+      if (targetArea.views?.has(viewName)) {
+        const argCodes = expr.args.map(a => compileExpr(a, ctx, 0));
+        const viewKey = `${targetArea.areaName}::${viewName}`;
+        const fnViewName =
+          targetArea.areaName === ctx.area.areaName
+            ? sanitizeIdent(viewName)
+            : (ctx.tsNameByKey.get(viewKey)?.replace(/^_O_/, '') ?? sanitizeIdent(viewName));
+        return `fn_project_${fnViewName}(${argCodes.join(', ')})`;
+      }
       return `(() => { throw new Error('Unresolved call ${t.name}'); })()`;
+    }
   }
 }

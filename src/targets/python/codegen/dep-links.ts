@@ -7,12 +7,11 @@
  * - `dep_link_inline_standalone`: external dep unmapped -> inline transitively inside consumer module
  */
 
-import { createDepAreaExportLookup, disambiguateAppContractTypeNames, pascalAreaName } from '../../../core/app-codec.ts';
-import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
-import type { AreaOrigin, DepCodegenLinkMode } from '../../../core/canon_core.types.canon.ts';
+import { createDepAreaExportLookup } from '../../../core/app-codec.ts';
+import type { DepCodegenLinkMode } from '../../../core/canon_core.types.canon.ts';
 import { DEFAULT_PY_PYDANTIC_FILE_SUFFIX } from '../../../core/config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
-import { getOrLowerArea, lowerProgram } from '../../../core/ir/lower.ts';
+import { buildMappedDepPlan, computeDepExportNames, resolveAreaDepLink } from '../../../core/ir/dep-link-plan.ts';
 import {
   buildNameTables,
   callableKey,
@@ -20,7 +19,6 @@ import {
   type QueryToEmit,
   type RuleToEmit,
 } from '../../../core/ir/name-tables.ts';
-import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { PY_KEYWORDS, pyTypeKey } from './context.ts';
 import { collectPubTypeNames, PYDANTIC_RESERVED_NAMES } from './pydantic-modular.ts';
@@ -90,18 +88,11 @@ export function resolvePyAreaLink(
   feature: 'app' | 'pydantic' = 'app',
   pydanticFileSuffix: string = DEFAULT_PY_PYDANTIC_FILE_SUFFIX,
 ): PyAreaLinkInfo {
-  const depArea = program.areas.get(depAreaName);
-  const origin: AreaOrigin = depArea?.origin ?? 'area_local';
-  const raw = imports !== undefined && Object.hasOwn(imports, depAreaName) ? imports[depAreaName] : undefined;
-  const trimmed = raw !== undefined ? raw.trim().replace(/\.+$/, '') : '';
-  const hasMapping = trimmed.length > 0;
-  const mode = resolveDepCodegenLinkMode(origin, hasMapping);
-  if (!hasMapping) return { mode };
-  const importPath =
-    mode === 'dep_link_external_import'
-      ? resolvePyExternalModulePath(trimmed, depAreaName, feature, pydanticFileSuffix)
-      : trimmed;
-  return { mode, importPath };
+  const resolved = resolveAreaDepLink(depAreaName, program, imports, {
+    normalizeRaw: raw => raw.trim().replace(/\.+$/, ''),
+    resolveExternalPath: (trimmed, name) => resolvePyExternalModulePath(trimmed, name, feature, pydanticFileSuffix),
+  });
+  return resolved.importPath !== undefined ? { mode: resolved.mode, importPath: resolved.importPath } : { mode: resolved.mode };
 }
 
 export interface PyMappedAppDepPlan {
@@ -118,18 +109,22 @@ interface PyDepAppExportNames {
 }
 
 function computeDepAppExportNames(depArea: AreaEnv, program: ProgramEnv): PyDepAppExportNames {
-  const irArea = stripGhostIr(lowerProgram(program)).areas.get(depArea.areaName) ?? getOrLowerArea(depArea, program);
-  const tables = buildNameTables(depArea, program, irArea, PY_KEYWORDS);
-  const areaPascal = pascalAreaName(depArea.areaName);
-  const reserved = new Set<string>([...PY_APP_RESERVED, `${areaPascal}State`, `${areaPascal}Handlers`]);
-  const wireDisambig = disambiguateAppContractTypeNames(tables.orderedTypes, reserved);
-  const oracleNameByKey = new Map<string, string>();
-  for (const [k, v] of tables.tsNameByKey) oracleNameByKey.set(k, `_O_${v}`);
-  return {
-    wireNameByKey: wireDisambig.nameByKey,
-    oracleNameByKey,
-    ruleFnByKey: tables.ruleFnByKey,
-  };
+  return computeDepExportNames(
+    depArea,
+    program,
+    ctx => buildNameTables(ctx.depArea, ctx.program, ctx.irArea, PY_KEYWORDS),
+    (ctx, tables, disambiguate) => {
+      const reserved = new Set<string>([...PY_APP_RESERVED, `${ctx.areaPascal}State`, `${ctx.areaPascal}Handlers`]);
+      const wireDisambig = disambiguate(tables.orderedTypes, reserved);
+      const oracleNameByKey = new Map<string, string>();
+      for (const [k, v] of tables.tsNameByKey) oracleNameByKey.set(k, `_O_${v}`);
+      return {
+        wireNameByKey: wireDisambig.nameByKey,
+        oracleNameByKey,
+        ruleFnByKey: tables.ruleFnByKey,
+      };
+    },
+  );
 }
 
 function formatPyImportBlock(modPath: string, items: readonly { readonly orig: string; readonly alias: string }[]): readonly string[] {
@@ -166,15 +161,11 @@ export function buildPyMappedAppDepPlan(
   queriesToEmit: readonly QueryToEmit[],
   imports: Readonly<Record<string, string>> | undefined,
 ): PyMappedAppDepPlan {
-  const externalTypeKeys = new Set<string>();
-  const externalRuleKeys = new Set<string>();
-  const externalQueryKeys = new Set<string>();
   if (imports === undefined) {
-    return { externalTypeKeys, externalRuleKeys, externalQueryKeys, importLines: [] };
+    return { externalTypeKeys: new Set(), externalRuleKeys: new Set(), externalQueryKeys: new Set(), importLines: [] };
   }
 
   const getDepExports = createDepAreaExportLookup(program, computeDepAppExportNames);
-
   const importsByMod = new Map<string, { orig: string; alias: string }[]>();
   const addImport = (modPath: string, orig: string, alias: string): void => {
     let list = importsByMod.get(modPath);
@@ -185,75 +176,71 @@ export function buildPyMappedAppDepPlan(
     list.push({ orig, alias });
   };
 
-  for (const td of orderedTypes) {
-    if (td.areaName === localArea.areaName) continue;
-    const link = resolvePyAreaLink(td.areaName, program, imports);
-    if (link.mode !== 'dep_link_external_import' || link.importPath === undefined) continue;
-    const depExp = getDepExports(td.areaName);
-    if (depExp === undefined) continue;
-    const extWire = depExp.wireNameByKey.get(td.key);
-    const localWire = wirePyNameByKey.get(td.key);
-    const extOracle = depExp.oracleNameByKey.get(td.key);
-    const localOracle = oraclePyNameByKey.get(td.key);
-    if (extWire === undefined || localWire === undefined || extOracle === undefined || localOracle === undefined) continue;
+  const addCallableImport = (
+    areaName: string,
+    name: string,
+    fnName: string,
+    modPath: string,
+    depExp: PyDepAppExportNames,
+    keys: Set<string>,
+  ): void => {
+    const key = callableKey(areaName, name);
+    const extFn = depExp.ruleFnByKey.get(key);
+    if (extFn === undefined) return;
+    keys.add(key);
+    addImport(modPath, extFn, fnName);
+  };
 
-    externalTypeKeys.add(td.key);
-    const mod = link.importPath;
-    addImport(mod, extWire, localWire);
-    addImport(mod, `_to_i_${extWire}`, `_to_i_${localWire}`);
-    addImport(mod, `_from_i_${extWire}`, `_from_i_${localWire}`);
-    addImport(mod, `_dec_${extWire}`, `_dec_${localWire}`);
-    addImport(mod, extOracle, localOracle);
+  const sets = buildMappedDepPlan(localArea, program, orderedTypes, rulesToEmit, queriesToEmit, imports, {
+    resolveLink: areaName => resolvePyAreaLink(areaName, program, imports),
+    getDepExports,
+    onExternalType: (td, link, depExp, externalTypeKeys) => {
+      const extWire = depExp.wireNameByKey.get(td.key);
+      const localWire = wirePyNameByKey.get(td.key);
+      const extOracle = depExp.oracleNameByKey.get(td.key);
+      const localOracle = oraclePyNameByKey.get(td.key);
+      if (extWire === undefined || localWire === undefined || extOracle === undefined || localOracle === undefined) return;
 
-    const u = unwrapType(td.semType);
-    if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
-      addImport(mod, `wf_${extOracle}`, `wf_${localOracle}`);
-    } else if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
-      addImport(mod, `MEMBERS_${extOracle}`, `MEMBERS_${localOracle}`);
-      addImport(mod, `ORDINAL_${extOracle}`, `ORDINAL_${localOracle}`);
-      addImport(mod, `is_${extOracle}`, `is_${localOracle}`);
-      if (u.kind === 'lattice') {
-        addImport(mod, `BOTTOM_${extOracle}`, `BOTTOM_${localOracle}`);
-        addImport(mod, `TOP_${extOracle}`, `TOP_${localOracle}`);
-        if (u.leqMatrix !== undefined) addImport(mod, `LATTICE_LEQ_${extOracle}`, `LATTICE_LEQ_${localOracle}`);
-        if (u.joinMatrix !== undefined) addImport(mod, `LATTICE_JOIN_${extOracle}`, `LATTICE_JOIN_${localOracle}`);
-        if (u.meetMatrix !== undefined) addImport(mod, `LATTICE_MEET_${extOracle}`, `LATTICE_MEET_${localOracle}`);
+      externalTypeKeys.add(td.key);
+      const mod = link.importPath!;
+      addImport(mod, extWire, localWire);
+      addImport(mod, `_to_i_${extWire}`, `_to_i_${localWire}`);
+      addImport(mod, `_from_i_${extWire}`, `_from_i_${localWire}`);
+      addImport(mod, `_dec_${extWire}`, `_dec_${localWire}`);
+      addImport(mod, extOracle, localOracle);
+
+      const u = unwrapType(td.semType);
+      if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
+        addImport(mod, `wf_${extOracle}`, `wf_${localOracle}`);
+      } else if (!td.isAlias && (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice')) {
+        addImport(mod, `MEMBERS_${extOracle}`, `MEMBERS_${localOracle}`);
+        addImport(mod, `ORDINAL_${extOracle}`, `ORDINAL_${localOracle}`);
+        addImport(mod, `is_${extOracle}`, `is_${localOracle}`);
+        if (u.kind === 'lattice') {
+          addImport(mod, `BOTTOM_${extOracle}`, `BOTTOM_${localOracle}`);
+          addImport(mod, `TOP_${extOracle}`, `TOP_${localOracle}`);
+          if (u.leqMatrix !== undefined) addImport(mod, `LATTICE_LEQ_${extOracle}`, `LATTICE_LEQ_${localOracle}`);
+          if (u.joinMatrix !== undefined) addImport(mod, `LATTICE_JOIN_${extOracle}`, `LATTICE_JOIN_${localOracle}`);
+          if (u.meetMatrix !== undefined) addImport(mod, `LATTICE_MEET_${extOracle}`, `LATTICE_MEET_${localOracle}`);
+        }
+      } else if (!td.isAlias && u.kind === 'union') {
+        addImport(mod, `ORDINAL_${extOracle}`, `ORDINAL_${localOracle}`);
+        addImport(mod, `_cmp_union_${extOracle}`, `_cmp_union_${localOracle}`);
       }
-    } else if (!td.isAlias && u.kind === 'union') {
-      addImport(mod, `ORDINAL_${extOracle}`, `ORDINAL_${localOracle}`);
-      addImport(mod, `_cmp_union_${extOracle}`, `_cmp_union_${localOracle}`);
-    }
-  }
-
-  for (const r of rulesToEmit) {
-    if (r.irRule.area === localArea.areaName) continue;
-    const link = resolvePyAreaLink(r.irRule.area, program, imports);
-    if (link.mode !== 'dep_link_external_import' || link.importPath === undefined) continue;
-    const depExp = getDepExports(r.irRule.area);
-    const key = callableKey(r.irRule.area, r.irRule.name);
-    const extFn = depExp?.ruleFnByKey.get(key);
-    if (extFn === undefined) continue;
-    externalRuleKeys.add(key);
-    addImport(link.importPath, extFn, r.fnName);
-  }
-
-  for (const q of queriesToEmit) {
-    if (q.irQuery.area === localArea.areaName) continue;
-    const link = resolvePyAreaLink(q.irQuery.area, program, imports);
-    if (link.mode !== 'dep_link_external_import' || link.importPath === undefined) continue;
-    const depExp = getDepExports(q.irQuery.area);
-    const key = callableKey(q.irQuery.area, q.irQuery.name);
-    const extFn = depExp?.ruleFnByKey.get(key);
-    if (extFn === undefined) continue;
-    externalQueryKeys.add(key);
-    addImport(link.importPath, extFn, q.fnName);
-  }
+    },
+    onExternalRule: (r, link, depExp, externalRuleKeys) => {
+      addCallableImport(r.irRule.area, r.irRule.name, r.fnName, link.importPath!, depExp, externalRuleKeys);
+    },
+    onExternalQuery: (q, link, depExp, externalQueryKeys) => {
+      addCallableImport(q.irQuery.area, q.irQuery.name, q.fnName, link.importPath!, depExp, externalQueryKeys);
+    },
+  });
 
   const importLines: string[] = [];
   for (const modPath of [...importsByMod.keys()].sort()) {
     importLines.push(...formatPyImportBlock(modPath, importsByMod.get(modPath)!));
   }
-  return { externalTypeKeys, externalRuleKeys, externalQueryKeys, importLines };
+  return { ...sets, importLines };
 }
 
 /** Computes the exported Pydantic Python symbol names for an external dependency area. */
@@ -262,22 +249,27 @@ export function buildPyExternalPydanticExportMap(
   program: ProgramEnv,
   pubOnly?: boolean,
 ): ReadonlyMap<string, string> {
-  const irArea = stripGhostIr(lowerProgram(program)).areas.get(depArea.areaName) ?? getOrLowerArea(depArea, program);
-  const tables = buildNameTables(depArea, program, irArea, PY_KEYWORDS);
-  const ordered = topoSortPydanticTypes(tables.orderedTypes);
-  const pubNames = collectPubTypeNames(depArea);
-  const enforcePubOnly = pubOnly === true || (pubOnly === undefined && pubNames.size > 0);
-  const usedNames = new Set<string>(PYDANTIC_RESERVED_NAMES);
-  const out = new Map<string, string>();
-  for (const td of ordered) {
-    if (td.areaName !== depArea.areaName) continue;
-    if (enforcePubOnly && !pubNames.has(td.origName)) continue;
-    let finalName = td.tsName;
-    while (usedNames.has(finalName)) finalName = `${finalName}_`;
-    usedNames.add(finalName);
-    out.set(pyTypeKey(td.areaName, td.origName), finalName);
-  }
-  return out;
+  return computeDepExportNames(
+    depArea,
+    program,
+    ctx => buildNameTables(ctx.depArea, ctx.program, ctx.irArea, PY_KEYWORDS),
+    (ctx, tables) => {
+      const ordered = topoSortPydanticTypes(tables.orderedTypes);
+      const pubNames = collectPubTypeNames(ctx.depArea);
+      const enforcePubOnly = pubOnly === true || (pubOnly === undefined && pubNames.size > 0);
+      const usedNames = new Set<string>(PYDANTIC_RESERVED_NAMES);
+      const out = new Map<string, string>();
+      for (const td of ordered) {
+        if (td.areaName !== ctx.depArea.areaName) continue;
+        if (enforcePubOnly && !pubNames.has(td.origName)) continue;
+        let finalName = td.tsName;
+        while (usedNames.has(finalName)) finalName = `${finalName}_`;
+        usedNames.add(finalName);
+        out.set(pyTypeKey(td.areaName, td.origName), finalName);
+      }
+      return out;
+    },
+  );
 }
 
 /** Emits direct `from <modPath> import <OwnerSym> as <LocalAlias>` lines for mapped external dep Pydantic types. */

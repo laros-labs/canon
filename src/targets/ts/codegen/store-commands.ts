@@ -8,9 +8,10 @@
  */
 
 import type { ProgramEnv } from '../../../core/env.ts';
+import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
 import type { TransactionPlan } from '../../../core/ir/plan-types.ts';
-import type { IrAction, IrQuery, IrRule } from '../../../core/ir/types.ts';
+import type { IrAction, IrExpr, IrQuery, IrRule } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { enumOrderCmpFnExpr, lookupEnumOrder } from '../shared/emit-value.ts';
 import { typeKey } from './names.ts';
@@ -277,6 +278,88 @@ function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPl
   lines.push('}', '');
 }
 
+function collectCrossAreaStoreRules(
+  program: ProgramEnv,
+  localAreaName: string,
+  seedRules: readonly IrRule[],
+  queries: readonly IrQuery[],
+  actions: readonly IrAction[],
+): readonly IrRule[] {
+  const seen = new Set(seedRules.map(r => `${r.area}::${r.name}`));
+  const out: IrRule[] = [];
+  const queue: IrRule[] = [];
+  const visitExpr = (e: IrExpr | undefined): void => {
+    if (e === undefined) return;
+    if (e.kind === 'call' && (e.target.kind === 'rule' || e.target.kind === 'grid')) {
+      const targetArea = e.target.area ?? localAreaName;
+      const key = `${targetArea}::${e.target.name}`;
+      if (!seen.has(key) && targetArea !== localAreaName) {
+        const depEnv = program.areas.get(targetArea);
+        if (depEnv !== undefined) {
+          const depIr = getOrLowerArea(depEnv, program);
+          const found = depIr.rules.find(r => r.name === e.target.name && !r.isGhost);
+          if (found !== undefined) {
+            seen.add(key);
+            out.push(found);
+            queue.push(found);
+          }
+        }
+      }
+    }
+    for (const v of Object.values(e)) {
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (item !== null && typeof item === 'object') {
+            if ('kind' in item && typeof item.kind === 'string') visitExpr(item as IrExpr);
+            else if ('value' in item && item.value !== null && typeof item.value === 'object' && 'kind' in item.value) visitExpr(item.value as IrExpr);
+            else if ('expr' in item && item.expr !== null && typeof item.expr === 'object' && 'kind' in item.expr) visitExpr(item.expr as IrExpr);
+          }
+        }
+      } else if (v !== null && typeof v === 'object' && 'kind' in v && typeof v.kind === 'string' && v !== e) {
+        visitExpr(v as IrExpr);
+      }
+    }
+  };
+  const visitEffects = (effs: readonly unknown[]): void => {
+    for (const eff of effs) {
+      if (eff === null || typeof eff !== 'object') continue;
+      for (const v of Object.values(eff)) {
+        if (Array.isArray(v)) visitEffects(v);
+        else if (v !== null && typeof v === 'object' && 'kind' in v && typeof v.kind === 'string') visitExpr(v as IrExpr);
+      }
+    }
+  };
+  for (const r of seedRules) queue.push(r);
+  for (const q of queries) {
+    for (const pe of q.preEffects) {
+      if (pe.kind === 'let_expr') visitExpr(pe.value);
+      else if (pe.kind === 'refuse') { visitExpr(pe.condition); visitExpr(pe.errorExpr); }
+    }
+    visitExpr(q.returnExpr);
+  }
+  for (const a of actions) {
+    for (const pe of a.preEffects) {
+      if (pe.kind === 'let_expr') visitExpr(pe.value);
+      else if (pe.kind === 'refuse') { visitExpr(pe.condition); visitExpr(pe.errorExpr); }
+    }
+    visitEffects(a.effects);
+    visitExpr(a.returnExpr);
+  }
+  while (queue.length > 0) {
+    const r = queue.pop()!;
+    if (r.body.kind === 'expr') visitExpr(r.body.expr);
+    else {
+      for (const sk of r.body.skips) visitExpr(sk.condition);
+      for (const br of r.body.branches) {
+        visitExpr(br.condition);
+        if (br.outcome.kind === 'expr') visitExpr(br.outcome.expr);
+      }
+      if (r.body.otherwise?.kind === 'expr') visitExpr(r.body.otherwise.expr);
+    }
+  }
+  return out;
+}
+
 export function emitStoreCommandsFile(
   plan: StoreAreaPlan,
   storeImportPath: string,
@@ -294,9 +377,11 @@ export function emitStoreCommandsFile(
   const actions = pubOnly ? plan.irArea.actions.filter(a => pubActions.has(a.name)) : plan.irArea.actions;
   const queries = pubOnly ? plan.irArea.queries.filter(q => pubQueries.has(q.name)) : plan.irArea.queries;
   const exportedQueryNames = new Set(queries.map(q => q.name));
-  const reachable = pubOnly
+  const baseReachable = pubOnly
     ? collectStoreReachable(plan.irArea, actions, queries)
     : { rules: plan.irArea.rules.filter(r => !r.isGhost), queries: plan.irArea.queries };
+  const crossRules = collectCrossAreaStoreRules(program, plan.area.areaName, baseReachable.rules, baseReachable.queries, actions);
+  const reachable = { rules: [...baseReachable.rules, ...crossRules], queries: baseReachable.queries };
 
   const storeImports = new Set<string>([`${plan.pascal}MutationBatch`, `${plan.pascal}StorePort`, `${plan.pascal}StoreTx`]);
   if (plan.physicalStateFields.length > 0) storeImports.add(`${plan.pascal}StateRow`);
@@ -383,6 +468,9 @@ export function emitStoreCommandsFile(
       'sumCanonDecimals',
     );
     if (plan.decimalRuntime === 'builtin') rtImports.push('makeCanonDecimal');
+  }
+  for (const helper of ['bytesEmpty', 'bytesHex', 'bytesFromHex', 'bytesToHex', 'bytesConcat', 'bytesSlice']) {
+    if (new RegExp(`\\b${helper}\\b`).test(bodyText)) rtImports.push(helper);
   }
   if (plan.usesInterval) {
     rtImports.push(

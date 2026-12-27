@@ -40,6 +40,7 @@ export type CheckContext = {
   readonly inNext: boolean;
   readonly enforceToListOrd?: boolean;
   readonly inCombinatorLambda?: boolean;
+  readonly inViewCompute?: boolean;
   readonly selfType?: SemType;
   readonly onStateRead?: () => void;
   readonly onMatchExpr?: (expr: Extract<Expr, { kind: 'match' }>, scrutineeType: SemType) => void;

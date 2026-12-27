@@ -30,6 +30,12 @@ export type SemType =
   | { readonly kind: 'timestamp' }
   | { readonly kind: 'duration' }
   | { readonly kind: 'string' }
+  | {
+      readonly kind: 'bytes';
+      readonly area?: string;
+      readonly name?: string;
+      readonly lenBounds?: { readonly min: number; readonly max: number };
+    }
   | { readonly kind: 'state' }
   | { readonly kind: 'any_result' }
   | { readonly kind: 'type_param'; readonly name: string }
@@ -146,6 +152,7 @@ export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Timestamp',
   'Duration',
   'String',
+  'Bytes',
   'Option',
   'Result',
   'Set',
@@ -222,6 +229,14 @@ export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
   'trim',
   'lower_ascii',
   'upper_ascii',
+  'bytes_hex',
+  'bytes_from_hex',
+  'bytes_to_hex',
+  'bytes_empty',
+  'byte_len',
+  'bytes_concat',
+  'bytes_slice',
+  'declassify',
   'timestamp_of',
   'duration_of',
   'ticks_of',

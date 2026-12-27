@@ -533,50 +533,34 @@ export function extractAreaIrSkeletons(resolveFile: string | ((span: Span) => st
       ...(crossAreaRuleKey !== undefined ? { crossAreaRuleKey } : {}),
     });
   }
-  for (const q of irArea.queries) {
-    const alpha = alphaNormalizeIrActionOrQuery(q, 'query');
+  const pushEntry = (
+    kind: 'query' | 'action' | 'law',
+    span: Parameters<typeof fileFor>[0],
+    name: string,
+    paramCount: number,
+    alpha: { readonly tokens: readonly string[]; readonly key: string },
+  ): void => {
     out.push({
       area: irArea.areaName,
-      kind: 'query',
-      file: fileFor(q.span),
-      name: q.name,
-      line: q.span.start.line,
-      endLine: q.span.end.line,
-      paramCount: q.params.length,
+      kind,
+      file: fileFor(span),
+      name,
+      line: span.start.line,
+      endLine: span.end.line,
+      paramCount,
       nodeCount: alpha.tokens.length,
       exactKey: alpha.key,
       shingles: buildTokenShingles(alpha.tokens),
     });
+  };
+  for (const q of irArea.queries) {
+    pushEntry('query', q.span, q.name, q.params.length, alphaNormalizeIrActionOrQuery(q, 'query'));
   }
   for (const a of irArea.actions) {
-    const alpha = alphaNormalizeIrActionOrQuery(a, 'action');
-    out.push({
-      area: irArea.areaName,
-      kind: 'action',
-      file: fileFor(a.span),
-      name: a.name,
-      line: a.span.start.line,
-      endLine: a.span.end.line,
-      paramCount: a.params.length,
-      nodeCount: alpha.tokens.length,
-      exactKey: alpha.key,
-      shingles: buildTokenShingles(alpha.tokens),
-    });
+    pushEntry('action', a.span, a.name, a.params.length, alphaNormalizeIrActionOrQuery(a, 'action'));
   }
   for (const law of irArea.laws) {
-    const alpha = alphaNormalizeIrLaw(law);
-    out.push({
-      area: irArea.areaName,
-      kind: 'law',
-      file: fileFor(law.span),
-      name: law.name,
-      line: law.span.start.line,
-      endLine: law.span.end.line,
-      paramCount: law.quantifiers.length,
-      nodeCount: alpha.tokens.length,
-      exactKey: alpha.key,
-      shingles: buildTokenShingles(alpha.tokens),
-    });
+    pushEntry('law', law.span, law.name, law.quantifiers.length, alphaNormalizeIrLaw(law));
   }
   return out;
 }

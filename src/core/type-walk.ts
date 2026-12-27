@@ -25,6 +25,7 @@ function walkSemType(t: SemType, decide: (node: SemType) => WalkDecision, option
     case 'timestamp':
     case 'duration':
     case 'string':
+    case 'bytes':
     case 'refined':
     case 'enum':
     case 'subset':

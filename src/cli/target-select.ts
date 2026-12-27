@@ -165,15 +165,7 @@ export async function executeTsAreasTestRun(params: {
       boundModuleCache,
     };
 
-    for (const w of witnesses) {
-      if (w.trace.area !== area.areaName) continue;
-      const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
-      allDiags.push(...repOracle.diagnostics);
-      for (const b of loadedAdapters.adapters) {
-        const repAdapter = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle, adapter: b.adapter });
-        allDiags.push(...repAdapter.diagnostics);
-      }
-    }
+    await replayAreaWitnesses(witnesses, area, oracle, loadedAdapters.adapters, replayCanonicalTrace, allDiags);
 
     const lawRes = await runAreaLaws(areaCtx);
     if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
@@ -216,4 +208,34 @@ export async function executeTsAreasTestRun(params: {
   }
 
   return runs;
+}
+
+async function replayAreaWitnesses<
+  TTrace extends { readonly area: string },
+  TArea extends { readonly areaName: string },
+  TOracle,
+  TAdapter,
+>(
+  witnesses: readonly { readonly path: string; readonly trace: TTrace }[],
+  area: TArea,
+  oracle: TOracle,
+  adapters: readonly { readonly adapter: TAdapter }[],
+  replayCanonicalTrace: (args: {
+    readonly trace: TTrace;
+    readonly filePath: string;
+    readonly area: TArea;
+    readonly oracle: TOracle;
+    readonly adapter?: TAdapter;
+  }) => Promise<{ readonly diagnostics: readonly Diagnostic[] }>,
+  allDiags: Diagnostic[],
+): Promise<void> {
+  for (const w of witnesses) {
+    if (w.trace.area !== area.areaName) continue;
+    const repOracle = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle });
+    allDiags.push(...repOracle.diagnostics);
+    for (const b of adapters) {
+      const repAdapter = await replayCanonicalTrace({ trace: w.trace, filePath: w.path, area, oracle, adapter: b.adapter });
+      allDiags.push(...repAdapter.diagnostics);
+    }
+  }
 }

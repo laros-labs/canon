@@ -530,6 +530,8 @@ export interface IrInvariant {
 
 import type { IrExample } from './types-examples.ts';
 export type { IrExample, IrExampleStmt, IrGiven } from './types-examples.ts';
+import type { IrConst, IrView } from './types-v010.ts';
+export type { IrConst, IrView, IrViewClause, IrViewDeclassify } from './types-v010.ts';
 
 export interface IrArea {
   readonly areaName: string;
@@ -544,6 +546,8 @@ export interface IrArea {
   readonly invariants: readonly IrInvariant[];
   readonly laws: readonly IrLaw[];
   readonly examples: readonly IrExample[];
+  readonly consts?: readonly IrConst[];
+  readonly views?: readonly IrView[];
   readonly isStorePort?: boolean;
   readonly generatedTypes?: readonly { readonly key: string; readonly area: string; readonly name: string; readonly semType: SemType }[];
 }

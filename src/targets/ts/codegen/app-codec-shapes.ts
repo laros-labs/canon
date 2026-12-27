@@ -5,6 +5,7 @@
 
 import { codecForType, type AppCodecMeta } from '../../../core/app-codec.ts';
 import {
+  resolveCodecBytesEncoding,
   resolveFieldOptionMode,
   resolveVariantCodecOptions,
   resolveWireFieldName,
@@ -140,6 +141,8 @@ function compileScalarShapeCheck(
       return (opts.decimal ?? 'string') === 'number'
         ? `typeof ${valExpr} === 'number' && Number.isFinite(${valExpr})`
         : `typeof ${valExpr} === 'string'`;
+    case 'bytes':
+      return resolveCodecBytesEncoding(opts) === 'raw' ? `${valExpr} instanceof Uint8Array` : `typeof ${valExpr} === 'string'`;
     case 'interval':
       return `typeof ${valExpr} === 'object' && ${valExpr} !== null && !Array.isArray(${valExpr}) && ${tsHasOwnProp(valExpr, 'start')} && ${tsHasOwnProp(valExpr, 'end')}`;
     case 'duration':

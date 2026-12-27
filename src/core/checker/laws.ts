@@ -5,7 +5,6 @@ import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type CallableEntry
 import { bindLocal, checkExpr, cloneContext, diag, makeBaseContext, narrowCondition, synthExpr, type CheckContext } from '../expr.ts';
 import {
   callableOutcomeType,
-  containsNeverType,
   finiteCardinality,
   formatSemType,
   isSubtype,
@@ -13,6 +12,7 @@ import {
   unwrapType,
   type SemType,
 } from '../types.ts';
+import { computeJoinedStepResultType, lookupLawStepCallable, resolveLawHeaderInfo, resolveStepParamAnnotation } from '../ir/params.ts';
 import type { OnMatchExpr } from './shared.ts';
 
 type TaggedCallable = Extract<CallableEntry, { kind: 'action' | 'query' }>;
@@ -122,19 +122,10 @@ function checkLawQuantifierCartesian(
   }
 }
 
-export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
-  const lawFile = fileForSpan(area, decl.name.span);
+function checkLawTagTargets(decl: LawDecl, area: AreaEnv, lawFile: string, diags: Diagnostic[]): void {
   for (const a of decl.adapters) {
     if (!area.adapters.has(a.name)) {
       addDiag(diags, 'E201', lawFile, a.span, `Unknown adapter "${a.name}" in law "${decl.name.name}".`, { area: area.areaName });
-    }
-  }
-
-  const tagSet = new Set(decl.tagTargets.map(t => t.name));
-  const matchedTagCallables: TaggedCallable[] = [];
-  for (const c of area.callables.values()) {
-    if ((c.kind === 'action' || c.kind === 'query') && c.tags.some(t => tagSet.has(t))) {
-      matchedTagCallables.push(c);
     }
   }
   for (const tg of decl.tagTargets) {
@@ -150,39 +141,18 @@ export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
       );
     }
   }
+}
 
-  const lawMode: CheckContext['mode'] = decl.mode === 'pure' ? 'law_pure' : decl.mode === 'any' ? 'law_any' : 'law_reachable';
-
-  let hasStep = false;
-  let hasStateParam = false;
-  for (const q of decl.quantifiers) {
-    if (q.kind === 'step') hasStep = true;
-    if (q.kind === 'vars' && q.domain.kind === 'state') hasStateParam = true;
-  }
-
-  if (decl.mode === 'pure' && hasStep) {
-    addDiag(diags, 'E213', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "step".`, { area: area.areaName });
-  }
-  if (decl.mode === 'pure' && hasStateParam) {
-    addDiag(diags, 'E212', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "state".`, { area: area.areaName });
-  }
-  if (decl.mode === 'reachable' && hasStateParam) {
-    addDiag(
-      diags,
-      'E205',
-      lawFile,
-      decl.name.span,
-      `Reachable law "${decl.name.name}" cannot quantify explicitly over "state" variables; use [any].`,
-      { area: area.areaName },
-    );
-  }
-
-  const ctx = cloneContext(makeBaseContext(area, program, diags, lawMode, { onMatchExpr }), {
-    hasStepQuantifier: hasStep,
-    hasExplicitStateParam: hasStateParam,
-  });
-
-  const valueQuantifiers: ValueQuantifier[] = [];
+function checkLawQuantifierList(
+  decl: LawDecl,
+  tagSet: ReadonlySet<string>,
+  matchedTagCallables: readonly TaggedCallable[],
+  area: AreaEnv,
+  program: ProgramEnv,
+  diags: Diagnostic[],
+  ctx: CheckContext,
+  valueQuantifiers: ValueQuantifier[],
+): void {
   for (const q of decl.quantifiers) {
     if (q.kind === 'vars') {
       let varT: SemType = { kind: 'error' };
@@ -204,7 +174,7 @@ export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
       }
       for (const n of q.names) bindLocal(ctx, n, varT, 'Law quantifier');
     } else if (q.action !== undefined) {
-      const actEntry = area.callables.get(q.action.name) ?? area.importedCallables.get(q.action.name);
+      const actEntry = lookupLawStepCallable(area, q.action.name);
       if (actEntry === undefined) {
         diag(ctx, 'E201', q.action.span, `Unknown action or query "${q.action.name}" in law step.`);
       } else if (actEntry.kind !== 'action' && actEntry.kind !== 'query') {
@@ -225,20 +195,16 @@ export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
         for (let i = 0; i < sps.length; i++) {
           const sp = sps[i]!;
           const pType = actEntry.params[i]?.type ?? { kind: 'error' as const };
-          if (sp.type !== undefined) {
-            const annT = resolveTypeExpr(area, program, sp.type, diags);
-            if (pType.kind !== 'error' && annT.kind !== 'error' && !isSubtype(pType, annT)) {
-              diag(
-                ctx,
-                'E205',
-                sp.span,
-                `Step parameter "${sp.name.name}" annotation ${formatSemType(annT)} is incompatible with ${formatSemType(pType)}.`,
-              );
-            }
-            bindLocal(ctx, sp.name, annT, 'Step argument');
-          } else {
-            bindLocal(ctx, sp.name, pType, 'Step argument');
+          const boundT = resolveStepParamAnnotation(sp, pType, area, program, diags);
+          if (sp.type !== undefined && pType.kind !== 'error' && boundT.kind !== 'error' && !isSubtype(pType, boundT)) {
+            diag(
+              ctx,
+              'E205',
+              sp.span,
+              `Step parameter "${sp.name.name}" annotation ${formatSemType(boundT)} is incompatible with ${formatSemType(pType)}.`,
+            );
           }
+          bindLocal(ctx, sp.name, boundT, 'Step argument');
         }
         if (q.resultVar !== undefined) {
           bindLocal(ctx, q.resultVar, callableOutcomeType(actEntry), 'Step result');
@@ -294,24 +260,47 @@ export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, 
         }
       }
       if (q.resultVar !== undefined) {
-        let resType: SemType = { kind: 'any_result' };
-        if (decl.tagTargets.length > 0 && matchedTagCallables.length > 0) {
-          let acc: SemType = callableOutcomeType(matchedTagCallables[0]!);
-          let okAll = true;
-          for (let i = 1; i < matchedTagCallables.length; i++) {
-            const j = lub(acc, callableOutcomeType(matchedTagCallables[i]!));
-            if (j === null) {
-              okAll = false;
-              break;
-            }
-            acc = j;
-          }
-          if (okAll && !containsNeverType(acc)) resType = acc;
-        }
+        const resType: SemType =
+          decl.tagTargets.length > 0 && matchedTagCallables.length > 0
+            ? computeJoinedStepResultType(matchedTagCallables.map(callableOutcomeType))
+            : { kind: 'any_result' };
         bindLocal(ctx, q.resultVar, resType, 'Step result');
       }
     }
   }
+}
+
+export function checkLawDecl(decl: LawDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
+  const lawFile = fileForSpan(area, decl.name.span);
+  checkLawTagTargets(decl, area, lawFile, diags);
+  const { tagSet, matchedTagCallables: matchedTagCallablesRaw, hasStep, hasStateParam } = resolveLawHeaderInfo(decl, area);
+  const matchedTagCallables: TaggedCallable[] = matchedTagCallablesRaw;
+  const lawMode: CheckContext['mode'] = decl.mode === 'pure' ? 'law_pure' : decl.mode === 'any' ? 'law_any' : 'law_reachable';
+
+  if (decl.mode === 'pure' && hasStep) {
+    addDiag(diags, 'E213', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "step".`, { area: area.areaName });
+  }
+  if (decl.mode === 'pure' && hasStateParam) {
+    addDiag(diags, 'E212', lawFile, decl.name.span, `Pure law "${decl.name.name}" cannot quantify over "state".`, { area: area.areaName });
+  }
+  if (decl.mode === 'reachable' && hasStateParam) {
+    addDiag(
+      diags,
+      'E205',
+      lawFile,
+      decl.name.span,
+      `Reachable law "${decl.name.name}" cannot quantify explicitly over "state" variables; use [any].`,
+      { area: area.areaName },
+    );
+  }
+
+  const ctx = cloneContext(makeBaseContext(area, program, diags, lawMode, { onMatchExpr }), {
+    hasStepQuantifier: hasStep,
+    hasExplicitStateParam: hasStateParam,
+  });
+
+  const valueQuantifiers: ValueQuantifier[] = [];
+  checkLawQuantifierList(decl, tagSet, matchedTagCallables, area, program, diags, ctx, valueQuantifiers);
 
   let bodyCtx = ctx;
   if (decl.where !== undefined) {

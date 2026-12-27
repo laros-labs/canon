@@ -116,6 +116,23 @@ export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemTy
           }
           return localT;
         }
+        const constInfo = ctx.area.consts?.get(name) ?? ctx.area.importedConsts?.get(name);
+        if (constInfo !== undefined) {
+          return constInfo.type;
+        }
+      } else if (expr.name.segments.length === 2) {
+        const depAreaName = expr.name.segments[0]!.name;
+        const symName = expr.name.segments[1]!.name;
+        const depArea = ctx.program.areas.get(depAreaName);
+        const constInfo =
+          depAreaName === ctx.area.areaName
+            ? ctx.area.consts?.get(symName)
+            : ctx.area.importedConsts?.get(symName)?.area === depAreaName
+              ? depArea?.consts?.get(symName)
+              : undefined;
+        if (constInfo !== undefined && (depAreaName === ctx.area.areaName || constInfo.isPub)) {
+          return constInfo.type;
+        }
       }
       const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, expectedHint);
       if (ctor.entry !== undefined) {
@@ -166,36 +183,22 @@ export function synthExprImpl(expr: Expr, ctx: CheckContext, expectedHint: SemTy
     case 'with':
       return synthWithExpr(expr, ctx, ops);
 
-    case 'set_lit': {
-      const probeElem = inferCollectionElemFromItems(expr.elements, ctx, expectedHint);
-      let elemT: SemType = { kind: 'never' };
-      for (const el of expr.elements) {
-        const t = synthExprImpl(el, ctx, probeElem, ops);
-        const j = lub(elemT, t);
-        if (j === null) {
-          diag(ctx, 'E205', el.span, `Set elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`);
-          elemT = { kind: 'error' };
-        } else {
-          elemT = j;
-        }
-      }
-      return { kind: 'set', elem: elemT };
-    }
-
+    case 'set_lit':
     case 'list_lit': {
+      const label = expr.kind === 'set_lit' ? 'Set' : 'List';
       const probeElem = inferCollectionElemFromItems(expr.elements, ctx, expectedHint);
       let elemT: SemType = { kind: 'never' };
       for (const el of expr.elements) {
         const t = synthExprImpl(el, ctx, probeElem, ops);
         const j = lub(elemT, t);
         if (j === null) {
-          diag(ctx, 'E205', el.span, `List elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`);
+          diag(ctx, 'E205', el.span, `${label} elements have incompatible types: ${formatSemType(elemT)} and ${formatSemType(t)}.`);
           elemT = { kind: 'error' };
         } else {
           elemT = j;
         }
       }
-      return { kind: 'list', elem: elemT };
+      return expr.kind === 'set_lit' ? { kind: 'set', elem: elemT } : { kind: 'list', elem: elemT };
     }
 
     case 'tuple_lit': {

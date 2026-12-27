@@ -11,7 +11,7 @@ import { clauseMatchesTarget } from '../target.ts';
 import { forEachSemType, typeEquals, unwrapType, type SemType } from '../types.ts';
 import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
-import { makeStateReaderHooks } from './types.ts';
+import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 export interface BoundSchemaTarget {
   readonly ownerArea: AreaEnv;
@@ -193,6 +193,53 @@ export function collectMatchingSchemaValues(
   }
 }
 
+/** Initializes a fresh cloned `RuntimeState` for stepping an `IrExample`. */
+export function initExampleRuntimeEnv(
+  area: AreaEnv,
+  program: ProgramEnv,
+):
+  | { readonly ok: true; readonly state: RuntimeState; readonly env: Map<string, CanonValue>; readonly atomCursor: Map<string, number> }
+  | { readonly ok: false; readonly message: string } {
+  const init = createRuntimeInitialState(area, program);
+  if ('error' in init) return { ok: false, message: init.error.message };
+  return { ok: true, state: cloneRuntimeState(init.state, true, true), env: new Map(), atomCursor: new Map() };
+}
+
+/** Allocates and seeds a `given x: Entity { ... }` instance in `targetState`'s pool. */
+export function seedExampleEntityGiven(
+  u: Extract<SemType, { kind: 'entity' }>,
+  givenFields: readonly { readonly name: string; readonly value: import('../ir/types.ts').IrExpr }[] | undefined,
+  env: ReadonlyMap<string, CanonValue>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  targetState: RuntimeState,
+  hooks: StateReaderHooks,
+  requireAllFields: boolean,
+): { readonly ok: true; readonly handle: CanonValue } | { readonly ok: false; readonly message: string } {
+  const pool = targetState.entities.get(u.name);
+  if (pool === undefined || pool.live.size >= pool.bound) {
+    return { ok: false, message: `Given exceeds entity bound for "${u.name}".` };
+  }
+  const id = pool.nextId++;
+  const fields = new Map<string, CanonValue>();
+  const initMap = new Map((givenFields ?? []).map(f => [f.name, f] as const));
+  for (const [fName, fInfo] of u.fields) {
+    const fInit = initMap.get(fName);
+    const fv =
+      fInit !== undefined
+        ? evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type)
+        : defaultPlaceholderValue(fInfo.type, area, program, targetState);
+    if (fv === null) {
+      if (requireAllFields) return { ok: false, message: `Cannot initialize field "${fName}" of "${u.name}".` };
+      continue;
+    }
+    fields.set(fName, fv);
+  }
+  pool.live.set(id, fields);
+  return { ok: true, handle: { kind: 'handle', entityKind: u.name, id } };
+}
+
 /** Evaluates `irEx` steps and returns every bound `given`, `let`, and `step` value paired with its static type. */
 export function collectExampleEvaluatedValues(
   irEx: IrExample,
@@ -203,13 +250,12 @@ export function collectExampleEvaluatedValues(
 ):
   | { readonly ok: true; readonly values: readonly { readonly val: CanonValue; readonly type: SemType }[] }
   | { readonly ok: false; readonly message: string } {
-  const init = createRuntimeInitialState(area, program);
-  if ('error' in init) return { ok: false, message: init.error.message };
+  const runtimeInit = initExampleRuntimeEnv(area, program);
+  if (!runtimeInit.ok) return runtimeInit;
 
-  let curState = cloneRuntimeState(init.state, true, true);
-  const env = new Map<string, CanonValue>();
+  let curState = runtimeInit.state;
+  const { env, atomCursor } = runtimeInit;
   const collected: { readonly val: CanonValue; readonly type: SemType }[] = [];
-  const atomCursor = new Map<string, number>();
 
   for (const g of irEx.givens) {
     const hooks = makeStateReaderHooks(curState, area, undefined, callExternalFn);
@@ -252,21 +298,9 @@ export function collectExampleEvaluatedValues(
         }
       } else if (u.kind === 'entity') {
         const targetState = u.area === area.areaName ? curState : curState.imported?.get(u.area);
-        const pool = targetState?.entities.get(u.name);
-        if (targetState !== undefined && pool !== undefined && pool.live.size < pool.bound) {
-          const id = pool.nextId++;
-          const fields = new Map<string, CanonValue>();
-          const initMap = new Map((g.fields ?? []).map(f => [f.name, f] as const));
-          for (const [fName, fInfo] of u.fields) {
-            const fInit = initMap.get(fName);
-            const fv =
-              fInit !== undefined
-                ? evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type)
-                : defaultPlaceholderValue(fInfo.type, area, program, targetState);
-            if (fv !== null) fields.set(fName, fv);
-          }
-          pool.live.set(id, fields);
-          val = { kind: 'handle', entityKind: u.name, id };
+        if (targetState !== undefined) {
+          const seeded = seedExampleEntityGiven(u, g.fields, env, irArea, area, program, targetState, hooks, false);
+          if (seeded.ok) val = seeded.handle;
         }
       } else if (u.kind === 'record' && g.fields !== undefined) {
         const fields = [...u.fields.entries()].flatMap(([fName, fType]) => {

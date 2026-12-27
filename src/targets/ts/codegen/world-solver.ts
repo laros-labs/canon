@@ -1,10 +1,10 @@
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import { visitIrExpr } from '../../../core/ir/visit.ts';
 import type { IrAssumeEntry } from '../../../core/runtime/assumes.ts';
 import { resolveStringSamplePool } from '../../../core/string-formats.ts';
 import { matchesAlphabet } from '../../../core/string-formats.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
+import { applyNonLinearRefinementFilters } from './arbitraries.ts';
 import { cloneCompileCtx, hasIdentUsage, type CompileContext, type LocalAtomInfo } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
@@ -100,17 +100,16 @@ function compileAtomFieldCandidates(
       for (let k = 0n; k < 6n; k++) pushIfValid(min + k);
       pushIfValid(max);
       for (const h of hintInts) pushIfValid(h);
-      let code = `[${vals
-        .slice(0, 10)
-        .map(v => `${v}n`)
-        .join(', ')}]`;
-      const ownerArea = ctx.program.areas.get(t.area) ?? ctx.area;
-      for (const nl of nonLinear) {
-        const nlIr = lowerExpr(nl, { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t.base }, { kind: 'bool' });
-        const pred = compileIrExpr(nlIr, cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }));
-        code = `${code}.filter((v_self) => ${pred})`;
-      }
-      return code;
+      return applyNonLinearRefinementFilters(
+        `[${vals
+          .slice(0, 10)
+          .map(v => `${v}n`)
+          .join(', ')}]`,
+        t,
+        nonLinear,
+        ctx,
+        (code, pred) => `${code}.filter((v_self) => ${pred})`,
+      );
     }
     return `${compileAtomFieldCandidates(t.base, ctx, hintInts, hintStrings, stateVar, depth + 1)}.filter(wf_${tsName})`;
   }

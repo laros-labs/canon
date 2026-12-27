@@ -1,5 +1,6 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, wireEnumMembers } from '../../core/app-codec.ts';
-import { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX, type TsFamilyCodegenConfig, type TsZodCodecsMode } from '../../core/config-codegen-family.ts';
+import { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX, type TsZodCodecsMode } from '../../core/config-codegen-family.ts';
+import { toCompatAppCfg } from './codegen/app-codec.ts';
 import { resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
@@ -10,6 +11,8 @@ import { unwrapType } from '../../core/types.ts';
 import { collectAreaPubSurface } from './codegen/app-modular-pub.ts';
 import { buildNameTables, typeKey } from './codegen/names.ts';
 import { emitCodecConvertExpr, emitTypeDepthHelper, wireDiffersFromDomain } from './codegen/zod-codec.ts';
+import { buildBytesHelperBlocks } from './codegen/bytes-runtime.ts';
+import { emitTsViewZodSchemaLines } from './codegen/const-view-emit.ts';
 import { buildJsonSchemaIdMetaExpr, buildWhereJsonSchemaMetaExpr } from './codegen/zod-json-schema-meta.ts';
 import {
   appendFilteredZodV09Helpers,
@@ -53,21 +56,6 @@ export interface TsZodCodegenOptions {
   readonly one_of?: boolean;
 }
 
-function toCompatAppCfg(cfg?: TsZodCodegenOptions): TsFamilyCodegenConfig | undefined {
-  if (cfg === undefined) return undefined;
-  return {
-    runtime_roots: [],
-    areas: cfg.areas ?? {},
-    imports: cfg.imports ?? {},
-    ...(cfg.int !== undefined ? { int: cfg.int } : {}),
-    ...(cfg.bigint_types !== undefined ? { bigint_types: cfg.bigint_types } : {}),
-    ...(cfg.bigint_areas !== undefined ? { bigint_areas: cfg.bigint_areas } : {}),
-    ...(cfg.enum_strip_prefix !== undefined ? { enum_strip_prefix: cfg.enum_strip_prefix } : {}),
-    ...(cfg.enum_prefixes !== undefined ? { enum_prefixes: cfg.enum_prefixes } : {}),
-    ...(cfg.decimal_runtime !== undefined ? { decimal_runtime: cfg.decimal_runtime } : {}),
-  };
-}
-
 function resolveZodCfg(options?: Readonly<Record<string, unknown>>): TsZodCodegenOptions | undefined {
   return options?.codegen as TsZodCodegenOptions | undefined;
 }
@@ -81,6 +69,7 @@ function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers
     lines.push(
       'function _canonKey(v: unknown): string {',
       '  if (typeof v === "bigint") return `b:${v.toString()}`;',
+      '  if (v instanceof Uint8Array) { let h = ""; for (let i = 0; i < v.byteLength; i++) h += (v[i] ?? 0).toString(16).padStart(2, "0"); return `bytes:${h}`; }',
       '  if (Array.isArray(v)) return `[${v.map(_canonKey).join(",")}]`;',
       '  if (typeof v === "object" && v !== null) {',
       '    const ks = Object.keys(v as Record<string, unknown>).sort();',
@@ -107,6 +96,19 @@ function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers
       '}',
       '',
     );
+  }
+  if (state.usesBytesCodec) {
+    for (const blk of buildBytesHelperBlocks()) {
+      if (
+        blk.name === 'cmpBytes' ||
+        blk.name === 'bytesToHex' ||
+        blk.name === 'bytesHex' ||
+        blk.name === 'encodeBytesWire' ||
+        blk.name === 'decodeBytesWire'
+      ) {
+        lines.push(...blk.lines.map(l => l.replace(/^export function /, 'function ')), '');
+      }
+    }
   }
   if (depthHelpers.length > 0) lines.push(...depthHelpers, '');
 }
@@ -256,6 +258,7 @@ function generateTsZodFiles(
   for (const td of localSorted) {
     const k = typeKey(td.areaName, td.origName);
     if (!emittedKeys.has(k)) continue;
+    if (irArea.views?.some(v => v.name === td.origName && v.area === td.areaName)) continue;
     const tsName = tsNameByKey.get(k) ?? td.tsName;
     const isExp = exportedKeys.has(k);
     const exp = isExp ? 'export ' : '';
@@ -329,6 +332,9 @@ function generateTsZodFiles(
     }
     wireDeclLines.push('');
   }
+
+  const viewSchemaLines = emitTsViewZodSchemaLines(irArea.views, wireState, meta.areaCodec, pubOnly);
+  if (viewSchemaLines.length > 0) wireDeclLines.push(...viewSchemaLines, '');
 
   const defaultOut = cfg?.out_dir ?? (typeof ctx.options?.defaultOutDir === 'string' ? ctx.options.defaultOutDir : '');
   const currentOutDir = cfg?.areas?.[area.areaName] ?? defaultOut;

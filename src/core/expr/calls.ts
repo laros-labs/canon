@@ -18,6 +18,7 @@ import {
   unwrapType,
   type SemType,
 } from '../types.ts';
+import { matchGenericHintTypeArgs, validateInferredGenericExpr } from './field-match.ts';
 import { allEntitiesAllowedInArea, callableEntitiesAllowedInArea } from '../resolver/cross-area.ts';
 import { containsTypeParam, inferTypeParams, instantiateGenericType, substituteSemType } from '../resolver/generics.ts';
 import { checkBuiltinOrCall } from './builtins.ts';
@@ -195,11 +196,11 @@ function checkParameterizedVariant(
     return entry.unionType;
   }
 
-  const h = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
+  const hintArgs = matchGenericHintTypeArgs(expectedHint, 'union', entry.area, entry.unionName);
   let typeArgs: readonly SemType[] | null = null;
   let argTypes: SemType[] | null = null;
-  if (h?.kind === 'union' && h.area === entry.area && (h.genericBaseName ?? h.name) === entry.unionName && h.typeArgs !== undefined) {
-    typeArgs = h.typeArgs;
+  if (hintArgs !== undefined) {
+    typeArgs = hintArgs;
   } else {
     argTypes = args.map((a, i) =>
       !containsTypeParam(entry.argTypes[i]!) ? ops.checkExpr(a, entry.argTypes[i]!, ctx) : ops.synthExpr(a, ctx),
@@ -221,12 +222,8 @@ function checkParameterizedVariant(
   for (let i = 0; i < args.length; i++) {
     if (argTypes === null) {
       ops.checkExpr(args[i]!, instArgTypes[i]!, ctx);
-    } else if (containsTypeParam(entry.argTypes[i]!)) {
-      if (isEmptyOrAmbiguousExpr(args[i]!, ctx) || containsNeverType(argTypes[i]!)) {
-        ops.checkExpr(args[i]!, instArgTypes[i]!, ctx);
-      } else if (argTypes[i]!.kind !== 'error' && !isSubtype(argTypes[i]!, instArgTypes[i]!)) {
-        diag(ctx, 'E205', args[i]!.span, `Expected ${formatSemType(instArgTypes[i]!)}, got ${formatSemType(argTypes[i]!)}.`);
-      }
+    } else {
+      validateInferredGenericExpr(args[i]!, entry.argTypes[i]!, argTypes[i], instArgTypes[i], ctx, ops);
     }
   }
   return instUnion;
@@ -240,6 +237,18 @@ export function synthCallExpr(expr: Extract<Expr, { kind: 'call' }>, ctx: CheckC
   }
   const qname = expr.callee.name;
   const segs = qname.segments;
+  if (segs.length === 1 || segs.length === 2) {
+    const vArea = segs.length === 2 ? ctx.program.areas.get(segs[0]!.name) : ctx.area;
+    const rawNm = segs.length === 2 ? segs[1]!.name : segs[0]!.name;
+    const vInfo =
+      vArea?.views?.get(rawNm) ??
+      (rawNm.startsWith('project_') ? vArea?.views?.get(rawNm.slice('project_'.length)) : undefined);
+    if (vArea !== undefined && vInfo !== undefined) {
+      for (const a of expr.args) ops.synthExpr(a, ctx);
+      const tEntry = vArea.types.get(vInfo.name);
+      return tEntry?.semType ?? { kind: 'record', area: vArea.areaName, name: vInfo.name, fields: vInfo.outputFields };
+    }
+  }
   if (segs.length === 1 && !ctx.area.callables.has(segs[0]!.name) && !ctx.area.importedCallables.has(segs[0]!.name)) {
     const fnName = segs[0]!.name;
     if (fnName === 'next_seq') {

@@ -70,6 +70,33 @@ export function evalChooseCandidates(
   return canonical.kind === 'set' ? canonical.elements : [];
 }
 
+/** Validates and binds callable parameter values against their declared IR types and entity liveness. */
+export function bindAndCheckIrParams(
+  params: readonly { readonly name: string; readonly type: import('../types.ts').SemType }[],
+  argVals: readonly CanonValue[],
+  stateReader: StateReaderHooks,
+  checkValue: (v: CanonValue, t: import('../types.ts').SemType) => { readonly ok: true } | { readonly ok: false; readonly message: string },
+  formatNotLive: (paramName: string, val: CanonValue) => string,
+  formatTypeMismatch: (paramName: string, message: string) => string,
+): { readonly ok: true; readonly env: Map<string, CanonValue> } | { readonly ok: false; readonly detail: string } {
+  const env = new Map<string, CanonValue>();
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i]!;
+    const v = argVals[i]!;
+    const pu = unwrapType(p.type);
+    if (pu.kind === 'entity') {
+      if (v.kind !== 'handle' || v.entityKind !== pu.name || !stateReader.isLive(v, pu.area)) {
+        return { ok: false, detail: formatNotLive(p.name, v) };
+      }
+    } else {
+      const chk = checkValue(v, p.type);
+      if (!chk.ok) return { ok: false, detail: formatTypeMismatch(p.name, chk.message) };
+    }
+    env.set(p.name, v);
+  }
+  return { ok: true, env };
+}
+
 /** Executes a read-only `IrQuery` against `stateReader` in expression or example context. */
 export function evalIrQuery(
   irQuery: IrQuery,
@@ -93,21 +120,16 @@ export function evalIrQuery(
     return evalExpr(wIr, new Map(), oir, ow, prog, sv, depth + 1, h, { kind: 'bool' });
   };
 
-  const env = new Map<string, CanonValue>();
-  for (let i = 0; i < irQuery.params.length; i++) {
-    const p = irQuery.params[i]!;
-    const v = argVals[i]!;
-    const pu = unwrapType(p.type);
-    if (pu.kind === 'entity') {
-      if (v.kind !== 'handle' || v.entityKind !== pu.name || !stateReader.isLive(v, pu.area)) {
-        return { status: 'disabled', detail: `Query parameter "${p.name}" is not live.` };
-      }
-    } else {
-      const chk = checkValueMatchesType(v, p.type, ownerArea, program, stateReader, undefined, evalRef);
-      if (!chk.ok) return { status: 'disabled', detail: `Query parameter "${p.name}": ${chk.message}` };
-    }
-    env.set(p.name, v);
-  }
+  const bound = bindAndCheckIrParams(
+    irQuery.params,
+    argVals,
+    stateReader,
+    (v, t) => checkValueMatchesType(v, t, ownerArea, program, stateReader, undefined, evalRef),
+    paramName => `Query parameter "${paramName}" is not live.`,
+    (paramName, msg) => `Query parameter "${paramName}": ${msg}`,
+  );
+  if (!bound.ok) return { status: 'disabled', detail: bound.detail };
+  const env = bound.env;
 
   for (const req of irQuery.requires) {
     const r = evalExpr(req, env, ownerIrArea, ownerArea, program, undefined, depth + 1, stateReader, { kind: 'bool' });

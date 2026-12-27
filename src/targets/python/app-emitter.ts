@@ -10,6 +10,8 @@ import { buildPyMappedAppDepPlan } from './codegen/dep-links.ts';
 import { emitPyAppCodecDecls } from './codegen/app-codec-decls.ts';
 import { emitPyAppContracts, emitPyCodecPrimitives } from './codegen/app-contracts.ts';
 import { buildPyAppRuntime } from './codegen/app-runtime.ts';
+import { compilePyExpr } from './codegen/expr.ts';
+import { emitPyConsts, emitPyViews } from './codegen/v010-emit.ts';
 import { collectNamedFieldAliasMap } from './shared/named-aliases.ts';
 
 const PY_APP_RESERVED = [
@@ -130,6 +132,8 @@ export function generatePythonAppCode(ctx: EmitContext): string {
   lines.push(...codecDeclLines);
   emitPyAppContracts(lines, area.areaName, irArea.actions, irArea.queries, wireCtx, meta);
   lines.push(...rtOut.publicLines);
+  emitPyConsts(lines, irArea.consts, oracleCtx, compilePyExpr);
+  emitPyViews(lines, irArea.views, oracleCtx, compilePyExpr, false, meta.areaCodec, meta);
 
   return lines.join('\n');
 }

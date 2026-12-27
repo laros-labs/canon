@@ -2,6 +2,7 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { formatDecimal } from '../../../core/eval/decimal.ts';
+import { bytesToHex } from '../../../core/expr/builtins-bytes.ts';
 import { canonValueEquals, type CanonValue } from '../../../core/eval/values.ts';
 import { createRuntimeInitialState } from '../../../core/runtime/state.ts';
 import { verifyExamples } from '../../../core/runtime/examples.ts';
@@ -37,6 +38,8 @@ function compileCanonValueLiteral(val: CanonValue, semType: SemType, depCtx: Com
     }
     case 'string':
       return JSON.stringify(val.value);
+    case 'bytes':
+      return `bytesHex(${JSON.stringify(bytesToHex(val.value))})`;
     case 'enum':
     case 'lattice':
       return JSON.stringify(val.member);
@@ -218,6 +221,21 @@ export function emitDepExampleSeedsFn(
     const foreign = new Map<string, { readonly area: string; readonly kind: string; readonly handleStr: string }>();
     const atomOverrides: string[] = [];
 
+    const encodeSeedFields = (
+      fieldEntries: Iterable<readonly [string, SemType]>,
+      rowMap: ReadonlyMap<string, CanonValue>,
+    ): string[] | null => {
+      const parts: string[] = [];
+      for (const [fn, ft] of fieldEntries) {
+        const fv = rowMap.get(fn);
+        const lit = fv !== undefined ? compileCanonValueLiteral(fv, ft, depCtx) : null;
+        if (lit === null) return null;
+        collectForeignHandles(fv!, dep, baseCtx.program, foreign);
+        parts.push(`${fn}: ${lit}`);
+      }
+      return parts;
+    };
+
     for (const a of localAtoms) {
       const snapMap = snap.atomFields.get(a.name);
       const initMap = initRes.state.atomFields.get(a.name);
@@ -227,19 +245,8 @@ export function emitDepExampleSeedsFn(
         const initFm = initMap.get(idNum);
         const differs = initFm === undefined || [...fm.entries()].some(([k, v]) => !canonValueEquals(v, initFm.get(k)!));
         if (!differs) continue;
-        const fieldsCode: string[] = [];
-        let okRow = true;
-        for (const [fn, ft] of a.sem.fields) {
-          const fv = fm.get(fn);
-          const lit = fv !== undefined ? compileCanonValueLiteral(fv, ft, depCtx) : null;
-          if (lit === null) {
-            okRow = false;
-            break;
-          }
-          collectForeignHandles(fv!, dep, baseCtx.program, foreign);
-          fieldsCode.push(`${fn}: ${lit}`);
-        }
-        if (okRow) {
+        const fieldsCode = encodeSeedFields(a.sem.fields.entries(), fm);
+        if (fieldsCode !== null) {
           guards.push(`init.bounds.${a.name} >= ${idNum}`);
           customEntries.push(`_am_${a.name}.set(init.atoms.${a.name}[${idNum - 1}]!, { ${fieldsCode.join(', ')} });`);
         }
@@ -259,20 +266,14 @@ export function emitDepExampleSeedsFn(
       const liveRows: string[] = [];
       let maxId = 0;
       if (pool !== undefined) {
+        const entFieldEntries = [...e.sem.fields.entries()].map(([fn, fi]) => [fn, fi.type] as const);
         for (const [id, fm] of pool.live) {
           if (id > maxId) maxId = id;
-          const fieldParts: string[] = [];
-          for (const [fn, fi] of e.sem.fields) {
-            const fv = fm.get(fn);
-            const lit = fv !== undefined ? compileCanonValueLiteral(fv, fi.type, depCtx) : null;
-            if (lit === null) {
-              okSnap = false;
-              break;
-            }
-            collectForeignHandles(fv!, dep, baseCtx.program, foreign);
-            fieldParts.push(`${fn}: ${lit}`);
+          const fieldParts = encodeSeedFields(entFieldEntries, fm);
+          if (fieldParts === null) {
+            okSnap = false;
+            break;
           }
-          if (!okSnap) break;
           liveRows.push(`[${JSON.stringify(`${e.name}#${id}`)} as ${e.tsName}, { ${fieldParts.join(', ')} }]`);
         }
         if (!okSnap) break;

@@ -1,6 +1,6 @@
 import type { AreaHeader, Decl, SpecFile } from './ast.ts';
 import { formatActionDecl, formatCheckDecl, formatEffectDecl, formatQueryDecl } from './formatter/actions.ts';
-import { formatAreaHeader, formatUseDecl } from './formatter/area.ts';
+import { formatAreaHeader, formatCodecOpts, formatUseDecl } from './formatter/area.ts';
 import { CommentCursor, appendComments, attachLeadingBlock, suffixTrailing } from './formatter/comments.ts';
 import { formatExampleDecl, formatLawDecl, formatSweepDecl } from './formatter/laws.ts';
 import { formatAssumeDecl, formatGridDecl, formatInvariantDecl, formatRuleDecl } from './formatter/rules.ts';
@@ -15,7 +15,8 @@ import {
 } from './formatter/type_decls.ts';
 import { compareCodePoints } from './tokens.ts';
 
-export { formatExpr } from './formatter/expr.ts';
+import { formatExpr, formatTypeExpr } from './formatter/expr.ts';
+export { formatExpr };
 
 function formatDeclBody(decl: Decl, cc: CommentCursor): string {
   switch (decl.kind) {
@@ -31,6 +32,31 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
       return formatAtomDecl(decl, cc);
     case 'EntityDecl':
       return formatEntityDecl(decl, cc);
+    case 'ConstDecl':
+      return `const ${decl.name.name}: ${formatTypeExpr(decl.type)}${decl.because !== undefined ? ` because ${JSON.stringify(decl.because.value)}` : ''} = ${formatExpr(decl.value)}`;
+    case 'MixinDecl': {
+      const mixLines = (decl.mixins ?? []).map(m => `  ...${formatTypeExpr(m.target)}`);
+      const fLines = decl.fields.map(
+        f => `  ${f.isGhost ? 'ghost ' : ''}${f.isKey ? 'key ' : f.explicitMutability ? `${f.mutability} ` : ''}${f.name.name}: ${formatTypeExpr(f.type)}${f.defaultValue !== undefined ? ` = ${formatExpr(f.defaultValue)}` : ''}`,
+      );
+      return `mixin ${decl.name.name} {\n${[...mixLines, ...fLines].join('\n')}\n}`;
+    }
+    case 'ViewDecl': {
+      const src = decl.source.area !== undefined ? `${decl.source.area.name}::${decl.source.name.name}` : decl.source.name.name;
+      const params = decl.params.length > 0 ? ` for (${decl.params.map(p => `${p.name.name}: ${formatTypeExpr(p.type)}`).join(', ')})` : '';
+      const codecPart = decl.codecOpts !== undefined ? ` codec ${formatCodecOpts(decl.codecOpts, '', cc)}` : '';
+      const clLines = decl.clauses.map(cl => {
+        if (cl.kind === 'keep') return `  keep ${cl.field.name}${cl.wireAlias !== undefined ? ` as ${cl.wireAlias.name}` : ''}`;
+        if (cl.kind === 'drop') return `  drop ${cl.field.name}`;
+        if (cl.kind === 'redact') {
+          return cl.shorthand
+            ? `  redact ${cl.field.name} when ${formatExpr(cl.whenExpr)}`
+            : `  redact ${cl.field.name}${cl.outType !== undefined ? ` as ${formatTypeExpr(cl.outType)}` : ''} when ${formatExpr(cl.whenExpr)} => ${formatExpr(cl.thenExpr!)} else ${formatExpr(cl.elseExpr!)}`;
+        }
+        return `  compute ${cl.name.name}: ${formatTypeExpr(cl.type)}${cl.because !== undefined ? ` because ${JSON.stringify(cl.because.value)}` : ''} = ${formatExpr(cl.expr)}`;
+      });
+      return `view ${decl.name.name} of ${src}${params}${codecPart} because ${JSON.stringify(decl.because.value)} {\n${clLines.join('\n')}\n}`;
+    }
     case 'StateDecl':
       return formatStateDecl(decl, cc);
     case 'AssumeDecl':

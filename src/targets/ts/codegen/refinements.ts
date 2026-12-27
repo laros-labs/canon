@@ -1,6 +1,7 @@
 import { hasRefinement, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrStateField } from '../../../core/ir/types.ts';
 import { containsEntityType, type SemType } from '../../../core/types.ts';
+import { emitAcyclicFieldCheckLoop } from './acyclic-emit.ts';
 import { nextTmp, type CompileContext, type LocalEntityInfo } from './context.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey } from './names.ts';
 
@@ -566,22 +567,14 @@ export function emitPostStateChecks(
   }
   for (const e of localEntities) {
     for (const ac of e.sem.acyclics ?? []) {
-      lines.push(`  for (const [_startH, _startRow] of nextState.entities.${e.name}) {`);
-      lines.push(`    const _vis = new Set<string>([_startH]);`);
-      lines.push(`    let _cur = _startRow.${ac.field};`);
-      lines.push(`    let _hops = 0;`);
-      lines.push(`    while (_cur !== null) {`);
-      lines.push(`      _hops += 1;`);
-      lines.push(
-        `      if (_vis.has(_cur)) throw new SpecRefinementError(\`Cycle detected on acyclic field "${e.name}.${ac.field}" starting at \${_startH}\`);`,
-      );
-      lines.push(
-        `      if (_hops > ${ac.maxHops}) throw new SpecRefinementError(\`Acyclic chain on "${e.name}.${ac.field}" starting at \${_startH} exceeds max_hops (${ac.maxHops})\`);`,
-      );
-      lines.push(`      _vis.add(_cur);`);
-      lines.push(`      _cur = nextState.entities.${e.name}.get(_cur)?.${ac.field} ?? null;`);
-      lines.push(`    }`);
-      lines.push(`  }`);
+      emitAcyclicFieldCheckLoop(lines, {
+        indent: '  ',
+        mapExpr: `nextState.entities.${e.name}`,
+        entityName: e.name,
+        fieldName: ac.field,
+        maxHops: ac.maxHops,
+        errorClass: 'SpecRefinementError',
+      });
     }
     const entChecks: string[] = [];
     for (const [fn, fi] of e.sem.fields) {

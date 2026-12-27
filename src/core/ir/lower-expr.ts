@@ -22,6 +22,7 @@ export interface LowerContext {
   readonly pureCache?: WeakMap<Expr, IrExpr>;
   readonly typeSubst?: ReadonlyMap<string, SemType>;
   readonly monoState?: ProgramMonoState;
+  readonly constVisiting?: ReadonlySet<string>;
 }
 
 export function subLowerContext(ctx: LowerContext, extraVars: ReadonlyMap<string, SemType>): LowerContext {
@@ -44,6 +45,7 @@ export function subLowerContext(ctx: LowerContext, extraVars: ReadonlyMap<string
     ...(ctx.pureCache !== undefined ? { pureCache: ctx.pureCache } : {}),
     ...(ctx.typeSubst !== undefined ? { typeSubst: ctx.typeSubst } : {}),
     ...(ctx.monoState !== undefined ? { monoState: ctx.monoState } : {}),
+    ...(ctx.constVisiting !== undefined ? { constVisiting: ctx.constVisiting } : {}),
   };
 }
 
@@ -511,6 +513,27 @@ function lowerRefExpr(expr: Extract<Expr, { kind: 'ref' }>, ctx: LowerContext, e
         isSubtype(uInfo.elemType, expectedHint!)
         ? { kind: 'builtin', name: '__unwrap_some', args: [{ ...localNode, type: uInfo.optType }], type: uInfo.elemType, span: expr.span }
         : localNode;
+    }
+    const cInfo = ctx.area.consts?.get(segName) ?? ctx.area.importedConsts?.get(segName);
+    if (cInfo !== undefined) {
+      const cKey = `${cInfo.area}::${cInfo.name}`;
+      if (ctx.constVisiting?.has(cKey) !== true) {
+        const ownerArea = cInfo.area === ctx.area.areaName ? ctx.area : (ctx.program.areas.get(cInfo.area) ?? ctx.area);
+        const nextVisiting = new Set(ctx.constVisiting);
+        nextVisiting.add(cKey);
+        return lowerExpr(cInfo.decl.value, { ...ctx, area: ownerArea, vars: new Map(), constVisiting: nextVisiting }, cInfo.type);
+      }
+    }
+  } else if (segs.length === 2) {
+    const depArea = ctx.program.areas.get(segs[0]!.name);
+    const cInfo = depArea?.consts?.get(segs[1]!.name);
+    if (cInfo !== undefined && cInfo.isPub && depArea !== undefined) {
+      const cKey = `${cInfo.area}::${cInfo.name}`;
+      if (ctx.constVisiting?.has(cKey) !== true) {
+        const nextVisiting = new Set(ctx.constVisiting);
+        nextVisiting.add(cKey);
+        return lowerExpr(cInfo.decl.value, { ...ctx, area: depArea, vars: new Map(), constVisiting: nextVisiting }, cInfo.type);
+      }
     }
   }
   const ctor = resolveConstructor(ctx.area, ctx.program, expr.name, expectedHint).entry;

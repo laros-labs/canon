@@ -1,4 +1,5 @@
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import { joinDir } from '../../core/target.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
@@ -21,11 +22,6 @@ function readPyStoreConfig(options?: Readonly<Record<string, unknown>>): PyStore
     return nested as PyStoreEmitterConfig;
   }
   return (options ?? {}) as PyStoreEmitterConfig;
-}
-
-function joinDir(dir: string, file: string): string {
-  const clean = dir.replace(/\/+$/, '');
-  return clean.length > 0 ? `${clean}/${file}` : file;
 }
 
 /**
@@ -59,7 +55,7 @@ export function generatePythonStoreFiles(program: ProgramEnv, options?: Readonly
 
     files.push(
       { path: joinDir(dir, meta.storeFileName), content: emitStoreTypesPy(meta, program) },
-      { path: joinDir(dir, meta.commandsFileName), content: emitStoreCommandsPy(meta, program, pubOnly) },
+      { path: joinDir(dir, meta.commandsFileName), content: emitStoreCommandsPy(meta, program, pubOnly, strippedProgram) },
       { path: joinDir(dir, meta.inmemoryFileName), content: emitStoreInMemoryPy(meta, program) },
       { path: joinDir(dir, meta.adapterHooksFileName), content: emitStoreAdapterHooksPy(meta, program) },
     );

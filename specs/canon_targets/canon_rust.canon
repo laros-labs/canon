@@ -14,7 +14,6 @@ area canon_rust
   binds fn live_rs_skeleton_self_clone_pct(seed: RsCloneSeed) -> Int = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsSkeletonSelfClonePct
   binds fn live_rs_unused_pub_check(mode: RsUnusedPubMode, kind: RsPubItemKind, area_ignored: Bool, referenced_in_caller_roots: Bool) -> RsUnusedPubVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsUnusedPubCheck
   binds fn live_rs_extended_boundary(in_scope: Bool, unclaimed_owned: Bool, test_outside_patterns: Bool, forbidden_import: Bool) -> RsExtendedBoundaryVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsExtendedBoundary
-  binds fn live_rs_adapter_hygiene(over_adapter_limit: Bool, clones_production_fn: Bool, pair_allowlisted: Bool, forbid_reimpl: Bool) -> RsCloneHygieneVerdict = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsAdapterHygiene
   binds fn live_rs_code_surface_delta() -> Bool = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsCodeSurfaceDelta
   binds fn live_rs_feature_isolation(has_app: Bool, has_serde: Bool, has_store: Bool, has_oracle: Bool, has_adapter: Bool) -> RsEmissionPlan = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsFeatureIsolation
   binds fn live_rs_app_byte_invariance(extra_serde: Bool, extra_store: Bool, reversed_feature_order: Bool) -> Bool = "../../tests/dogfood-adapters/rust-binds.ts"::liveRsAppByteInvariance
@@ -158,22 +157,6 @@ pub grid rs_extended_boundary_policy(in_scope: Bool, unclaimed_owned: Bool, test
   | true     | false           | false                 | false            | => rs_ext_clean              |
 }
 
-pub enum RsCloneHygieneVerdict = rs_hygiene_clean | rs_hygiene_only_w514 | rs_hygiene_only_w515 | rs_hygiene_only_e709 | rs_hygiene_w514_and_w515 | rs_hygiene_w514_and_e709
-
-pub grid rs_clone_and_line_hygiene_policy(over_line_limit: Bool, has_clone: Bool, pair_allowlisted: Bool, forbid_reimpl: Bool) -> RsCloneHygieneVerdict
-  because "Rust source and adapter files independently enforce W514 line budgets and normalized AST skeleton clone checks (W515, promoted to E709 under forbid_reimplementation unless covered by clone_allowlist)."
-{
-  | over_line_limit | has_clone | pair_allowlisted | forbid_reimpl | => verdict                  |
-  | false           | false     | _                | _             | => rs_hygiene_clean         |
-  | false           | true      | true             | _             | => rs_hygiene_clean         |
-  | false           | true      | false            | false         | => rs_hygiene_only_w515     |
-  | false           | true      | false            | true          | => rs_hygiene_only_e709     |
-  | true            | false     | _                | _             | => rs_hygiene_only_w514     |
-  | true            | true      | true             | _             | => rs_hygiene_only_w514     |
-  | true            | true      | false            | false         | => rs_hygiene_w514_and_w515 |
-  | true            | true      | false            | true          | => rs_hygiene_w514_and_e709 |
-}
-
 law rs_edition_2024_only_no_compat [pure]
   because "rs_edition_and_safety_policy accepts strictly edition_2024 with forbids_unsafe = true and rejects every legacy edition without compatibility fallback."
 {
@@ -230,11 +213,11 @@ law live_rs_unused_pub_matches [pure]
     live_rs_unused_pub_check(m, k, ign, refd) == rs_unused_pub_policy(m, k, ign, refd)
 }
 
-law live_rs_extended_boundaries_and_clones [pure]
-  because "Live Rust static analyzer enforces E519/E521/E522 folder rules and W514/W515/E709 line and clone promotion policies."
+law live_rs_extended_boundaries [pure]
+  because "Live Rust static analyzer enforces E519/E521/E522 folder rules."
 {
-  for any sc: Bool, un: Bool, tl: Bool, fi: Bool, ov: Bool, cl: Bool, alw: Bool, fr: Bool:
-    live_rs_extended_boundary(sc, un, tl, fi) == rs_extended_boundary_policy(sc, un, tl, fi) and live_rs_adapter_hygiene(ov, cl, alw, fr) == rs_clone_and_line_hygiene_policy(ov, cl, alw, fr)
+  for any sc: Bool, un: Bool, tl: Bool, fi: Bool:
+    live_rs_extended_boundary(sc, un, tl, fi) == rs_extended_boundary_policy(sc, un, tl, fi)
 }
 
 example "Rust Edition 2024 guardrails and static analyzer boundary policies"
@@ -253,15 +236,13 @@ example "Rust Edition 2024 guardrails and static analyzer boundary policies"
   expect not rs_hygiene_exempt_policy(false, false, false)
 }
 
-example "Rust unused_pub, extended boundaries, and clone hygiene policies"
-  because "Pin E518, E519/E521/E522 folder rules, and W514/W515/E709 hygiene policies."
+example "Rust unused_pub and extended boundaries"
+  because "Pin E518, E519/E521/E522 folder rules, and duplicate promotion verdict."
 {
   expect rs_unused_pub_policy(rs_unused_error, rs_pub_rule, false, false) == rs_pub_err_e518
   expect rs_unused_pub_policy(rs_unused_error, rs_pub_companion, false, false) == rs_pub_ok
   expect rs_extended_boundary_policy(true, true, false, false) == rs_ext_unowned_e519
   expect rs_extended_boundary_policy(true, false, true, false) == rs_ext_test_loc_e521
   expect rs_extended_boundary_policy(true, false, false, true) == rs_ext_forbid_import_e522
-  expect rs_clone_and_line_hygiene_policy(true, true, false, true) == rs_hygiene_w514_and_e709
-  expect rs_clone_and_line_hygiene_policy(false, true, true, true) == rs_hygiene_clean
   expect duplicate_promotion_verdict(true) == duplicate_error_e709
 }

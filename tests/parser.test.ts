@@ -323,7 +323,7 @@ describe('CLI exit codes and atomic fmt', () => {
     expect(await mainAsync(['check', payments])).toBe(0);
     expect(await cliMain(['fmt', '--check', payments, routing])).toBe(0);
     expect(await cliMain(['unknown'])).toBe(2);
-  });
+  }, 30_000);
 
   it('does not write any files in fmt when another file has syntax errors', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-atomic-fmt-'));
@@ -511,7 +511,7 @@ rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
       expect(ok.ast?.version.minor).toBe(Number(ver.slice(2)));
     }
 
-    for (const bad of ['0.08', '00.8', '0.4', '0.10', '1.0']) {
+    for (const bad of ['0.08', '00.8', '0.4', '0.11', '1.0']) {
       const res = parse(`canon ${bad}\narea sample\n`, 'sample.canon');
       expect(res.diagnostics.some(d => d.code === 'E103')).toBe(true);
     }

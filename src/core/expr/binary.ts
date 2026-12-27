@@ -72,6 +72,7 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
       const rIsInt = rt.kind === 'int' || (rt.kind === 'refined' && rt.base === 'int');
       if (lIsInt && rIsInt) return { kind: 'bool' };
       if (lt.kind === 'decimal' && rt.kind === 'decimal') return { kind: 'bool' };
+      if (lt.kind === 'bytes' && rt.kind === 'bytes') return { kind: 'bool' };
       if ((lt.kind === 'timestamp' && rt.kind === 'timestamp') || (lt.kind === 'duration' && rt.kind === 'duration')) {
         return { kind: 'bool' };
       }
@@ -95,7 +96,7 @@ export function synthBinaryExpr(expr: Extract<Expr, { kind: 'binary' }>, ctx: Ch
         ctx,
         'E205',
         expr.span,
-        `Operator "${expr.op}" requires Int, Timestamp, Duration, same-type lattice, or compatible Set operands, got ${formatSemType(lt)} and ${formatSemType(rt)}.`,
+        `Operator "${expr.op}" requires Int, Decimal, Bytes, Timestamp, Duration, same-type lattice, or compatible Set operands, got ${formatSemType(lt)} and ${formatSemType(rt)}.`,
       );
       return { kind: 'bool' };
     }

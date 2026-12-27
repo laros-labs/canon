@@ -8,6 +8,7 @@
 
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import { joinDir, scopeProgramAreas } from '../../core/target.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
@@ -85,16 +86,6 @@ function normalizePyAreaFeatures(raw: unknown): ReadonlyMap<string, readonly PyF
   return out;
 }
 
-function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
-  if (allowedAreas.size === program.areaOrder.length) return program;
-  return { ...program, areaOrder: program.areaOrder.filter(a => allowedAreas.has(a.areaName) || isExternalArea(a)) };
-}
-
-function joinDir(dir: string, file: string): string {
-  const clean = dir.replace(/\/+$/, '');
-  return clean.length > 0 ? `${clean}/${file}` : file;
-}
-
 function readFamilyOptions(options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>): PyFamilyCompileOptions {
   if (options === undefined) return {};
   const rec = options as Readonly<Record<string, unknown>>;
@@ -112,17 +103,15 @@ function readFamilyOptions(options?: PyFamilyCompileOptions | Readonly<Record<st
   return options as PyFamilyCompileOptions;
 }
 
-/** Compiles the requested Python family features for `program` deterministically. */
-export function compilePythonFamily(
+function collectPyFeatureAreas(
   program: ProgramEnv,
-  options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>,
-): readonly EmittedFile[] {
-  const opts = readFamilyOptions(options);
+  opts: PyFamilyCompileOptions,
+): ReadonlyMap<PyFeature, Set<string>> {
   const defaultFeatures = normalizePyFeatures(opts.features);
   const areaOverrides = normalizePyAreaFeatures(opts.area_features);
   const areasByFeature = new Map<PyFeature, Set<string>>();
-  const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
-  for (const area of localAreas) {
+  for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
     const caps = buildTargetCapabilities(
       'fam_python',
@@ -156,10 +145,17 @@ export function compilePythonFamily(
       set.add(area.areaName);
     }
   }
-  const features = CANONICAL_PY_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
-  const defaultDir = opts.out_dir ?? opts.defaultOutDir ?? '';
-  const files: EmittedFile[] = [];
+  return areasByFeature;
+}
 
+function emitPythonFamilyFeatures(
+  program: ProgramEnv,
+  opts: PyFamilyCompileOptions,
+  features: readonly PyFeature[],
+  areasByFeature: ReadonlyMap<PyFeature, Set<string>>,
+  defaultDir: string,
+): readonly EmittedFile[] {
+  const files: EmittedFile[] = [];
   for (const feature of features) {
     const featureProgram = scopeProgramAreas(program, areasByFeature.get(feature)!);
     switch (feature) {
@@ -241,8 +237,18 @@ export function compilePythonFamily(
       }
     }
   }
-
   return files;
+}
+
+/** Compiles the requested Python family features for `program` deterministically. */
+export function compilePythonFamily(
+  program: ProgramEnv,
+  options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>,
+): readonly EmittedFile[] {
+  const opts = readFamilyOptions(options);
+  const areasByFeature = collectPyFeatureAreas(program, opts);
+  const features = CANONICAL_PY_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
+  return emitPythonFamilyFeatures(program, opts, features, areasByFeature, opts.out_dir ?? opts.defaultOutDir ?? '');
 }
 
 /** Unified Option A Canon emitter for the `python` target family (zero legacy aliases). */

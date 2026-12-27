@@ -38,7 +38,12 @@ Use unified Option A targets (`--target ts`, `--target python`, `--target rust` 
 
 Follow these rules closely — they eliminate almost every agent parse/check error:
 
-- **File header & casing (`E108`)**: Start files with `canon 0.9` (or `canon 0.8`) and `area <file_stem>`, or split an area across files with `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`). Types are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **File header & casing (`E108`)**: Start files with `canon 0.10` (also accepts `0.9`, `0.8`) and `area <file_stem>`, or split an area across files with `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`). Types are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **Canon 0.10 language features**:
+  - **`[pub] const` (`E231`)**: compile-time constants usable across areas, type/length/recursion bounds, and emitted across TS (`as const`), Python (`Final[...]`), and Rust (`pub const` / `LazyLock`).
+  - **`Bytes` scalar**: immutable binary type with unsigned lexicographic ordering, `bytes_*` builtins, and `codec.bytes_encoding` (`"base64" | "base64url" | "hex" | "raw"`).
+  - **Canonical `mixin` & `entity ...Mixin`**: reusable `static`/`var`/`ghost` entity field groups (`E420`, `E331`–`E333`).
+  - **Policy-gated `[pub] view` & `declassify`**: static taint checking (`E341`–`E343`), explicit `declassify(...)` with `because`, wire-safe encoders, and two-safety non-interference across Core ≡ TS ≡ Python ≡ Rust ≡ JSON Schema. See `docs/reference/views.md`.
 - **Canon 0.9 language features**:
   - **Mixins & catchall records**: `...MixIn` spreads on records and named union variants (conjoined `where`, `..rest` propagation, `E331`–`E333`); mixed fixed-keys + `..extra: Map<K, V>(len: 1..)` catchall records.
   - **Typed numeric enums**: `enum BucketSize: Int = | b_64 = 64 | b_256 = 256` with subsets inheriting `intValues`, numeric `Ord` (`<`/`<=`/`>`/`>=`), `value_of(e) -> Int`, and `E334`–`E337` (forbidding `enum_variants`/`strip_prefix` on `: Int` enums). Zero-`enum`-keyword const maps in TS; `enum.IntEnum` rejecting `bool` in Python.
@@ -52,7 +57,7 @@ Follow these rules closely — they eliminate almost every agent parse/check err
 - **Action return state (`W230`)**: Field reads in `action` return expressions read pre-state unless wrapped in `next(...)` (`return next(state.total)`).
 - **Avoid Cartesian `W415` blowups**: Split unrelated quantified variables into separate laws or dispatch over one scenario enum. Disjoint products `> 256` and finite domains `> 1024` emit `W415`.
 - **Secret scanning (`E527`)**: Enable `[hygiene] scan_secrets = true` (`@laros/celo/ci`) and run `canon check --changed` in CI; allowlist intentional fixtures only by 64-hex SHA-256 fingerprint in `allowlist_fingerprints`.
-- **Semantic spec & code hygiene (`W528`–`W537` + semantic `W515`)**: Enable `[hygiene] spec_strictness = "warn" | "strict"` and `code_strictness = "warn" | "strict"` (with per-check overrides `law_recitation`, `spec_islands`, `domain_opacity`, `unfactored_laws`, `example_bloat`, `witness_redundancy`, `policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`, `deny`, and downward-only `--ratchet` / `--ratchet-update`). Use `[boundaries] shared_areas` and `enum_branch_allow` (`areas` or `folders`) for deliberate cross-area sharing. See `docs/reference/spec-hygiene.md` and `docs/reference/code-hygiene.md`.
+- **Semantic spec & code hygiene (`W528`–`W538` + progressive `W514`/`W515`)**: Configure `[hygiene] preset = "none" | "progressive" | "full" | "strict"` (default progressive `clone_mode = "progressive"`, `clone_steps = [80, 70, 60, 50]`, code floor `50`, spec floor `25`, `near_clone_pct = 80`), with per-check overrides (`law_recitation`, `spec_islands`, `domain_opacity`, `unfactored_laws`, `example_bloat`, `witness_redundancy`, `policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`, `deny`), Bucket 2 progressive bands (`W514`/`W529`/`W531`/`W532`/`W536`/`W537`), and downward-only `--ratchet` / `--ratchet-update`. `W538` flags explicit reserved config keys. See `docs/reference/spec-hygiene.md` and `docs/reference/code-hygiene.md`.
 
 ## 3. Binding Live Code (TypeScript & Python 3.12+)
 

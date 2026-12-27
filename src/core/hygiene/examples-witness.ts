@@ -3,15 +3,15 @@
  * Zero `node:` / `bun:` / `typescript` imports.
  */
 
-import { areaObligationsForOrigin } from '../canon_core.rules.canon.ts';
+import { collectLocalHygieneAreas } from './law-recitation.ts';
 import { classifyExampleHygiene } from '../canon_guardrails.rules.canon.ts';
+import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
-import { effectiveSpecHygieneMode } from '../config-hygiene.ts';
+import { effectiveSpecHygieneMode, shouldUseProgressiveBands } from '../config-hygiene.ts';
 import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
 import { attachSpecHygieneRatchetKey } from '../hygiene-ratchet.ts';
-import { getOrLowerArea } from '../ir/lower.ts';
 import { canonicalExprKey } from '../ir/egraph-canon.ts';
 import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
 import { verifySingleExample, type SingleExampleTraceResult } from '../runtime/examples.ts';
@@ -277,15 +277,20 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
   const maxSteps = config.hygiene.max_example_steps ?? 15;
   const diags: Diagnostic[] = [];
 
-  for (const area of program.areaOrder) {
-    if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
-    const irArea = getOrLowerArea(area, program);
+  for (const { area, irArea } of collectLocalHygieneAreas(program)) {
     const areaIsStateful = irArea.stateFields.length > 0 || irArea.actions.length > 0;
 
     if (bloatMode !== 'hygiene_off') {
       const severity: 'warning' | 'error' = bloatMode === 'hygiene_error' ? 'error' : 'warning';
+      const progressive = shouldUseProgressiveBands(config.hygiene);
+      const overLines: { diag: Diagnostic; score: number }[] = [];
+      const overSteps: { diag: Diagnostic; score: number }[] = [];
       for (const ex of irArea.examples) {
-        const lineCount = Math.max(1, ex.span.end.line - ex.span.start.line + 1);
+        const givenLines = new Set<number>();
+        for (const g of ex.givens) {
+          for (let ln = g.span.start.line; ln <= g.span.end.line; ln++) givenLines.add(ln);
+        }
+        const lineCount = Math.max(1, ex.span.end.line - ex.span.start.line + 1 - givenLines.size);
         const stepCount = ex.stmts.filter(s => s.kind === 'step').length;
         const expectCount = ex.stmts.filter(s => s.kind === 'expect').length;
         const verdict = classifyExampleHygiene(
@@ -311,7 +316,15 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
           hint: 'Split oversized examples into focused scenarios or move pure checks into laws.',
         });
         attachSpecHygieneRatchetKey(d, `W532|${area.areaName}::${ex.name}`);
-        diags.push(d);
+        if (verdict === 'example_over_lines_w532') overLines.push({ diag: d, score: lineCount });
+        else if (verdict === 'example_over_steps_w532') overSteps.push({ diag: d, score: stepCount });
+        else diags.push(d);
+      }
+      for (const item of selectProgressiveBand(overLines, x => x.score, [300, 200, 120, 80], maxLines, progressive).items) {
+        diags.push(item.diag);
+      }
+      for (const item of selectProgressiveBand(overSteps, x => x.score, [40, 25, 15], maxSteps, progressive).items) {
+        diags.push(item.diag);
       }
     }
 

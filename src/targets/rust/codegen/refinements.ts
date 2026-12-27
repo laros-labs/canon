@@ -42,35 +42,25 @@ export function buildRustStringRefinementChecks(
       stmts.push(`if _len > ${u.max} { return Err(DecodeError::new(${pathExpr}, "max_len", format!("string length {_len} > max ${u.max}"))); }`);
     }
   }
-  if (u.alphabet === 'digits') {
-    stmts.push(`if !${strExpr}.bytes().all(|_b| _b.is_ascii_digit()) { return Err(DecodeError::new(${pathExpr}, "invalid_alphabet", ${rsStrLit('expected ASCII digits')})); }`);
-  } else if (u.alphabet === 'hex') {
-    stmts.push(`if !${strExpr}.bytes().all(|_b| _b.is_ascii_hexdigit()) { return Err(DecodeError::new(${pathExpr}, "invalid_alphabet", ${rsStrLit('expected ASCII hex digits')})); }`);
-  } else if (u.alphabet === 'ascii_printable') {
-    stmts.push(`if !${strExpr}.bytes().all(|_b| (0x20..=0x7e).contains(&_b)) { return Err(DecodeError::new(${pathExpr}, "invalid_alphabet", ${rsStrLit('expected ASCII printable characters')})); }`);
+  const alphabetChecks: Readonly<Record<string, { readonly pred: string; readonly msg: string }>> = {
+    digits: { pred: '_b.is_ascii_digit()', msg: 'expected ASCII digits' },
+    hex: { pred: '_b.is_ascii_hexdigit()', msg: 'expected ASCII hex digits' },
+    ascii_printable: { pred: '(0x20..=0x7e).contains(&_b)', msg: 'expected ASCII printable characters' },
+  };
+  const alphaRule = u.alphabet !== undefined ? alphabetChecks[u.alphabet] : undefined;
+  if (alphaRule !== undefined) {
+    stmts.push(`if !${strExpr}.bytes().all(|_b| ${alphaRule.pred}) { return Err(DecodeError::new(${pathExpr}, "invalid_alphabet", ${rsStrLit(alphaRule.msg)})); }`);
   }
+  const formatChecks: Readonly<Record<string, (s: string, p: string) => string>> = {
+    email: (s, p) => `{ let _ok = match ${s}.split_once('@') { Some((_l, _r)) if !_l.is_empty() && !_r.is_empty() && !_r.contains('@') && _l.bytes().all(|_b| _b.is_ascii_alphanumeric() || b"._%+-".contains(&_b)) && _r.bytes().all(|_b| _b.is_ascii_alphanumeric() || b".-".contains(&_b)) => match _r.rsplit_once('.') { Some((_h, _t)) => !_h.is_empty() && _t.len() >= 2 && _t.bytes().all(|_b| _b.is_ascii_alphabetic()), None => false }, _ => false }; if !_ok { return Err(DecodeError::new(${p}, "invalid_format", ${rsStrLit('invalid email')})); } }`,
+    uuid: (s, p) => `{ let _b = ${s}.as_bytes(); if _b.len() != 36 || _b[8] != b'-' || _b[13] != b'-' || _b[18] != b'-' || _b[23] != b'-' || !_b.iter().enumerate().all(|(_i, _c)| matches!(_i, 8 | 13 | 18 | 23) || _c.is_ascii_hexdigit()) { return Err(DecodeError::new(${p}, "invalid_format", ${rsStrLit('invalid uuid')})); } }`,
+    iso_date: (s, p) => `{ let _b = ${s}.as_bytes(); let _ok = _b.len() == 10 && _b[4] == b'-' && _b[7] == b'-' && _b.iter().enumerate().all(|(_i, _c)| matches!(_i, 4 | 7) || _c.is_ascii_digit()) && { let _y: i64 = ${s}[0..4].parse().unwrap_or(0); let _m: u32 = ${s}[5..7].parse().unwrap_or(0); let _d: u32 = ${s}[8..10].parse().unwrap_or(0); let _leap = (_y % 4 == 0 && _y % 100 != 0) || _y % 400 == 0; let _dim = match _m { 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31, 4 | 6 | 9 | 11 => 30, 2 => if _leap { 29 } else { 28 }, _ => 0 }; _m >= 1 && _m <= 12 && _d >= 1 && _d <= _dim }; if !_ok { return Err(DecodeError::new(${p}, "invalid_format", ${rsStrLit('invalid iso_date')})); } }`,
+    slug: (s, p) => `{ let _ok = !${s}.is_empty() && ${s}.split('-').all(|_seg| !_seg.is_empty() && _seg.bytes().all(|_b| _b.is_ascii_lowercase() || _b.is_ascii_digit())); if !_ok { return Err(DecodeError::new(${p}, "invalid_format", ${rsStrLit('invalid slug')})); } }`,
+    iana_timezone: (s, p) => `{ let _b = ${s}.as_bytes(); let _shape = !_b.is_empty() && (_b[0].is_ascii_alphabetic() || _b[0] == b'_') && _b.iter().all(|_c| _c.is_ascii_alphanumeric() || b"_+-/".contains(_c)); let _ok = _shape && (matches!(${s}, "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT") || std::path::Path::new("/usr/share/zoneinfo").join(${s}).is_file()); if !_ok { return Err(DecodeError::new(${p}, "invalid_format", ${rsStrLit('invalid iana_timezone')})); } }`,
+  };
   if (u.format !== undefined && isValidStringFormat(u.format)) {
-    if (u.format === 'email') {
-      stmts.push(
-        `{ let _ok = match ${strExpr}.split_once('@') { Some((_l, _r)) if !_l.is_empty() && !_r.is_empty() && !_r.contains('@') && _l.bytes().all(|_b| _b.is_ascii_alphanumeric() || b"._%+-".contains(&_b)) && _r.bytes().all(|_b| _b.is_ascii_alphanumeric() || b".-".contains(&_b)) => match _r.rsplit_once('.') { Some((_h, _t)) => !_h.is_empty() && _t.len() >= 2 && _t.bytes().all(|_b| _b.is_ascii_alphabetic()), None => false }, _ => false }; if !_ok { return Err(DecodeError::new(${pathExpr}, "invalid_format", ${rsStrLit('invalid email')})); } }`,
-      );
-    } else if (u.format === 'uuid') {
-      stmts.push(
-        `{ let _b = ${strExpr}.as_bytes(); if _b.len() != 36 || _b[8] != b'-' || _b[13] != b'-' || _b[18] != b'-' || _b[23] != b'-' || !_b.iter().enumerate().all(|(_i, _c)| matches!(_i, 8 | 13 | 18 | 23) || _c.is_ascii_hexdigit()) { return Err(DecodeError::new(${pathExpr}, "invalid_format", ${rsStrLit('invalid uuid')})); } }`,
-      );
-    } else if (u.format === 'iso_date') {
-      stmts.push(
-        `{ let _b = ${strExpr}.as_bytes(); let _ok = _b.len() == 10 && _b[4] == b'-' && _b[7] == b'-' && _b.iter().enumerate().all(|(_i, _c)| matches!(_i, 4 | 7) || _c.is_ascii_digit()) && { let _y: i64 = ${strExpr}[0..4].parse().unwrap_or(0); let _m: u32 = ${strExpr}[5..7].parse().unwrap_or(0); let _d: u32 = ${strExpr}[8..10].parse().unwrap_or(0); let _leap = (_y % 4 == 0 && _y % 100 != 0) || _y % 400 == 0; let _dim = match _m { 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31, 4 | 6 | 9 | 11 => 30, 2 => if _leap { 29 } else { 28 }, _ => 0 }; _m >= 1 && _m <= 12 && _d >= 1 && _d <= _dim }; if !_ok { return Err(DecodeError::new(${pathExpr}, "invalid_format", ${rsStrLit('invalid iso_date')})); } }`,
-      );
-    } else if (u.format === 'slug') {
-      stmts.push(
-        `{ let _ok = !${strExpr}.is_empty() && ${strExpr}.split('-').all(|_seg| !_seg.is_empty() && _seg.bytes().all(|_b| _b.is_ascii_lowercase() || _b.is_ascii_digit())); if !_ok { return Err(DecodeError::new(${pathExpr}, "invalid_format", ${rsStrLit('invalid slug')})); } }`,
-      );
-    } else if (u.format === 'iana_timezone') {
-      stmts.push(
-        `{ let _b = ${strExpr}.as_bytes(); let _shape = !_b.is_empty() && (_b[0].is_ascii_alphabetic() || _b[0] == b'_') && _b.iter().all(|_c| _c.is_ascii_alphanumeric() || b"_+-/".contains(_c)); let _ok = _shape && (matches!(${strExpr}, "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT") || std::path::Path::new("/usr/share/zoneinfo").join(${strExpr}).is_file()); if !_ok { return Err(DecodeError::new(${pathExpr}, "invalid_format", ${rsStrLit('invalid iana_timezone')})); } }`,
-      );
-    }
+    const fmtFn = formatChecks[u.format];
+    if (fmtFn !== undefined) stmts.push(fmtFn(strExpr, pathExpr));
   }
   return stmts;
 }

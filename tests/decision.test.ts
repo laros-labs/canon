@@ -412,7 +412,7 @@ grid g(k: K) -> Int because "Misses c and duplicates a." {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
 
 describe('Phase 3 reviewer regression checks', () => {

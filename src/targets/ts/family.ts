@@ -18,6 +18,7 @@ import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
+import { scopeProgramAreas } from '../../core/target.ts';
 import { tsAdapterEmitter } from './adapter-emitter.ts';
 import { tsAppEmitter } from './app-emitter.ts';
 import { tsOracleEmitter } from './emitter.ts';
@@ -131,12 +132,6 @@ function normalizeTsAreaFeatures(raw: unknown): ReadonlyMap<string, readonly TsF
   return normalizeFamilyAreaFeatures(raw, 'TypeScript', normalizeTsFeatures);
 }
 
-function scopeProgramAreas(program: ProgramEnv, allowedAreas: ReadonlySet<string>): ProgramEnv {
-  const nextOrder = program.areaOrder.filter(a => allowedAreas.has(a.areaName) || isExternalArea(a));
-  if (nextOrder.length === program.areaOrder.length) return program;
-  return { ...program, areaOrder: nextOrder };
-}
-
 function resolveAreaDir(areaName: string, defaultOutDir: string, areas: unknown): string {
   if (typeof areas === 'object' && areas !== null && !Array.isArray(areas)) {
     const map = areas as Record<string, unknown>;
@@ -146,19 +141,12 @@ function resolveAreaDir(areaName: string, defaultOutDir: string, areas: unknown)
   return defaultOutDir.replace(/\\/g, '/').replace(/\/+$/g, '');
 }
 
-/** Compiles the requested feature subset of the unified `ts` target family. */
-export function compileTsFamily(
+function planTsFamilyAreas(
   program: ProgramEnv,
-  options?: TsFamilyCompileOptions | Readonly<Record<string, unknown>>,
-): readonly EmittedFile[] {
-  const opts = (options ?? {}) as Readonly<Record<string, unknown>>;
-  const rawCodegen = (
-    typeof opts.codegen === 'object' && opts.codegen !== null && !Array.isArray(opts.codegen) ? opts.codegen : undefined
-  ) as Readonly<Record<string, unknown>> | undefined;
-
-  const defaultFeatures = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
-  const areaOverrides = normalizeTsAreaFeatures(opts.area_features ?? rawCodegen?.area_features);
-  const codec = opts.codec as CodecOptions | undefined;
+  defaultFeatures: readonly TsFeature[],
+  areaOverrides: ReadonlyMap<string, readonly TsFeature[]>,
+  codec: CodecOptions | undefined,
+): { readonly areasByFeature: Map<TsFeature, Set<string>>; readonly wirePlans: Map<string, WirePlan> } {
   const areasByFeature = new Map<TsFeature, Set<string>>();
   const wirePlans = new Map<string, WirePlan>();
   for (const area of program.areaOrder) {
@@ -190,10 +178,19 @@ export function compileTsFamily(
       set.add(area.areaName);
     }
   }
-  const features = CANONICAL_TS_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
-  const defaultOutDir = typeof opts.defaultOutDir === 'string' ? opts.defaultOutDir : '';
-  const skipRuntimeShake = opts.skipRuntimeShake === true;
+  return { areasByFeature, wirePlans };
+}
 
+function emitTsFamilyFeatures(
+  program: ProgramEnv,
+  features: readonly TsFeature[],
+  areasByFeature: ReadonlyMap<TsFeature, ReadonlySet<string>>,
+  wirePlans: ReadonlyMap<string, WirePlan>,
+  rawCodegen: Readonly<Record<string, unknown>> | undefined,
+  defaultOutDir: string,
+  skipRuntimeShake: boolean,
+  codec: CodecOptions | undefined,
+): readonly EmittedFile[] {
   const files: EmittedFile[] = [];
   const emittedPaths = new Set<string>();
   const pushUnique = (file: EmittedFile): void => {
@@ -275,8 +272,27 @@ export function compileTsFamily(
       }
     }
   }
-
   return files;
+}
+
+/** Compiles the requested feature subset of the unified `ts` target family. */
+export function compileTsFamily(
+  program: ProgramEnv,
+  options?: TsFamilyCompileOptions | Readonly<Record<string, unknown>>,
+): readonly EmittedFile[] {
+  const opts = (options ?? {}) as Readonly<Record<string, unknown>>;
+  const rawCodegen = (
+    typeof opts.codegen === 'object' && opts.codegen !== null && !Array.isArray(opts.codegen) ? opts.codegen : undefined
+  ) as Readonly<Record<string, unknown>> | undefined;
+
+  const defaultFeatures = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
+  const areaOverrides = normalizeTsAreaFeatures(opts.area_features ?? rawCodegen?.area_features);
+  const codec = opts.codec as CodecOptions | undefined;
+  const { areasByFeature, wirePlans } = planTsFamilyAreas(program, defaultFeatures, areaOverrides, codec);
+  const features = CANONICAL_TS_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
+  const defaultOutDir = typeof opts.defaultOutDir === 'string' ? opts.defaultOutDir : '';
+  const skipRuntimeShake = opts.skipRuntimeShake === true;
+  return emitTsFamilyFeatures(program, features, areasByFeature, wirePlans, rawCodegen, defaultOutDir, skipRuntimeShake, codec);
 }
 
 /** Unified built-in TypeScript target family emitter (`id: 'ts'`, zero legacy aliases). */

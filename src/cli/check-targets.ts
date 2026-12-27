@@ -8,6 +8,7 @@ import {
   type Diagnostic,
   type ProgramEnv,
 } from '../core/index.ts';
+import { resolveEffectiveHygienePreset, resolvePresetUnusedPubMode } from '../core/config-hygiene.ts';
 import { areaObligationsForOrigin } from '../core/canon_core.rules.canon.ts';
 import { needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
 import { computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey, runCachedTargetStep, type CheckCacheStore } from './check-cache.ts';
@@ -39,28 +40,39 @@ export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfi
 }
 
 export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false): boolean {
-  if (skipHygiene) return false;
+  if (skipHygiene || config.hygiene.preset === 'none') return false;
   const {
     max_code_lines,
     max_test_lines,
     max_adapter_lines,
     min_clone_nodes,
+    clone_mode,
+    pipeline_clones,
+    hasExplicitCloneConfig,
     code_strictness,
     policy_shadow,
     adapter_honesty,
     code_islands,
     test_hygiene,
   } = config.hygiene;
-  const unusedPub = config.codegen.ts?.unused_pub;
-  const pythonUnusedPub = config.codegen.python?.unused_pub;
-  const rustUnusedPub = config.codegen.rust?.unused_pub;
+  const hasAnyCodegen =
+    config.codegen.ts !== undefined || config.codegen.python !== undefined || config.codegen.rust !== undefined;
+  const preset = resolveEffectiveHygienePreset(config.hygiene, hasAnyCodegen);
+  const unusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.ts !== undefined, config.codegen.ts?.unused_pub);
+  const pythonUnusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.python !== undefined, config.codegen.python?.unused_pub);
+  const rustUnusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.rust !== undefined, config.codegen.rust?.unused_pub);
+  const explicitActiveClones =
+    hasExplicitCloneConfig === true &&
+    ((clone_mode !== 'off' && min_clone_nodes !== 0) || (pipeline_clones !== undefined && pipeline_clones !== 'off'));
   return (
     max_code_lines !== undefined ||
     max_test_lines !== undefined ||
     max_adapter_lines !== undefined ||
-    min_clone_nodes !== undefined ||
+    explicitActiveClones ||
     code_strictness === 'warn' ||
     code_strictness === 'strict' ||
+    preset.code_strictness === 'strictness_warn' ||
+    preset.code_strictness === 'strictness_strict' ||
     policy_shadow === 'warn' ||
     policy_shadow === 'error' ||
     adapter_honesty === 'warn' ||
@@ -101,15 +113,22 @@ export async function runTargetAnalysisChecks(params: {
     return { ok: true, diagnostics: [] };
   }
   const activeTargets = resolveWorkspaceTargets(config, targets);
+  const hasHost = hasTargetBindingsOrOwnership(program);
   const runBoundaries = needsTargetBoundaryCheck(program, config);
   const runHygiene = needsTargetHygieneCheck(config, skipHygiene === true);
+  const autoHostClones =
+    hasHost &&
+    config.hygiene.preset !== 'none' &&
+    config.hygiene.clone_mode !== 'off' &&
+    config.hygiene.min_clone_nodes !== 0;
+  const effectiveRunHygiene = skipHygiene !== true && (runHygiene || autoHostClones);
   const diagnostics: Diagnostic[] = [];
   const targetStats = { hits: 0, total: 0 };
 
   for (const targetId of activeTargets) {
     const loaded = await loadTargetPlugin(targetId, config);
     if (!loaded.ok) return { ok: false, error: loaded.error };
-    if (!needsSourceDiscovery(hasTargetBindingsOrOwnership(program), runBoundaries, runHygiene)) continue;
+    if (!needsSourceDiscovery(hasHost, runBoundaries, effectiveRunHygiene)) continue;
 
     const plugin = loaded.plugin;
     const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
@@ -131,7 +150,7 @@ export async function runTargetAnalysisChecks(params: {
         const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program, depDigestInputs);
         diagnostics.push(...runCachedTargetStep(cache, 'targetBoundaries', bKey, () => plugin.analyzeBoundaries!(ctx), targetStats));
       }
-      if (runHygiene && plugin.analyzeHygiene !== undefined) {
+      if (effectiveRunHygiene && plugin.analyzeHygiene !== undefined) {
         const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot, depDigestInputs);
         diagnostics.push(...runCachedTargetStep(cache, 'targetHygiene', hKey, () => plugin.analyzeHygiene!(ctx), targetStats));
       }

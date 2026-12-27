@@ -9,21 +9,30 @@ import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
 import type { CodeExportSymbol, CodeRecordShape } from '../../core/code-hygiene/code-ast.ts';
 import { evaluateCodeExportLiveness, findCodeRecordAndRevisionTwins } from '../../core/code-hygiene/code-twins-and-tests.ts';
-import { effectiveCodeHygieneMode, isCodeHygieneAllowlisted } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
-import { attachCodeHygieneRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
+import { emitTsHygieneDiag, prepareTsHygienePillar } from './code-hygiene-shared.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
 import { buildOwnedFolders, findOwningArea } from './import-boundaries.ts';
+import {
+  collectAdonisPackageDirs,
+  collectHtmlScriptEntrypoints,
+  collectScriptEntrypoints,
+  createWorkspaceImportResolver,
+  isFrameworkEntrypoint,
+  loadWorkspacePackages,
+  type WorkspacePkgMeta,
+} from './code-hygiene-resolve.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
-import { collectDiskPackageJsonFiles } from './workspace-pkg-files.ts';
 
-function resolveRelPosix(fromDir: string, rel: string): string {
+/** Normalizes a relative POSIX module specifier against `fromDir`. */
+export function resolveRelPosix(fromDir: string, rel: string): string {
   return toPosixPath(pathPosix.normalize(fromDir.length > 0 ? pathPosix.join(fromDir, rel) : rel));
 }
 
-function resolveLocalImport(fromFile: string, spec: string, knownFiles: ReadonlySet<string>): string | null {
+/** Resolves a relative TypeScript import specifier against a file set or map. */
+export function resolveLocalImport(fromFile: string, spec: string, knownFiles: { has(path: string): boolean }): string | null {
   if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
   const fromDir = fromFile.includes('/') ? fromFile.slice(0, fromFile.lastIndexOf('/')) : '';
   const base = resolveRelPosix(fromDir, spec);
@@ -44,7 +53,7 @@ function resolveLocalImport(fromFile: string, spec: string, knownFiles: Readonly
   return null;
 }
 
-function collectPackageEntrypoints(ctx: TargetAnalysisContext, knownFiles: ReadonlySet<string>): ReadonlySet<string> {
+function collectPackageEntrypoints(pkgs: readonly WorkspacePkgMeta[], knownFiles: ReadonlySet<string>): ReadonlySet<string> {
   const entries = new Set<string>();
   const addTarget = (pkgDir: string, raw: unknown): void => {
     if (typeof raw === 'string') {
@@ -71,30 +80,15 @@ function collectPackageEntrypoints(ctx: TargetAnalysisContext, knownFiles: Reado
       for (const val of Object.values(raw)) addTarget(pkgDir, val);
     }
   };
-
-  const pkgContents = new Map<string, string>();
-  for (const file of ctx.files) {
-    const norm = toPosixPath(file.path);
-    if (norm === 'package.json' || norm.endsWith('/package.json')) pkgContents.set(norm, file.content);
+  for (const pkg of pkgs) {
+    addTarget(pkg.pkgDir, pkg.main);
+    addTarget(pkg.pkgDir, pkg.module);
+    addTarget(pkg.pkgDir, pkg.types);
+    addTarget(pkg.pkgDir, pkg.typings);
+    addTarget(pkg.pkgDir, pkg.bin);
+    addTarget(pkg.pkgDir, pkg.exports);
   }
-  for (const [norm, content] of collectDiskPackageJsonFiles(ctx.workspaceRoot)) {
-    if (!pkgContents.has(norm)) pkgContents.set(norm, content);
-  }
-
-  for (const [norm, content] of pkgContents) {
-    const pkgDir = norm.includes('/') ? norm.slice(0, norm.lastIndexOf('/')) : '';
-    try {
-      const parsed = JSON.parse(content) as Record<string, unknown>;
-      addTarget(pkgDir, parsed.main);
-      addTarget(pkgDir, parsed.module);
-      addTarget(pkgDir, parsed.types);
-      addTarget(pkgDir, parsed.typings);
-      addTarget(pkgDir, parsed.bin);
-      addTarget(pkgDir, parsed.exports);
-    } catch {
-      // Ignore malformed package.json
-    }
-  }
+  for (const sp of collectScriptEntrypoints(pkgs, knownFiles)) entries.add(sp);
   return entries;
 }
 
@@ -144,8 +138,9 @@ function hasExportModifier(node: ts.Node): boolean {
   return ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 }
 
-function isEntrypointPath(normPath: string, pkgEntries: ReadonlySet<string>): boolean {
+function isEntrypointPath(normPath: string, pkgEntries: ReadonlySet<string>, adonisDirs: ReadonlySet<string>): boolean {
   if (pkgEntries.has(normPath)) return true;
+  if (isFrameworkEntrypoint(normPath, adonisDirs)) return true;
   if (/(?:^|\/)(?:bin|cli|main)\.[mc]?[jt]s$/.test(normPath)) return true;
   if (/^src\/index\.[mc]?[jt]s$/.test(normPath) || /^packages\/[^/]+\/src\/index\.[mc]?[jt]s$/.test(normPath)) return true;
   return false;
@@ -189,13 +184,17 @@ export function analyzeTsCodeIslands(
   sourceCache: TsSourceCache,
   diags: Diagnostic[],
 ): void {
-  const mode = effectiveCodeHygieneMode(ctx.config.hygiene, 'chk_code_islands', 'W536');
-  if (mode === 'hygiene_off') return;
-  const severity = mode === 'hygiene_error' ? 'error' : 'warning';
+  const pillar = prepareTsHygienePillar(ctx, 'chk_code_islands', 'W536');
+  if (pillar === null) return;
+  const { severity, testPatterns, knownFiles } = pillar;
   const owned = buildOwnedFolders(ctx);
-  const testPatterns = ctx.config.hygiene.test_patterns;
-  const knownFiles = new Set(ctx.files.map(f => toPosixPath(f.path)));
-  const pkgEntries = collectPackageEntrypoints(ctx, knownFiles);
+  const pkgs = loadWorkspacePackages(ctx);
+  const resolver = createWorkspaceImportResolver(pkgs, knownFiles);
+  const adonisDirs = collectAdonisPackageDirs(knownFiles);
+  const pkgEntries = new Set<string>([
+    ...collectPackageEntrypoints(pkgs, knownFiles),
+    ...collectHtmlScriptEntrypoints(ctx, knownFiles),
+  ]);
   const boundTargets = collectBoundTargetsByFile(ctx, knownFiles);
 
   // Build re-export graph ONLY from non-test files, plus non-test caller map.
@@ -221,7 +220,7 @@ export function analyzeTsCodeIslands(
     const sf = sourceCache.get(normPath, file.content);
     for (const stmt of sf.statements) {
       if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier !== undefined && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        const target = resolveLocalImport(normPath, stmt.moduleSpecifier.text, knownFiles);
+        const target = resolver.resolve(normPath, stmt.moduleSpecifier.text);
         if (target === null) continue;
         if (stmt.exportClause === undefined) {
           const list = reexportStarReverse.get(normPath) ?? [];
@@ -243,7 +242,7 @@ export function analyzeTsCodeIslands(
           }
         }
       } else if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        const target = resolveLocalImport(normPath, stmt.moduleSpecifier.text, knownFiles);
+        const target = resolver.resolve(normPath, stmt.moduleSpecifier.text);
         if (target === null) continue;
         const clause = stmt.importClause;
         if (clause?.name !== undefined) {
@@ -258,6 +257,33 @@ export function analyzeTsCodeIslands(
         }
       }
     }
+    const visitDynamicOrTypeImport = (n: ts.Node): void => {
+      if (
+        ts.isCallExpression(n) &&
+        n.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        n.arguments.length >= 1 &&
+        ts.isStringLiteralLike(n.arguments[0]!)
+      ) {
+        const target = resolver.resolve(normPath, n.arguments[0].text);
+        if (target !== null) nonTestWildcards.add(target);
+      } else if (
+        ts.isImportTypeNode(n) &&
+        ts.isLiteralTypeNode(n.argument) &&
+        ts.isStringLiteral(n.argument.literal)
+      ) {
+        const target = resolver.resolve(normPath, n.argument.literal.text);
+        if (target !== null) {
+          if (n.qualifier === undefined) nonTestWildcards.add(target);
+          else {
+            let root: ts.EntityName = n.qualifier;
+            while (ts.isQualifiedName(root)) root = root.left;
+            addMapSet(nonTestCallers, target, root.text);
+          }
+        }
+      }
+      ts.forEachChild(n, visitDynamicOrTypeImport);
+    };
+    visitDynamicOrTypeImport(sf);
   }
 
   // Fixed-point reachability from live roots (entrypoints, bound targets, non-test importers).
@@ -281,7 +307,7 @@ export function analyzeTsCodeIslands(
   for (const wf of nonTestWildcards) markStar(wf);
   for (const f of tsFiles) {
     const normPath = toPosixPath(f.path);
-    if (isEntrypointPath(normPath, pkgEntries)) markStar(normPath);
+    if (isEntrypointPath(normPath, pkgEntries, adonisDirs)) markStar(normPath);
   }
   for (const [f, syms] of boundTargets) for (const s of syms) markSym(`${f}::${s}`);
   for (const [f, syms] of nonTestCallers) for (const s of syms) markSym(`${f}::${s}`);
@@ -322,7 +348,7 @@ export function analyzeTsCodeIslands(
     if (testPatterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
     const isOwned = findOwningArea(normPath, owned.entries) !== undefined;
     if (!isOwned) continue;
-    const isEntry = isEntrypointPath(normPath, pkgEntries);
+    const isEntry = isEntrypointPath(normPath, pkgEntries, adonisDirs);
     const boundHere = boundTargets.get(normPath);
     const sf = sourceCache.get(normPath, file.content);
 
@@ -411,6 +437,21 @@ export function analyzeTsCodeIslands(
     }
   }
 
+  emitIslandDiagnostics(ctx, severity, records, exportsList, exportDeclByKey, exportedKeys, diags);
+}
+
+function emitIslandDiagnostics(
+  ctx: TargetAnalysisContext,
+  severity: 'warning' | 'error',
+  records: readonly CodeRecordShape[],
+  exportsList: readonly CodeExportSymbol[],
+  exportDeclByKey: ReadonlyMap<
+    string,
+    { readonly node: ts.Node; readonly sf: ts.SourceFile; readonly refName?: string; readonly specNode?: ts.Node }
+  >,
+  exportedKeys: ReadonlySet<string>,
+  diags: Diagnostic[],
+): void {
   const twins = findCodeRecordAndRevisionTwins(records, ctx.program, ctx.config);
   const results = evaluateCodeExportLiveness(exportsList, twins);
   const emittedTwins = new Set<string>();
@@ -418,19 +459,15 @@ export function analyzeTsCodeIslands(
   for (const r of results) {
     if (r.verdict === 'code_decl_live_ok') continue;
     const { symbol, twin } = r;
-    if (isCodeHygieneAllowlisted(ctx.config.hygiene.code_hygiene_allowlist, symbol.file, symbol.name, 'W536')) continue;
     if (r.verdict === 'code_shadow_twin_w536' && twin !== undefined) {
       emittedTwins.add(`${symbol.file}::${symbol.name}`);
-      diags.push(
-        attachCodeHygieneRatchetKey(
-          makeDiagnostic(
-            'W536',
-            symbol.file,
-            makeSpan({ line: symbol.line, col: 1, offset: 0 }, { line: symbol.endLine, col: 1, offset: 0 }),
-            `Code declaration "${symbol.name}" is a shadow/revision twin of "${twin.twinName}" (${twin.reason}, ${Math.round(twin.similarity * 100)}%).`,
-            { severity, hint: `Consolidate "${symbol.name}" with "${twin.twinName}" or extend the shared base type.` },
-          ),
-          `W536|${symbol.file}|twin|${symbol.name}`,
+      emitTsHygieneDiag(diags, ctx, 'W536', symbol.file, symbol.name, `W536|${symbol.file}|twin|${symbol.name}`, () =>
+        makeDiagnostic(
+          'W536',
+          symbol.file,
+          makeSpan({ line: symbol.line, col: 1, offset: 0 }, { line: symbol.endLine, col: 1, offset: 0 }),
+          `Code declaration "${symbol.name}" is a shadow/revision twin of "${twin.twinName}" (${twin.reason}, ${Math.round(twin.similarity * 100)}%).`,
+          { severity, hint: `Consolidate "${symbol.name}" with "${twin.twinName}" or extend the shared base type.` },
         ),
       );
     } else if (r.verdict === 'code_test_only_or_dead_export_w536') {
@@ -444,16 +481,13 @@ export function analyzeTsCodeIslands(
       const hint = usedLocally
         ? `Drop the superfluous "export" keyword from "${symbol.name}" or wire it from a live entrypoint/bind.`
         : `Remove dead export "${symbol.name}", drop "export", or wire it from a live entrypoint/bind.`;
-      diags.push(
-        attachCodeHygieneRatchetKey(
-          makeDiagnostic(
-            'W536',
-            symbol.file,
-            makeSpan({ line: symbol.line, col: 1, offset: 0 }, { line: symbol.endLine, col: 1, offset: 0 }),
-            message,
-            { severity, hint },
-          ),
-          `W536|${symbol.file}|island|${symbol.name}`,
+      emitTsHygieneDiag(diags, ctx, 'W536', symbol.file, symbol.name, `W536|${symbol.file}|island|${symbol.name}`, () =>
+        makeDiagnostic(
+          'W536',
+          symbol.file,
+          makeSpan({ line: symbol.line, col: 1, offset: 0 }, { line: symbol.endLine, col: 1, offset: 0 }),
+          message,
+          { severity, hint },
         ),
       );
     }
@@ -463,17 +497,13 @@ export function analyzeTsCodeIslands(
   for (const twin of twins) {
     const key = `${twin.record.file}::${twin.record.name}`;
     if (emittedTwins.has(key) || exportedKeys.has(key)) continue;
-    if (isCodeHygieneAllowlisted(ctx.config.hygiene.code_hygiene_allowlist, twin.record.file, twin.record.name, 'W536')) continue;
-    diags.push(
-      attachCodeHygieneRatchetKey(
-        makeDiagnostic(
-          'W536',
-          twin.record.file,
-          makeSpan({ line: twin.record.line, col: 1, offset: 0 }, { line: twin.record.endLine, col: 1, offset: 0 }),
-          `Record "${twin.record.name}" is a shadow/revision twin of "${twin.twinName}" (${twin.reason}, ${Math.round(twin.similarity * 100)}%).`,
-          { severity, hint: `Consolidate "${twin.record.name}" with "${twin.twinName}" or extend the shared base type.` },
-        ),
-        `W536|${twin.record.file}|twin|${twin.record.name}`,
+    emitTsHygieneDiag(diags, ctx, 'W536', twin.record.file, twin.record.name, `W536|${twin.record.file}|twin|${twin.record.name}`, () =>
+      makeDiagnostic(
+        'W536',
+        twin.record.file,
+        makeSpan({ line: twin.record.line, col: 1, offset: 0 }, { line: twin.record.endLine, col: 1, offset: 0 }),
+        `Record "${twin.record.name}" is a shadow/revision twin of "${twin.twinName}" (${twin.reason}, ${Math.round(twin.similarity * 100)}%).`,
+        { severity, hint: `Consolidate "${twin.record.name}" with "${twin.twinName}" or extend the shared base type.` },
       ),
     );
   }

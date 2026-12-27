@@ -1,3 +1,4 @@
+import { toCamelFunctionName } from '../../../core/config-codegen.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
 import { relativePosixPath } from '../../../core/paths.ts';
@@ -194,6 +195,14 @@ export function collectAreaExternalBindings(
     for (const prefix of ['_dec_', '_toI_', '_fromI_', 'decode', 'assert']) {
       addTypeSym(`${prefix}${lw}`, `${prefix}${ow}`, false);
     }
+    if (owner.area.views?.has(td.origName)) {
+      addTypeSym(`encode_${lw}_wire`, `encode_${ow}_wire`, false);
+      addTypeSym(`fn_project_${lw}`, `fn_project_${ow}`, false);
+      addTypeSym(`project_${lw}`, `project_${ow}`, false);
+      const camelLw = toCamelFunctionName(`project_${lw}`);
+      const camelOw = toCamelFunctionName(`project_${ow}`);
+      if (camelLw !== `project_${lw}` || camelOw !== `project_${ow}`) addTypeSym(camelLw, camelOw, false);
+    }
   }
 
   if (currentKind !== 'types' && entry.hasTypesFile) {
@@ -374,12 +383,24 @@ export function buildModularImportLines(
     lines.push(`import { ${rtVals.join(', ')} } from ${JSON.stringify(runtimeImport)};`);
   }
 
+  emitGroupedImportLines(lines, byModule);
+  if (lines.length > 0) lines.push('');
+  return lines;
+}
+
+/** Emits deterministic deduplicated `import type` / `import` lines grouped by module path. */
+export function emitGroupedImportLines(
+  lines: string[],
+  byModule: ReadonlyMap<string, readonly { readonly ownerName: string; readonly localName: string; readonly isTypeOnly: boolean }[]>,
+): void {
   for (const modPath of [...byModule.keys()].sort()) {
-    const items = byModule.get(modPath)!;
-    const dedup = new Map<string, ImportedBinding>();
-    for (const it of items) dedup.set(`${it.isTypeOnly ? 'T' : 'V'}:${it.ownerName}:${it.localName}`, it);
+    const dedup = new Map<string, { readonly ownerName: string; readonly localName: string; readonly isTypeOnly: boolean }>();
+    for (const it of byModule.get(modPath)!) {
+      dedup.set(`${it.isTypeOnly ? 'T' : 'V'}:${it.ownerName}:${it.localName}`, it);
+    }
     const all = [...dedup.values()].sort((a, b) => a.localName.localeCompare(b.localName));
-    const fmt = (b: ImportedBinding) => (b.ownerName === b.localName ? b.localName : `${b.ownerName} as ${b.localName}`);
+    const fmt = (b: { readonly ownerName: string; readonly localName: string }) =>
+      b.ownerName === b.localName ? b.localName : `${b.ownerName} as ${b.localName}`;
     const typeItems = all.filter(b => b.isTypeOnly);
     const valItems = all.filter(b => !b.isTypeOnly);
     if (typeItems.length > 0) {
@@ -389,6 +410,4 @@ export function buildModularImportLines(
       lines.push(`import { ${valItems.map(fmt).join(', ')} } from ${JSON.stringify(modPath)};`);
     }
   }
-  if (lines.length > 0) lines.push('');
-  return lines;
 }

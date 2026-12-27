@@ -1,3 +1,4 @@
+import { buildBytesHelperBlocks } from './bytes-runtime.ts';
 import { OPTIONAL_FILTER_HELPER } from './preamble-compare.ts';
 import { METIOR_DECIMAL_RUNTIME_BLOCKS } from './metior-runtime.ts';
 import { V09_ALL_RUNTIME_BLOCKS, V09_INTERVAL_RUNTIME_BLOCKS, V09_LIST_RUNTIME_BLOCKS } from './runtime-v09.ts';
@@ -363,7 +364,18 @@ export function emitPreambleHelpers(
     decimalRuntime === 'metior'
       ? [...METIOR_DECIMAL_RUNTIME_BLOCKS, ...V09_INTERVAL_RUNTIME_BLOCKS, ...V09_LIST_RUNTIME_BLOCKS]
       : V09_ALL_RUNTIME_BLOCKS;
-  const allHelpers: readonly OptionalHelperSpec[] = [...OPTIONAL_HELPERS, ...v09Blocks];
+  const BYTES_DEPS: Readonly<Record<string, readonly string[]>> = {
+    bytesKey: ['bytesToHex'],
+    bytesFromHex: ['bytesHex', 'ok', 'err'],
+    encodeBytesWire: ['bytesToHex'],
+    decodeBytesWire: ['bytesHex'],
+  };
+  const bytesBlocks: readonly OptionalHelperSpec[] = buildBytesHelperBlocks().map(b => ({
+    name: b.name,
+    deps: BYTES_DEPS[b.name] ?? [],
+    lines: [...b.lines, ''],
+  }));
+  const allHelpers: readonly OptionalHelperSpec[] = [...OPTIONAL_HELPERS, ...v09Blocks, ...bytesBlocks];
   let needed: Set<string> | undefined;
   if (usedIdents !== undefined) {
     needed = new Set(usedIdents);

@@ -15,6 +15,7 @@ import { lowerExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
+import { joinDir } from '../../core/target.ts';
 import type { SemType } from '../../core/types.ts';
 import { rsWireItemExported } from './canon_rust.rules.canon.ts';
 import { emitRustStateAndActions } from './codegen/actions.ts';
@@ -38,11 +39,7 @@ import { emitRustQueries, emitRustRules } from './codegen/rules.ts';
 import { emitRustRuntimeBlocks } from './codegen/runtime-v09.ts';
 import { collectAnonRecords, emitAnonRecordDecls } from './codegen/types-anon.ts';
 import { emitRustTypeDecls, findRecursiveTypes, rsType, typeSupportsOrd } from './codegen/types-state.ts';
-
-function joinDir(dir: string, file: string): string {
-  const clean = dir.replace(/\/+$/, '');
-  return clean.length > 0 ? `${clean}/${file}` : file;
-}
+import { emitRustConsts, emitRustViews } from './codegen/v010-emit.ts';
 
 export interface RustAppEmitOptions {
   readonly area: AreaEnv;
@@ -130,6 +127,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
   };
 
   const entityTables = new Map<string, { readonly field: string; readonly rowType: string }>();
+  const atomFieldTables = new Map<string, { readonly field: string; readonly rowType: string }>();
   const entityTypes = new Map<string, SemType>();
   const variantNameByKey = new Map<string, ReadonlyMap<string, string>>();
   const reservedRowNames = new Set<string>([...RUST_APP_RESERVED, `${areaPascal}State`, ...rsNameByKey.values()]);
@@ -146,6 +144,16 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
         rowType,
       });
       entityTypes.set(td.key, td.semType);
+    } else if (td.semType.kind === 'atom' && td.semType.fields.size > 0) {
+      const rsName = rsNameByKey.get(td.key) ?? td.tsName;
+      let rowType = `${rsName}Row`;
+      let rowIdx = 1;
+      while (reservedRowNames.has(rowType)) rowType = `${rsName}Row_${rowIdx++}`;
+      reservedRowNames.add(rowType);
+      atomFieldTables.set(td.key, {
+        field: `atom_${rsName.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()}`,
+        rowType,
+      });
     } else if (td.semType.kind === 'enum' || td.semType.kind === 'lattice') {
       const orderDesc = execPlan.enumOrders.get(td.key);
       const members = orderDesc ? [...orderDesc.members] : [...td.semType.members];
@@ -193,6 +201,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     usedNames: new Set(),
     anonRecords,
     entityTables,
+    atomFieldTables,
     entityTypes,
   };
 
@@ -200,10 +209,68 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
   const areaEmitsAnyPub =
     areaHasPub ||
     tables.rulesToEmit.some(r => r.exportedName !== null) ||
-    tables.queriesToEmit.some(q => q.exportedName !== null);
+    tables.queriesToEmit.some(q => q.exportedName !== null) ||
+    (irArea.views?.some(v => v.isPub) ?? false) ||
+    (irArea.consts?.some(c => c.isPub) ?? false);
+  const pubViewTypeKeys = new Set<string>();
+  const collectPubViewTypeKeys = (t: SemType, seen = new Set<SemType>()): void => {
+    if (seen.has(t)) return;
+    seen.add(t);
+    if (t.kind === 'refined_alias') {
+      pubViewTypeKeys.add(`${t.area}::${t.name}`);
+      collectPubViewTypeKeys(t.base, seen);
+      return;
+    }
+    if ('area' in t && 'name' in t && typeof t.area === 'string' && typeof t.name === 'string') {
+      pubViewTypeKeys.add(`${t.area}::${t.name}`);
+    }
+    if ('elem' in t && t.elem) collectPubViewTypeKeys(t.elem, seen);
+    if ('key' in t && t.key) collectPubViewTypeKeys(t.key, seen);
+    if ('value' in t && t.value) collectPubViewTypeKeys(t.value, seen);
+    if ('ok' in t && t.ok) collectPubViewTypeKeys(t.ok, seen);
+    if ('err' in t && t.err) collectPubViewTypeKeys(t.err, seen);
+    if ('elems' in t && Array.isArray(t.elems)) for (const el of t.elems) collectPubViewTypeKeys(el, seen);
+    if ('fields' in t && t.fields instanceof Map) {
+      for (const fv of t.fields.values()) {
+        const ft = fv && typeof fv === 'object' && 'type' in fv ? (fv as { type: SemType }).type : (fv as SemType);
+        if (ft && typeof ft === 'object' && 'kind' in ft) collectPubViewTypeKeys(ft, seen);
+      }
+    }
+  };
+  for (const v of irArea.views ?? []) {
+    if (!v.isPub) continue;
+    collectPubViewTypeKeys(v.sourceType);
+    for (const p of v.params) collectPubViewTypeKeys(p.type);
+    for (const ft of v.outputFields.values()) collectPubViewTypeKeys(ft);
+  }
+  for (const r of tables.rulesToEmit) {
+    if (r.exportedName === null && r.irRule.area === area.areaName) continue;
+    for (const p of r.irRule.params) collectPubViewTypeKeys(p.type);
+    collectPubViewTypeKeys(r.irRule.returnType);
+  }
+  for (const a of irArea.actions ?? []) {
+    for (const p of a.params) collectPubViewTypeKeys(p.type);
+  }
+  for (const ent of entityTypes.values()) {
+    collectPubViewTypeKeys(ent);
+  }
+  for (const key of atomFieldTables.keys()) {
+    pubViewTypeKeys.add(key);
+    const td = orderedTypes.find(t => t.key === key);
+    if (td) collectPubViewTypeKeys(td.semType);
+  }
+  for (const q of tables.queriesToEmit) {
+    if (q.exportedName === null) continue;
+    for (const p of q.irQuery.params) collectPubViewTypeKeys(p.type);
+    collectPubViewTypeKeys(q.irQuery.returnType);
+    collectPubViewTypeKeys(q.irQuery.errorType);
+  }
+  for (const td of orderedTypes) {
+    if (td.exported) collectPubViewTypeKeys(td.semType);
+  }
   const wireOnly = cfg.wire_only === true;
   const visForEntry = (td: OrderedTypeEntry): string =>
-    td.areaName !== area.areaName && td.exported && areaEmitsAnyPub
+    pubViewTypeKeys.has(td.key) || (td.areaName !== area.areaName && td.exported && areaEmitsAnyPub)
       ? 'pub '
       : rsWireItemExported(wireOnly, pubOnlyActive, areaHasPub, td.exported, true)
         ? 'pub '
@@ -215,11 +282,13 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
       collectRsRuntimeHelpersFromType(td.semType, ctx.usedRuntimeHelpers);
     }
   }
+  emitRustConsts(typesLines, irArea, ctx);
   emitRustTypeDecls(typesLines, orderedTypes, ctx, execPlan.enumOrders, meta, visForEntry, depPlan.externalTypeKeys);
   emitAnonRecordDecls(typesLines, anonRecords, ctx, rsType, typeSupportsOrd);
   emitRustRefinementValidators(typesLines, orderedTypes, ctx, depPlan.externalTypeKeys);
   emitRustWireCodecs(typesLines, orderedTypes, ctx, meta, wirePlan.resolvedDefaults, visForEntry, depPlan.externalTypeKeys);
   emitRustJsonHelpers(typesLines, orderedTypes, ctx, visForEntry, depPlan.externalTypeKeys);
+  emitRustViews(typesLines, irArea, ctx, meta);
 
   const rulesLines: string[] = [];
   emitRustRules(rulesLines, tables.rulesToEmit, ctx, areaPascal, depPlan.externalRuleKeys);

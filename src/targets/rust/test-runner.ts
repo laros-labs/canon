@@ -32,8 +32,9 @@ import { classifyOracleObligation } from './codegen/laws-worlds.ts';
 import { generateRustRuntimeFile } from './codegen/runtime-v09.ts';
 import { rsModName } from './codegen/store-context.ts';
 import { compileAndRunCargoHarness, compileAndRunRustStandalone, type RustToolchainConfig } from './rs-exec.ts';
+import { runLiveRustAdapterChecks, runRustConcurrencyChecks } from './rs-runner-adapters.ts';
 import { runLiveRustBindsFnChecks } from './rs-runner-binds.ts';
-import { emitWitnessJsonFile, evaluateWitnessCacheStats } from './rs-witness-cache.ts';
+import { buildRustWitnessReplayProbe, emitWitnessJsonFile, evaluateWitnessCacheStats } from './rs-witness-cache.ts';
 
 export interface RustCoverageEntry {
   readonly id: string;
@@ -44,12 +45,14 @@ export interface RustCoverageEntry {
 }
 
 export interface RustFailedWitness {
+  readonly version?: number;
   readonly area: string;
   readonly law: string;
   readonly seed: number;
   readonly runIndex: number;
   readonly message: string;
   readonly input: unknown;
+  readonly steps?: readonly unknown[];
   readonly shrunk: boolean;
   readonly filePath?: string;
 }
@@ -102,9 +105,34 @@ export interface RustAreaTestParams {
   readonly cargoToml?: string;
 }
 
-function buildStandaloneOracleDriver(oracleMod: string, seed: number, runs: number, extraProbe?: string): string {
+function buildStandaloneOracleDriver(
+  oracleMod: string,
+  seed: number,
+  runs: number,
+  extraProbe?: string,
+  replayProbe?: string,
+): string {
   if (extraProbe) {
     return ['mod _runtime;', `mod ${oracleMod};`, extraProbe, ''].join('\n');
+  }
+  if (replayProbe) {
+    return [
+      'mod _runtime;',
+      `mod ${oracleMod};`,
+      replayProbe,
+      '',
+      'fn main() {',
+      `    let summary = ${oracleMod}::run_oracle_summary(${seed}u64, ${runs}u64);`,
+      '    let replays = run_compiled_witness_replays();',
+      '    let mut out = match summary {',
+      '        _runtime::WireValue::Object(entries) => entries,',
+      '        _ => Vec::new(),',
+      '    };',
+      '    out.push((String::from("witnessReplays"), _runtime::WireValue::Array(replays)));',
+      '    println!("{}", _runtime::WireValue::Object(out).to_json_string());',
+      '}',
+      '',
+    ].join('\n');
   }
   return [
     'mod _runtime;',
@@ -208,7 +236,11 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
   witnessCacheMisses = cacheStats.misses;
 
   // Compile & execute Rust oracle (standalone `rustc --edition 2024` or cached offline Cargo harness).
-  const driverSource = buildStandaloneOracleDriver(oracleMod, seed, runs, extraProbeRust);
+  const replayProbe =
+    params.replayWitnesses === true && witnesses.length > 0 && !extraProbeRust
+      ? buildRustWitnessReplayProbe(oracleMod, area.areaName, witnesses)
+      : undefined;
+  const driverSource = buildStandaloneOracleDriver(oracleMod, seed, runs, extraProbeRust, replayProbe);
   const execFiles = [
     { path: '_runtime.rs', content: runtimeRs },
     { path: `${oracleMod}.rs`, content: oracleCode },
@@ -265,8 +297,26 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
           readonly strippedStillHits?: boolean;
         }[];
         readonly witnesses?: readonly Omit<RustFailedWitness, 'filePath'>[];
+        readonly witnessReplays?: readonly {
+          readonly area: string;
+          readonly law: string;
+          readonly ok: boolean;
+          readonly code?: string;
+          readonly message: string;
+        }[];
       }
     | undefined;
+
+  for (const wr of parsed?.witnessReplays ?? []) {
+    if (!wr.ok) {
+      const code = wr.code === 'E506' ? 'E506' : 'E401';
+      diagnostics.push(
+        makeDiagnostic(code, area.file, zeroSpan, `Rust witness replay failed for '${wr.law}': ${wr.message}`, {
+          area: area.areaName,
+        }),
+      );
+    }
+  }
 
   const rawObligations = parsed?.obligations ?? [];
   for (const ob of rawObligations) {
@@ -327,6 +377,56 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
     );
   }
 
+  // Live Rust `binds adapter` SpecAdapter execution (E506 before E509).
+  let adapterActionsRun = 0;
+  let adapterQueriesRun = 0;
+  if (boundRustAdapters.length > 0) {
+    const adapterRun = runLiveRustAdapterChecks({
+      area,
+      program,
+      workspaceRoot: params.workspaceRoot,
+      runtimeRs,
+      oracleCode,
+      seed,
+      selectedAdapterIds,
+      toolchain,
+    });
+    adapterActionsRun = adapterRun.actionsRun;
+    adapterQueriesRun = adapterRun.queriesRun;
+    for (const d of adapterRun.diagnostics) diagnostics.push(d);
+    for (const c of adapterRun.crashes) crashes.push(c);
+    for (const w of adapterRun.witnesses) {
+      const filePath = emitWitnessJsonFile(outGenDir, area.areaName, w);
+      failedWitnesses.push({ ...w, filePath });
+    }
+  }
+
+  // Real std::thread::scope + Barrier 2-way `--concurrency` linearizability verification.
+  let concurrencyTrials = 0;
+  if (params.concurrency === true && irArea.actions.length > 0) {
+    const adapterConc =
+      selectedAdapterIds && selectedAdapterIds.length > 0
+        ? config.verification.adapters?.[selectedAdapterIds[0]!]?.concurrency_trials
+        : config.verification.adapters?.[area.areaName]?.concurrency_trials;
+    const concTrials = Math.max(1, adapterConc ?? Math.min(runs, 25));
+    const conc = runRustConcurrencyChecks({
+      area,
+      program,
+      runtimeRs,
+      oracleCode,
+      seed,
+      trials: concTrials,
+      toolchain,
+    });
+    concurrencyTrials = conc.concurrencyTrials;
+    for (const d of conc.diagnostics) diagnostics.push(d);
+    for (const c of conc.crashes) crashes.push(c);
+    for (const w of conc.witnesses) {
+      const filePath = emitWitnessJsonFile(outGenDir, area.areaName, w);
+      failedWitnesses.push({ ...w, filePath });
+    }
+  }
+
   const obligationOutcomes: ObligationOutcome[] = coverage.map(c => {
     const matched = extractedObligations.find(o => o.id === c.id) ?? extractedObligations.find(o => o.law === c.law);
     return {
@@ -352,10 +452,10 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
     crashes,
     testsRun: Math.max(rawObligations.length, irArea.laws.length),
     resolvedW411Examples: [],
-    actionsRun: irArea.actions.length,
-    queriesRun: irArea.queries.length,
+    actionsRun: Math.max(irArea.actions.length, adapterActionsRun),
+    queriesRun: Math.max(irArea.queries.length, adapterQueriesRun),
     statesEvaluated: rawObligations.reduce((acc, ob) => acc + (ob.guardHits ?? 0), 0),
-    concurrencyTrials: 0,
+    concurrencyTrials,
     failedWitnesses,
     coverage,
     obligations: obligationOutcomes,

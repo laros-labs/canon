@@ -15,6 +15,17 @@ export type EvalRefinementExprFn = (
   stateReader?: StateReaderHooks,
 ) => CanonValue;
 
+function checkCollectionLenBounds(
+  label: 'List' | 'Map',
+  length: number,
+  lenBounds: { readonly min: number; readonly max: number } | undefined,
+): { ok: false; message: string } | null {
+  if (lenBounds === undefined) return null;
+  if (length < lenBounds.min) return { ok: false, message: `${label} length ${length} is less than min ${lenBounds.min}.` };
+  if (length > lenBounds.max) return { ok: false, message: `${label} length ${length} exceeds max ${lenBounds.max}.` };
+  return null;
+}
+
 function matchesStringAlphabet(value: string, alphabet: StringAlphabet): boolean {
   if (alphabet === 'utf8') return true;
   if (alphabet === 'digits') {
@@ -125,6 +136,12 @@ export function checkValueMatchesType(
       }
       case 'timestamp':
         return curVal.kind === 'timestamp' ? { ok: true } : { ok: false, message: `Expected Timestamp, got ${curVal.kind}.` };
+      case 'bytes':
+        return curVal.kind === 'bytes' &&
+          (curType.lenBounds === undefined ||
+            (curVal.value.length >= curType.lenBounds.min && curVal.value.length <= curType.lenBounds.max))
+          ? { ok: true }
+          : { ok: false, message: `Expected Bytes${curType.lenBounds ? `(len: ${curType.lenBounds.min}..${curType.lenBounds.max})` : ''}, got ${formatCanonValue(curVal)}.` };
       case 'duration':
         return curVal.kind === 'duration' ? { ok: true } : { ok: false, message: `Expected Duration, got ${curVal.kind}.` };
       case 'opaque':
@@ -183,12 +200,8 @@ export function checkValueMatchesType(
         return check(curVal.value, curVal.ok ? curType.ok : curType.err);
       case 'list': {
         if (curVal.kind !== 'list') return { ok: false, message: `Expected List, got ${curVal.kind}.` };
-        if (curType.lenBounds !== undefined) {
-          if (curVal.elements.length < curType.lenBounds.min)
-            return { ok: false, message: `List length ${curVal.elements.length} is less than min ${curType.lenBounds.min}.` };
-          if (curVal.elements.length > curType.lenBounds.max)
-            return { ok: false, message: `List length ${curVal.elements.length} exceeds max ${curType.lenBounds.max}.` };
-        }
+        const lenErr = checkCollectionLenBounds('List', curVal.elements.length, curType.lenBounds);
+        if (lenErr !== null) return lenErr;
         for (const el of curVal.elements) {
           const res = check(el, curType.elem);
           if (!res.ok) return res;
@@ -202,14 +215,10 @@ export function checkValueMatchesType(
           if (!res.ok) return res;
         }
         return { ok: true };
-      case 'map':
+      case 'map': {
         if (curVal.kind !== 'map') return { ok: false, message: `Expected Map, got ${curVal.kind}.` };
-        if (curType.lenBounds !== undefined) {
-          if (curVal.entries.length < curType.lenBounds.min)
-            return { ok: false, message: `Map length ${curVal.entries.length} is less than min ${curType.lenBounds.min}.` };
-          if (curVal.entries.length > curType.lenBounds.max)
-            return { ok: false, message: `Map length ${curVal.entries.length} exceeds max ${curType.lenBounds.max}.` };
-        }
+        const lenErr = checkCollectionLenBounds('Map', curVal.entries.length, curType.lenBounds);
+        if (lenErr !== null) return lenErr;
         for (const entry of curVal.entries) {
           const kRes = check(entry.key, curType.key);
           if (!kRes.ok) return kRes;
@@ -217,6 +226,7 @@ export function checkValueMatchesType(
           if (!vRes.ok) return vRes;
         }
         return { ok: true };
+      }
       case 'record':
         if (curVal.kind !== 'record') return { ok: false, message: `Expected Record, got ${curVal.kind}.` };
         for (const [fName, fType] of curType.fields) {

@@ -17,6 +17,7 @@ import {
   addPatternConstraint,
   additionalPropertiesForCodec,
   alphabetPattern,
+  bytesSchemaForCodec,
   decimalSchemaForCodec,
   formatToJsonSchema,
   isFieldRequired,
@@ -243,6 +244,8 @@ export function lowerTypeToJsonSchema(
       return { type: 'integer' };
     case 'decimal':
       return decimalSchemaForCodec(u.precision, u.scale, ctx.codec);
+    case 'bytes':
+      return bytesSchemaForCodec(u.lenBounds, ctx.codec);
     case 'timestamp':
     case 'duration':
       return temporalSchemaForCodec(u.kind, ctx.codec);

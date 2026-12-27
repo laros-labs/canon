@@ -4,9 +4,10 @@
  */
 
 import type { Expr } from '../../../core/ast-expr.ts';
-import { resolveUnionTagMeta, wireEnumMembers } from '../../../core/app-codec.ts';
+import { codecForType, resolveUnionTagMeta, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { wireKeyRequired } from '../../../core/canon_core.rules.canon.ts';
 import {
+  resolveCodecBytesEncoding,
   resolveFieldOptionMode,
   resolveVariantCodecOptions,
   resolveWireFieldName,
@@ -22,6 +23,38 @@ import type { CompileContext } from './context.ts';
 import { sanitizeIdent, typeKey } from './names.ts';
 
 export { resolveUnionTagMeta, wireVariantTagLiteral };
+
+/** Shared TS codec node resolution helper avoiding parallel preamble logic across app & zod emitters. */
+export function resolveTsBytesCodecPlan(
+  u: Extract<SemType, { kind: 'bytes' }>,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+): { readonly encoding: ReturnType<typeof resolveCodecBytesEncoding>; readonly minB: number | undefined; readonly maxB: number | undefined } {
+  return {
+    encoding: resolveCodecBytesEncoding(codecForType(u, meta, opts)),
+    minB: u.lenBounds !== undefined && u.lenBounds.min > 0 ? u.lenBounds.min : undefined,
+    maxB: u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? u.lenBounds.max : undefined,
+  };
+}
+
+export function resolveTsCodecElemOpts(elem: SemType, meta: AppCodecMeta, opts: CodecOptions): CodecOptions {
+  const fallback = 'area' in elem && typeof elem.area === 'string' ? (meta.byAreaName?.get(elem.area) ?? opts) : opts;
+  return codecForType(elem, meta, fallback);
+}
+
+export function resolveTsNamedCodecRef(
+  t: SemType,
+  tsNameByKey: ReadonlyMap<string, string>,
+  skipNamedRef: boolean,
+): string | undefined {
+  if (skipNamedRef) return undefined;
+  if (t.kind === 'refined_alias') return tsNameByKey.get(typeKey(t.area, t.name));
+  const u = unwrapType(t);
+  if ((u.kind === 'record' || u.kind === 'union') && u.area !== undefined && u.name !== undefined) {
+    return tsNameByKey.get(typeKey(u.area, u.name));
+  }
+  return undefined;
+}
 
 export function wireOptionSuffix(mode: string): string {
   if (mode === 'undefined' || mode === 'omit') return ' | undefined';
@@ -92,6 +125,7 @@ export function formatWireVariantField(
   hasDefault: boolean,
   wireCtx: CompileContext,
   opts: CodecOptions,
+  meta?: AppCodecMeta,
 ): string {
   const k = tsTypePropKey(wk);
   const uf = unwrapType(ft);
@@ -99,13 +133,20 @@ export function formatWireVariantField(
   const fMode = isOpt ? resolveFieldOptionMode(fn, wk, opts) : (opts.option ?? 'null');
   const optMark = isWireFieldRequired(isOpt, fMode, hasDefault, opts.wire_require_defaults === true) ? '' : '?';
   if (isOpt) {
-    return `readonly ${k}${optMark}: ${wireTypeTS(uf.elem, wireCtx, opts)}${wireOptionSuffix(fMode)}`;
+    return `readonly ${k}${optMark}: ${wireTypeTS(uf.elem, wireCtx, meta !== undefined ? codecForType(uf.elem, meta, opts) : opts, false, meta)}${wireOptionSuffix(fMode)}`;
   }
-  return `readonly ${k}${optMark}: ${wireTypeTS(ft, wireCtx, opts)}`;
+  return `readonly ${k}${optMark}: ${wireTypeTS(ft, wireCtx, meta !== undefined ? codecForType(ft, meta, opts) : opts, false, meta)}`;
 }
 
 /** Returns the wire-level TypeScript type expression for `t`. */
-export function wireTypeTS(t: SemType, wireCtx: CompileContext, opts: CodecOptions, forReturn = false): string {
+export function wireTypeTS(
+  t: SemType,
+  wireCtx: CompileContext,
+  opts: CodecOptions,
+  forReturn = false,
+  meta?: AppCodecMeta,
+): string {
+  const subOpts = (st: SemType): CodecOptions => (meta !== undefined ? codecForType(st, meta, opts) : opts);
   if (t.kind === 'refined_alias') {
     return wireCtx.tsNameByKey.get(typeKey(t.area, t.name)) ?? sanitizeIdent(t.name);
   }
@@ -117,12 +158,14 @@ export function wireTypeTS(t: SemType, wireCtx: CompileContext, opts: CodecOptio
       return 'boolean';
     case 'string':
       return 'string';
+    case 'bytes':
+      return resolveCodecBytesEncoding(subOpts(u)) === 'raw' ? 'Uint8Array' : 'string';
     case 'int':
       return opts.int === 'bigint' ? 'bigint' : 'number';
     case 'decimal':
       return (opts.decimal ?? 'string') === 'number' ? 'number' : 'string';
     case 'interval':
-      return `Readonly<{ start: ${wireTypeTS(u.elem, wireCtx, opts)}; end: ${wireTypeTS(u.elem, wireCtx, opts)} }>`;
+      return `Readonly<{ start: ${wireTypeTS(u.elem, wireCtx, subOpts(u.elem), false, meta)}; end: ${wireTypeTS(u.elem, wireCtx, subOpts(u.elem), false, meta)} }>`;
     case 'duration':
       if (opts.temporal === 'temporal_api') return 'Temporal.Duration';
       if (opts.temporal === 'iso_string') return 'string';
@@ -151,27 +194,27 @@ export function wireTypeTS(t: SemType, wireCtx: CompileContext, opts: CodecOptio
       const rest = u.restField;
       const entries = [...u.fields.entries()].filter(([fn]) => rest === undefined || fn !== rest.name);
       if (rest !== undefined) {
-        const restSig = `{ readonly [key: string]: ${wireTypeTS(rest.valueType, wireCtx, opts)} }`;
+        const restSig = `{ readonly [key: string]: ${wireTypeTS(rest.valueType, wireCtx, subOpts(rest.valueType), false, meta)} }`;
         if (entries.length === 0) return restSig;
-        const fixedObj = `{ ${entries.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ')} }`;
+        const fixedObj = `{ ${entries.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts, meta)).join('; ')} }`;
         return `${fixedObj} & ${restSig}`;
       }
-      return `{ ${entries.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts)).join('; ')} }`;
+      return `{ ${entries.map(([fn, ft]) => formatWireRecordField(fn, ft, wireCtx, opts, meta)).join('; ')} }`;
     }
     case 'option':
       if (needsBoxedOption(u.elem)) {
-        return `({ readonly tag: 'none' } | { readonly tag: 'some'; readonly value: ${wireTypeTS(u.elem, wireCtx, opts)} })`;
+        return `({ readonly tag: 'none' } | { readonly tag: 'some'; readonly value: ${wireTypeTS(u.elem, wireCtx, subOpts(u.elem), false, meta)} })`;
       }
-      return `(${wireTypeTS(u.elem, wireCtx, opts)}${wireOptionSuffix(opts.option ?? 'null')})`;
+      return `(${wireTypeTS(u.elem, wireCtx, subOpts(u.elem), false, meta)}${wireOptionSuffix(opts.option ?? 'null')})`;
     case 'result':
-      return `CanonResult<${wireTypeTS(u.ok, wireCtx, opts)}, ${wireTypeTS(u.err, wireCtx, opts)}>`;
+      return `CanonResult<${wireTypeTS(u.ok, wireCtx, subOpts(u.ok), false, meta)}, ${wireTypeTS(u.err, wireCtx, subOpts(u.err), false, meta)}>`;
     case 'list':
     case 'set':
-      return `readonly (${wireTypeTS(u.elem, wireCtx, opts)})[]`;
+      return `readonly (${wireTypeTS(u.elem, wireCtx, subOpts(u.elem), false, meta)})[]`;
     case 'tuple':
-      return `readonly [${u.elems.map(e => wireTypeTS(e, wireCtx, opts)).join(', ')}]`;
+      return `readonly [${u.elems.map(e => wireTypeTS(e, wireCtx, subOpts(e), false, meta)).join(', ')}]`;
     case 'map':
-      return `readonly (readonly [${wireTypeTS(u.key, wireCtx, opts)}, ${wireTypeTS(u.value, wireCtx, opts)}])[]`;
+      return `readonly (readonly [${wireTypeTS(u.key, wireCtx, subOpts(u.key), false, meta)}, ${wireTypeTS(u.value, wireCtx, subOpts(u.value), false, meta)}])[]`;
     case 'never':
       return 'never';
     default:
@@ -226,14 +269,21 @@ export function tsAppIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): str
 }
 
 /** Formats one record field for wire TS types. */
-export function formatWireRecordField(fn: string, ft: SemType, wireCtx: CompileContext, opts: CodecOptions): string {
+export function formatWireRecordField(
+  fn: string,
+  ft: SemType,
+  wireCtx: CompileContext,
+  opts: CodecOptions,
+  meta?: AppCodecMeta,
+): string {
   const wk = resolveWireFieldName(fn, opts);
   const k = tsTypePropKey(wk);
   const uf = unwrapType(ft);
+  const subOpts = (st: SemType): CodecOptions => (meta !== undefined ? codecForType(st, meta, opts) : opts);
   if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
     const fMode = resolveFieldOptionMode(fn, wk, opts);
     const optMark = fMode === 'undefined' || fMode === 'omit' || fMode === 'nullish' ? '?' : '';
-    return `readonly ${k}${optMark}: ${wireTypeTS(uf.elem, wireCtx, opts)}${wireOptionSuffix(fMode)}`;
+    return `readonly ${k}${optMark}: ${wireTypeTS(uf.elem, wireCtx, subOpts(uf.elem), false, meta)}${wireOptionSuffix(fMode)}`;
   }
-  return `readonly ${k}: ${wireTypeTS(ft, wireCtx, opts)}`;
+  return `readonly ${k}: ${wireTypeTS(ft, wireCtx, subOpts(ft), false, meta)}`;
 }

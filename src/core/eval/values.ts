@@ -1,3 +1,4 @@
+import { bytesCompare, bytesToHex } from '../expr/builtins-bytes.ts';
 import { cmpCodePoint } from './codepoint.ts';
 import { cmpDecimal, formatDecimal, type CanonDecimal } from './decimal.ts';
 import type { CanonInterval } from './interval.ts';
@@ -13,6 +14,7 @@ export type CanonValue =
   | { readonly kind: 'timestamp'; readonly ticks: bigint }
   | { readonly kind: 'duration'; readonly ticks: bigint }
   | { readonly kind: 'string'; readonly value: string }
+  | { readonly kind: 'bytes'; readonly value: Uint8Array }
   | {
       readonly kind: 'enum';
       readonly area: string;
@@ -99,20 +101,21 @@ const KIND_ORDER: Record<CanonValue['kind'], number> = {
   timestamp: 4,
   duration: 5,
   string: 6,
-  lattice: 7,
-  enum: 8,
-  handle: 9,
-  opaque_val: 10,
-  option: 11,
-  result: 12,
-  list: 13,
-  set: 14,
-  map: 15,
-  tuple: 16,
-  record: 17,
-  union: 18,
-  interval: 19,
-  opaque: 20,
+  bytes: 7,
+  lattice: 8,
+  enum: 9,
+  handle: 10,
+  opaque_val: 11,
+  option: 12,
+  result: 13,
+  list: 14,
+  set: 15,
+  map: 16,
+  tuple: 17,
+  record: 18,
+  union: 19,
+  interval: 20,
+  opaque: 21,
 };
 
 /** Compares two record field arrays lexicographically in declaration field order. */
@@ -171,6 +174,8 @@ export function compareCanonValues(a: CanonValue, b: CanonValue): number {
     }
     case 'string':
       return cmpCodePoint(a.value, (b as typeof a).value);
+    case 'bytes':
+      return bytesCompare(a.value, (b as typeof a).value);
     case 'lattice':
     case 'enum': {
       const ob = b as typeof a;
@@ -301,6 +306,8 @@ export function formatCanonValue(v: CanonValue): string {
       return `duration_of(${v.ticks.toString()})`;
     case 'string':
       return JSON.stringify(v.value);
+    case 'bytes':
+      return `bytes_hex(${JSON.stringify(bytesToHex(v.value))})`;
     case 'enum':
     case 'lattice':
       return v.member;

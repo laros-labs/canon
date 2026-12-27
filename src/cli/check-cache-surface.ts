@@ -63,6 +63,8 @@ export function serializeSemTypeStructural(t: SemType, seen: Set<string> = new S
       return t.kind;
     case 'decimal':
       return `decimal(${t.precision},${t.scale})`;
+    case 'bytes':
+      return t.lenBounds !== undefined ? `bytes(${t.lenBounds.min}..${t.lenBounds.max})` : 'bytes';
     case 'type_param':
       return `type_param(${t.name})`;
     case 'opaque':

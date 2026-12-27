@@ -1,6 +1,6 @@
 import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
-import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, toCamelFunctionName, type TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { lowerProgram } from '../../../core/ir/lower.ts';
@@ -152,6 +152,16 @@ export function buildCatalogEntry(
     ownedTypeExports.set(`_dec_${td.tsName}`, false);
     ownedTypeExports.set(`_toI_${td.tsName}`, false);
     ownedTypeExports.set(`_fromI_${td.tsName}`, false);
+  }
+  for (const v of irArea.views ?? []) {
+    const vName = sanitizeIdent(v.name);
+    ownedTypeExports.set(vName, true);
+    ownedTypeExports.set(`_O_${vName}`, true);
+    ownedTypeExports.set(`encode_${vName}_wire`, false);
+    ownedTypeExports.set(`fn_project_${vName}`, false);
+    ownedTypeExports.set(`project_${vName}`, false);
+    const camelProj = toCamelFunctionName(`project_${vName}`);
+    if (camelProj !== `project_${vName}`) ownedTypeExports.set(camelProj, false);
   }
   for (const item of buildTypeDeclItems(ownedOracleOrdered, oracleCtx)) {
     const first = item.lines[0] ?? '';

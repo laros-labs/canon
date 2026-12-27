@@ -1,7 +1,7 @@
 import type { Expr, LambdaParam } from '../ast.ts';
 import { decimalFoldClosed, foldAccRecheckPolicy } from '../canon_core.rules.canon.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
-import { resolveTypeExpr } from '../env.ts';
+import { addDiag, fileForSpan, resolveTypeExpr } from '../env.ts';
 import { cloneContext, diag, type CheckContext, type SynthOps } from '../expr/context.ts';
 import { someSemType } from '../type-walk.ts';
 import { containsNeverType, formatSemType, isSubtype, lub, unwrapType, type SemType } from '../types.ts';
@@ -152,6 +152,21 @@ function checkSortKeyExpr(expr: Expr, ctx: CheckContext, ops: SynthOps): SemType
   return checkSortKeyComponent(expr, ctx, ops);
 }
 
+function resolveAnnotatedParamType(
+  p: LambdaParam,
+  expectedType: SemType,
+  ctx: CheckContext,
+  targetDiags: Diagnostic[],
+  mismatchMsg: (annT: SemType, expT: SemType) => string,
+): SemType {
+  if (p.type === undefined) return expectedType;
+  const annT = resolveTypeExpr(ctx.area, ctx.program, p.type, targetDiags);
+  if (expectedType.kind !== 'error' && annT.kind !== 'error' && !isSubtype(expectedType, annT) && !isSubtype(annT, expectedType)) {
+    addDiag(targetDiags, 'E205', fileForSpan(ctx.area, p.span), p.span, mismatchMsg(annT, expectedType), { area: ctx.area.areaName });
+  }
+  return annT;
+}
+
 function bindLambdaParams(
   params: readonly LambdaParam[],
   expectedTypes: readonly SemType[],
@@ -166,19 +181,13 @@ function bindLambdaParams(
   const innerCtx = cloneContext(ctx, { inCombinatorLambda: true });
   for (let i = 0; i < params.length; i++) {
     const p = params[i]!;
-    let bindType = expectedTypes[i]!;
-    if (p.type !== undefined) {
-      const annT = resolveTypeExpr(ctx.area, ctx.program, p.type, ctx.diags);
-      if (bindType.kind !== 'error' && annT.kind !== 'error' && !isSubtype(bindType, annT) && !isSubtype(annT, bindType)) {
-        diag(
-          ctx,
-          'E205',
-          p.span,
-          `Lambda parameter "${p.name.name}" annotation ${formatSemType(annT)} disagrees with ${formatSemType(bindType)}.`,
-        );
-      }
-      bindType = annT;
-    }
+    const bindType = resolveAnnotatedParamType(
+      p,
+      expectedTypes[i]!,
+      ctx,
+      ctx.diags,
+      (annT, expT) => `Lambda parameter "${p.name.name}" annotation ${formatSemType(annT)} disagrees with ${formatSemType(expT)}.`,
+    );
     innerCtx.locals.set(p.name.name, bindType);
   }
   return innerCtx;
@@ -229,7 +238,123 @@ function checkListReceiver(
   return xt.elem;
 }
 
-export function checkCombinatorBuiltin(
+function checkListFoldCombinator(
+  args: readonly Expr[],
+  span: Span,
+  ctx: CheckContext,
+  ops: SynthOps,
+  expectedHint?: SemType,
+): SemType {
+  if (args.length !== 3) {
+    diag(ctx, 'E205', span, `"list_fold" expects 3 argument(s), got ${args.length}.`);
+    for (const a of args) ops.synthExpr(a, ctx);
+    return { kind: 'error' };
+  }
+  const elem = checkListReceiver(args[0]!, ctx, ops, 'list_fold', true);
+  const accInitT = ops.synthExpr(args[1]!, ctx, expectedHint);
+  const lam = expectLambdaArg(args[2]!, ctx, 'list_fold');
+  if (elem === null || lam === null) return { kind: 'error' };
+  const innerCtx = bindLambdaParams(lam.params, [accInitT, elem], lam.span, ctx, 'list_fold');
+  if (innerCtx === null) return { kind: 'error' };
+  const bodyHint = someSemType(accInitT, isDecimalType, { unwrap: true }) ? undefined : accInitT;
+  const stepT = ops.synthExpr(lam.body, innerCtx, bodyHint);
+  if (accInitT.kind === 'error' || stepT.kind === 'error') return { kind: 'error' };
+  const foldClosure = checkCompositeDecimalFoldClosure(accInitT, stepT);
+  if (foldClosure.kind === 'scale_mismatch') {
+    diag(
+      ctx,
+      'E205',
+      lam.body.span,
+      `list_fold Decimal scale mismatch: accumulator ${formatSemType(foldClosure.accDec)} cannot accept step type ${formatSemType(foldClosure.stepDec)}.`,
+    );
+    return { kind: 'error' };
+  }
+  if (foldClosure.kind === 'e329') {
+    diag(
+      ctx,
+      'E329',
+      lam.body.span,
+      `list_fold accumulator ${formatSemType(foldClosure.accDec)} is not closed under step type ${formatSemType(foldClosure.stepDec)}; unbounded Decimal precision widening is rejected. Use sum(...) for Decimal(38, S) totals or fit_decimal(..., P, S) within accumulator bounds.`,
+    );
+    return { kind: 'error' };
+  }
+  if (isSubtype(stepT, accInitT)) return accInitT;
+  let curAcc = lub(accInitT, stepT);
+  if (curAcc === null) {
+    diag(
+      ctx,
+      'E205',
+      lam.body.span,
+      `list_fold lambda return type ${formatSemType(stepT)} is incompatible with accumulator type ${formatSemType(accInitT)}.`,
+    );
+    return { kind: 'error' };
+  }
+  for (let iter = 0; iter < 8; iter++) {
+    const recheckDiags: Diagnostic[] = [];
+    const baseRecheck = cloneContext(ctx, { inCombinatorLambda: true });
+    const recheckCtx: CheckContext = { ...baseRecheck, diags: recheckDiags };
+    const accParam = lam.params[0]!;
+    if (accParam.type !== undefined) {
+      const annT = resolveTypeExpr(ctx.area, ctx.program, accParam.type, recheckDiags);
+      if (annT.kind !== 'error' && !isSubtype(curAcc, annT)) {
+        diag(
+          recheckCtx,
+          'E205',
+          accParam.span,
+          `list_fold accumulator parameter "${accParam.name.name}" annotation ${formatSemType(annT)} does not accept widened accumulator type ${formatSemType(curAcc)}.`,
+        );
+      }
+    }
+    recheckCtx.locals.set(accParam.name.name, curAcc);
+    const elemParam = lam.params[1]!;
+    const elemBind = elemParam.type !== undefined ? resolveTypeExpr(ctx.area, ctx.program, elemParam.type, recheckDiags) : elem;
+    recheckCtx.locals.set(elemParam.name.name, elemBind);
+    const recheckHint = someSemType(curAcc, isDecimalType, { unwrap: true }) ? undefined : curAcc;
+    const recheckStepT = ops.synthExpr(lam.body, recheckCtx, recheckHint);
+    const helperOk = !recheckDiags.some(d => d.severity === 'error');
+    const reClosure = checkCompositeDecimalFoldClosure(curAcc, recheckStepT);
+    if (reClosure.kind !== 'ok') {
+      ctx.diags.push(...recheckDiags);
+      diag(
+        ctx,
+        reClosure.kind === 'scale_mismatch' ? 'E205' : 'E329',
+        lam.body.span,
+        reClosure.kind === 'scale_mismatch'
+          ? `list_fold Decimal scale mismatch: widened accumulator ${formatSemType(reClosure.accDec)} cannot accept step type ${formatSemType(reClosure.stepDec)}.`
+          : `list_fold widened accumulator ${formatSemType(reClosure.accDec)} is not closed under step type ${formatSemType(reClosure.stepDec)}.`,
+      );
+      return { kind: 'error' };
+    }
+    const bodyClosed = recheckStepT.kind !== 'error' && isSubtype(recheckStepT, curAcc);
+    const verdict = foldAccRecheckPolicy(helperOk, bodyClosed);
+    if (verdict === 'fold_recheck_reject_arg_type') {
+      ctx.diags.push(...recheckDiags);
+      return { kind: 'error' };
+    }
+    if (verdict === 'fold_recheck_ok') return curAcc;
+    const nextAcc = lub(curAcc, recheckStepT);
+    if (nextAcc === null) {
+      ctx.diags.push(...recheckDiags);
+      diag(
+        ctx,
+        'E205',
+        lam.body.span,
+        `list_fold lambda return type ${formatSemType(recheckStepT)} is incompatible with widened accumulator type ${formatSemType(curAcc)}.`,
+      );
+      return { kind: 'error' };
+    }
+    curAcc = nextAcc;
+  }
+  diag(
+    ctx,
+    'E329',
+    lam.body.span,
+    `list_fold accumulator type failed to stabilize during widening recheck from ${formatSemType(accInitT)}.`,
+  );
+  return { kind: 'error' };
+}
+
+function checkUnaryListCombinator(
   name: string,
   args: readonly Expr[],
   span: Span,
@@ -237,162 +362,22 @@ export function checkCombinatorBuiltin(
   ops: SynthOps,
   expectedHint?: SemType,
 ): SemType | undefined {
-  if (name === 'asc' || name === 'desc') {
-    diag(ctx, 'E326', span, `"${name}(...)" is only valid inside a list_sort_by key lambda.`);
-    for (const a of args) ops.synthExpr(a, ctx);
-    return { kind: 'error' };
-  }
-  if (!LIST_COMBINATOR_NAMES.has(name)) return undefined;
-
-  if (name === 'list_take') {
-    if (args.length !== 2) {
-      diag(ctx, 'E205', span, `"list_take" expects 2 argument(s), got ${args.length}.`);
-      for (const a of args) ops.synthExpr(a, ctx);
-      return { kind: 'error' };
-    }
-    const elem = checkListReceiver(args[0]!, ctx, ops, name, false, expectedHint);
-    ops.checkExpr(args[1]!, { kind: 'int' }, ctx);
-    return elem === null ? { kind: 'error' } : { kind: 'list', elem };
-  }
-
-  if (name === 'list_fold') {
-    if (args.length !== 3) {
-      diag(ctx, 'E205', span, `"list_fold" expects 3 argument(s), got ${args.length}.`);
-      for (const a of args) ops.synthExpr(a, ctx);
-      return { kind: 'error' };
-    }
-    const elem = checkListReceiver(args[0]!, ctx, ops, name, true);
-    const accInitT = ops.synthExpr(args[1]!, ctx, expectedHint);
-    const lam = expectLambdaArg(args[2]!, ctx, name);
-    if (elem === null || lam === null) return { kind: 'error' };
-    const innerCtx = bindLambdaParams(lam.params, [accInitT, elem], lam.span, ctx, name);
-    if (innerCtx === null) return { kind: 'error' };
-    const bodyHint = someSemType(accInitT, isDecimalType, { unwrap: true }) ? undefined : accInitT;
-    const stepT = ops.synthExpr(lam.body, innerCtx, bodyHint);
-    if (accInitT.kind === 'error' || stepT.kind === 'error') return { kind: 'error' };
-    const foldClosure = checkCompositeDecimalFoldClosure(accInitT, stepT);
-    if (foldClosure.kind === 'scale_mismatch') {
-      diag(
-        ctx,
-        'E205',
-        lam.body.span,
-        `list_fold Decimal scale mismatch: accumulator ${formatSemType(foldClosure.accDec)} cannot accept step type ${formatSemType(foldClosure.stepDec)}.`,
-      );
-      return { kind: 'error' };
-    }
-    if (foldClosure.kind === 'e329') {
-      diag(
-        ctx,
-        'E329',
-        lam.body.span,
-        `list_fold accumulator ${formatSemType(foldClosure.accDec)} is not closed under step type ${formatSemType(foldClosure.stepDec)}; unbounded Decimal precision widening is rejected. Use sum(...) for Decimal(38, S) totals or fit_decimal(..., P, S) within accumulator bounds.`,
-      );
-      return { kind: 'error' };
-    }
-    if (!isSubtype(stepT, accInitT)) {
-      let curAcc = lub(accInitT, stepT);
-      if (curAcc === null) {
-        diag(
-          ctx,
-          'E205',
-          lam.body.span,
-          `list_fold lambda return type ${formatSemType(stepT)} is incompatible with accumulator type ${formatSemType(accInitT)}.`,
-        );
-        return { kind: 'error' };
-      }
-      for (let iter = 0; iter < 8; iter++) {
-        const recheckDiags: Diagnostic[] = [];
-        const baseRecheck = cloneContext(ctx, { inCombinatorLambda: true });
-        const recheckCtx: CheckContext = { ...baseRecheck, diags: recheckDiags };
-        const accParam = lam.params[0]!;
-        if (accParam.type !== undefined) {
-          const annT = resolveTypeExpr(ctx.area, ctx.program, accParam.type, recheckDiags);
-          if (annT.kind !== 'error' && !isSubtype(curAcc, annT)) {
-            diag(
-              recheckCtx,
-              'E205',
-              accParam.span,
-              `list_fold accumulator parameter "${accParam.name.name}" annotation ${formatSemType(annT)} does not accept widened accumulator type ${formatSemType(curAcc)}.`,
-            );
-          }
-        }
-        recheckCtx.locals.set(accParam.name.name, curAcc);
-        const elemParam = lam.params[1]!;
-        let elemBind = elem;
-        if (elemParam.type !== undefined) {
-          elemBind = resolveTypeExpr(ctx.area, ctx.program, elemParam.type, recheckDiags);
-        }
-        recheckCtx.locals.set(elemParam.name.name, elemBind);
-        const recheckHint = someSemType(curAcc, isDecimalType, { unwrap: true }) ? undefined : curAcc;
-        const recheckStepT = ops.synthExpr(lam.body, recheckCtx, recheckHint);
-        const helperOk = !recheckDiags.some(d => d.severity === 'error');
-        const reClosure = checkCompositeDecimalFoldClosure(curAcc, recheckStepT);
-        if (reClosure.kind !== 'ok') {
-          ctx.diags.push(...recheckDiags);
-          diag(
-            ctx,
-            reClosure.kind === 'scale_mismatch' ? 'E205' : 'E329',
-            lam.body.span,
-            reClosure.kind === 'scale_mismatch'
-              ? `list_fold Decimal scale mismatch: widened accumulator ${formatSemType(reClosure.accDec)} cannot accept step type ${formatSemType(reClosure.stepDec)}.`
-              : `list_fold widened accumulator ${formatSemType(reClosure.accDec)} is not closed under step type ${formatSemType(reClosure.stepDec)}.`,
-          );
-          return { kind: 'error' };
-        }
-        const bodyClosed = recheckStepT.kind !== 'error' && isSubtype(recheckStepT, curAcc);
-        const verdict = foldAccRecheckPolicy(helperOk, bodyClosed);
-        if (verdict === 'fold_recheck_reject_arg_type') {
-          ctx.diags.push(...recheckDiags);
-          return { kind: 'error' };
-        }
-        if (verdict === 'fold_recheck_ok') {
-          return curAcc;
-        }
-        const nextAcc = lub(curAcc, recheckStepT);
-        if (nextAcc === null) {
-          ctx.diags.push(...recheckDiags);
-          diag(
-            ctx,
-            'E205',
-            lam.body.span,
-            `list_fold lambda return type ${formatSemType(recheckStepT)} is incompatible with widened accumulator type ${formatSemType(curAcc)}.`,
-          );
-          return { kind: 'error' };
-        }
-        curAcc = nextAcc;
-      }
-      diag(
-        ctx,
-        'E329',
-        lam.body.span,
-        `list_fold accumulator type failed to stabilize during widening recheck from ${formatSemType(accInitT)}.`,
-      );
-      return { kind: 'error' };
-    }
-    return accInitT;
-  }
-
   if (args.length !== 2) {
     diag(ctx, 'E205', span, `"${name}" expects 2 argument(s), got ${args.length}.`);
     for (const a of args) ops.synthExpr(a, ctx);
     return { kind: 'error' };
   }
-
   const elem = checkListReceiver(args[0]!, ctx, ops, name, true, expectedHint);
   const lam = expectLambdaArg(args[1]!, ctx, name);
   if (elem === null || lam === null) return { kind: 'error' };
   const innerCtx = bindLambdaParams(lam.params, [elem], lam.span, ctx, name);
   if (innerCtx === null) return { kind: 'error' };
-
   switch (name) {
-    case 'list_map': {
-      const b = ops.synthExpr(lam.body, innerCtx);
-      return { kind: 'list', elem: b };
-    }
-    case 'list_filter': {
+    case 'list_map':
+      return { kind: 'list', elem: ops.synthExpr(lam.body, innerCtx) };
+    case 'list_filter':
       ops.checkExpr(lam.body, { kind: 'bool' }, innerCtx);
       return { kind: 'list', elem };
-    }
     case 'list_flat_map': {
       const b = unwrapType(ops.synthExpr(lam.body, innerCtx));
       if (b.kind === 'error') return { kind: 'error' };
@@ -414,13 +399,7 @@ export function checkCombinatorBuiltin(
       return { kind: 'option', elem };
     case 'list_partition':
       ops.checkExpr(lam.body, { kind: 'bool' }, innerCtx);
-      return {
-        kind: 'tuple',
-        elems: [
-          { kind: 'list', elem },
-          { kind: 'list', elem },
-        ],
-      };
+      return { kind: 'tuple', elems: [{ kind: 'list', elem }, { kind: 'list', elem }] };
     case 'list_dedup_by': {
       const k = ops.synthExpr(lam.body, innerCtx);
       if (k.kind !== 'error' && !isEqType(k)) {
@@ -437,10 +416,9 @@ export function checkCombinatorBuiltin(
       }
       return { kind: 'map', key: k, value: { kind: 'list', elem } };
     }
-    case 'list_sort_by': {
+    case 'list_sort_by':
       checkSortKeyExpr(lam.body, innerCtx, ops);
       return { kind: 'list', elem };
-    }
     case 'list_min_by':
     case 'list_max_by': {
       const k = ops.synthExpr(lam.body, innerCtx);
@@ -453,4 +431,32 @@ export function checkCombinatorBuiltin(
     default:
       return undefined;
   }
+}
+
+export function checkCombinatorBuiltin(
+  name: string,
+  args: readonly Expr[],
+  span: Span,
+  ctx: CheckContext,
+  ops: SynthOps,
+  expectedHint?: SemType,
+): SemType | undefined {
+  if (name === 'asc' || name === 'desc') {
+    diag(ctx, 'E326', span, `"${name}(...)" is only valid inside a list_sort_by key lambda.`);
+    for (const a of args) ops.synthExpr(a, ctx);
+    return { kind: 'error' };
+  }
+  if (!LIST_COMBINATOR_NAMES.has(name)) return undefined;
+  if (name === 'list_take') {
+    if (args.length !== 2) {
+      diag(ctx, 'E205', span, `"list_take" expects 2 argument(s), got ${args.length}.`);
+      for (const a of args) ops.synthExpr(a, ctx);
+      return { kind: 'error' };
+    }
+    const elem = checkListReceiver(args[0]!, ctx, ops, name, false, expectedHint);
+    ops.checkExpr(args[1]!, { kind: 'int' }, ctx);
+    return elem === null ? { kind: 'error' } : { kind: 'list', elem };
+  }
+  if (name === 'list_fold') return checkListFoldCombinator(args, span, ctx, ops, expectedHint);
+  return checkUnaryListCombinator(name, args, span, ctx, ops, expectedHint);
 }

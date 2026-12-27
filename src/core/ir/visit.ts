@@ -213,3 +213,34 @@ export function visitIrPat(pat: IrPat, visit: (node: IrPat) => boolean | void): 
     }
   }
 }
+
+/**
+ * Traverses a sequence of Core IR `IrEffect` statements in preorder, invoking `onEffect`
+ * on each effect node (returning `false` skips recursing into its nested child statements).
+ */
+export function visitIrEffectTree(effects: readonly IrEffect[], onEffect: (effect: IrEffect) => boolean | void): void {
+  for (const eff of effects) {
+    if (onEffect(eff) === false) continue;
+    switch (eff.kind) {
+      case 'block':
+      case 'for_each':
+      case 'for_each_in':
+      case 'ghost_block':
+        visitIrEffectTree(eff.effects, onEffect);
+        break;
+      case 'if':
+        visitIrEffectTree(eff.thenEffects, onEffect);
+        if (eff.elseEffects !== undefined) visitIrEffectTree(eff.elseEffects, onEffect);
+        break;
+      case 'assign_state':
+      case 'assign_entity':
+      case 'destroy':
+      case 'hole':
+        break;
+      default: {
+        const _exhaustive: never = eff;
+        void _exhaustive;
+      }
+    }
+  }
+}

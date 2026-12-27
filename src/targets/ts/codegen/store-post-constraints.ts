@@ -8,6 +8,7 @@ import type { EnumOrderDescriptor } from '../../../core/ir/plan-types.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { enumOrderCmpFnExpr, lookupEnumOrder } from '../shared/emit-value.ts';
+import { emitAcyclicFieldCheckLoop } from './acyclic-emit.ts';
 import { sanitizeIdent } from './names.ts';
 import { storeEntityRowType, type StoreAreaPlan, type StoreEntityPlan } from './store-types.ts';
 
@@ -170,23 +171,15 @@ export function emitInMemoryPostConstraints(lines: string[], plan: StoreAreaPlan
 
   for (const e of plan.entities) {
     for (const ac of e.acyclics) {
-      lines.push(`          for (const [_startTag, _startRow] of next_${e.name}) {`);
-      lines.push(`            const _vis = new Set<string>([_startTag]);`);
-      lines.push(`            let _cur = _startRow.${ac.field};`);
-      lines.push(`            let _hops = 0;`);
-      lines.push(`            while (_cur !== null) {`);
-      lines.push(`              const _nxtTag = storeKeyTag(_cur);`);
-      lines.push(`              _hops += 1;`);
-      lines.push(
-        `              if (_vis.has(_nxtTag)) throw new SpecAcyclicConstraintError(\`Cycle detected on acyclic field "${e.name}.${ac.field}" starting at \${_startTag}\`);`,
-      );
-      lines.push(
-        `              if (_hops > ${ac.maxHops}) throw new SpecAcyclicConstraintError(\`Acyclic chain on "${e.name}.${ac.field}" starting at \${_startTag} exceeds max_hops (${ac.maxHops})\`);`,
-      );
-      lines.push(`              _vis.add(_nxtTag);`);
-      lines.push(`              _cur = next_${e.name}.get(_nxtTag)?.${ac.field} ?? null;`);
-      lines.push(`            }`);
-      lines.push(`          }`);
+      emitAcyclicFieldCheckLoop(lines, {
+        indent: '          ',
+        mapExpr: `next_${e.name}`,
+        entityName: e.name,
+        fieldName: ac.field,
+        maxHops: ac.maxHops,
+        errorClass: 'SpecAcyclicConstraintError',
+        nextTagExpr: 'storeKeyTag(_cur)',
+      });
     }
   }
 

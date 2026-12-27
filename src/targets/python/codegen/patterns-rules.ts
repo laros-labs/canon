@@ -19,7 +19,7 @@ import {
 import { compilePyExpr } from './expr.ts';
 import { compilePyPattern, type PyCompiledPattern } from './patterns-compile.ts';
 import { compilePyRefinementExpr } from './types-state.ts';
-import { canReachPyType, cyclicPyTypeKey, wrapPyCyclicFns } from './types-state-pred.ts';
+import { compilePyCyclicRecursive, wrapPyCyclicFns } from './types-state-pred.ts';
 
 export { compilePyPattern, type PyCompiledPattern };
 
@@ -137,19 +137,10 @@ function compilePyLivenessExprInner(
   skipCycleWrapper = false,
 ): string | null {
   if (!containsEntityType(t)) return null;
-  const cKey = !skipCycleWrapper ? cyclicPyTypeKey(t) : null;
-  if (cKey !== null && canReachPyType(t, t)) {
-    if (cycleDefs.has(cKey) || compilingKeys.has(cKey)) {
-      return `_fns[${JSON.stringify(cKey)}](${valExpr})`;
-    }
-    compilingKeys.add(cKey);
-    const argVar = nextPyTmp(ctx, '_lv_c');
-    const body = compilePyLivenessExprInner(argVar, t, stateExpr, ctx, cycleDefs, compilingKeys, true);
-    compilingKeys.delete(cKey);
-    if (body === null) return null;
-    cycleDefs.set(cKey, `lambda ${argVar}: ${body}`);
-    return `_fns[${JSON.stringify(cKey)}](${valExpr})`;
-  }
+  const cyclic = compilePyCyclicRecursive(valExpr, t, ctx, cycleDefs, compilingKeys, '_lv_c', skipCycleWrapper, argVar =>
+    compilePyLivenessExprInner(argVar, t, stateExpr, ctx, cycleDefs, compilingKeys, true),
+  );
+  if (cyclic !== undefined) return cyclic;
   const recur = (expr: string, sub: SemType) => compilePyLivenessExprInner(expr, sub, stateExpr, ctx, cycleDefs, compilingKeys);
   if (t.kind === 'refined_alias') return recur(valExpr, t.base);
   if (t.kind === 'entity') {

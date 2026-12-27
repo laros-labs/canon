@@ -1,7 +1,8 @@
 import type { TypeExpr } from './ast.ts';
 import { areaObligationsForOrigin } from './canon_core.rules.canon.ts';
-import { findNearClonePairsIndexed, groupExactClones } from './clone-groups.ts';
+import { scanClonesProgressive, selectProgressiveBand } from './clone-groups.ts';
 import type { CanonConfig } from './config.ts';
+import { shouldUseProgressiveBands } from './config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
@@ -322,6 +323,7 @@ function crossAreaRuleCloneDiags(
   reportedExactKeys: ReadonlySet<string>,
   canonMinNodes: number,
   ruleDomainTypes: ReadonlyMap<string, ReadonlySet<string>>,
+  tierNote = '',
 ): Diagnostic[] {
   const buckets = new Map<string, CanonDeclSkeleton[]>();
   for (const s of skeletons) {
@@ -352,8 +354,8 @@ function crossAreaRuleCloneDiags(
       const peers = formatClonePeers(members);
       const message =
         members.length === 2
-          ? `Cross-area duplicate rule logic (${a.nodeCount} nodes): "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}.`
-          : `Cross-area duplicate rule logic (${a.nodeCount} nodes, ${members.length} occurrences): "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}${members.length > 4 ? `, and ${members.length - 4} more` : ''}.`;
+          ? `Cross-area duplicate rule logic (${a.nodeCount} nodes)${tierNote}: "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}.`
+          : `Cross-area duplicate rule logic (${a.nodeCount} nodes, ${members.length} occurrences)${tierNote}: "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}${members.length > 4 ? `, and ${members.length - 4} more` : ''}.`;
       out.push(
         attachCloneMembers(
           makeDiagnostic('W515', a.file, makeSpan({ line: a.line, col: 1, offset: 0 }, { line: a.endLine, col: 1, offset: 0 }), message, {
@@ -377,10 +379,14 @@ export function analyzeCanonSpecHygiene(
   config: CanonConfig,
   contents: ReadonlyMap<string, string>,
 ): readonly Diagnostic[] {
+  if (config.hygiene.preset === 'none') return [];
   const diags: Diagnostic[] = [];
-  const { max_spec_lines, min_clone_nodes, min_canon_clone_nodes, clone_allowlist } = config.hygiene;
+  const progressive = shouldUseProgressiveBands(config.hygiene);
+  const { max_spec_lines, clone_mode, clone_steps, min_clone_nodes, min_canon_clone_nodes, near_clone_pct, clone_allowlist } =
+    config.hygiene;
 
   if (max_spec_lines !== undefined) {
+    const overLines: { specFile: string; areaName: string; lines: number; rawLen: number }[] = [];
     for (const area of program.areaOrder) {
       if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
       for (const specFile of area.files) {
@@ -388,21 +394,29 @@ export function analyzeCanonSpecHygiene(
         if (raw === undefined) continue;
         const lines = countLines(raw);
         if (lines > max_spec_lines) {
-          const span = makeSpan({ line: max_spec_lines + 1, col: 1, offset: 0 }, { line: lines, col: 1, offset: raw.length });
-          diags.push(
-            makeDiagnostic('W514', specFile, span, `Spec file "${specFile}" has ${lines} lines (limit ${max_spec_lines}).`, {
-              severity: 'warning',
-              area: area.areaName,
-            }),
-          );
+          overLines.push({ specFile, areaName: area.areaName, lines, rawLen: raw.length });
         }
       }
     }
+    const band = selectProgressiveBand(overLines, x => x.lines, [600, 500, 400], max_spec_lines, progressive);
+    const tierNote = band.activeTier > band.floorTier ? ` [tier >= ${band.activeTier} lines, floor ${band.floorTier}]` : '';
+    for (const item of band.items) {
+      const span = makeSpan({ line: max_spec_lines + 1, col: 1, offset: 0 }, { line: item.lines, col: 1, offset: item.rawLen });
+      diags.push(
+        makeDiagnostic('W514', item.specFile, span, `Spec file "${item.specFile}" has ${item.lines} lines (limit ${max_spec_lines})${tierNote}.`, {
+          severity: 'warning',
+          area: item.areaName,
+        }),
+      );
+    }
   }
 
-  const canonMinNodes =
-    min_canon_clone_nodes ?? (min_clone_nodes !== undefined ? Math.max(15, Math.floor(min_clone_nodes / 2)) : undefined);
-  if (canonMinNodes !== undefined) {
+  const cloneMode = clone_mode ?? 'progressive';
+  const canonDisabled = cloneMode === 'off' || min_clone_nodes === 0 || min_canon_clone_nodes === 0;
+  const canonMinNodes = canonDisabled
+    ? undefined
+    : (min_canon_clone_nodes ?? (min_clone_nodes !== undefined ? Math.max(15, Math.floor(min_clone_nodes / 2)) : 25));
+  if (canonMinNodes !== undefined && canonMinNodes > 0) {
     const skeletons: CanonDeclSkeleton[] = [];
     const lawMetaByKey = new Map<string, LawSubsetMeta>();
     const ruleDomainTypes = new Map<string, ReadonlySet<string>>();
@@ -420,20 +434,38 @@ export function analyzeCanonSpecHygiene(
     }
     const allowSet = new Set(clone_allowlist ?? []);
     const reportedExactKeys = new Set<string>();
-    const exactGroups = groupExactClones(skeletons, canonMinNodes, allowSet);
-    for (const grp of exactGroups) {
-      const kept: CanonDeclSkeleton[] = [];
-      for (const m of grp.members) {
-        if (kept.some(prev => isSubsetCapExemptLawPair(prev, m, lawMetaByKey))) continue;
-        kept.push(m);
-      }
+    const canonSteps = clone_steps ?? [40, 35, 30, 25];
+    const scanResult = scanClonesProgressive(skeletons, {
+      mode: cloneMode,
+      steps: canonSteps,
+      floorMinNodes: canonMinNodes,
+      nearClonePct: near_clone_pct ?? 80,
+      minSizeRatio: 0.75,
+      allowSet,
+      filterExactGroup: members => {
+        const kept: CanonDeclSkeleton[] = [];
+        for (const m of members) {
+          if (kept.some(prev => isSubsetCapExemptLawPair(prev, m, lawMetaByKey))) continue;
+          kept.push(m);
+        }
+        return kept;
+      },
+      filterNearPair: pair => !isSubsetCapExemptLawPair(pair.a, pair.b, lawMetaByKey),
+    });
+    const tierNote =
+      scanResult.activeTier > scanResult.floorTier
+        ? ` [tier >= ${scanResult.activeTier} nodes, floor ${scanResult.floorTier}]`
+        : '';
+
+    for (const grp of scanResult.exactGroups) {
+      const kept = grp.members;
       if (kept.length < 2) continue;
       const a = kept[0]!;
       const peers = formatClonePeers(kept);
       const message =
         kept.length === 2
-          ? `Duplicate .canon AST (${a.nodeCount} nodes): "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}.`
-          : `Duplicate .canon AST (${a.nodeCount} nodes, ${kept.length} occurrences): "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}${kept.length > 4 ? `, and ${kept.length - 4} more` : ''}.`;
+          ? `Duplicate .canon AST (${a.nodeCount} nodes)${tierNote}: "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}.`
+          : `Duplicate .canon AST (${a.nodeCount} nodes, ${kept.length} occurrences)${tierNote}: "${a.area}::${a.name}" in "${a.file}:${a.line}" matches ${peers}${kept.length > 4 ? `, and ${kept.length - 4} more` : ''}.`;
       const memberKeys = kept.map(m => `${m.file}::${m.area}::${m.name}`);
       reportedExactKeys.add([...memberKeys].sort().join('|'));
       diags.push(
@@ -447,32 +479,22 @@ export function analyzeCanonSpecHygiene(
       );
     }
 
-    diags.push(...crossAreaRuleCloneDiags(skeletons, allowSet, reportedExactKeys, canonMinNodes, ruleDomainTypes));
+    diags.push(...crossAreaRuleCloneDiags(skeletons, allowSet, reportedExactKeys, scanResult.activeTier, ruleDomainTypes, tierNote));
 
-    const nearPct = config.hygiene.near_clone_pct;
-    if (nearPct !== undefined) {
-      const nearPairs = findNearClonePairsIndexed(skeletons, {
-        minNodes: canonMinNodes,
-        minSimilarity: nearPct / 100,
-        minSizeRatio: 0.75,
-        allowSet,
-      });
-      for (const pair of nearPairs) {
-        if (isSubsetCapExemptLawPair(pair.a, pair.b, lawMetaByKey)) continue;
-        const pct = Math.round(pair.similarity * 100);
-        diags.push(
-          attachCloneMembers(
-            makeDiagnostic(
-              'W515',
-              pair.a.file,
-              makeSpan({ line: pair.a.line, col: 1, offset: 0 }, { line: pair.a.endLine, col: 1, offset: 0 }),
-              `Near-duplicate .canon AST (${pct}% similar, ${pair.a.nodeCount}/${pair.b.nodeCount} nodes): "${pair.a.area}::${pair.a.name}" in "${pair.a.file}:${pair.a.line}" resembles "${pair.b.area}::${pair.b.name}" in "${pair.b.file}:${pair.b.line}".`,
-              { severity: 'warning', area: pair.a.area },
-            ),
-            [`${pair.a.file}::${pair.a.area}::${pair.a.name}`, `${pair.b.file}::${pair.b.area}::${pair.b.name}`],
+    for (const pair of scanResult.nearPairs) {
+      const pct = Math.round(pair.similarity * 100);
+      diags.push(
+        attachCloneMembers(
+          makeDiagnostic(
+            'W515',
+            pair.a.file,
+            makeSpan({ line: pair.a.line, col: 1, offset: 0 }, { line: pair.a.endLine, col: 1, offset: 0 }),
+            `Near-duplicate .canon AST (${pct}% similar, ${pair.a.nodeCount}/${pair.b.nodeCount} nodes)${tierNote}: "${pair.a.area}::${pair.a.name}" in "${pair.a.file}:${pair.a.line}" resembles "${pair.b.area}::${pair.b.name}" in "${pair.b.file}:${pair.b.line}".`,
+            { severity: 'warning', area: pair.a.area },
           ),
-        );
-      }
+          [`${pair.a.file}::${pair.a.area}::${pair.a.name}`, `${pair.b.file}::${pair.b.area}::${pair.b.name}`],
+        ),
+      );
     }
   }
 

@@ -322,8 +322,11 @@ export function parseTypeAlias(cur: TokenCursor, startSpan: RsSpan, vis: RsVisib
   };
 }
 
-export function parseConst(cur: TokenCursor, startSpan: RsSpan, vis: RsVisibility, attrs: readonly RsAttr[], doc: readonly RsDocComment[]): RsConstItem {
-  const nameTok = isIdentLike(cur.peek()) || cur.peek().value === '_' ? cur.next() : cur.next();
+function parseConstOrStaticBody(
+  cur: TokenCursor,
+  startSpan: RsSpan,
+  nameTok: ReturnType<TokenCursor['next']>,
+): { readonly name: string; readonly typeText: string; readonly valueText?: string; readonly span: RsSpan } {
   cur.eatPunct(':');
   const tyStart = cur.pos;
   while (!cur.eof() && !cur.atPunct('=') && !cur.atPunct(';')) cur.pos++;
@@ -338,25 +341,15 @@ export function parseConst(cur: TokenCursor, startSpan: RsSpan, vis: RsVisibilit
     valueText = rawSliceBetween(cur.source, cur.tokens, vStart, cur.pos);
   }
   const semi = cur.eatPunct(';') ? cur.tokens[cur.pos - 1]!.span : nameTok.span;
-  return { kind: 'const', name: nameTok.value, vis, attrs, doc, typeText, ...(valueText !== undefined ? { valueText } : {}), span: mergeSpan(startSpan, semi) };
+  return { name: nameTok.value, typeText, ...(valueText !== undefined ? { valueText } : {}), span: mergeSpan(startSpan, semi) };
+}
+
+export function parseConst(cur: TokenCursor, startSpan: RsSpan, vis: RsVisibility, attrs: readonly RsAttr[], doc: readonly RsDocComment[]): RsConstItem {
+  const nameTok = isIdentLike(cur.peek()) || cur.peek().value === '_' ? cur.next() : cur.next();
+  return { kind: 'const', vis, attrs, doc, ...parseConstOrStaticBody(cur, startSpan, nameTok) };
 }
 
 export function parseStatic(cur: TokenCursor, startSpan: RsSpan, vis: RsVisibility, attrs: readonly RsAttr[], doc: readonly RsDocComment[]): RsStaticItem {
   const isMut = cur.eatKeyword('mut');
-  const nameTok = cur.next();
-  cur.eatPunct(':');
-  const tyStart = cur.pos;
-  while (!cur.eof() && !cur.atPunct('=') && !cur.atPunct(';')) cur.pos++;
-  const typeText = rawSliceBetween(cur.source, cur.tokens, tyStart, cur.pos);
-  let valueText: string | undefined;
-  if (cur.eatPunct('=')) {
-    const vStart = cur.pos;
-    while (!cur.eof() && !cur.atPunct(';')) {
-      if (cur.atPunct('{')) { cur.skipBalanced('{', '}'); continue; }
-      cur.pos++;
-    }
-    valueText = rawSliceBetween(cur.source, cur.tokens, vStart, cur.pos);
-  }
-  const semi = cur.eatPunct(';') ? cur.tokens[cur.pos - 1]!.span : nameTok.span;
-  return { kind: 'static', name: nameTok.value, isMut, vis, attrs, doc, typeText, ...(valueText !== undefined ? { valueText } : {}), span: mergeSpan(startSpan, semi) };
+  return { kind: 'static', isMut, vis, attrs, doc, ...parseConstOrStaticBody(cur, startSpan, cur.next()) };
 }

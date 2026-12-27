@@ -6,16 +6,18 @@ import {
   toCamelFunctionName,
   type TsAppUnusedPubMode,
 } from '../../core/config-codegen.ts';
+import { resolvePresetUnusedPubMode } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { collectAreaPubDeclsAndMixinEdges, collectTransitiveViewTypeKeys, getViewProjectionSymbols } from '../../core/pub-inventory.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import { callableKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { getSpanFile } from '../../core/span-files.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import { tsAppUnusedPubPolicy, tsAppUnusedPubSubject } from './canon_typescript.rules.canon.ts';
 import type { PubSurfaceKind } from './canon_typescript.types.canon.ts';
 import { buildReservedPublicNamesWithCompanions } from './codegen/app-modular-catalog.ts';
+import { assignExportedRuleNames } from './codegen/dep-external.ts';
 import { isLocallyEmittedModularType } from './codegen/app-modular-imports.ts';
 import { collectAreaPubSurface, resolveTsAppExportFilter } from './codegen/app-modular-pub.ts';
 import { APP_CONTRACT_RESERVED_NAMES } from './codegen/app-rewrite.ts';
@@ -55,7 +57,7 @@ export function analyzeUnusedPubCallers(
   sourceCache?: TsSourceCache,
 ): void {
   const tsAppCfg = ctx.config.codegen.ts?.features?.includes('app') ? ctx.config.codegen.ts : undefined;
-  const mode = tsAppCfg?.unused_pub ?? 'off';
+  const mode = resolvePresetUnusedPubMode(ctx.config.hygiene, tsAppCfg !== undefined, tsAppCfg?.unused_pub);
   if (mode === 'off') return;
 
   const callerRoots = tsAppCfg?.caller_roots !== undefined && tsAppCfg.caller_roots.length > 0 ? tsAppCfg.caller_roots : ['src'];
@@ -108,19 +110,13 @@ export function analyzeUnusedPubCallers(
     const wireRes = disambiguateAppContractTypeNames(tables.orderedTypes, baseReserved);
     const disambigTables = { ...tables, orderedTypes: wireRes.orderedTypes };
     const { reserved: usedRuleNames, companions } = buildReservedPublicNamesWithCompanions(area.areaName, disambigTables);
-    const exportedRuleNames = new Map<string, string>();
-    for (const r of tables.rulesToEmit) {
-      const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
-      if (isReader || r.irRule.area !== area.areaName || r.exportedName === null) continue;
-      if (filtered && !pubSurface.pubRules.has(r.irRule.name)) continue;
-      let pubName = fnCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
-      if (usedRuleNames.has(pubName)) {
-        pubName = `${pubName}_rule`;
-        while (usedRuleNames.has(pubName)) pubName += '_';
-      }
-      usedRuleNames.add(pubName);
-      exportedRuleNames.set(r.irRule.name, pubName);
-    }
+    const exportedRuleNames = assignExportedRuleNames(
+      tables,
+      area.areaName,
+      usedRuleNames,
+      fnCase,
+      ruleName => !(filtered && !pubSurface.pubRules.has(ruleName)),
+    );
 
     const imported = importedByArea.get(area.areaName);
     const typeImported = typeImportedByArea.get(area.areaName);
@@ -180,6 +176,51 @@ export function analyzeUnusedPubCallers(
     }
     if (hasTypeWildcard) {
       for (const pubTypeName of pubSurface.pubTypes) directTypeKeys.add(typeKey(area.areaName, pubTypeName));
+    }
+    for (const pubDecl of collectAreaPubDeclsAndMixinEdges(area).pubDecls) {
+      if (pubDecl.kind === 'ViewDecl') {
+        const viewSyms = pubDecl.viewProjectionSymbols ?? getViewProjectionSymbols(pubDecl.name);
+        const allViewSyms = new Set<string>(viewSyms);
+        for (const s of viewSyms) {
+          if (s.startsWith('encode_') && s.endsWith('_wire')) {
+            allViewSyms.add(`decode_${s.slice('encode_'.length)}`);
+          }
+        }
+        allViewSyms.add(`${pubDecl.name}Schema`);
+        allViewSyms.add(`${pubDecl.name}WireSchema`);
+        let viewLive = hasRuleWildcard || hasTypeWildcard;
+        if (!viewLive) {
+          for (const sym of allViewSyms) {
+            if ((imported?.has(sym) ?? false) || (typeImported?.has(sym) ?? false)) {
+              viewLive = true;
+              break;
+            }
+          }
+        }
+        if (viewLive) {
+          directTypeKeys.add(pubDecl.key);
+          for (const tk of collectTransitiveViewTypeKeys(area, ctx.program, pubDecl.name)) {
+            directTypeKeys.add(tk);
+          }
+        }
+        continue;
+      }
+      if (!pubDecl.isTypeSurface || localTypeTsNames.has(pubDecl.name)) continue;
+      if (
+        pubDecl.kind !== 'ConstDecl' &&
+        pubDecl.kind !== 'MixinDecl' &&
+        pubDecl.kind !== 'RecordDecl' &&
+        pubDecl.kind !== 'TypeDecl'
+      ) {
+        continue;
+      }
+      const expName = sanitizeIdent(pubDecl.name);
+      localTypeTsNames.set(pubDecl.name, expName);
+      const usedAsType = typeImported?.has(expName) ?? false;
+      const usedAsValue = imported?.has(expName) ?? false;
+      if (usedAsType || (pubDecl.kind === 'ConstDecl' && usedAsValue)) {
+        directTypeKeys.add(pubDecl.key);
+      }
     }
 
     areaStates.push({

@@ -1,7 +1,6 @@
-import type { AreaEnv } from '../../../core/env.ts';
+import { getTransitiveDepsInOrder as coreGetTransitiveDepsInOrder, type AreaEnv } from '../../../core/env.ts';
 import { extractLinearIntBounds, hasRefinement, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { resolveStringSamplePool } from '../../../core/string-formats.ts';
-import { compareCodePoints } from '../../../core/tokens.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { nextPyTmp, pyFieldForType, pyIdent, pyTypeKey, type PyCompileContext } from './context.ts';
 
@@ -72,6 +71,31 @@ export function wrapPyCyclicFns(rootExpr: string, cycleDefs: ReadonlyMap<string,
   return `(lambda _fns: (_fns.update({${entries}}), ${rootExpr})[1])({})`;
 }
 
+/** Memoizes recursive Python predicate/liveness checks over cyclic named types. */
+export function compilePyCyclicRecursive(
+  valExpr: string,
+  t: SemType,
+  ctx: PyCompileContext,
+  cycleDefs: Map<string, string>,
+  compilingKeys: Set<string>,
+  argPrefix: string,
+  skipCycleWrapper: boolean,
+  compileInner: (argVar: string) => string | null,
+): string | null | undefined {
+  const cKey = !skipCycleWrapper ? cyclicPyTypeKey(t) : null;
+  if (cKey === null || !canReachPyType(t, t)) return undefined;
+  if (cycleDefs.has(cKey) || compilingKeys.has(cKey)) {
+    return `_fns[${JSON.stringify(cKey)}](${valExpr})`;
+  }
+  compilingKeys.add(cKey);
+  const argVar = nextPyTmp(ctx, argPrefix);
+  const body = compileInner(argVar);
+  compilingKeys.delete(cKey);
+  if (body === null) return null;
+  cycleDefs.set(cKey, `lambda ${argVar}: ${body}`);
+  return `_fns[${JSON.stringify(cKey)}](${valExpr})`;
+}
+
 function compilePyRefinementPred(
   vExpr: string,
   t: SemType,
@@ -81,19 +105,10 @@ function compilePyRefinementPred(
   skipCycleWrapper = false,
 ): string | null {
   if (!hasRefinement(t)) return null;
-  const cKey = !skipCycleWrapper ? cyclicPyTypeKey(t) : null;
-  if (cKey !== null && canReachPyType(t, t)) {
-    if (cycleDefs.has(cKey) || compilingKeys.has(cKey)) {
-      return `_fns[${JSON.stringify(cKey)}](${vExpr})`;
-    }
-    compilingKeys.add(cKey);
-    const argVar = nextPyTmp(ctx, '_cv');
-    const body = compilePyRefinementPred(argVar, t, ctx, cycleDefs, compilingKeys, true);
-    compilingKeys.delete(cKey);
-    if (body === null) return null;
-    cycleDefs.set(cKey, `lambda ${argVar}: ${body}`);
-    return `_fns[${JSON.stringify(cKey)}](${vExpr})`;
-  }
+  const cyclic = compilePyCyclicRecursive(vExpr, t, ctx, cycleDefs, compilingKeys, '_cv', skipCycleWrapper, argVar =>
+    compilePyRefinementPred(argVar, t, ctx, cycleDefs, compilingKeys, true),
+  );
+  if (cyclic !== undefined) return cyclic;
   const recur = (expr: string, sub: SemType) => compilePyRefinementPred(expr, sub, ctx, cycleDefs, compilingKeys);
   if (t.kind === 'refined') {
     if (t.base === 'int') return `(${t.min} <= ${vExpr} <= ${t.max})`;
@@ -182,20 +197,7 @@ export function compilePyRefinementExpr(valExpr: string, t: SemType, label: stri
 }
 
 export function getTransitiveDepsInOrder(baseCtx: PyCompileContext): readonly AreaEnv[] {
-  if (baseCtx.area.transitiveReadsAreas.size === 0) return [];
-  const deps = baseCtx.program.areaOrder
-    .filter(a => baseCtx.area.transitiveReadsAreas.has(a.areaName))
-    .sort((a, b) => compareCodePoints(a.areaName, b.areaName));
-  const visited = new Set<string>(),
-    ordered: AreaEnv[] = [];
-  const visit = (a: AreaEnv): void => {
-    if (visited.has(a.areaName)) return;
-    visited.add(a.areaName);
-    for (const sub of deps) if (a.transitiveReadsAreas.has(sub.areaName)) visit(sub);
-    ordered.push(a);
-  };
-  for (const d of deps) visit(d);
-  return ordered;
+  return coreGetTransitiveDepsInOrder(baseCtx.area, baseCtx.program);
 }
 
 export function compilePyAtomDefaultField(

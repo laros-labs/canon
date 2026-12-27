@@ -1,8 +1,34 @@
 import type { Expr } from '../ast.ts';
 import { makeDiagnostic, type Diagnostic, type Span } from '../diagnostics.ts';
-import type { AreaEnv } from '../env.ts';
-import { formatCanonValue, type CanonValue } from '../evaluator.ts';
+import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { enumerateFiniteValues, formatCanonValue, type CanonValue } from '../evaluator.ts';
 import type { SemType } from '../types.ts';
+
+/** Resolves the file for `span` and returns `null` when a prior error overlaps `span`. */
+export function beginDecisionCheck(
+  span: Span,
+  area: AreaEnv,
+  existingDiags: readonly Diagnostic[],
+): string | null {
+  const file = fileForSpan(area, span);
+  return hasPriorErrorInSpan(span, file, existingDiags) ? null : file;
+}
+
+/** Enumerates a finite decision domain under `MAX_PRODUCT_DOMAIN` and `maxSetElem`. */
+export function enumerateDecisionDomain(
+  type: SemType,
+  area: AreaEnv,
+  program: ProgramEnv,
+  maxSetElem: number,
+  allowOpaqueLeaf = false,
+): readonly CanonValue[] | null {
+  return enumerateFiniteValues(type, area, program, { allowOpaqueLeaf, maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
+}
+
+/** Emits an `E306` diagnostic for an unenumerable decision domain. */
+export function reportUnenumerableDomain(diags: Diagnostic[], file: string, span: Span, areaName: string, message: string): void {
+  addDiag(diags, 'E306', file, span, message, { area: areaName });
+}
 
 export const MAX_PRODUCT_DOMAIN = 65_536;
 export const MAX_WITNESS_SAMPLES = 5;

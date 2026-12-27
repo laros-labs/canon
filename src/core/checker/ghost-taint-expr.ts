@@ -7,6 +7,24 @@ import { addPatBinders } from '../ir/strip-ghost-symbols.ts';
 import type { IrEffect, IrExpr, IrRuleBody } from '../ir/types.ts';
 import { unwrapType } from '../types.ts';
 
+function joinMapOfExpr<T>(
+  expr: Extract<IrExpr, { kind: 'map_of' }>,
+  join: (a: T, b: T) => T,
+  empty: T,
+  visitIter: (e: IrExpr) => T,
+  visitBody: (e: IrExpr) => T,
+): T {
+  if (expr.comp !== undefined) {
+    let acc = join(visitIter(expr.comp.iter), visitBody(expr.comp.key));
+    acc = join(acc, visitBody(expr.comp.value));
+    if (expr.comp.where !== undefined) acc = join(acc, visitBody(expr.comp.where));
+    return acc;
+  }
+  let acc = empty;
+  for (const e of expr.entries) acc = join(acc, join(visitIter(e.key), visitIter(e.value)));
+  return acc;
+}
+
 export type GhostTaintLevel = TaintLevel;
 export { taintJoin };
 
@@ -110,16 +128,8 @@ export function irExprTaint(
       return t;
     }
     case 'map_of': {
-      if (expr.comp !== undefined) {
-        const inner = withoutTaint(localTaint, expr.comp.item);
-        let t = taintJoin(rec(expr.comp.iter), rec(expr.comp.key, inner));
-        t = taintJoin(t, rec(expr.comp.value, inner));
-        if (expr.comp.where !== undefined) t = taintJoin(t, rec(expr.comp.where, inner));
-        return t;
-      }
-      let t: GhostTaintLevel = 'runtime';
-      for (const e of expr.entries) t = taintJoin(t, taintJoin(rec(e.key), rec(e.value)));
-      return t;
+      const inner = expr.comp !== undefined ? withoutTaint(localTaint, expr.comp.item) : localTaint;
+      return joinMapOfExpr(expr, taintJoin, 'runtime', rec, e => rec(e, inner));
     }
     case 'set_comp':
     case 'list_comp': {
@@ -271,17 +281,8 @@ export function findObservableEffect(
       for (const el of expr.elements) hit = joinEffect(hit, rec(el));
       return hit;
     }
-    case 'map_of': {
-      if (expr.comp !== undefined) {
-        let hit = joinEffect(rec(expr.comp.iter), rec(expr.comp.key));
-        hit = joinEffect(hit, rec(expr.comp.value));
-        if (expr.comp.where !== undefined) hit = joinEffect(hit, rec(expr.comp.where));
-        return hit;
-      }
-      let hit: ObservableEffectHit | null = null;
-      for (const e of expr.entries) hit = joinEffect(hit, joinEffect(rec(e.key), rec(e.value)));
-      return hit;
-    }
+    case 'map_of':
+      return joinMapOfExpr(expr, joinEffect, null, rec, rec);
     case 'set_comp':
     case 'list_comp': {
       let hit = joinEffect(rec(expr.iter), rec(expr.expr));

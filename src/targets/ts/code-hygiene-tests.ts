@@ -5,23 +5,19 @@
  * exhaustively bound Canon rules, and unrolled test clone groups (`>= 3`).
  */
 
-import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
+import { recordCodeHygieneDiag } from '../../core/code-hygiene/code-hygiene-pipeline.ts';
 import type { CodeTestBlock } from '../../core/code-hygiene/code-ast.ts';
 import { analyzeCodeTestBlocks, isStrongRecitationLawBody } from '../../core/code-hygiene/code-twins-and-tests.ts';
-import { effectiveCodeHygieneMode, isCodeHygieneAllowlisted } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
-import { attachCodeHygieneRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrExpr } from '../../core/ir/types.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
+import { resolveLocalImport, resolveRelPosix } from './code-hygiene-islands.ts';
+import { emitTsHygieneDiag, prepareTsHygienePillar } from './code-hygiene-shared.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
-
-function resolveRelPosix(fromDir: string, rel: string): string {
-  return toPosixPath(pathPosix.normalize(fromDir.length > 0 ? pathPosix.join(fromDir, rel) : rel));
-}
 
 const TRIVIAL_MATCHERS = new Set(['toBeDefined', 'toBeTruthy', 'toBeFalsy', 'notToThrow']);
 
@@ -233,24 +229,6 @@ function collectLocalFnHelpers(sf: ts.SourceFile): Map<string, ts.ConciseBody> {
   return map;
 }
 
-function resolveTestHelperImport(fromFile: string, spec: string, filesByPath: ReadonlyMap<string, string>): string | null {
-  if (!spec.startsWith('./') && !spec.startsWith('../')) return null;
-  const dir = fromFile.includes('/') ? fromFile.slice(0, fromFile.lastIndexOf('/')) : '';
-  const base = resolveRelPosix(dir, spec);
-  const cands = [
-    base,
-    base.replace(/\.[mc]?js$/, '.ts'),
-    base.replace(/\.[mc]?js$/, '.tsx'),
-    `${base}.ts`,
-    `${base}.tsx`,
-    `${base}/index.ts`,
-  ];
-  for (const c of cands) {
-    if (filesByPath.has(c)) return c;
-  }
-  return null;
-}
-
 function isSmallLoopFreePureTest(fnArg: ts.ArrowFunction | ts.FunctionExpression, sf: ts.SourceFile): boolean {
   if (ts.canHaveModifiers(fnArg) && ts.getModifiers(fnArg)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)) {
     return false;
@@ -293,12 +271,10 @@ export function analyzeTsTestHygiene(
   sourceCache: TsSourceCache,
   diags: Diagnostic[],
 ): void {
-  const mode = effectiveCodeHygieneMode(ctx.config.hygiene, 'chk_test_hygiene', 'W537');
-  if (mode === 'hygiene_off') return;
-  const severity = mode === 'hygiene_error' ? 'error' : 'warning';
-  const testPatterns = ctx.config.hygiene.test_patterns;
+  const pillar = prepareTsHygienePillar(ctx, 'chk_test_hygiene', 'W537');
+  if (pillar === null) return;
+  const { severity, testPatterns, filesByPath } = pillar;
   const boundExhaustiveFns = collectBoundExhaustiveFnNames(ctx);
-  const filesByPath = new Map(ctx.files.map(f => [toPosixPath(f.path), f.content]));
   const helpersCache = new Map<string, { readonly sf: ts.SourceFile; readonly helpers: Map<string, ts.ConciseBody> }>();
   const getFileHelpers = (normPath: string): { readonly sf: ts.SourceFile; readonly helpers: Map<string, ts.ConciseBody> } | null => {
     const cached = helpersCache.get(normPath);
@@ -316,7 +292,7 @@ export function analyzeTsTestHygiene(
     const dir = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : '';
     for (const stmt of fromSf.statements) {
       if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
-      const target = resolveTestHelperImport(fromPath, stmt.moduleSpecifier.text, filesByPath);
+      const target = resolveLocalImport(fromPath, stmt.moduleSpecifier.text, filesByPath);
       if (target === null) continue;
       const targetDir = target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '';
       const isHelper =
@@ -503,49 +479,54 @@ export function analyzeTsTestHygiene(
     };
     walkTests(sf);
 
-    const results = analyzeCodeTestBlocks(blocks, boundExhaustiveFns);
-    const seenUnrolled = new Set<string>();
-    for (const r of results) {
-      if (r.verdict === 'test_hygiene_ok') continue;
-      if (isCodeHygieneAllowlisted(ctx.config.hygiene.code_hygiene_allowlist, normPath, r.test.name, 'W537')) continue;
-      if (r.verdict === 'test_unrolled_clone_group_w537' && r.unrolledGroupMembers !== undefined) {
-        const csv = r.unrolledGroupMembers.join(',');
-        if (seenUnrolled.has(csv)) continue;
-        seenUnrolled.add(csv);
-        diags.push(
-          attachCodeHygieneRatchetKey(
-            makeDiagnostic(
-              'W537',
-              file.path,
-              makeSpan({ line: r.test.line, col: 1, offset: 0 }, { line: r.test.endLine, col: 1, offset: 0 }),
-              `Unrolled test clone group (${r.unrolledGroupMembers.length} tests): ${r.unrolledGroupMembers.map(m => `"${m}"`).join(', ')}.`,
-              { severity, hint: 'Collapse identical sibling tests into a single parameterized table or property-based test.' },
-            ),
-            `W537|${normPath}|unrolled|${csv}`,
-          ),
-        );
-      } else {
-        const reason =
-          r.verdict === 'test_vacuous_or_self_mock_w537'
-            ? r.test.mocksSubjectUnderTest
-              ? 'mocks its own subject under test'
-              : r.test.assertionCount === 0
-                ? 'contains zero assertions'
-                : 'contains only trivial assertions'
-            : 'recites constant cases of an exhaustively bound Canon rule';
-        diags.push(
-          attachCodeHygieneRatchetKey(
-            makeDiagnostic(
-              'W537',
-              file.path,
-              makeSpan({ line: r.test.line, col: 1, offset: 0 }, { line: r.test.endLine, col: 1, offset: 0 }),
-              `Test "${r.test.name}" ${reason}.`,
-              { severity, hint: 'Assert real behavioral postconditions against live unmocked code or rely on canon test for exhaustive bound rules.' },
-            ),
-            `W537|${normPath}|${r.test.name}|${r.verdict}`,
-          ),
-        );
-      }
+    emitTestHygieneDiagnostics(ctx, severity, file.path, normPath, blocks, boundExhaustiveFns, diags);
+  }
+}
+
+function emitTestHygieneDiagnostics(
+  ctx: TargetAnalysisContext,
+  severity: 'warning' | 'error',
+  filePath: string,
+  normPath: string,
+  blocks: readonly CodeTestBlock[],
+  boundExhaustiveFns: ReadonlySet<string>,
+  diags: Diagnostic[],
+): void {
+  const results = analyzeCodeTestBlocks(blocks, boundExhaustiveFns);
+  const seenUnrolled = new Set<string>();
+  for (const r of results) {
+    if (r.verdict === 'test_hygiene_ok') continue;
+    if (r.verdict === 'test_unrolled_clone_group_w537' && r.unrolledGroupMembers !== undefined) {
+      const csv = r.unrolledGroupMembers.join(',');
+      if (seenUnrolled.has(csv)) continue;
+      seenUnrolled.add(csv);
+      emitTsHygieneDiag(diags, ctx, 'W537', normPath, r.test.name, `W537|${normPath}|unrolled|${csv}`, () =>
+        makeDiagnostic(
+          'W537',
+          filePath,
+          makeSpan({ line: r.test.line, col: 1, offset: 0 }, { line: r.test.endLine, col: 1, offset: 0 }),
+          `Unrolled test clone group (${r.unrolledGroupMembers!.length} tests): ${r.unrolledGroupMembers!.map(m => `"${m}"`).join(', ')}.`,
+          { severity, hint: 'Collapse identical sibling tests into a single parameterized table or property-based test.' },
+        ),
+      );
+    } else {
+      const reason =
+        r.verdict === 'test_vacuous_or_self_mock_w537'
+          ? r.test.mocksSubjectUnderTest
+            ? 'mocks its own subject under test'
+            : r.test.assertionCount === 0
+              ? 'contains zero assertions'
+              : 'contains only trivial assertions'
+          : 'recites constant cases of an exhaustively bound Canon rule';
+      recordCodeHygieneDiag(diags, ctx.config.hygiene, 'W537', normPath, r.test.name, r.verdict, () =>
+        makeDiagnostic(
+          'W537',
+          filePath,
+          makeSpan({ line: r.test.line, col: 1, offset: 0 }, { line: r.test.endLine, col: 1, offset: 0 }),
+          `Test "${r.test.name}" ${reason}.`,
+          { severity, hint: 'Assert real behavioral postconditions against live unmocked code or rely on canon test for exhaustive bound rules.' },
+        ),
+      );
     }
   }
 }

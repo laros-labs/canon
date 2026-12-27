@@ -32,7 +32,7 @@ import {
   resolveRequestedCodegenTargets,
 } from './codegen-check.ts';
 import { buildTargetLockEntries, resolveCodegenLockTargetKey, verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
-import { loadWorkspaceDependencies } from './dependencies.ts';
+import { loadWorkspaceDependencies, mergeLoadedWorkspaceDependencies } from './dependencies.ts';
 import { parseCliFeaturesFlag, resolveCliCodegenTarget, validateFeaturesForTarget } from './target-resolve.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
 import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
@@ -263,19 +263,7 @@ export function executeCodegen(
     return 2;
   }
   const originByFile = depRes?.ok ? depRes.originByFile : undefined;
-  if (depRes !== undefined && depRes.ok && depRes.checkedSpecs.length > 0) {
-    const seenFiles = new Set(parsedSpecs.map(s => s.file));
-    for (const s of depRes.checkedSpecs) {
-      if (!seenFiles.has(s.file)) {
-        seenFiles.add(s.file);
-        parsedSpecs.push(s);
-      }
-    }
-    for (const [k, v] of depRes.contents) {
-      if (!contents.has(k)) contents.set(k, v);
-    }
-    allDiags.push(...depRes.diagnostics);
-  }
+  mergeLoadedWorkspaceDependencies(depRes, parsedSpecs, contents, allDiags);
 
   const manifestCodec = targetOptions?.ts?.codec as CodecOptions | undefined;
   const checkRes = checkProgram(parsedSpecs, {

@@ -123,6 +123,8 @@ export function canonValToJson(v: CanonValue, semType?: SemType): unknown {
     case 'bool':
     case 'string':
       return v.value;
+    case 'bytes':
+      return { $bytes: [...v.value].map(b => b.toString(16).padStart(2, '0')).join('') };
     case 'int':
       return { $int: v.value.toString() };
     case 'decimal':

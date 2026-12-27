@@ -57,15 +57,16 @@ export function emitPyAppCodecDecls(
 
   for (const td of topoSortPydanticTypes(orderedTypes)) {
     if (skipTypeKeys?.has(td.key)) continue;
+    if ((wireCtx.program.areas.get(td.areaName) ?? wireCtx.area).types.get(td.origName)?.decl.kind === 'ViewDecl') continue;
     const opts = codecForTypeEntry(td.areaName, td.origName, meta);
     const wName = td.tsName;
     const oName = oraclePyNameByKey.get(pyTypeKey(td.areaName, td.origName)) ?? wName;
     const u = unwrapType(td.semType);
 
     if (td.isAlias && td.semType.kind === 'refined_alias') {
-      lines.push(`${wName}: TypeAlias = ${wireTypePy(td.semType.base, wireCtx, opts)}`);
+      lines.push(`${wName}: TypeAlias = ${wireTypePy(td.semType.base, wireCtx, opts, meta)}`);
     } else if (td.isAlias) {
-      lines.push(`${wName}: TypeAlias = ${wireTypePy(td.semType, wireCtx, opts)}`);
+      lines.push(`${wName}: TypeAlias = ${wireTypePy(td.semType, wireCtx, opts, meta)}`);
     } else if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') && u.intValues !== undefined) {
       const intMems = u.members.map(m => u.intValues!.get(m)!);
       if (u.kind === 'enum') {

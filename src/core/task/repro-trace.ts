@@ -5,7 +5,8 @@ import { isExternalCallAbort, isUnresolvedHoleAbort, type CanonValue } from '../
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrExample } from '../ir/types.ts';
 import { validateImportedRuntimeStates } from '../runtime/imported-seed.ts';
-import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr, validatePostState } from '../runtime/state.ts';
+import { initExampleRuntimeEnv, seedExampleEntityGiven } from '../runtime/example-external.ts';
+import { evalIrCreateExpr, validatePostState } from '../runtime/state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../runtime/step.ts';
 import { makeStateReaderHooks, type RuntimeState } from '../runtime/types.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../runtime/witness-replay.ts';
@@ -110,11 +111,9 @@ export function buildCanonicalTraceFromExample(
   options?: { readonly draft?: boolean },
 ): { readonly ok: true; readonly trace: CanonicalTrace } | { readonly ok: false; readonly message: string } {
   const irArea = getOrLowerArea(area, program);
-  const init = createRuntimeInitialState(area, program);
-  if ('error' in init) return { ok: false, message: init.error.message };
-  const state = cloneRuntimeState(init.state, true, true);
-  const env = new Map<string, CanonValue>();
-  const atomCursor = new Map<string, number>();
+  const runtimeInit = initExampleRuntimeEnv(area, program);
+  if (!runtimeInit.ok) return runtimeInit;
+  const { state, env, atomCursor } = runtimeInit;
   const overriddenState = new Map<string, Set<string>>();
   let hasCustomInitial = false;
 
@@ -148,30 +147,16 @@ export function buildCanonicalTraceFromExample(
       } else if (u.kind === 'entity') {
         if (u.area === area.areaName) hasCustomInitial = true;
         const targetState = resolveTargetRuntimeState(state, u.area, area.areaName);
-        const pool = targetState?.entities.get(u.name);
-        if (targetState === undefined || pool === undefined || pool.live.size >= pool.bound) {
+        if (targetState === undefined) {
           return { ok: false, message: `Given exceeds entity bound for "${u.name}".` };
         }
-        const id = pool.nextId++;
-        const fields = new Map<string, CanonValue>();
-        const initMap = new Map((g.fields ?? []).map(f => [f.name, f] as const));
-        for (const [fName, fInfo] of u.fields) {
-          const fInit = initMap.get(fName);
-          let fv: CanonValue | null;
-          if (fInit !== undefined) {
-            try {
-              fv = evalIrExpr(fInit.value, env, irArea, area, program, undefined, 0, hooks, fInfo.type);
-            } catch (err) {
-              return { ok: false, message: formatTraceError(err) };
-            }
-          } else {
-            fv = defaultPlaceholderValue(fInfo.type, area, program, targetState);
-          }
-          if (fv === null) return { ok: false, message: `Cannot initialize field "${fName}" of "${u.name}".` };
-          fields.set(fName, fv);
+        try {
+          const seeded = seedExampleEntityGiven(u, g.fields, env, irArea, area, program, targetState, hooks, true);
+          if (!seeded.ok) return seeded;
+          env.set(g.name, seeded.handle);
+        } catch (err) {
+          return { ok: false, message: formatTraceError(err) };
         }
-        pool.live.set(id, fields);
-        env.set(g.name, { kind: 'handle', entityKind: u.name, id });
       } else if (u.kind === 'record' && g.fields !== undefined) {
         const fields: { name: string; value: CanonValue }[] = [];
         for (const [fName, fType] of u.fields) {

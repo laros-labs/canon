@@ -2,6 +2,7 @@
  * Shared runtime module emitter (`_store_runtime.canon.ts`) for Canon `ts-store`.
  */
 
+import { buildBytesHelperBlocks } from './bytes-runtime.ts';
 import { METIOR_DECIMAL_RUNTIME_BLOCKS, METIOR_TYPE_IMPORT_LINE, METIOR_VALUE_IMPORT_LINE } from './metior-runtime.ts';
 import { V09_DECIMAL_RUNTIME_BLOCKS, V09_INTERVAL_RUNTIME_BLOCKS, type RuntimeHelperSpec } from './runtime-v09.ts';
 
@@ -118,6 +119,9 @@ export function emitStoreRuntimeFile(decimalRuntime: 'builtin' | 'metior', usesD
       ? '  if (typeof a === "object" && typeof b === "object" && a !== null && b !== null && "d" in a && "s" in a && "e" in a && "d" in b && "s" in b && "e" in b) return cmpCanonDecimal(a as Dec, b as Dec);'
       : '  if (typeof a === "object" && typeof b === "object" && a !== null && b !== null && (a as { readonly kind?: unknown }).kind === "decimal" && (b as { readonly kind?: unknown }).kind === "decimal") return cmpCanonDecimal(a as CanonDecimal, b as CanonDecimal);'
     : '';
+  for (const b of buildBytesHelperBlocks()) {
+    lines.push(...b.lines, '');
+  }
   lines.push(
     'function _storeTypeRank(v: unknown): number {',
     '  if (v === undefined) return 0;',
@@ -127,6 +131,7 @@ export function emitStoreRuntimeFile(decimalRuntime: 'builtin' | 'metior', usesD
     '  if (typeof v === "number") return 4;',
     '  if (typeof v === "string") return 5;',
     '  if (Array.isArray(v)) return 6;',
+    '  if (v instanceof Uint8Array) return 8;',
     '  return 7;',
     '}',
     'export function compareStoreValues(a: unknown, b: unknown): number {',
@@ -146,6 +151,7 @@ export function emitStoreRuntimeFile(decimalRuntime: 'builtin' | 'metior', usesD
     '    for (let i = 0; i < n; i++) { const c = compareStoreValues(aa[i], bb[i]); if (c !== 0) return c; }',
     '    return aa.length - bb.length;',
     '  }',
+    '  if (ra === 8) return cmpBytes(a as Uint8Array, b as Uint8Array);',
     ...(decCmpBranch ? [decCmpBranch] : []),
     '  const oa = a as Record<string, unknown>;',
     '  const ob = b as Record<string, unknown>;',
@@ -169,6 +175,7 @@ export function emitStoreRuntimeFile(decimalRuntime: 'builtin' | 'metior', usesD
     '  if (typeof v === "number") return `num:${Object.is(v, -0) ? "0" : v}`;',
     '  if (typeof v === "string") return `s:${JSON.stringify(v)}`;',
     '  if (Array.isArray(v)) return `[${v.map(storeKeyTag).join(",")}]`;',
+    '  if (v instanceof Uint8Array) return bytesKey(v);',
     ...(usesDecimal
       ? [
           decimalRuntime === 'metior'

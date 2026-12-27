@@ -2,9 +2,15 @@
  * Pure `[hygiene]` and `[hygiene.secrets]` manifest parsing and validation helpers.
  */
 
-import { resolveSpecHygieneMode } from './canon_guardrails.rules.canon.ts';
+import { resolveDefaultCloneFloor, resolveDefaultNearClonePct } from './canon_core.rules.canon.ts';
+export { resolveDefaultCloneFloor, resolveDefaultNearClonePct };
+import type { CloneScanMode } from './canon_core.types.canon.ts';
+import { resolveHygienePresetModes, resolveSpecHygieneMode } from './canon_guardrails.rules.canon.ts';
+import { DEFAULT_CLONE_STEPS } from './clone-groups.ts';
 import type {
   CodeHygieneCheckKind,
+  HygienePreset,
+  ResolvedHygienePresetModes,
   SpecHygieneCheckKind,
   SpecHygieneMode,
   SpecStrictnessProfile,
@@ -15,6 +21,7 @@ import { toPosixPath } from './paths.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
 
 export type HygieneCloneMode = 'off' | 'warn' | 'error';
+export type HygieneCloneScanMode = 'progressive' | 'all' | 'off';
 export type SpecStrictnessMode = 'standard' | 'warn' | 'strict';
 
 export interface HygieneSecretsConfig {
@@ -24,7 +31,10 @@ export interface HygieneSecretsConfig {
   readonly allowlist_fingerprints: readonly string[];
 }
 
+export type HygienePresetMode = 'none' | 'progressive' | 'full' | 'strict';
+
 export interface HygieneConfig {
+  readonly preset?: HygienePresetMode;
   readonly max_code_lines?: number;
   readonly max_test_lines?: number;
   readonly max_spec_lines?: number;
@@ -32,9 +42,13 @@ export interface HygieneConfig {
   readonly test_patterns: readonly string[];
   readonly scan_secrets: boolean;
   readonly secrets?: HygieneSecretsConfig;
+  readonly clone_mode?: HygieneCloneScanMode;
+  readonly clone_steps?: readonly number[];
   readonly min_clone_nodes?: number;
   readonly min_canon_clone_nodes?: number;
   readonly near_clone_pct?: number;
+  readonly pipeline_clones?: HygieneCloneMode;
+  readonly hasExplicitCloneConfig?: boolean;
   readonly clone_allowlist?: readonly string[];
   readonly contract_allowlist?: readonly string[];
   readonly generated_type_clones?: HygieneCloneMode;
@@ -62,6 +76,11 @@ export interface HygieneConfig {
 export const DEFAULT_HYGIENE_CONFIG: HygieneConfig = {
   test_patterns: ['tests/', '*.test.ts', '*.spec.ts', '.test.', '.spec.', '__tests__/'],
   scan_secrets: false,
+  clone_mode: 'progressive',
+  clone_steps: DEFAULT_CLONE_STEPS,
+  min_clone_nodes: resolveDefaultCloneFloor(null),
+  near_clone_pct: resolveDefaultNearClonePct(null),
+  hasExplicitCloneConfig: false,
   clone_allowlist: [],
   contract_allowlist: [],
   generated_type_clones: 'warn',
@@ -77,6 +96,7 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const DIAG_CODE_RE = /^[WE]\d{3}$/;
 
 const ALLOWED_HYGIENE_KEYS = new Set([
+  'preset',
   'max_code_lines',
   'max_test_lines',
   'max_spec_lines',
@@ -84,9 +104,12 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'test_patterns',
   'scan_secrets',
   'secrets',
+  'clone_mode',
+  'clone_steps',
   'min_clone_nodes',
   'min_canon_clone_nodes',
   'near_clone_pct',
+  'pipeline_clones',
   'clone_allowlist',
   'contract_allowlist',
   'generated_type_clones',
@@ -132,11 +155,117 @@ function readOptionalCloneMode(val: TomlValue | undefined, key: string): Hygiene
   throw new CanonConfigError(`Expected "${key}" to be "off", "warn", or "error".`);
 }
 
-function readSpecStrictness(val: TomlValue | undefined, key = 'hygiene.spec_strictness'): SpecStrictnessMode {
+function readOptionalSpecStrictness(val: TomlValue | undefined, key: string): SpecStrictnessMode | undefined {
   const raw = readTomlScalar(val, key, 'opt_string');
-  if (raw === undefined) return 'standard';
+  if (raw === undefined) return undefined;
   if (raw === 'standard' || raw === 'warn' || raw === 'strict') return raw;
   throw new CanonConfigError(`Expected "${key}" to be "standard", "warn", or "strict".`);
+}
+
+function readOptionalCloneScanMode(val: TomlValue | undefined): HygieneCloneScanMode | undefined {
+  const raw = readTomlScalar(val, 'hygiene.clone_mode', 'opt_string');
+  if (raw === undefined) return undefined;
+  if (raw === 'progressive' || raw === 'all' || raw === 'off') return raw;
+  throw new CanonConfigError('Expected "hygiene.clone_mode" to be "progressive", "all", or "off".');
+}
+
+function fromSpecCloneScanMode(mode: CloneScanMode): HygieneCloneScanMode {
+  switch (mode) {
+    case 'clone_progressive':
+      return 'progressive';
+    case 'clone_all':
+      return 'all';
+    case 'clone_off':
+      return 'off';
+  }
+}
+
+/** Maps a config `clone_mode` string to the canonical `CloneScanMode` spec enum. */
+export function toSpecCloneScanMode(mode: HygieneCloneScanMode | undefined): CloneScanMode {
+  switch (mode ?? 'progressive') {
+    case 'progressive':
+      return 'clone_progressive';
+    case 'all':
+      return 'clone_all';
+    case 'off':
+      return 'clone_off';
+  }
+}
+
+function readCloneSteps(val: TomlValue | undefined): readonly number[] {
+  if (val === undefined) return DEFAULT_CLONE_STEPS;
+  if (!Array.isArray(val) || val.length === 0 || val.some(x => typeof x !== 'number' || !Number.isInteger(x) || x < 4)) {
+    throw new CanonConfigError('Expected "hygiene.clone_steps" to be a non-empty array of integers >= 4.');
+  }
+  return [...new Set(val as number[])].sort((a, b) => b - a);
+}
+
+function readHygienePreset(val: TomlValue | undefined): HygienePresetMode | undefined {
+  const raw = readTomlScalar(val, 'hygiene.preset', 'opt_string');
+  if (raw === undefined) return undefined;
+  if (raw === 'none' || raw === 'progressive' || raw === 'full' || raw === 'strict') return raw;
+  throw new CanonConfigError('Expected "hygiene.preset" to be "none", "progressive", "full", or "strict".');
+}
+
+function toHygienePreset(mode: HygienePresetMode | undefined): HygienePreset | null {
+  if (mode === undefined) return null;
+  switch (mode) {
+    case 'none':
+      return 'preset_none';
+    case 'progressive':
+      return 'preset_progressive';
+    case 'full':
+      return 'preset_full';
+    case 'strict':
+      return 'preset_strict';
+  }
+}
+
+/** Returns `true` when `[hygiene].preset` uses progressive banding across quantitative checks. */
+export function shouldUseProgressiveBands(hygiene: HygieneConfig): boolean {
+  return resolveEffectiveHygienePreset(hygiene, false).progressive_bands;
+}
+
+/** Resolves effective mode (`off` | `warn` | `error`) for Type-3 / pipeline clone detection. */
+export function resolvePipelineClonesMode(hygiene: HygieneConfig): HygieneCloneMode {
+  if (hygiene.preset === 'none' && hygiene.pipeline_clones === undefined) return 'off';
+  if (hygiene.pipeline_clones !== undefined) return hygiene.pipeline_clones;
+  if (hygiene.clone_mode === 'off' || hygiene.min_clone_nodes === 0) return 'off';
+  if (hygiene.preset === 'strict' || hygiene.deny?.includes('W515') === true) return 'error';
+  return 'warn';
+}
+
+function fromSpecStrictnessProfile(p: SpecStrictnessProfile): SpecStrictnessMode {
+  switch (p) {
+    case 'strictness_standard':
+      return 'standard';
+    case 'strictness_warn':
+      return 'warn';
+    case 'strictness_strict':
+      return 'strict';
+  }
+}
+
+/** Resolves effective `[hygiene]` preset modes via `resolve_hygiene_preset_modes`. */
+export function resolveEffectiveHygienePreset(
+  hygiene: HygieneConfig,
+  hasCodegenFamily: boolean,
+  explicitUnusedPub?: HygieneCloneMode,
+): ResolvedHygienePresetModes {
+  const specOv = hygiene.spec_strictness !== undefined ? toSpecStrictnessProfile(hygiene.spec_strictness) : null;
+  const codeOv = hygiene.code_strictness !== undefined ? toSpecStrictnessProfile(hygiene.code_strictness) : null;
+  const unusedOv = explicitUnusedPub !== undefined ? toSpecHygieneMode(explicitUnusedPub) : null;
+  return resolveHygienePresetModes(toHygienePreset(hygiene.preset), specOv, codeOv, unusedOv, hasCodegenFamily);
+}
+
+/** Resolves default `unused_pub` mode (`off` | `warn` | `error`) from `[hygiene].preset` when omitted per target. */
+export function resolvePresetUnusedPubMode(
+  hygiene: HygieneConfig,
+  hasCodegenFamily: boolean,
+  explicitUnusedPub?: HygieneCloneMode,
+): HygieneCloneMode {
+  const res = resolveEffectiveHygienePreset(hygiene, hasCodegenFamily, explicitUnusedPub);
+  return res.unused_pub === 'hygiene_error' ? 'error' : res.unused_pub === 'hygiene_warn' ? 'warn' : 'off';
 }
 
 function toSpecStrictnessProfile(mode: SpecStrictnessMode | undefined): SpecStrictnessProfile {
@@ -179,20 +308,29 @@ function overrideForSpecHygieneCheck(hygiene: HygieneConfig, kind: SpecHygieneCh
   }
 }
 
+function resolveEffectiveHygieneMode(
+  hygiene: HygieneConfig,
+  strictness: HygieneConfig['spec_strictness'],
+  override: HygieneCloneMode | undefined,
+  code: DiagnosticCode,
+): SpecHygieneMode {
+  if (hygiene.preset === 'none' && override === undefined) return 'hygiene_off';
+  const inDeny = hygiene.deny?.includes(code) === true;
+  return resolveSpecHygieneMode(
+    toSpecStrictnessProfile(strictness),
+    override !== undefined,
+    toSpecHygieneMode(override),
+    inDeny,
+  );
+}
+
 /** Resolves effective mode for a semantic spec hygiene check via the spec-defined `resolve_spec_hygiene_mode` grid. */
 export function effectiveSpecHygieneMode(
   hygiene: HygieneConfig,
   kind: SpecHygieneCheckKind,
   code: DiagnosticCode,
 ): SpecHygieneMode {
-  const override = overrideForSpecHygieneCheck(hygiene, kind);
-  const inDeny = hygiene.deny?.includes(code) === true;
-  return resolveSpecHygieneMode(
-    toSpecStrictnessProfile(hygiene.spec_strictness),
-    override !== undefined,
-    toSpecHygieneMode(override),
-    inDeny,
-  );
+  return resolveEffectiveHygieneMode(hygiene, hygiene.spec_strictness, overrideForSpecHygieneCheck(hygiene, kind), code);
 }
 
 function overrideForCodeHygieneCheck(hygiene: HygieneConfig, kind: CodeHygieneCheckKind): HygieneCloneMode | undefined {
@@ -214,14 +352,7 @@ export function effectiveCodeHygieneMode(
   kind: CodeHygieneCheckKind,
   code: DiagnosticCode,
 ): SpecHygieneMode {
-  const override = overrideForCodeHygieneCheck(hygiene, kind);
-  const inDeny = hygiene.deny?.includes(code) === true;
-  return resolveSpecHygieneMode(
-    toSpecStrictnessProfile(hygiene.code_strictness),
-    override !== undefined,
-    toSpecHygieneMode(override),
-    inDeny,
-  );
+  return resolveEffectiveHygieneMode(hygiene, hygiene.code_strictness, overrideForCodeHygieneCheck(hygiene, kind), code);
 }
 
 /** Returns `true` when any semantic code hygiene pillar (`W534`–`W537`) is active. */
@@ -285,19 +416,51 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
   const maxTestLines = readTomlScalar(hygT.max_test_lines, 'hygiene.max_test_lines', 'opt_pos_int');
   const maxSpecLines = readTomlScalar(hygT.max_spec_lines, 'hygiene.max_spec_lines', 'opt_pos_int');
   const maxAdapterLines = readTomlScalar(hygT.max_adapter_lines, 'hygiene.max_adapter_lines', 'opt_pos_int');
-  const minCloneNodes = readTomlScalar(hygT.min_clone_nodes, 'hygiene.min_clone_nodes', 'opt_pos_int');
-  const minCanonCloneNodes = readTomlScalar(hygT.min_canon_clone_nodes, 'hygiene.min_canon_clone_nodes', 'opt_pos_int');
-  const nearClonePct = readTomlScalar(hygT.near_clone_pct, 'hygiene.near_clone_pct', 'opt_pos_int');
-  if (nearClonePct !== undefined && (nearClonePct <= 50 || nearClonePct >= 100)) {
-    throw new CanonConfigError('Expected "hygiene.near_clone_pct" to be an integer between 51 and 99.');
+  const rawCloneMode = readOptionalCloneScanMode(hygT.clone_mode);
+  const cloneSteps = readCloneSteps(hygT.clone_steps);
+  const rawMinCloneNodes = readTomlScalar(hygT.min_clone_nodes, 'hygiene.min_clone_nodes', 'seed_int');
+  if (rawMinCloneNodes !== undefined && rawMinCloneNodes < 0) {
+    throw new CanonConfigError('Expected "hygiene.min_clone_nodes" to be a non-negative integer (0 disables clone scanning).');
   }
+  const minCloneNodes = resolveDefaultCloneFloor(rawMinCloneNodes ?? null);
+  const rawMinCanonCloneNodes = readTomlScalar(hygT.min_canon_clone_nodes, 'hygiene.min_canon_clone_nodes', 'seed_int');
+  if (rawMinCanonCloneNodes !== undefined && rawMinCanonCloneNodes < 0) {
+    throw new CanonConfigError('Expected "hygiene.min_canon_clone_nodes" to be a non-negative integer (0 disables .canon clone scanning).');
+  }
+  const minCanonCloneNodes = rawMinCanonCloneNodes;
+  const rawNearClonePct = readTomlScalar(hygT.near_clone_pct, 'hygiene.near_clone_pct', 'opt_pos_int');
+  if (rawNearClonePct !== undefined && (rawNearClonePct <= 50 || rawNearClonePct > 100)) {
+    throw new CanonConfigError('Expected "hygiene.near_clone_pct" to be an integer between 51 and 100 (100 = exact-only).');
+  }
+  const nearClonePct = resolveDefaultNearClonePct(rawNearClonePct ?? null);
+  const pipelineClones = readOptionalCloneMode(hygT.pipeline_clones, 'hygiene.pipeline_clones');
   const ratchetFile = readTomlScalar(hygT.ratchet_file, 'hygiene.ratchet_file', 'opt_string');
   if (ratchetFile !== undefined && (ratchetFile.length === 0 || ratchetFile.includes('\0') || ratchetFile.split(/[\\/]/).includes('..'))) {
     throw new CanonConfigError(`Invalid "hygiene.ratchet_file": expected a non-empty relative path without "..".`);
   }
   const scanSecrets = readTomlScalar(hygT.scan_secrets, 'hygiene.scan_secrets', 'boolean', false);
   const secrets = parseHygieneSecretsConfig(hygT.secrets);
-  const specStrictness = readSpecStrictness(hygT.spec_strictness);
+  const preset = readHygienePreset(hygT.preset);
+  const rawSpecStrictness = readOptionalSpecStrictness(hygT.spec_strictness, 'hygiene.spec_strictness');
+  const rawCodeStrictness = readOptionalSpecStrictness(hygT.code_strictness, 'hygiene.code_strictness');
+  const resolvedPreset = resolveHygienePresetModes(
+    toHygienePreset(preset),
+    rawSpecStrictness !== undefined ? toSpecStrictnessProfile(rawSpecStrictness) : null,
+    rawCodeStrictness !== undefined ? toSpecStrictnessProfile(rawCodeStrictness) : null,
+    null,
+    false,
+  );
+  const specStrictness = fromSpecStrictnessProfile(resolvedPreset.spec_strictness);
+  const codeStrictness = fromSpecStrictnessProfile(resolvedPreset.code_strictness);
+  const cloneMode = rawCloneMode ?? fromSpecCloneScanMode(resolvedPreset.clone_mode);
+  const hasExplicitBaseCloneKey =
+    hygT.clone_mode !== undefined ||
+    hygT.clone_steps !== undefined ||
+    hygT.min_clone_nodes !== undefined ||
+    hygT.near_clone_pct !== undefined;
+  const hasExplicitCloneConfig =
+    (hasExplicitBaseCloneKey && cloneMode !== 'off' && minCloneNodes !== 0) ||
+    (pipelineClones !== undefined && pipelineClones !== 'off');
   const lawRecitation = readOptionalCloneMode(hygT.law_recitation, 'hygiene.law_recitation');
   const specIslands = readOptionalCloneMode(hygT.spec_islands, 'hygiene.spec_islands');
   const domainOpacity = readOptionalCloneMode(hygT.domain_opacity, 'hygiene.domain_opacity');
@@ -314,13 +477,13 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     }
   }
   const specHygieneAllowlist = asStringArray(hygT.spec_hygiene_allowlist, 'hygiene.spec_hygiene_allowlist', []);
-  const codeStrictness = readSpecStrictness(hygT.code_strictness, 'hygiene.code_strictness');
   const policyShadow = readOptionalCloneMode(hygT.policy_shadow, 'hygiene.policy_shadow');
   const adapterHonesty = readOptionalCloneMode(hygT.adapter_honesty, 'hygiene.adapter_honesty');
   const codeIslands = readOptionalCloneMode(hygT.code_islands, 'hygiene.code_islands');
   const testHygiene = readOptionalCloneMode(hygT.test_hygiene, 'hygiene.test_hygiene');
   const codeHygieneAllowlist = asStringArray(hygT.code_hygiene_allowlist, 'hygiene.code_hygiene_allowlist', []);
   return {
+    ...(preset !== undefined ? { preset } : {}),
     ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
     ...(maxSpecLines !== undefined ? { max_spec_lines: maxSpecLines } : {}),
@@ -328,9 +491,13 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_HYGIENE_CONFIG.test_patterns),
     scan_secrets: scanSecrets,
     ...(secrets !== undefined ? { secrets } : {}),
-    ...(minCloneNodes !== undefined ? { min_clone_nodes: minCloneNodes } : {}),
+    clone_mode: cloneMode,
+    clone_steps: cloneSteps,
+    min_clone_nodes: minCloneNodes,
     ...(minCanonCloneNodes !== undefined ? { min_canon_clone_nodes: minCanonCloneNodes } : {}),
-    ...(nearClonePct !== undefined ? { near_clone_pct: nearClonePct } : {}),
+    near_clone_pct: nearClonePct,
+    ...(pipelineClones !== undefined ? { pipeline_clones: pipelineClones } : {}),
+    hasExplicitCloneConfig,
     clone_allowlist: asStringArray(hygT.clone_allowlist, 'hygiene.clone_allowlist', []),
     contract_allowlist: asStringArray(hygT.contract_allowlist, 'hygiene.contract_allowlist', []),
     generated_type_clones: readCloneMode(hygT.generated_type_clones, 'hygiene.generated_type_clones'),

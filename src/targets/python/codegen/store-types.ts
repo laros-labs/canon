@@ -114,6 +114,8 @@ export function pyStoreType(
     case 'subset':
     case 'lattice':
       return 'str';
+    case 'bytes':
+      return 'bytes';
     case 'never':
     case 'error':
     case 'any_result':

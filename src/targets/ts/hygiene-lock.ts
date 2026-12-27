@@ -1,26 +1,13 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { CanonConfig } from '../../core/config.ts';
-import { flattenGeneratedLock, GENERATED_LOCK_REL_PATH, parseGeneratedLock } from '../../core/generated-lock.ts';
-import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { isConventionalGeneratedFilePath, matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { loadWorkspaceGeneratedLockMap } from '../shared-lock.ts';
 import { tsAppHygieneExempt, tsAppLockHygieneExempt } from './canon_typescript.rules.canon.ts';
+
+export { loadWorkspaceGeneratedLockMap };
 
 function normalizeLf(content: string): string {
   return content.replaceAll('\r\n', '\n');
-}
-
-/** Loads flattened `(posixRelPath -> sha256)` entries from `canon.lock.json`, or `null` if absent. */
-export function loadWorkspaceGeneratedLockMap(workspaceRoot: string): ReadonlyMap<string, string> | null {
-  if (workspaceRoot.trim().length === 0) return null;
-  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
-  if (!existsSync(lockPath)) return null;
-  try {
-    const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
-    return parsed === null ? new Map() : flattenGeneratedLock(parsed);
-  } catch {
-    return new Map();
-  }
 }
 
 /** Returns true when a TS file is verified by `canon.lock.json` (or legacy fallback when unlocked). */
@@ -31,6 +18,7 @@ export function isGeneratedHygieneExempt(
   codegenDirs: readonly string[],
   lockMap: ReadonlyMap<string, string> | null,
 ): boolean {
+  if (isConventionalGeneratedFilePath(normPath)) return true;
   const genDir = toPosixPath(config.project.gen_dir.trim())
     .replace(/^(?:\.\/)+/, '')
     .replace(/\/+$/, '');

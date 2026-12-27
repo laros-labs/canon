@@ -16,9 +16,11 @@ import { buildNameTables } from '../../core/ir/name-tables.ts';
 import type { IrArea } from '../../core/ir/types.ts';
 import { analyzeLawAntecedent } from '../../core/law-coverage.ts';
 import { extractAreaLawObligations } from '../../core/law-obligations.ts';
-import type { RsCompileContext } from './codegen/context.ts';
+import { rsSnakeName, type RsCompileContext } from './codegen/context.ts';
 import { emitRustOracleDiagnose } from './codegen/laws-diagnose.ts';
-import { compileLawOracleBlock, emitOracleEnumDecls } from './codegen/laws-generators.ts';
+import { emitRustViewSafetyProbes } from './codegen/v010-emit.ts';
+import { compileLawOracleBlock, compileLawReplayArm, collectRuleOracleEnums, emitOracleEnumDecls } from './codegen/laws-generators.ts';
+import { emitRustRules } from './codegen/rules.ts';
 import { emitRustOracleStrategies } from './codegen/laws-strategies.ts';
 import { emitRustOracleWorlds } from './codegen/laws-worlds.ts';
 import { readRsCodegenOpts, rsAreaFilePath, rsModName } from './codegen/store-context.ts';
@@ -53,10 +55,10 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
     '//! 100% std-only, zero external crates — compiles with bare `rustc --edition 2024 -D warnings`.',
     '',
     '#![forbid(unsafe_code)]',
-    '#![allow(dead_code, unused_imports, unused_variables, unused_parens)]',
+    '#![allow(dead_code, unused_imports, unused_variables, unused_parens, non_camel_case_types)]',
     '',
     'use std::collections::{BTreeMap, BTreeSet};',
-    'use super::_runtime::WireValue;',
+    'use super::_runtime::{CanonDecimal, CanonDuration, CanonInterval, CanonRoundingMode, CanonTimestamp, WireValue, bytes_concat, bytes_decode_base64, bytes_encode_base64, bytes_from_hex, bytes_slice, bytes_to_hex};',
     '',
     `pub const AREA_NAME: &str = ${JSON.stringify(area.areaName)};`,
     `pub const DEFAULT_RUNS: u64 = ${defaultRuns};`,
@@ -75,6 +77,7 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
   lines.push(...emitRustOracleStrategies());
   lines.push(...emitRustOracleWorlds());
   lines.push(...emitRustOracleDiagnose());
+  lines.push(...emitRustViewSafetyProbes(irArea));
 
   const nameTables = buildNameTables(area, program, irArea);
   const exprCtx: RsCompileContext = {
@@ -108,11 +111,15 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
   };
 
   const oracleEnums = new Map<string, { readonly rsName: string; readonly members: readonly string[] }>();
+  const usedPureRules = new Set<string>();
   const lawBlocks: string[] = [];
+  const replayArms: string[] = [];
   for (const law of irArea.laws) {
     const ob = obligations.find(o => o.law === law.name);
     const obId = ob?.id ?? `${area.areaName}::${law.name}`;
-    const block = compileLawOracleBlock(law, area, irArea, obId, exprCtx, program, oracleEnums);
+    const block = compileLawOracleBlock(law, area, irArea, obId, exprCtx, program, oracleEnums, usedPureRules);
+    const rArm = compileLawReplayArm(law, area, irArea, exprCtx, program, oracleEnums, usedPureRules);
+    if (rArm !== null) replayArms.push(...rArm);
     if (block !== null) {
       lawBlocks.push(...block);
     } else {
@@ -126,7 +133,45 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
       );
     }
   }
+  const rulesToEmit =
+    usedPureRules.size > 0
+      ? irArea.rules
+          .filter(r => usedPureRules.has(r.name))
+          .map(irRule => {
+            collectRuleOracleEnums(irRule, exprCtx, program, oracleEnums);
+            return { irRule, fnName: rsSnakeName(irRule.name), exportedName: null };
+          })
+      : [];
   lines.push(...emitOracleEnumDecls(oracleEnums));
+  // Emit local pure rule helpers referenced by compiled pure laws so `law dbl_even { dbl(x) == x * 2 }` executes live.
+  if (rulesToEmit.length > 0) {
+    emitRustRules(lines, rulesToEmit, exprCtx, rsModName(area.areaName));
+  }
+
+  // Emit real compiled-Rust witness replay dispatcher (used by `--replay-witnesses`).
+  lines.push(
+    '/// Dispatches a supplied witness trace directly to the compiled Rust law evaluator.',
+    'pub fn replay_law_witness(law_name: &str, input: &WireValue, _steps: &[WireValue]) -> Result<(), String> {',
+    '    match law_name {',
+    ...replayArms,
+    '        _ => Err(format!("no compiled replay evaluator for law \'{law_name}\'")),',
+    '    }',
+    '}',
+    '',
+  );
+
+  // Gate #8 2-safety checks are reported honestly (`ob_unsupported` in standalone oracle without `<area>.canon.rs`).
+  for (const view of (irArea.views ?? []).filter(v => v.isPub)) {
+    const obId = `${area.areaName}::view_2safety::${view.name}`;
+    lawBlocks.push(
+      '    records.push(WireValue::Object(vec![',
+      `        (String::from("id"), WireValue::Str(String::from(${JSON.stringify(obId)}))),`,
+      `        (String::from("law"), WireValue::Str(String::from(${JSON.stringify(`view_2safety::${view.name}`)}))),`,
+      '        (String::from("status"), WireValue::Str(String::from("ob_unsupported"))),',
+      '        (String::from("guardHits"), WireValue::Int(0)),',
+      '    ]));',
+    );
+  }
 
   // Compile each law into a real standalone Rust probe (never fakes `Ok(true)`).
   // Supported pure expressions evaluate their actual antecedent guard & consequence;

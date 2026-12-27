@@ -17,44 +17,126 @@ export interface CanonNormResult {
   readonly size: number;
 }
 
-/** Returns the canonical structural string key for a normalized node. */
+const normKeyCache = new WeakMap<CanonNormNode, string>();
+const normSizeCache = new WeakMap<CanonNormNode, number>();
+
+/** Returns the canonical structural string key for a normalized node (memoized per immutable node). */
 export function normKey(node: CanonNormNode): string {
+  const cached = normKeyCache.get(node);
+  if (cached !== undefined) return cached;
+  let key: string;
   switch (node.kind) {
     case 'leaf':
-      return node.tag;
+      key = node.tag;
+      break;
     case 'un':
-      return `un:${node.op}(${normKey(node.operand)})`;
+      key = `un:${node.op}(${normKey(node.operand)})`;
+      break;
     case 'assoc':
-      return `${node.op}(${node.items.map(normKey).join(',')})`;
+      key = `${node.op}(${node.items.map(normKey).join(',')})`;
+      break;
     case 'bin':
-      return `bin:${node.op}(${normKey(node.left)},${normKey(node.right)})`;
+      key = `bin:${node.op}(${normKey(node.left)},${normKey(node.right)})`;
+      break;
     case 'member_set':
-      return `mem(${normKey(node.target)};${node.members.map(normKey).join(',')})`;
+      key = `mem(${normKey(node.target)};${node.members.map(normKey).join(',')})`;
+      break;
     case 'if':
-      return `if(${normKey(node.cond)},${normKey(node.thenNode)},${normKey(node.elseNode)})`;
+      key = `if(${normKey(node.cond)},${normKey(node.thenNode)},${normKey(node.elseNode)})`;
+      break;
     case 'node':
-      return `${node.tag}(${node.args.map(normKey).join(',')})`;
+      key = `${node.tag}(${node.args.map(normKey).join(',')})`;
+      break;
   }
+  normKeyCache.set(node, key);
+  return key;
 }
 
-/** Returns the node count of a normalized expression tree. */
+/** Returns the node count of a normalized expression tree (memoized per immutable node). */
 export function normSize(node: CanonNormNode): number {
+  const cached = normSizeCache.get(node);
+  if (cached !== undefined) return cached;
+  let size: number;
   switch (node.kind) {
     case 'leaf':
-      return 1;
+      size = 1;
+      break;
     case 'un':
-      return 1 + normSize(node.operand);
+      size = 1 + normSize(node.operand);
+      break;
     case 'assoc':
-      return 1 + node.items.reduce((a, n) => a + normSize(n), 0);
+      size = 1 + node.items.reduce((a, n) => a + normSize(n), 0);
+      break;
     case 'bin':
-      return 1 + normSize(node.left) + normSize(node.right);
+      size = 1 + normSize(node.left) + normSize(node.right);
+      break;
     case 'member_set':
-      return 1 + normSize(node.target) + node.members.reduce((a, n) => a + normSize(n), 0);
+      size = 1 + normSize(node.target) + node.members.reduce((a, n) => a + normSize(n), 0);
+      break;
     case 'if':
-      return 1 + normSize(node.cond) + normSize(node.thenNode) + normSize(node.elseNode);
+      size = 1 + normSize(node.cond) + normSize(node.thenNode) + normSize(node.elseNode);
+      break;
     case 'node':
-      return 1 + node.args.reduce((a, n) => a + normSize(n), 0);
+      size = 1 + node.args.reduce((a, n) => a + normSize(n), 0);
+      break;
   }
+  normSizeCache.set(node, size);
+  return size;
+}
+
+/** O(1) non-recursive negated structural key for contradiction checks in `mkAnd`/`mkOr`. */
+export function quickNegatedKey(n: CanonNormNode): string {
+  if (n.kind === 'un' && n.op === 'not') return normKey(n.operand);
+  if (n.kind === 'leaf') {
+    if (n.tag === 'bool:true') return 'bool:false';
+    if (n.tag === 'bool:false') return 'bool:true';
+  }
+  if (n.kind === 'bin') {
+    if (n.op === '==') return `bin:!=(${normKey(n.left)},${normKey(n.right)})`;
+    if (n.op === '!=') return `bin:==(${normKey(n.left)},${normKey(n.right)})`;
+    if (n.op === '<') return `bin:<=(${normKey(n.right)},${normKey(n.left)})`;
+    if (n.op === '<=') return `bin:<(${normKey(n.right)},${normKey(n.left)})`;
+    if (n.op === 'in') return `bin:not in(${normKey(n.left)},${normKey(n.right)})`;
+    if (n.op === 'not in') return `bin:in(${normKey(n.left)},${normKey(n.right)})`;
+  }
+  return `un:not(${normKey(n)})`;
+}
+
+/** Normalizes a decimal literal into a canonical trailing-zero-stripped tag. */
+export function normalizeDecimalLeaf(mantissa: bigint, scale: number): string {
+  if (mantissa === 0n) return 'dec:0e-0';
+  let m = mantissa;
+  let s = scale;
+  while (s > 0 && m % 10n === 0n) {
+    m /= 10n;
+    s--;
+  }
+  return `dec:${m.toString()}e-${s}`;
+}
+
+function parseDecTag(tag: string): { m: bigint; s: number } | null {
+  if (!tag.startsWith('dec:')) return null;
+  const idx = tag.indexOf('e-');
+  if (idx < 0) return null;
+  return { m: BigInt(tag.slice(4, idx)), s: Number(tag.slice(idx + 2)) };
+}
+
+/** Compares two integer or decimal `CanonNormNode` leaves, or returns `null` if non-numeric. */
+export function compareNumericLeaves(a: CanonNormNode, b: CanonNormNode): number | null {
+  if (a.kind !== 'leaf' || b.kind !== 'leaf') return null;
+  if (a.tag.startsWith('int:') && b.tag.startsWith('int:')) {
+    const lv = BigInt(a.tag.slice(4));
+    const rv = BigInt(b.tag.slice(4));
+    return lv < rv ? -1 : lv > rv ? 1 : 0;
+  }
+  const da = parseDecTag(a.tag);
+  const db = parseDecTag(b.tag);
+  if (da !== null && db !== null) {
+    const ma = da.s >= db.s ? da.m : da.m * 10n ** BigInt(db.s - da.s);
+    const mb = db.s >= da.s ? db.m : db.m * 10n ** BigInt(da.s - db.s);
+    return ma < mb ? -1 : ma > mb ? 1 : 0;
+  }
+  return null;
 }
 
 export function isBoolLit(n: CanonNormNode, v?: boolean): boolean {

@@ -11,22 +11,31 @@ import type {
   EntityField,
   EntityIndexDecl,
   FieldDecl,
+  IdentNode,
   IntNode,
   StateDecl,
   StateField,
+  TypeExpr,
 } from '../ast.ts';
-import { makeSpan } from '../diagnostics.ts';
+import { makeSpan, type Span } from '../diagnostics.ts';
 import { parseExpr } from './expr.ts';
 import type { ParserCursor } from './state.ts';
 import { parseFieldDecl, parseTypeExpr } from './types.ts';
 
+function parseBoundClause(p: ParserCursor): { bound?: IntNode; boundRef?: IdentNode } {
+  if (!p.matchKw('bound')) return {};
+  const tok = p.peek();
+  if (tok.kind === 'ident') {
+    p.advance();
+    return { boundRef: { name: tok.text, span: tok.span } };
+  }
+  return { bound: p.expectInt() };
+}
+
 export function parseAtomDecl(p: ParserCursor): AtomDecl {
   const start = p.expectKw('atom').span.start;
   const name = p.expectIdent('pascal', 'Atom name');
-  let bound: IntNode | undefined;
-  if (p.matchKw('bound')) {
-    bound = p.expectInt();
-  }
+  const { bound, boundRef } = parseBoundClause(p);
   const fields: FieldDecl[] = [];
   let hasBraces = false;
   if (p.matchPunct('{')) {
@@ -40,23 +49,43 @@ export function parseAtomDecl(p: ParserCursor): AtomDecl {
     }
     p.expectPunct('}');
   }
-  return { kind: 'AtomDecl', name, ...(bound !== undefined ? { bound } : {}), fields, hasBraces, span: makeSpan(start, p.prev().span.end) };
+  return {
+    kind: 'AtomDecl',
+    name,
+    ...(bound !== undefined ? { bound } : {}),
+    ...(boundRef !== undefined ? { boundRef } : {}),
+    fields,
+    hasBraces,
+    span: makeSpan(start, p.prev().span.end),
+  };
+}
+
+export function parseMixinSpread(p: ParserCursor, before: number): { readonly target: TypeExpr; readonly span: Span } | null {
+  if (!p.matchPunct('...')) return null;
+  const mixStart = p.prev().span.start;
+  const target = parseTypeExpr(p);
+  p.matchPunct(',');
+  if (p.pos === before) p.advance();
+  return { target, span: makeSpan(mixStart, target.span.end) };
 }
 
 export function parseEntityDecl(p: ParserCursor): EntityDecl {
   const start = p.expectKw('entity').span.start;
   const name = p.expectIdent('pascal', 'Entity name');
-  let bound: IntNode | undefined;
-  if (p.matchKw('bound')) {
-    bound = p.expectInt();
-  }
+  const { bound, boundRef } = parseBoundClause(p);
   p.expectPunct('{');
   const fields: EntityField[] = [];
+  const mixins: { readonly target: TypeExpr; readonly span: Span }[] = [];
   const keys: EntityField[] = [];
   const indexes: EntityIndexDecl[] = [];
   const acyclics: EntityAcyclicDecl[] = [];
   while (!p.atPunct('}') && !p.atEof()) {
     const before = p.pos;
+    const spread = parseMixinSpread(p, before);
+    if (spread !== null) {
+      mixins.push(spread);
+      continue;
+    }
     const fStart = p.peek().span.start;
     const tok0 = p.peek();
     if (
@@ -82,6 +111,7 @@ export function parseEntityDecl(p: ParserCursor): EntityDecl {
       p.advance();
       const acField = p.expectFieldName(true);
       let maxHops: IntNode | undefined;
+      let maxHopsRef: IdentNode | undefined;
       let isNegative = false;
       let acEnd = acField.span.end;
       if (p.matchPunct('(')) {
@@ -91,13 +121,19 @@ export function parseEntityDecl(p: ParserCursor): EntityDecl {
         }
         p.expectPunct(':');
         if (p.matchPunct('-')) isNegative = true;
-        maxHops = p.expectInt();
+        if (!isNegative && p.peek().kind === 'ident') {
+          const refTok = p.advance();
+          maxHopsRef = { name: refTok.text, span: refTok.span };
+        } else {
+          maxHops = p.expectInt();
+        }
         acEnd = p.expectPunct(')').span.end;
       }
       p.matchPunct(',');
       acyclics.push({
         field: acField,
         ...(maxHops !== undefined ? { maxHops } : {}),
+        ...(maxHopsRef !== undefined ? { maxHopsRef } : {}),
         ...(isNegative ? { isNegative: true } : {}),
         span: makeSpan(fStart, acEnd),
       });
@@ -155,7 +191,9 @@ export function parseEntityDecl(p: ParserCursor): EntityDecl {
     kind: 'EntityDecl',
     name,
     ...(bound !== undefined ? { bound } : {}),
+    ...(boundRef !== undefined ? { boundRef } : {}),
     fields,
+    ...(mixins.length > 0 ? { mixins } : {}),
     ...(keys.length > 0 ? { keys } : {}),
     ...(indexes.length > 0 ? { indexes } : {}),
     ...(acyclics.length > 0 ? { acyclics } : {}),

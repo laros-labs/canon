@@ -52,6 +52,7 @@ export function rsType(t: SemType, ctx: RsCompileContext, ownerKey?: string, cod
     case 'refined': return u.base === 'int' ? intTy : 'String';
     case 'decimal': useRuntime(ctx, 'CanonDecimal'); return 'CanonDecimal';
     case 'string': case 'atom': case 'entity': return 'String';
+    case 'bytes': useRuntime(ctx, 'CanonBytes'); return 'Vec<u8>';
     case 'timestamp': useRuntime(ctx, 'CanonTimestamp'); return 'CanonTimestamp';
     case 'duration': useRuntime(ctx, 'CanonDuration'); return 'CanonDuration';
     case 'interval': useRuntime(ctx, 'CanonInterval'); return `CanonInterval<${rsType(u.elem, ctx, undefined, codecOverride)}>`;
@@ -176,7 +177,25 @@ export function emitRustTypeDecls(
     }
 
     if (u.kind === 'atom') {
-      lines.push(`${vis}type ${rsName} = String;`, '');
+      lines.push(`${vis}type ${rsName} = String;`);
+      if (u.fields.size > 0) {
+        const atomFields = [...u.fields.entries()];
+        const canOrd = atomFields.every(([, ft]) => typeSupportsOrd(ft));
+        lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
+        const rowType = ctx.atomFieldTables?.get(td.key)?.rowType ?? `${rsName}Row`;
+        lines.push(`${vis}struct ${rowType} {`);
+        for (const [fname, ftype] of atomFields) {
+          lines.push(`    pub ${rsSnakeName(fname)}: ${rsType(ftype, ctx, td.key, typeCodec)},`);
+        }
+        lines.push('}');
+      }
+      lines.push('');
+      continue;
+    }
+
+    if (u.kind === 'opaque') {
+      useRuntime(ctx, 'WireValue');
+      lines.push(`${vis}type ${rsName} = WireValue;`, '');
       continue;
     }
 

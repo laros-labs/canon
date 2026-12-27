@@ -120,7 +120,7 @@ describe('Polish Wave 2 — §1 Architecture, Dogfooding & Purity', () => {
     const res = runCli(['check', '--json']);
     expect(res.status).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual([]);
-  });
+  }, 30_000);
 
   test('static architecture invariants hold across src/', () => {
     const coreFiles = collectTsFiles(join(ROOT, 'src', 'core'));

@@ -15,6 +15,7 @@ import {
   getSpecHygieneRatchetKey,
   hasAnyCodeHygieneEnabled,
   parseAstCodecOpts,
+  resolvePresetUnusedPubMode,
   toPosixPath,
   VERSION,
   type AreaEnv,
@@ -267,6 +268,10 @@ export function computeTargetHygieneCacheKey(
     VERSION,
     normId,
     JSON.stringify(config.hygiene),
+    JSON.stringify(config.hygiene.preset ?? null),
+    config.hygiene.clone_mode ?? 'progressive',
+    JSON.stringify(config.hygiene.clone_steps ?? null),
+    JSON.stringify(config.hygiene.pipeline_clones ?? null),
     JSON.stringify(config.boundaries),
     JSON.stringify(config.code_areas),
     config.project.gen_dir,
@@ -299,8 +304,15 @@ export function computeTargetHygieneCacheKey(
     }
   }
   const codeHygieneOn = hasAnyCodeHygieneEnabled(config.hygiene);
+  const presetUnusedPub = resolvePresetUnusedPubMode(
+    config.hygiene,
+    config.codegen.ts !== undefined || config.codegen.python !== undefined || config.codegen.rust !== undefined,
+    isRust ? config.codegen.rust?.unused_pub : isPython ? config.codegen.python?.unused_pub : config.codegen.ts?.unused_pub,
+  );
   if (
     codeHygieneOn ||
+    presetUnusedPub === 'warn' ||
+    presetUnusedPub === 'error' ||
     config.codegen.ts?.unused_pub === 'warn' ||
     config.codegen.ts?.unused_pub === 'error' ||
     config.codegen.python?.unused_pub === 'warn' ||

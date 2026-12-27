@@ -1,10 +1,12 @@
+import { bytesCompare } from '../expr/builtins-bytes.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { divInt, modInt } from '../ir/canonical.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
-import { addDecimal, cmpDecimal, mulDecimal, subDecimal } from './decimal.ts';
+import { addDecimal, cmpDecimal, mulDecimal, negDecimal, subDecimal } from './decimal.ts';
 import { canonValueToSemTypeHint, evalIrBalancedPair, isIrPotentiallyAmbiguous, type EvalIrExprFn } from './hints.ts';
 import { canonValueEquals, EvalAbortError, makeCanonSet, type CanonValue, type StateReaderHooks } from './values.ts';
+import { matchIrPattern } from './patterns.ts';
 
 function unwrapIrParens(expr: IrExpr): IrExpr {
   let cur = expr;
@@ -12,6 +14,171 @@ function unwrapIrParens(expr: IrExpr): IrExpr {
     cur = cur.kind === 'paren' ? cur.inner : cur.expr;
   }
   return cur;
+}
+
+/** Evaluates a non-builtin IR `call` by pre-evaluating its arguments under `evalArg`, then delegating to `evalIrExpr`. */
+export function evalIrCallWithOverlayArgs(
+  expr: Extract<IrExpr, { kind: 'call' }>,
+  env: ReadonlyMap<string, CanonValue>,
+  prefix: string,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  selfVal: CanonValue | undefined,
+  depth: number,
+  stateReader: StateReaderHooks | undefined,
+  expectedHint: SemType | undefined,
+  evalArg: (a: IrExpr, hint?: SemType) => CanonValue,
+  evalBase: EvalIrExprFn,
+): CanonValue {
+  const subEnv = new Map(env);
+  const dummyArgs: IrExpr[] = expr.args.map((a, i) => {
+    const name = `${prefix}${i}`;
+    subEnv.set(name, evalArg(a, expr.target.paramTypes[i]));
+    return { kind: 'local', name, type: a.type, span: a.span };
+  });
+  return evalBase({ ...expr, args: dummyArgs }, subEnv, irArea, area, program, selfVal, depth + 1, stateReader, expectedHint);
+}
+
+/** Dispatches a `builtin` or `call` node inside an overlay evaluator (`evalLaw`/`evalRet`). */
+export function evalIrOverlayCallOrBuiltin(
+  expr: Extract<IrExpr, { kind: 'builtin' | 'call' }>,
+  env: ReadonlyMap<string, CanonValue>,
+  prefix: string,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  selfVal: CanonValue | undefined,
+  depth: number,
+  stateReader: StateReaderHooks | undefined,
+  expectedHint: SemType | undefined,
+  evalRec: EvalIrExprFn,
+  evalBase: EvalIrExprFn,
+  evalBuiltin: (
+    name: string,
+    args: readonly IrExpr[],
+    env: ReadonlyMap<string, CanonValue>,
+    irArea: IrArea,
+    area: AreaEnv,
+    program: ProgramEnv,
+    selfVal: CanonValue | undefined,
+    depth: number,
+    expectedHint: SemType | undefined,
+    stateReader: StateReaderHooks | undefined,
+    evalRec: EvalIrExprFn,
+  ) => CanonValue,
+  handleSpecialBuiltin: (bName: string) => CanonValue | null,
+  handleUnionVariant?: (t: Extract<IrExpr, { kind: 'call' }>['target']) => CanonValue,
+): CanonValue {
+  const bName = expr.kind === 'builtin' ? expr.name : expr.target.kind === 'builtin' ? expr.target.name : '';
+  if (bName !== '') {
+    const special = handleSpecialBuiltin(bName);
+    if (special !== null) return special;
+    return evalBuiltin(bName, expr.args, env, irArea, area, program, selfVal, depth, expectedHint, stateReader, evalRec);
+  }
+  if (expr.kind === 'call') {
+    if (expr.target.kind === 'union_variant' && handleUnionVariant !== undefined) {
+      return handleUnionVariant(expr.target);
+    }
+    return evalIrCallWithOverlayArgs(
+      expr,
+      env,
+      prefix,
+      irArea,
+      area,
+      program,
+      selfVal,
+      depth,
+      stateReader,
+      expectedHint,
+      (a, h) => evalRec(a, env, irArea, area, program, selfVal, depth + 1, stateReader, h),
+      evalBase,
+    );
+  }
+  return evalBase(expr, env, irArea, area, program, selfVal, depth, stateReader, expectedHint);
+}
+
+/** Evaluates shared overlay control-flow IR nodes (`paren`/`labeled`/`unary`/`binary`/`if`/`let`/`match`). */
+export function evalIrOverlayNode(
+  expr: IrExpr,
+  env: ReadonlyMap<string, CanonValue>,
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  selfVal: CanonValue | undefined,
+  depth: number,
+  stateReader: StateReaderHooks | undefined,
+  expectedHint: SemType | undefined,
+  evalRec: EvalIrExprFn,
+  exhaustMsg: string,
+  onLetBound?: (val: CanonValue, letExpr: Extract<IrExpr, { kind: 'let' }>) => void,
+): CanonValue | null {
+  const ev = (e: IrExpr, nextEnv: ReadonlyMap<string, CanonValue> = env, hint?: SemType): CanonValue =>
+    evalRec(e, nextEnv, irArea, area, program, selfVal, depth + 1, stateReader, hint);
+  switch (expr.kind) {
+    case 'paren':
+      return ev(expr.inner, env, expectedHint);
+    case 'labeled':
+      return ev(expr.expr, env, expectedHint);
+    case 'unary':
+      return evalUnaryCanonValue(expr.op, ev(expr.operand));
+    case 'binary':
+      return evalIrBinary(expr, env, irArea, area, program, selfVal, depth, stateReader, evalRec);
+    case 'if':
+      return evalIrIfWith(
+        ev(expr.cond),
+        () => ev(expr.thenExpr, env, expectedHint),
+        () => ev(expr.elseExpr, env, expectedHint),
+      );
+    case 'let': {
+      const bound = ev(expr.value, env, expr.declaredType);
+      onLetBound?.(bound, expr);
+      const nextEnv = new Map(env);
+      nextEnv.set(expr.name, bound);
+      return ev(expr.body, nextEnv, expectedHint);
+    }
+    case 'match':
+      return evalIrMatchWith(ev(expr.scrutinee), expr.arms, env, (armExpr, nextEnv) => ev(armExpr, nextEnv, expectedHint), exhaustMsg);
+    default:
+      return null;
+  }
+}
+
+/** Evaluates a Core IR `if` node using the caller's recursive operand evaluator. */
+export function evalIrIfWith<T>(cond: CanonValue, evalThen: () => T, evalElse: () => T): T {
+  if (cond.kind !== 'bool') throw new EvalAbortError('if condition must be Bool.');
+  return cond.value ? evalThen() : evalElse();
+}
+
+/** Evaluates a unary `not` or `-` operation over a `CanonValue`. */
+export function evalUnaryCanonValue(op: 'not' | '-', val: CanonValue): CanonValue {
+  if (op === 'not') {
+    if (val.kind !== 'bool') throw new EvalAbortError('Unary not requires bool.');
+    return { kind: 'bool', value: !val.value };
+  }
+  if (val.kind === 'duration') return { kind: 'duration', ticks: -val.ticks };
+  if (val.kind === 'decimal') return negDecimal(val);
+  if (val.kind !== 'int') throw new EvalAbortError('Unary - requires int, decimal, or duration.');
+  return { kind: 'int', value: -val.value };
+}
+
+/** Evaluates a Core IR `match` arm binding using `matchIrPattern` and `evalArm`. */
+export function evalIrMatchWith<T>(
+  sv: CanonValue,
+  arms: readonly Extract<IrExpr, { kind: 'match' }>['arms'][number][],
+  baseEnv: ReadonlyMap<string, CanonValue>,
+  evalArm: (armExpr: IrExpr, nextEnv: ReadonlyMap<string, CanonValue>) => T,
+  exhaustMsg: string,
+): T {
+  for (const arm of arms) {
+    const m = matchIrPattern(arm.pattern, sv);
+    if (m !== null) {
+      const nextEnv = new Map(baseEnv);
+      for (const [k, v] of m) nextEnv.set(k, v);
+      return evalArm(arm.expr, nextEnv);
+    }
+  }
+  throw new EvalAbortError(exhaustMsg);
 }
 
 /** Evaluates a Core IR binary expression using `divInt`/`modInt` and balanced hint propagation. */
@@ -76,43 +243,18 @@ export function evalIrBinary(
         if (expr.op === '>=') return { kind: 'bool', value: isSup };
         return { kind: 'bool', value: isSup && l.elements.length > r.elements.length };
       }
-      if (l.kind === 'decimal' && r.kind === 'decimal') {
-        const c = cmpDecimal(l, r);
-        const v = expr.op === '<' ? c < 0 : expr.op === '<=' ? c <= 0 : expr.op === '>' ? c > 0 : c >= 0;
-        return { kind: 'bool', value: v };
-      }
-      if (l.kind === 'int' && r.kind === 'int') {
-        const v =
-          expr.op === '<'
-            ? l.value < r.value
-            : expr.op === '<='
-              ? l.value <= r.value
-              : expr.op === '>'
-                ? l.value > r.value
-                : l.value >= r.value;
-        return { kind: 'bool', value: v };
-      }
+      const cmpOrdered = (a: bigint | number, b: bigint | number): CanonValue => ({
+        kind: 'bool',
+        value: expr.op === '<' ? a < b : expr.op === '<=' ? a <= b : expr.op === '>' ? a > b : a >= b,
+      });
+      if (l.kind === 'decimal' && r.kind === 'decimal') return cmpOrdered(cmpDecimal(l, r), 0);
+      if (l.kind === 'bytes' && r.kind === 'bytes') return cmpOrdered(bytesCompare(l.value, r.value), 0);
+      if (l.kind === 'int' && r.kind === 'int') return cmpOrdered(l.value, r.value);
       if ((l.kind === 'timestamp' && r.kind === 'timestamp') || (l.kind === 'duration' && r.kind === 'duration')) {
-        const v =
-          expr.op === '<'
-            ? l.ticks < r.ticks
-            : expr.op === '<='
-              ? l.ticks <= r.ticks
-              : expr.op === '>'
-                ? l.ticks > r.ticks
-                : l.ticks >= r.ticks;
-        return { kind: 'bool', value: v };
+        return cmpOrdered(l.ticks, r.ticks);
       }
       if (l.kind === 'enum' && r.kind === 'enum' && l.intValue !== undefined && r.intValue !== undefined) {
-        const v =
-          expr.op === '<'
-            ? l.intValue < r.intValue
-            : expr.op === '<='
-              ? l.intValue <= r.intValue
-              : expr.op === '>'
-                ? l.intValue > r.intValue
-                : l.intValue >= r.intValue;
-        return { kind: 'bool', value: v };
+        return cmpOrdered(l.intValue, r.intValue);
       }
       if (l.kind === 'lattice' && r.kind === 'lattice') {
         const rawT = (program.areas.get(l.area) ?? area).types.get(l.name);

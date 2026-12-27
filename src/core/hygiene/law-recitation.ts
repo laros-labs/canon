@@ -32,6 +32,7 @@ import {
   unwrapLawExpr as unwrapExpr,
   type PureFoldAnalysis,
 } from './law-recitation-fold.ts';
+import { findSingleLocalViewRecitation } from './law-recitation-view.ts';
 
 const PARITY_SNAKE_RE = /(?:^|_)(?:matches|parity|impl)(?:$|_)|^live_|_live$|_bound_to(?:$|_)|(?:^|_)(?:matches|parity|vs)_(?:ts|py|rust)$|(?:^|_)(?:ts|py|rust)_(?:parity|impl|oracle)(?:$|_)/i;
 const PARITY_CAMEL_RE = /(?<=[a-z0-9])(?:Matches|Parity|Impl)(?:$|_|(?=[A-Z]))|^Live(?=[A-Z])|(?<=[a-z0-9])Live$|(?<=[a-z0-9])BoundTo(?:$|_|(?=[A-Z]))|(?:^|(?<=[a-z0-9]))(?:Matches|Parity|Vs)(?:Ts|Py|Rust)$|(?:^|(?<=[a-z0-9]))(?:Ts|Py|Rust)(?:Parity|Impl|Oracle)(?:$|_|(?=[A-Z]))/;
@@ -290,6 +291,34 @@ function hasCkvVacuousConjunct(law: IrLaw, irArea: IrArea): boolean {
   return [...consKeys].every(k => antKeys.has(k));
 }
 
+/** Returns local workspace areas (with lowered IR) subject to spec-hygiene obligations. */
+export function collectLocalHygieneAreas(program: ProgramEnv): { readonly area: ProgramEnv['areaOrder'][number]; readonly irArea: IrArea }[] {
+  const out: { readonly area: ProgramEnv['areaOrder'][number]; readonly irArea: IrArea }[] = [];
+  for (const area of program.areaOrder) {
+    if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
+    out.push({ area, irArea: getOrLowerArea(area, program) });
+  }
+  return out;
+}
+
+/** Emits a spec-hygiene diagnostic with its canonical ratchet key unless allowlisted. */
+export function recordSpecHygieneDiag(
+  diags: Diagnostic[],
+  config: CanonConfig,
+  area: ProgramEnv['areaOrder'][number],
+  code: 'W528' | 'W532' | 'W533',
+  symbol: string,
+  span: IrLaw['span'],
+  message: string,
+  severity: 'warning' | 'error',
+): Diagnostic | null {
+  if (isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, area.areaName, symbol, code)) return null;
+  const d = makeDiagnostic(code, fileForSpan(area, span), span, message, { severity, area: area.areaName });
+  attachSpecHygieneRatchetKey(d, `${code}|${area.areaName}::${symbol}`);
+  diags.push(d);
+  return d;
+}
+
 /** Runs Pillar 1 (`W528`) law recitation and CKV subformula vacuity analysis across local workspace areas. */
 export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConfig): readonly Diagnostic[] {
   const mode = effectiveSpecHygieneMode(config.hygiene, 'chk_law_recitation', 'W528');
@@ -297,9 +326,7 @@ export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConf
   const severity = mode === 'hygiene_error' ? 'error' : 'warning';
   const diags: Diagnostic[] = [];
 
-  for (const area of program.areaOrder) {
-    if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
-    const irArea = getOrLowerArea(area, program);
+  for (const { area, irArea } of collectLocalHygieneAreas(program)) {
     const areaHasBindsAdapter = area.header.clauses.some(c => c.kind === 'binds_adapter');
 
     const pureFoldByLaw = new Map<string, PureFoldAnalysis | null>();
@@ -338,9 +365,17 @@ export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConf
         }
       }
       const refuseRecit = !hasExtBind && entailsSingleRefuse(law, irArea);
+      const recitedViewName = !hasExtBind && !pureRecit ? findSingleLocalViewRecitation(law, irArea) : null;
       const ckvVac = hasCkvVacuousConjunct(law, irArea);
 
-      const verdict = classifyLawRecitation(hasExtBind, claimsParity, errOrQueryUnchanged, pureRecit, refuseRecit, ckvVac);
+      const verdict = classifyLawRecitation(
+        hasExtBind,
+        claimsParity,
+        errOrQueryUnchanged,
+        pureRecit || recitedViewName !== null,
+        refuseRecit,
+        ckvVac,
+      );
       if (verdict === 'law_hygiene_ok') continue;
 
       const msg =
@@ -350,13 +385,13 @@ export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConf
             ? `Law "${law.name}" contains a vacuous or redundant antecedent conjunct (CKV subformula vacuity).`
             : verdict === 'law_fake_parity_w528'
               ? `Law "${law.name}" suggests parity/live binding in its name without calling any binds_fn or adapter.`
-              : verdict === 'law_pure_recitation_w528'
-                ? `Law "${law.name}" reduces to a pure recitation of its callee body under beta-inlining.`
-                : `Law "${law.name}" merely restates a single action refuse guard.`;
+              : recitedViewName !== null && verdict === 'law_pure_recitation_w528'
+                ? `Law "${law.name}" recites clauses of view "${recitedViewName}" (reduces to true under view inlining).`
+                : verdict === 'law_pure_recitation_w528'
+                  ? `Law "${law.name}" reduces to a pure recitation of its callee body under beta-inlining.`
+                  : `Law "${law.name}" merely restates a single action refuse guard.`;
 
-      const d = makeDiagnostic('W528', fileForSpan(area, law.span), law.span, msg, { severity, area: area.areaName });
-      attachSpecHygieneRatchetKey(d, `W528|${area.areaName}::${law.name}`);
-      diags.push(d);
+      recordSpecHygieneDiag(diags, config, area, 'W528', law.name, law.span, msg, severity);
     }
   }
   return diags;

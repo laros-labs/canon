@@ -22,6 +22,45 @@ function findLawSpan(ctx: AreaRunnerContext, lawName: string) {
   return ctx.area.spec.decls.find(d => d.kind === 'LawDecl' && d.name.name === lawName)?.span ?? ctx.area.header.span;
 }
 
+function pushReachableStepFailure(
+  ctx: AreaRunnerContext,
+  area: AreaRunnerContext['area'],
+  oracle: AreaRunnerContext['oracle'],
+  stepFail: { readonly law: string; readonly label?: string | null; readonly witness: unknown },
+  trace: readonly string[],
+  diagnostics: Diagnostic[],
+  phase: 'step' | 'initial' = 'step',
+): void {
+  const failSpan = findLawSpan(ctx, stepFail.law);
+  const msg =
+    phase === 'initial'
+      ? `Reachable initial law "${stepFail.law}" failed${stepFail.label ? ` [@${stepFail.label}]` : ''}: ${oracle.serializeCanonJson(stepFail.witness)}.`
+      : `Reachable law "${stepFail.law}" failed${stepFail.label ? ` [@${stepFail.label}]` : ''}: ${oracle.serializeCanonJson(stepFail.witness)}. Trace: ${trace.join(' -> ')}`;
+  diagnostics.push(makeDiagnostic('E506', fileForSpan(area, failSpan), failSpan, msg, { area: area.areaName }));
+}
+
+export function maybeEmitVacuousW406(
+  diagnostics: Diagnostic[],
+  hits: Readonly<Record<string, number>>,
+  cov: Readonly<Record<string, LawCoverageObservation>> | undefined,
+  area: AreaRunnerContext['area'],
+  program: AreaRunnerContext['program'],
+  workspaceRoot: string,
+  lawName: string,
+  runs: number,
+): void {
+  if ((hits[lawName] ?? 0) !== 0) return;
+  const wDiag = buildConditionalLawW406Diagnostic({
+    area,
+    program,
+    workspaceRoot,
+    lawName,
+    runs,
+    ...(cov?.[lawName] !== undefined ? { obs: cov[lawName] } : {}),
+  });
+  if (wDiag !== null) diagnostics.push(wDiag);
+}
+
 /**
  * Fuzzes `[reachable]` laws directly on the compiled TS oracle when an area has no bound
  * `SpecAdapter`, catching `E506` violations and emitting `W406` on 0-hit conditional laws.
@@ -58,16 +97,7 @@ export function runUnboundReachableOracleLaws(params: {
     try {
       const initFail = oracle.checkInitialLaws(cur, mem, { hits, ...(cov !== undefined ? { cov } : {}) });
       if (initFail !== null) {
-        const failSpan = findLawSpan(ctx, initFail.law);
-        diagnostics.push(
-          makeDiagnostic(
-            'E506',
-            fileForSpan(area, failSpan),
-            failSpan,
-            `Reachable initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
-            { area: area.areaName },
-          ),
-        );
+        pushReachableStepFailure(ctx, area, oracle, initFail, [], diagnostics, 'initial');
         abortedOnError = true;
         break;
       }
@@ -83,16 +113,7 @@ export function runUnboundReachableOracleLaws(params: {
           ...(cov !== undefined ? { cov } : {}),
         });
         if (stepFail !== null) {
-          const failSpan = findLawSpan(ctx, stepFail.law);
-          diagnostics.push(
-            makeDiagnostic(
-              'E506',
-              fileForSpan(area, failSpan),
-              failSpan,
-              `Reachable law "${stepFail.law}" failed${stepFail.label ? ` [@${stepFail.label}]` : ''}: ${oracle.serializeCanonJson(stepFail.witness)}. Trace: ${trace.join(' -> ')}`,
-              { area: area.areaName },
-            ),
-          );
+          pushReachableStepFailure(ctx, area, oracle, stepFail, trace, diagnostics);
           abortedOnError = true;
           break;
         }
@@ -117,16 +138,7 @@ export function runUnboundReachableOracleLaws(params: {
     try {
       const initFail = oracle.checkInitialLaws(cur, mem, { hits, ...(cov !== undefined ? { cov } : {}) });
       if (initFail !== null) {
-        const failSpan = findLawSpan(ctx, initFail.law);
-        diagnostics.push(
-          makeDiagnostic(
-            'E506',
-            fileForSpan(area, failSpan),
-            failSpan,
-            `Reachable initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
-            { area: area.areaName },
-          ),
-        );
+        pushReachableStepFailure(ctx, area, oracle, initFail, [], diagnostics, 'initial');
         abortedOnError = true;
         break;
       }
@@ -207,16 +219,7 @@ export function runUnboundReachableOracleLaws(params: {
             ...(cov !== undefined ? { cov } : {}),
           });
           if (stepFail !== null) {
-            const failSpan = findLawSpan(ctx, stepFail.law);
-            diagnostics.push(
-              makeDiagnostic(
-                'E506',
-                fileForSpan(area, failSpan),
-                failSpan,
-                `Reachable law "${stepFail.law}" failed${stepFail.label ? ` [@${stepFail.label}]` : ''}: ${oracle.serializeCanonJson(stepFail.witness)}. Trace: ${trace.join(' -> ')}`,
-                { area: area.areaName },
-              ),
-            );
+            pushReachableStepFailure(ctx, area, oracle, stepFail, trace, diagnostics);
             abortedOnError = true;
             break;
           }
@@ -252,17 +255,7 @@ export function runUnboundReachableOracleLaws(params: {
   if (!abortedOnError) {
     for (const condLaw of oracle.CONDITIONAL_LAWS ?? []) {
       if (condLaw.mode !== 'reachable' || condLaw.adapters.length > 0) continue;
-      if ((hits[condLaw.name] ?? 0) === 0) {
-        const wDiag = buildConditionalLawW406Diagnostic({
-          area,
-          program,
-          workspaceRoot: ctx.workspaceRoot,
-          lawName: condLaw.name,
-          runs: worlds.length,
-          ...(cov?.[condLaw.name] !== undefined ? { obs: cov[condLaw.name] } : {}),
-        });
-        if (wDiag !== null) diagnostics.push(wDiag);
-      }
+      maybeEmitVacuousW406(diagnostics, hits, cov, area, program, ctx.workspaceRoot, condLaw.name, worlds.length);
     }
   }
 }

@@ -131,7 +131,7 @@ export function emitRowEntityConverters(
   const hasIdField = [...spec.fields.keys()].some(fn => resolveWireFieldName(fn, opts) === 'id' || fn === 'id');
   lines.push(`export interface ${spec.rowTypeName} {`);
   if (!hasIdField) lines.push('  readonly id?: string;');
-  for (const [fn, ft] of spec.fields) lines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts)};`);
+  for (const [fn, ft] of spec.fields) lines.push(`  ${formatWireRecordField(fn, ft, wireCtx, opts, meta)};`);
   lines.push('}');
 
   const entries = [...spec.fields.entries()];

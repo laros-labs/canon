@@ -1,7 +1,7 @@
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
-import { typeKey } from '../../core/ir/name-tables.ts';
+import { typeKey, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
 import { getSpanFile } from '../../core/span-files.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
@@ -10,6 +10,7 @@ import { resolveAreaAppCodec, type AppCodecMeta } from './codegen/app-codec.ts';
 import { resolveEnumWireMembers } from './codegen/app-enum-companions.ts';
 import { resolveInlineAreaSurface, resolveInlineEmittedAreas } from './codegen/app-inline-surface.ts';
 import { resolveCrossAreaImport } from './codegen/app-modular-imports.ts';
+import type { EnumCompanionNames } from './codegen/enum-companion-names.ts';
 import { isModularLocalEmittedType, resolveTsAppCatalog } from './codegen/app-modular.ts';
 import { buildAllExternalDepTypeExports, hasImportMappingForArea } from './codegen/dep-external.ts';
 import { sanitizeIdent } from './codegen/names.ts';
@@ -84,33 +85,52 @@ export function buildTsGeneratedContractIndex(program: ProgramEnv, config: Canon
     return created;
   };
 
+  const recordEnumEmissions = (
+    orderedTypes: readonly OrderedTypeEntry[],
+    include: (td: OrderedTypeEntry) => boolean,
+    meta: AppCodecMeta,
+    areaOfFile: string,
+    outDir: string,
+    fileName: string,
+    companionLookup: (key: string) => EnumCompanionNames | undefined,
+  ): void => {
+    const file = joinDirFile(outDir, fileName);
+    for (const td of orderedTypes) {
+      if (td.isAlias || !include(td)) continue;
+      const u = unwrapType(td.semType);
+      if (u.kind !== 'enum' && u.kind !== 'subset' && u.kind !== 'lattice') continue;
+      const members = resolveEnumWireMembers(td, meta);
+      const isOwner = td.areaName === areaOfFile;
+      const acc = ensureAcc(td, members, isOwner);
+      if (acc === undefined) continue;
+      const companions = companionLookup(typeKey(td.areaName, td.origName));
+      acc.emissions.push({
+        file,
+        typeExport: td.tsName,
+        ...(companions !== undefined ? { membersExport: companions.members, companions } : {}),
+        isOwner,
+        outDir,
+        areaOfFile,
+        fileName,
+      });
+    }
+  };
+
   const fallbackOutDir = toPosixPath(config.project.gen_dir);
   if (tsAppCfg.runtime !== 'inline') {
     const { catalog, splitSet } = resolveTsAppCatalog(program, config.codec, tsAppCfg, fallbackOutDir);
     if (splitSet.has('types')) {
       for (const entry of catalog.values()) {
         if (!entry.hasTypesFile) continue;
-        const fileName = `${entry.areaName}.types${entry.fileSuffix}`;
-        const file = joinDirFile(entry.outDir, fileName);
-        for (const td of entry.tables.orderedTypes) {
-          if (td.isAlias || !isModularLocalEmittedType(td, entry)) continue;
-          const u = unwrapType(td.semType);
-          if (u.kind !== 'enum' && u.kind !== 'subset' && u.kind !== 'lattice') continue;
-          const members = resolveEnumWireMembers(td, entry.meta);
-          const isOwner = td.areaName === entry.areaName;
-          const acc = ensureAcc(td, members, isOwner);
-          if (acc === undefined) continue;
-          const companions = entry.enumCompanionNames?.get(typeKey(td.areaName, td.origName));
-          acc.emissions.push({
-            file,
-            typeExport: td.tsName,
-            ...(companions !== undefined ? { membersExport: companions.members, companions } : {}),
-            isOwner,
-            outDir: entry.outDir,
-            areaOfFile: entry.areaName,
-            fileName,
-          });
-        }
+        recordEnumEmissions(
+          entry.tables.orderedTypes,
+          td => isModularLocalEmittedType(td, entry),
+          entry.meta,
+          entry.areaName,
+          entry.outDir,
+          `${entry.areaName}.types${entry.fileSuffix}`,
+          k => entry.enumCompanionNames?.get(k),
+        );
       }
     }
   } else {
@@ -118,28 +138,15 @@ export function buildTsGeneratedContractIndex(program: ProgramEnv, config: Canon
     const suffix = tsAppCfg.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
     for (const area of resolveInlineEmittedAreas(program, tsAppCfg)) {
       const surface = resolveInlineAreaSurface(area, program, config.codec, tsAppCfg);
-      const outDir = tsAppCfg.areas?.[area.areaName] ?? defaultDir;
-      const fileName = `${area.areaName}.contract${suffix}`;
-      const file = joinDirFile(outDir, fileName);
-      for (const td of surface.orderedTypes) {
-        if (td.isAlias || !surface.shouldEmitType(td)) continue;
-        const u = unwrapType(td.semType);
-        if (u.kind !== 'enum' && u.kind !== 'subset' && u.kind !== 'lattice') continue;
-        const members = resolveEnumWireMembers(td, surface.meta);
-        const isOwner = td.areaName === area.areaName;
-        const acc = ensureAcc(td, members, isOwner);
-        if (acc === undefined) continue;
-        const companions = surface.companions.get(typeKey(td.areaName, td.origName));
-        acc.emissions.push({
-          file,
-          typeExport: td.tsName,
-          ...(companions !== undefined ? { membersExport: companions.members, companions } : {}),
-          isOwner,
-          outDir,
-          areaOfFile: area.areaName,
-          fileName,
-        });
-      }
+      recordEnumEmissions(
+        surface.orderedTypes,
+        td => surface.shouldEmitType(td),
+        surface.meta,
+        area.areaName,
+        tsAppCfg.areas?.[area.areaName] ?? defaultDir,
+        `${area.areaName}.contract${suffix}`,
+        k => surface.companions.get(k),
+      );
     }
   }
 

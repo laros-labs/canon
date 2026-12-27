@@ -3,22 +3,55 @@ import type {
   AreaHeader,
   CheckDecl,
   CodecOpts,
+  ConstDecl,
   Decl,
   EffectDecl,
   Expr,
   GridDecl,
+  MixinDecl,
   Outcome,
   QueryDecl,
   RuleDecl,
   SpecFile,
   StringNode,
+  ViewDecl,
 } from './ast.ts';
 import { crossPackageImportPolicy } from './canon_core.rules.canon.ts';
 import type { AreaOrigin, CrossPackageImportVerdict, DepSymbolSurface } from './canon_core.types.canon.ts';
 import type { CodecOptions } from './config-codec.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Span } from './diagnostics.ts';
 import { getSpanFile } from './span-files.ts';
-import { containsEntityType, unwrapType, type SemType } from './types.ts';
+import { containsEntityType, unwrapType, type SemEntityField, type SemType } from './types.ts';
+
+export interface ConstInfo {
+  readonly name: string;
+  readonly area: string;
+  readonly isPub: boolean;
+  type: SemType;
+  readonly decl: ConstDecl;
+  resolvedValue?: unknown;
+  intValue?: number;
+}
+
+export interface MixinInfo {
+  readonly name: string;
+  readonly area: string;
+  readonly isPub: boolean;
+  readonly decl: MixinDecl;
+  readonly fields: Map<string, SemEntityField>;
+}
+
+export interface ViewInfo {
+  readonly name: string;
+  readonly area: string;
+  readonly isPub: boolean;
+  sourceType: SemType;
+  params: readonly ParamInfo[];
+  readonly outputFields: Map<string, SemType>;
+  readonly wireNames: Map<string, string>;
+  readonly declassifyExprs?: { readonly field: string; readonly because: string; readonly expr: Expr }[];
+  readonly decl: ViewDecl;
+}
 
 export * from './env-lookup.ts';
 
@@ -158,6 +191,10 @@ export type AreaEnv = {
   readonly qualifiedConstructors: Map<string, ConstructorEntry>;
   readonly partitionsByEnum: Map<string, (readonly PartitionArmInfo[])[]>;
   readonly stateFields: Map<string, StateFieldEntry>;
+  readonly consts?: Map<string, ConstInfo>;
+  readonly constInts?: Map<string, number>;
+  readonly mixins?: Map<string, MixinInfo>;
+  readonly views?: Map<string, ViewInfo>;
   readonly adapters: Map<string, Span>;
   readonly bindsSchemaTargets: Set<string>;
   readonly importsOnly: Set<string> | null;
@@ -166,6 +203,8 @@ export type AreaEnv = {
   readonly ownsEnums: Set<string>;
   readonly importedTypes: Map<string, TypeDeclEntry>;
   readonly importedTypeSpans: Map<string, Span>;
+  readonly importedConsts?: Map<string, ConstInfo>;
+  readonly importedMixins?: Map<string, MixinInfo>;
   readonly importedCallables: Map<string, CallableEntry>;
   readonly importedConstructors: Map<string, ConstructorEntry[]>;
   readonly importedQualifiedConstructors: Map<string, ConstructorEntry>;

@@ -61,32 +61,29 @@ export function emitAccessPathFetch(
   const keyAttr = pySafeIdent(ent.keyField);
   const ck = JSON.stringify(entityKeyStr(ent.area, ent.name));
   const nextMode = ent.isLocal ? (ctx.inNext ? 'always' : ctx.dynamicInNext ? 'dynamic' : 'never') : 'never';
+  const emitEntityKeyRead = (p: string, kVar: string): string => {
+    const rVar = nextTmp(ctx, '_r');
+    lines.push(
+      `${p}${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kVar}, lambda _kv=${kVar}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${ck})`,
+    );
+    if (nextMode === 'always') lines.push(`${p}${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    else if (nextMode === 'dynamic')
+      lines.push(`${p}if _in_next: ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    return rVar;
+  };
   if (ap.kind === 'by_key') {
     const kExpr = compileExpr(lines, pad, ap.keyExpr, ctx);
     const kVar = nextTmp(ctx, '_k');
-    const rVar = nextTmp(ctx, '_r');
-    lines.push(
-      `${pad}${kVar} = ${kExpr}`,
-      `${pad}${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kVar}, lambda _kv=${kVar}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${ck})`,
-    );
-    if (nextMode === 'always') lines.push(`${pad}${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
-    else if (nextMode === 'dynamic')
-      lines.push(`${pad}if _in_next: ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    lines.push(`${pad}${kVar} = ${kExpr}`);
+    const rVar = emitEntityKeyRead(pad, kVar);
     lines.push(`${pad}${rowsVar} = [${rVar}] if ${rVar} is not None else []`);
     return { rowsVar, ent };
   }
   if (ap.kind === 'by_keys') {
     const ksExpr = compileExpr(lines, pad, ap.keysExpr, ctx);
     const kVar = nextTmp(ctx, '_k');
-    const rVar = nextTmp(ctx, '_r');
-    lines.push(
-      `${pad}${rowsVar}: list[Any] = []`,
-      `${pad}for ${kVar} in _canon_to_list(${ksExpr}):`,
-      `${pad}    ${rVar} = await _batch.read_entity(${JSON.stringify(ent.name)}, ${kVar}, lambda _kv=${kVar}: _tx.get_${ent.methodPrefix}_by_key(_kv), cache_key=${ck})`,
-    );
-    if (nextMode === 'always') lines.push(`${pad}    ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
-    else if (nextMode === 'dynamic')
-      lines.push(`${pad}    if _in_next: ${rVar} = _batch.read_after_entity(${JSON.stringify(ent.name)}, ${kVar}, ${rVar})`);
+    lines.push(`${pad}${rowsVar}: list[Any] = []`, `${pad}for ${kVar} in _canon_to_list(${ksExpr}):`);
+    const rVar = emitEntityKeyRead(`${pad}    `, kVar);
     lines.push(`${pad}    if ${rVar} is not None: ${rowsVar}.append(${rVar})`);
     return { rowsVar, ent };
   }
@@ -378,6 +375,20 @@ export function compileBuiltinAsync(
     }
     case 'entries':
       return c(args[0]!);
+    case 'bytes_hex':
+      return `_canon_bytes_hex(${c(args[0]!)})`;
+    case 'bytes_from_hex':
+      return `_canon_bytes_from_hex(${c(args[0]!)})`;
+    case 'bytes_to_hex':
+      return `bytes(${c(args[0]!)}).hex()`;
+    case 'bytes_empty':
+      return 'b""';
+    case 'byte_len':
+      return `len(${c(args[0]!)})`;
+    case 'bytes_concat':
+      return `(bytes(${c(args[0]!)}) + bytes(${c(args[1]!)}))`;
+    case 'bytes_slice':
+      return `bytes(${c(args[0]!)})[max(0, int(${c(args[1]!)})):max(0, int(${c(args[2]!)}))]`;
     case 'scan_all':
     case 'instances': {
       if (ap !== undefined) {

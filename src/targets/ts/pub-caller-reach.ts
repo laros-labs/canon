@@ -4,12 +4,19 @@ import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { callableKey } from '../../core/ir/name-tables.ts';
 import { createIrWalker } from '../../core/ir/name-walk.ts';
 import type { IrAction, IrArea } from '../../core/ir/types.ts';
+import { collectAreaPubDeclsAndMixinEdges, collectTransitiveViewTypeKeys } from '../../core/pub-inventory.ts';
 import { getAreaAssumes } from '../../core/runtime/assumes.ts';
 import { BUILTIN_TYPE_NAMES, forEachSemType, type SemType } from '../../core/types.ts';
 import { typeKey } from './codegen/names.ts';
 
 function resolveTypeRefArea(areaIdent: { readonly name: string } | undefined, typeName: string, scopeArea: AreaEnv): string | undefined {
-  return areaIdent?.name ?? scopeArea.types.get(typeName)?.area ?? scopeArea.importedTypes.get(typeName)?.area;
+  return (
+    areaIdent?.name ??
+    scopeArea.types.get(typeName)?.area ??
+    scopeArea.importedTypes.get(typeName)?.area ??
+    scopeArea.mixins?.get(typeName)?.area ??
+    scopeArea.importedMixins?.get(typeName)?.area
+  );
 }
 
 export function collectTypeExprRefs(te: TypeExpr, scopeArea: AreaEnv, enqueueKey: (key: string) => void): void {
@@ -48,7 +55,11 @@ export function collectDeclTypeExprRefs(decl: Decl, scopeArea: AreaEnv, enqueueK
     case 'RecordDecl':
     case 'AtomDecl':
     case 'EntityDecl':
+    case 'MixinDecl':
       for (const f of decl.fields) collectTypeExprRefs(f.type, scopeArea, enqueueKey);
+      if ('mixins' in decl && decl.mixins !== undefined) {
+        for (const m of decl.mixins) collectTypeExprRefs(m.target, scopeArea, enqueueKey);
+      }
       return;
     case 'TypeDecl':
       if (decl.def.kind === 'alias') {
@@ -218,8 +229,19 @@ export function computeReachableUsedTypes(program: ProgramEnv, seeds: readonly U
       const aName = k.slice(0, sep);
       const tName = k.slice(sep + 2);
       const owner = program.areas.get(aName);
-      const te = owner?.types.get(tName);
-      if (owner === undefined || te === undefined) continue;
+      if (owner === undefined) continue;
+      for (const edge of collectAreaPubDeclsAndMixinEdges(owner).mixinEdges) {
+        if (edge.hostKey !== k) continue;
+        const targetArea = resolveTypeRefArea(edge.targetArea !== undefined ? { name: edge.targetArea } : undefined, edge.targetName, owner);
+        if (targetArea !== undefined) enqueueKey(typeKey(targetArea, edge.targetName));
+      }
+      const mixinDecl = owner.mixins?.get(tName)?.decl;
+      if (mixinDecl !== undefined) collectDeclTypeExprRefs(mixinDecl, owner, enqueueKey);
+      if (owner.views?.has(tName)) {
+        for (const tk of collectTransitiveViewTypeKeys(owner, program, tName)) enqueueKey(tk);
+      }
+      const te = owner.types.get(tName);
+      if (te === undefined) continue;
       ensureType(te.semType);
       if (te.decl.kind !== 'enum_sub') collectDeclTypeExprRefs(te.decl, owner, enqueueKey);
     }

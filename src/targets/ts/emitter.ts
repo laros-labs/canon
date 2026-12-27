@@ -1,9 +1,10 @@
 import type { CanonEmitter } from '../../core/emitter.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { getTransitiveDepsInOrder, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrExpr } from '../../core/ir/types.ts';
 import { emitActionRuntimeFunctions, emitActionTypesAndStepResult } from './codegen/actions.ts';
 import { emitArbitraries } from './codegen/arbitraries.ts';
+import { emitTsOracleViewItems } from './codegen/const-view-emit.ts';
 import { collectReferencedIdents, type CompileContext, type TemporalEntry } from './codegen/context.ts';
 import { emitCreateImportedStatesFn, emitImportedReadHelper, emitImportedStateTypes } from './codegen/imported-state.ts';
 import { emitLawEvaluators } from './codegen/laws.ts';
@@ -83,7 +84,31 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
   emitArbitraries(tailLines, orderedTypes, irArea.actions, baseCtx, localAtoms, assumes.length > 0);
 
   // Tree-shake unexported imported types/rules and unexported runtime helpers to satisfy --noUnusedLocals
-  const typeItems = buildTypeDeclItems(orderedTypes, baseCtx);
+  const existingTypeKeys = new Set(orderedTypes.map(td => `${td.areaName}::${td.origName}`));
+  const depQueue: AreaEnv[] = [...getTransitiveDepsInOrder(area, program)];
+  for (const imp of area.importedTypes.values()) {
+    const owner = program.areas.get(imp.area);
+    if (owner !== undefined) depQueue.push(owner);
+  }
+  const seenDepNames = new Set<string>([area.areaName]);
+  const oracleViews = [...(irArea.views ?? [])];
+  while (depQueue.length > 0) {
+    const dep = depQueue.shift()!;
+    if (seenDepNames.has(dep.areaName)) continue;
+    seenDepNames.add(dep.areaName);
+    oracleViews.push(...(getOrLowerArea(dep, program).views ?? []));
+    for (const sub of getTransitiveDepsInOrder(dep, program)) {
+      if (!seenDepNames.has(sub.areaName)) depQueue.push(sub);
+    }
+    for (const imp of dep.importedTypes.values()) {
+      const owner = program.areas.get(imp.area);
+      if (owner !== undefined && !seenDepNames.has(owner.areaName)) depQueue.push(owner);
+    }
+  }
+  const viewItems = emitTsOracleViewItems(oracleViews, baseCtx, existingTypeKeys);
+  const viewTypeItems = viewItems.filter(it => !it.name.startsWith('fn_project_'));
+  const viewFnItems: TreeShakableItem[] = viewItems.filter(it => it.name.startsWith('fn_project_'));
+  const typeItems = [...buildTypeDeclItems(orderedTypes, baseCtx), ...viewTypeItems];
   const ruleItems: TreeShakableItem[] = rulesToEmit.map(r => ({
     exported: r.exportedName !== null,
     name: r.fnName,
@@ -99,7 +124,7 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     name: h.name,
     lines: h.lines,
   }));
-  const allItems: TreeShakableItem[] = [...typeItems, ...refHelperItems, ...ruleItems, ...queryItems];
+  const allItems: TreeShakableItem[] = [...typeItems, ...refHelperItems, ...viewFnItems, ...ruleItems, ...queryItems];
   const kept = new Array<boolean>(allItems.length).fill(false);
   const usedIdents = collectReferencedIdents([...compareLines, ...stateTypeLines, ...initLines, ...tailLines].join('\n'));
   for (let i = 0; i < allItems.length; i++) {

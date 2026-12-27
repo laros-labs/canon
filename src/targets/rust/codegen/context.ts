@@ -247,6 +247,10 @@ export interface RsCompileContext {
   readonly usedNames: Set<string>;
   readonly anonRecords?: ReadonlyMap<string, { readonly key: string; readonly name: string; readonly fields: readonly { readonly name: string; readonly type: SemType }[] }>;
   readonly entityTables?: ReadonlyMap<string, { readonly field: string; readonly rowType: string }>;
+  /** Fielded `atom` lookup tables stored on `<Area>State` (`atom_<name>: BTreeMap<String, <Atom>Row>`). */
+  readonly atomFieldTables?: ReadonlyMap<string, { readonly field: string; readonly rowType: string }>;
+  /** Optional entity-row lookup map parameter names for views projecting entity handles via child views. */
+  readonly viewEntityRowTables?: ReadonlyMap<string, string>;
   readonly entityTypes?: ReadonlyMap<string, SemType>;
 }
 

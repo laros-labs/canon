@@ -14,10 +14,17 @@ import { formatCodecOpts } from './area.ts';
 import { CommentCursor, appendComments, suffixTrailing } from './comments.ts';
 import { formatExpr, formatTypeExpr } from './expr.ts';
 
-function formatRecGenericHeader(kw: string, name: string, isRec?: boolean, typeParams?: readonly IdentNode[], maxDepth?: IntNode): string {
+function formatRecGenericHeader(
+  kw: string,
+  name: string,
+  isRec?: boolean,
+  typeParams?: readonly IdentNode[],
+  maxDepth?: IntNode,
+  maxDepthRef?: IdentNode,
+): string {
   const rec = isRec ? 'rec ' : '';
   const tp = typeParams !== undefined && typeParams.length > 0 ? `<${typeParams.map(t => t.name).join(', ')}>` : '';
-  const dep = maxDepth !== undefined ? ` depth ${maxDepth.raw}` : '';
+  const dep = maxDepth !== undefined ? ` depth ${maxDepth.raw}` : maxDepthRef !== undefined ? ` depth ${maxDepthRef.name}` : '';
   return `${rec}${kw} ${name}${tp}${dep}`;
 }
 
@@ -114,7 +121,7 @@ function formatFieldDeclLine(f: FieldDecl, indent: string): string {
 }
 
 export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
-  const head = formatRecGenericHeader('record', d.name.name, d.isRec, d.typeParams, d.maxDepth);
+  const head = formatRecGenericHeader('record', d.name.name, d.isRec, d.typeParams, d.maxDepth, d.maxDepthRef);
   const whereSuffix = d.where !== undefined ? ` where ${formatExpr(d.where, '', cc)}` : '';
   if (d.fields.length === 0 && (d.mixins === undefined || d.mixins.length === 0) && d.restField === undefined) {
     const codecSuffix = d.codecOpts !== undefined ? ` codec ${formatCodecOpts(d.codecOpts, '', cc)}` : '';
@@ -148,7 +155,7 @@ export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
   if (d.def.kind === 'opaque') {
     return `opaque type ${d.name.name}`;
   }
-  const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth);
+  const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth, d.maxDepthRef);
   if (d.def.kind === 'union') {
     const formatVariant = (v: (typeof d.def.variants)[number]): string => {
       if (v.namedFields !== undefined) {
@@ -208,7 +215,7 @@ export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
 }
 
 export function formatAtomDecl(d: AtomDecl, cc: CommentCursor): string {
-  const b = d.bound !== undefined ? ` bound ${d.bound.raw}` : '';
+  const b = d.bound !== undefined ? ` bound ${d.bound.raw}` : d.boundRef !== undefined ? ` bound ${d.boundRef.name}` : '';
   if (!d.hasBraces && d.fields.length === 0) {
     return `atom ${d.name.name}${b}`;
   }
@@ -226,8 +233,12 @@ export function formatAtomDecl(d: AtomDecl, cc: CommentCursor): string {
 }
 
 export function formatEntityDecl(d: EntityDecl, cc: CommentCursor): string {
-  const b = d.bound !== undefined ? ` bound ${d.bound.raw}` : '';
+  const b = d.bound !== undefined ? ` bound ${d.bound.raw}` : d.boundRef !== undefined ? ` bound ${d.boundRef.name}` : '';
   const lines = [`entity ${d.name.name}${b} {`];
+  for (const m of d.mixins ?? []) {
+    appendComments(lines, cc.takeLeading(m.span.start.offset), '  ');
+    lines.push(suffixTrailing(`  ...${formatTypeExpr(m.target, '  ')}`, cc.takeSameLineTrailing(m.span.end.line)));
+  }
   for (const f of d.fields) {
     appendComments(lines, cc.takeLeading(f.span.start.offset), '  ');
     const ghostPrefix = f.isGhost ? 'ghost ' : '';
@@ -251,7 +262,12 @@ export function formatEntityDecl(d: EntityDecl, cc: CommentCursor): string {
   }
   for (const ac of d.acyclics ?? []) {
     appendComments(lines, cc.takeLeading(ac.span.start.offset), '  ');
-    const hops = ac.maxHops !== undefined ? ` (max_hops: ${ac.isNegative ? '-' : ''}${ac.maxHops.raw})` : '';
+    const hops =
+      ac.maxHops !== undefined
+        ? ` (max_hops: ${ac.isNegative ? '-' : ''}${ac.maxHops.raw})`
+        : ac.maxHopsRef !== undefined
+          ? ` (max_hops: ${ac.maxHopsRef.name})`
+          : '';
     lines.push(suffixTrailing(`  acyclic ${ac.field.name}${hops}`, cc.takeSameLineTrailing(ac.span.end.line)));
   }
   appendComments(lines, cc.takeLeading(d.span.end.offset), '  ');

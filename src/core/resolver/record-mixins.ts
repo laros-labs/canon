@@ -20,21 +20,26 @@ import {
   type RecordWhereClause,
   type SemType,
 } from '../types.ts';
+import {
+  checkRecordSpreadTarget,
+  lookupNamedMixin,
+  resolveSingleMixin,
+  type SharedMixinCycleState,
+} from '../checker/mixins-check.ts';
 import { withTypeParams } from './generics.ts';
-import { resolveRecordRestField } from './record-rest.ts';
+import { emitRecordDeclDiag, resolveRecordRestField } from './record-rest.ts';
 
 export interface MixinRefNode {
   readonly target: TypeExpr;
   readonly span: Span;
 }
 
-export interface MixinResolutionState {
+export interface MixinResolutionState extends SharedMixinCycleState {
   readonly resolvedRecords: Set<string>;
-  readonly activeRecords: Set<string>;
 }
 
 export function createMixinResolutionState(): MixinResolutionState {
-  return { resolvedRecords: new Set(), activeRecords: new Set() };
+  return { resolvedRecords: new Set(), activeRecords: new Set(), activeMixins: new Set(), resolvedMixins: new Set() };
 }
 
 function recordKey(areaName: string, recordName: string): string {
@@ -94,6 +99,25 @@ function resolveMixinTarget(
   state: MixinResolutionState,
   diags: Diagnostic[],
 ): ResolvedMixinTarget | undefined {
+  const mixinInfo = lookupNamedMixin(mix.target, area, program);
+  if (mixinInfo !== null) {
+    const mKey = `${mixinInfo.targetArea.areaName}::${mixinInfo.info.name}`;
+    if (state.activeMixins.has(mKey)) {
+      emitRecordDeclDiag(diags, area, 'E332', mix.span, `Cyclic mixin spread involving "${mixinInfo.info.name}" in ${ownerLabel}.`);
+      return undefined;
+    }
+    if (mixinInfo.targetArea === area && !state.resolvedMixins.has(mKey)) {
+      resolveSingleMixin(mixinInfo.info, area, program, (te, ds) => resolveTypeExpr(area, program, te, ds), diags, state);
+    }
+    const flatFields = checkRecordSpreadTarget(mix.target, ownerLabel, area, program, diags);
+    if (flatFields === null) return undefined;
+    return {
+      record: { kind: 'record', area: mixinInfo.targetArea.areaName, name: mixinInfo.info.name, fields: flatFields },
+      whereClauses: [],
+      hasRefinedAlias: false,
+    };
+  }
+
   const namedInfo = lookupNamedTargetDecl(area, program, mix.target);
   if (namedInfo !== undefined) {
     const u = unwrapType(namedInfo.semType);
@@ -102,20 +126,17 @@ function resolveMixinTarget(
     const createsCycle = isRecord && state.activeRecords.has(key);
     const verdict = checkRecordMixin(isRecord, createsCycle, false);
     if (verdict === 'mixin_reject_non_record') {
-      addDiag(
+      emitRecordDeclDiag(
         diags,
+        area,
         'E331',
-        fileForSpan(area, mix.span),
         mix.span,
         `Mixin target "${namedInfo.name}" in ${ownerLabel} must be a record, got ${formatSemType(namedInfo.semType)}.`,
-        { area: area.areaName },
       );
       return undefined;
     }
     if (verdict === 'mixin_reject_cycle') {
-      addDiag(diags, 'E332', fileForSpan(area, mix.span), mix.span, `Cyclic record mixin involving "${namedInfo.name}" in ${ownerLabel}.`, {
-        area: area.areaName,
-      });
+      emitRecordDeclDiag(diags, area, 'E332', mix.span, `Cyclic record mixin involving "${namedInfo.name}" in ${ownerLabel}.`);
       return undefined;
     }
     if (namedInfo.targetArea === area && namedInfo.decl !== undefined && !state.resolvedRecords.has(key)) {

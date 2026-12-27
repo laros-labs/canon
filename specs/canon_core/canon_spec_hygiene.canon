@@ -2,6 +2,8 @@ canon 0.9
 
 fragment area canon_guardrails
 
+use canon_core::CloneScanMode
+
 pub enum SpecStrictnessProfile = strictness_standard | strictness_warn | strictness_strict
 
 pub enum SpecHygieneMode = hygiene_off | hygiene_warn | hygiene_error
@@ -175,4 +177,97 @@ law live_classify_example_hygiene_matches [pure]
 {
   for any ol: Bool, os: Bool, st: Bool, zs: Bool, op: Bool, cw: Bool, zm: Bool:
     live_classify_example_hygiene(ol, os, st, zs, op, cw, zm) == classify_example_hygiene(ol, os, st, zs, op, cw, zm)
+}
+
+pub enum HygienePreset = preset_none | preset_progressive | preset_full | preset_strict
+
+pub record ResolvedHygienePresetModes {
+  spec_strictness: SpecStrictnessProfile
+  code_strictness: SpecStrictnessProfile
+  unused_pub: SpecHygieneMode
+  progressive_bands: Bool
+  clone_mode: CloneScanMode
+}
+
+pub rule resolve_hygiene_preset_modes(preset: HygienePreset?, spec_ov: SpecStrictnessProfile?, code_ov: SpecStrictnessProfile?, unused_pub_ov: SpecHygieneMode?, has_codegen_family: Bool) -> ResolvedHygienePresetModes
+  because "Hygiene presets supply defaults (omitted: standard/standard/off/true/clone_progressive; none: off/off/off/false/clone_off; progressive: warn/warn/warn-if-codegen/true/clone_progressive; full: warn/warn/warn-if-codegen/false/clone_all; strict: strict/strict/error-if-codegen/false/clone_all), and explicit per-key overrides always win."
+  = { spec_strictness: unwrap_or(spec_ov, match preset {
+    | none => strictness_standard
+    | some(preset_none) => strictness_standard
+    | some(preset_progressive) => strictness_warn
+    | some(preset_full) => strictness_warn
+    | some(preset_strict) => strictness_strict
+  }), code_strictness: unwrap_or(code_ov, match preset {
+    | none => strictness_standard
+    | some(preset_none) => strictness_standard
+    | some(preset_progressive) => strictness_warn
+    | some(preset_full) => strictness_warn
+    | some(preset_strict) => strictness_strict
+  }), unused_pub: unwrap_or(unused_pub_ov, if not has_codegen_family then hygiene_off else match preset {
+    | none => hygiene_off
+    | some(preset_none) => hygiene_off
+    | some(preset_progressive) => hygiene_warn
+    | some(preset_full) => hygiene_warn
+    | some(preset_strict) => hygiene_error
+  }), progressive_bands: match preset {
+    | none => true
+    | some(preset_progressive) => true
+    | some(preset_none) => false
+    | some(preset_full) => false
+    | some(preset_strict) => false
+  }, clone_mode: match preset {
+    | none => clone_progressive
+    | some(preset_none) => clone_off
+    | some(preset_progressive) => clone_progressive
+    | some(preset_full) => clone_all
+    | some(preset_strict) => clone_all
+  } }
+
+example "hygiene preset resolution with explicit overrides"
+  because "Verify preset defaults (omitted, none, progressive, full, strict with and without codegen families) and explicit per-key override precedence."
+{
+  let omit_p = resolve_hygiene_preset_modes(none, none, none, none, true)
+  expect omit_p.spec_strictness == strictness_standard
+  expect omit_p.unused_pub == hygiene_off
+  expect omit_p.progressive_bands == true
+  expect omit_p.clone_mode == clone_progressive
+  let none_p = resolve_hygiene_preset_modes(some(preset_none), none, none, none, true)
+  expect none_p.spec_strictness == strictness_standard
+  expect none_p.code_strictness == strictness_standard
+  expect none_p.unused_pub == hygiene_off
+  expect none_p.progressive_bands == false
+  expect none_p.clone_mode == clone_off
+  let prog_ov = resolve_hygiene_preset_modes(some(preset_progressive), none, some(strictness_standard), none, true)
+  expect prog_ov.spec_strictness == strictness_warn
+  expect prog_ov.code_strictness == strictness_standard
+  expect prog_ov.unused_pub == hygiene_warn
+  expect prog_ov.progressive_bands == true
+  expect prog_ov.clone_mode == clone_progressive
+  let full_p = resolve_hygiene_preset_modes(some(preset_full), none, none, none, true)
+  expect full_p.spec_strictness == strictness_warn
+  expect full_p.code_strictness == strictness_warn
+  expect full_p.unused_pub == hygiene_warn
+  expect full_p.progressive_bands == false
+  expect full_p.clone_mode == clone_all
+  let st_cg = resolve_hygiene_preset_modes(some(preset_strict), none, none, none, true)
+  expect st_cg.spec_strictness == strictness_strict
+  expect st_cg.code_strictness == strictness_strict
+  expect st_cg.unused_pub == hygiene_error
+  expect st_cg.progressive_bands == false
+  expect st_cg.clone_mode == clone_all
+  let st_no_cg = resolve_hygiene_preset_modes(some(preset_strict), none, none, none, false)
+  expect st_no_cg.spec_strictness == strictness_strict
+  expect st_no_cg.code_strictness == strictness_strict
+  expect st_no_cg.unused_pub == hygiene_off
+  let st_ov = resolve_hygiene_preset_modes(some(preset_strict), some(strictness_standard), none, some(hygiene_warn), true)
+  expect st_ov.spec_strictness == strictness_standard
+  expect st_ov.code_strictness == strictness_strict
+  expect st_ov.unused_pub == hygiene_warn
+}
+
+law live_resolve_hygiene_preset_modes_matches [pure]
+  because "Live resolveEffectiveHygienePreset matches resolve_hygiene_preset_modes across all presets, overrides, and codegen-family flags."
+{
+  for any p: HygienePreset?, s: SpecStrictnessProfile?, c: SpecStrictnessProfile?, u: SpecHygieneMode?, cg: Bool:
+    live_resolve_hygiene_preset_modes(p, s, c, u, cg) == resolve_hygiene_preset_modes(p, s, c, u, cg)
 }

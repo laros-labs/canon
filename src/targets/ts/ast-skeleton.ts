@@ -37,9 +37,9 @@ export interface SimilaritySearchOptions {
 const DEFAULT_MIN_NODES = 25;
 const DEFAULT_MIN_SIMILARITY = 0.75;
 const DEFAULT_MIN_SIZE_RATIO = 0.65;
-const SHINGLE_WIDTH = 4;
+export const SHINGLE_WIDTH = 4;
 
-function isNestedFunctionNode(node: ts.Node): boolean {
+export function isNestedFunctionNode(node: ts.Node): boolean {
   return ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node);
 }
 
@@ -168,7 +168,7 @@ function extractSingleReturn(stmt: ts.Statement): ts.Expression | null {
   return null;
 }
 
-function collectSkeletonTokens(body: ts.ConciseBody, sf?: ts.SourceFile): readonly string[] {
+export function collectSkeletonTokens(body: ts.Node, sf?: ts.SourceFile): readonly string[] {
   const tokens: string[] = [];
   const visitExpr = (node: ts.Node, negated = false): void => {
     const u = unwrapParens(node);
@@ -297,7 +297,7 @@ function collectSkeletonTokens(body: ts.ConciseBody, sf?: ts.SourceFile): readon
   return tokens;
 }
 
-function extractNamedFunctionTarget(
+export function extractNamedFunctionTarget(
   node: ts.Node,
   sf: ts.SourceFile,
 ): { readonly name: string; readonly paramCount: number; readonly body: ts.ConciseBody } | null {

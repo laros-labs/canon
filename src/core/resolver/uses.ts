@@ -161,6 +161,35 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
         );
       }
 
+      const importNamedEntry = <T extends { readonly isPub: boolean }>(
+        label: string,
+        entry: T | undefined,
+        localMap: ReadonlyMap<string, T> | undefined,
+        importedMap: Map<string, T> | undefined,
+      ): void => {
+        if (entry === undefined) return;
+        resolvedAny = true;
+        if (crossPkg && !entry.isPub) {
+          addDiag(diags, 'E201', useFile, sym.span, `${label} "${sym.name}" in area "${targetAreaName}" is private.`, {
+            area: area.areaName,
+          });
+        } else if (localMap?.has(sym.name) || importedMap?.has(sym.name)) {
+          addDiag(
+            diags,
+            'E202',
+            useFile,
+            sym.span,
+            `Imported ${label.toLowerCase()} "${sym.name}" conflicts with an existing declaration in scope.`,
+            { area: area.areaName },
+          );
+        } else {
+          importedMap?.set(sym.name, entry);
+        }
+      };
+
+      importNamedEntry('Const', targetArea.consts?.get(sym.name), area.consts, area.importedConsts);
+      importNamedEntry('Mixin', targetArea.mixins?.get(sym.name), area.mixins, area.importedMixins);
+
       if (!resolvedAny) {
         addDiag(diags, 'E201', useFile, sym.span, `Symbol "${sym.name}" does not exist in area "${targetAreaName}".`, {
           area: area.areaName,

@@ -10,7 +10,10 @@ Configure semantic code hygiene under `[hygiene]` in `canon.toml`:
 
 ```toml
 [hygiene]
-code_strictness = "warn"         # "standard" | "warn" | "strict"
+preset = "progressive"           # "none" | "progressive" | "full" | "strict"
+clone_mode = "progressive"       # "progressive" (default) | "all" | "off"
+clone_steps = [80, 70, 60, 50]   # descending node ladder (default floor 50)
+near_clone_pct = 80              # default near-clone similarity (100 = exact-only)
 policy_shadow = "warn"           # W534 override ("off" | "warn" | "error")
 adapter_honesty = "error"        # W535 override ("off" | "warn" | "error")
 code_islands = "warn"            # W536 override ("off" | "warn" | "error")
@@ -23,10 +26,11 @@ ratchet_file = ".canon/hygiene-ratchet.json"
 deny = ["W534", "W535"]
 ```
 
-- `code_strictness = "standard"` disables `W534`–`W537` unless an individual check override enables one.
-- `code_strictness = "warn"` enables `W534`–`W537` as warnings.
-- `code_strictness = "strict"` promotes `W534`–`W537` to errors.
-- Per-check overrides (`policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`) override `code_strictness`, and `deny` promotes listed diagnostic codes to errors consistently across plain `canon check`, `--ratchet`, config `ratchet_file`, and `--ratchet-update`.
+- `preset = "none"` disables all hygiene checks (including progressive clones and `W514`) unless explicitly overridden.
+- `preset = "progressive"` enables `W528`–`W537` as warnings with progressive band scanning (`W514`: `[1000, 800, 700, 600]`, `W515`: `[80, 70, 60, 50]` down to `50` with low-entropy template filtering, `W536` twins: `[95, 88, 80]`, `W537` unrolled test groups: `[6, 4, 3]`) and `unused_pub = "warn"` when codegen is configured.
+- `preset = "full"` disables progressive banding and scans the full floor immediately as warnings.
+- `preset = "strict"` disables progressive banding and promotes checks and `unused_pub` to errors.
+- Per-check overrides (`policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`) override `preset`/`code_strictness`, and `deny` promotes listed diagnostic codes to errors consistently across plain `canon check`, `--ratchet`, config `ratchet_file`, and `--ratchet-update`.
 - `code_hygiene_allowlist` accepts `<file>::<symbol>`, `<code>|<file>::<symbol>`, or `<code>|<file>` entries.
 
 Pillar 5 contract hygiene is configured under `[codegen.<family>]` (`unused_pub = "off" | "warn" | "error"`, `caller_roots`, `unused_pub_ignore_areas`) and `[hygiene]` (`generated_type_clones`, `generated_member_clones`, `contract_allowlist`).

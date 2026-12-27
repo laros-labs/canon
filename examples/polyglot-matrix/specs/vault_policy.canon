@@ -1,0 +1,175 @@
+canon 0.10
+
+area vault_policy
+  imports only shared_wire
+
+use shared_wire::{ AccessCap, AuditBase, B64Blob, B64UrlBlob, DIGEST_BYTES, FEE_RATE, HexDigest, HttpCode, RawBlob, RawPayload, TaggedNote, Tier, TreeNode, TrustLevel, WireEvent, can_read_tier, tier_rank }
+
+pub opaque type ExternalHandle
+
+pub type PositiveCents = Int where self > 0
+
+pub type VaultName = String(len: 1..64, alphabet: ascii_printable)
+
+pub type OwnerEmail = String(format: email)
+
+pub record Envelope<T> {
+  id: String
+  payload: T
+}
+
+pub rule effective_fee(gross: Decimal(18, 4)) -> Decimal(18, 4)
+  because "Computes fee rounded half-even at 4 decimal places."
+  = match fit_decimal(round_decimal(gross * FEE_RATE, 4, half_even), 18, 4) {
+    | ok(let v) => v
+    | err(_) => 0.0000
+  }
+
+pub rule sum_amounts(items: List<Decimal(18, 4)>, init: Decimal(18, 4)) -> Decimal(18, 4)
+  because "Sums decimal ledger entries cleanly."
+  = list_fold(items, init, fn(acc, x) => match fit_decimal(acc + x, 18, 4) {
+    | ok(let v) => v
+    | err(_) => acc
+  })
+
+pub rule describe_tiers(roles: Set<Tier>, t: Tier) -> Int by priority
+  because "Scores a role set using Maranget subset binders and exact set patterns."
+{
+  skip when size(roles) == 0
+  because "Empty role set has zero privilege score."
+  when match by priority roles {
+    | {staff, admin} => true
+    | _ => false
+  } => 100
+  when match by priority t {
+    | in Elevated => true
+    | _ => false
+  } => 50
+  otherwise => tier_rank(t) * 10
+}
+
+pub rule is_digest_after(a: Bytes, b: Bytes) -> Bool
+  because "Orders digests using unsigned lexicographic byte semantics."
+  = a > b
+
+pub rule tag_digest(prefix: Bytes) -> Bytes
+  because "Prepends a prefix to the shared canonical digest constant."
+  = bytes_concat(prefix, DIGEST_BYTES)
+
+pub rule window_active(now: Timestamp, win: Interval<Timestamp>) -> Bool
+  because "Checks whether a timestamp lies inside the active window."
+  = interval_contains_elem(win, now)
+
+pub rule active_positive_names(xs: List<Int>) -> List<Int>
+  because "Demonstrates pipe operator and list combinators."
+  = xs |> list_filter(fn(x) => x > 0) |> list_map(fn(x) => x + 1)
+
+pub rule b64_blob_echo(b: B64Blob) -> B64Blob
+  because "Exercises base64 bytes_encoding from shared_wire."
+  = b
+
+pub rule b64url_blob_echo(b: B64UrlBlob) -> B64UrlBlob
+  because "Exercises base64url bytes_encoding from shared_wire."
+  = b
+
+pub rule audit_actor(a: AuditBase) -> String
+  because "Exercises open-record rest field AuditBase from shared_wire."
+  = a.actor_id
+
+pub rule tagged_note_label(n: TaggedNote) -> String
+  because "Exercises record-spread mixin TaggedNote from shared_wire."
+  = n.label
+
+pub rule tree_is_leaf(t: TreeNode) -> Bool
+  because "Exercises bounded recursive TreeNode from shared_wire."
+  = match t {
+    | leaf { .. } => true
+    | branch { .. } => false
+  }
+
+pub rule raw_payload_tag(p: RawPayload) -> String
+  because "Exercises untagged union RawPayload from shared_wire."
+  = match p {
+    | raw_int(_) => "int"
+    | raw_str(_) => "str"
+  }
+
+pub rule http_status_code(c: HttpCode) -> Int
+  because "Exercises value_of on an integer-backed enum."
+  = value_of(c)
+
+pub rule duration_roundtrip_ms(ms: Int(min: 0, max: 86400000)) -> Int
+  because "Exercises Duration construction with duration_of and extraction with ticks_of."
+  = ticks_of(duration_of(ms))
+
+pub rule sort_dedup_scores(xs: List<Int>) -> List<Int>
+  because "Exercises list_dedup_by and list_sort_by with desc ordering."
+  = list_sort_by(list_dedup_by(xs, fn(x) => x), fn(x) => desc(x))
+
+pub rule group_by_parity(xs: List<Int>) -> Map<Int, List<Int>>
+  because "Exercises list_group_by."
+  = list_group_by(xs, fn(x) => x mod 2)
+
+pub rule comprehension_squares(xs: List<Int>) -> List<Int>
+  because "Exercises list comprehension syntax."
+  = [x * x for x in xs where x > 0]
+
+pub rule comprehension_tags(xs: List<Int>) -> Set<Int>
+  because "Exercises set comprehension syntax."
+  = {x for x in xs where x >= 0}
+
+pub rule join_all_caps(caps: Set<AccessCap>) -> AccessCap
+  because "Exercises join_over across a partial lattice set."
+  = join_over(c in caps: c)
+
+pub rule raw_blob_echo(b: RawBlob) -> RawBlob
+  because "Exercises raw bytes_encoding including non-UTF-8 sequences."
+  = b
+
+law fee_non_negative_for_non_negative_gross [pure]
+  because "Pure law checking effective_fee stays non-negative for non-negative gross inputs."
+{
+  for any g: Decimal(18, 4):
+    (g >= 0.0000) implies (effective_fee(g) >= 0.0000)
+}
+
+pub rule label_non_empty(s: String) -> Bool
+  because "Normalizes label presence check for sweep testing."
+  = len(s) >= 0
+
+sweep label_sweep on label_non_empty
+  because "Sweeps label_non_empty under letter_case perturbations."
+{
+  seeds ["VaultAlpha"]
+  axes [letter_case]
+  expect (s, v, o): o == true
+}
+
+pub rule build_tier_map(flag: Bool) -> Map<Tier, Int>
+  because "Builds a deterministic tier weight map."
+  = if flag then map_of([guest -> 1, staff -> 2, admin -> 3]) else map_of([guest -> 0])
+
+pub rule authorize_event(viewer: Tier, required: Tier, ev: WireEvent) -> Bool
+  because "Combines cross-area authorization with tagged union inspection."
+  = can_read_tier(viewer, required) and (match ev {
+    | ping => true
+    | charged { let amount, .. } => amount >= 0.0000
+  })
+
+pub rule lattice_join_cap(a: AccessCap, b: AccessCap) -> AccessCap
+  because "Joins two partial-lattice capability flags."
+  = join(a, b)
+
+pub rule trust_promoted(a: TrustLevel, b: TrustLevel) -> TrustLevel
+  because "Returns the higher trust level along the total lattice."
+  = max(a, b)
+
+pub grid fee_waived(tier: Tier, trusted: Bool) -> Bool
+  because "Admins and verified non-guests receive fee waivers."
+{
+  | tier  | trusted | => waived |
+  | admin | _       | => true   |
+  | staff | true    | => true   |
+  | staff | false   | => false  |
+  | guest | _       | => false  |
+}

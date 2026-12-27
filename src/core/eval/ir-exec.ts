@@ -31,6 +31,14 @@ export function evalIrExpr(
   if (depth > 256) throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
   const ev = (e: IrExpr, nextEnv: ReadonlyMap<string, CanonValue> = env, hint?: SemType): CanonValue =>
     evalIrExpr(e, nextEnv, irArea, area, program, selfVal, depth, stateReader, hint);
+  const assertRecordWhere = (recSem: Extract<SemType, { kind: 'record' }>, recVal: CanonValue): void => {
+    if (recSem.where === undefined) return;
+    const ownerArea = (recSem.area !== undefined ? program.areas.get(recSem.area) : undefined) ?? area;
+    const ok = evalPureExpr(recSem.where, new Map(), ownerArea, program, recVal, depth + 1, { kind: 'bool' }, stateReader);
+    if (ok.kind !== 'bool' || !ok.value) {
+      throw new EvalAbortError(`Record "${recSem.name ?? '<anon>'}" violates its where invariant.`);
+    }
+  };
 
   switch (expr.kind) {
     case 'unit':
@@ -94,13 +102,7 @@ export function evalIrExpr(
           if (val !== undefined) fields.push({ name: k, value: val });
         }
         const recVal: CanonValue = { kind: 'record', ...(recHint.name !== undefined ? { typeName: recHint.name } : {}), fields };
-        if (recHint.where !== undefined) {
-          const ownerArea = (recHint.area !== undefined ? program.areas.get(recHint.area) : undefined) ?? area;
-          const ok = evalPureExpr(recHint.where, new Map(), ownerArea, program, recVal, depth + 1, { kind: 'bool' }, stateReader);
-          if (ok.kind !== 'bool' || !ok.value) {
-            throw new EvalAbortError(`Record "${recHint.name ?? '<anon>'}" violates its where invariant.`);
-          }
-        }
+        assertRecordWhere(recHint, recVal);
         return recVal;
       }
       const builtRec: CanonValue = {
@@ -109,13 +111,7 @@ export function evalIrExpr(
         fields: expr.fields.map(f => ({ name: f.name, value: valByField.get(f.name)! })),
       };
       const builtSem = unwrapType(expr.type);
-      if (builtSem.kind === 'record' && builtSem.where !== undefined) {
-        const ownerArea = (builtSem.area !== undefined ? program.areas.get(builtSem.area) : undefined) ?? area;
-        const ok = evalPureExpr(builtSem.where, new Map(), ownerArea, program, builtRec, depth + 1, { kind: 'bool' }, stateReader);
-        if (ok.kind !== 'bool' || !ok.value) {
-          throw new EvalAbortError(`Record "${builtSem.name ?? '<anon>'}" violates its where invariant.`);
-        }
-      }
+      if (builtSem.kind === 'record') assertRecordWhere(builtSem, builtRec);
       return builtRec;
     }
     case 'record_update': {
@@ -137,13 +133,7 @@ export function evalIrExpr(
         ...(target.typeName !== undefined ? { typeName: target.typeName } : {}),
         fields: target.fields.map(f => ({ name: f.name, value: updates.get(f.name) ?? f.value })),
       };
-      if (recSem?.where !== undefined) {
-        const ownerArea = (recSem.area !== undefined ? program.areas.get(recSem.area) : undefined) ?? area;
-        const ok = evalPureExpr(recSem.where, new Map(), ownerArea, program, updatedRec, depth + 1, { kind: 'bool' }, stateReader);
-        if (ok.kind !== 'bool' || !ok.value) {
-          throw new EvalAbortError(`Record "${recSem.name ?? '<anon>'}" violates its where invariant.`);
-        }
-      }
+      if (recSem !== undefined) assertRecordWhere(recSem, updatedRec);
       return updatedRec;
     }
     case 'set_lit':
@@ -178,9 +168,11 @@ export function evalIrExpr(
     }
     case 'tuple_lit':
       return { kind: 'tuple', elements: expr.elements.map(el => ev(el)) };
-    case 'set_comp': {
+    case 'set_comp':
+    case 'list_comp': {
+      const label = expr.kind === 'set_comp' ? 'Set' : 'List';
       const src = ev(expr.iter);
-      if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`Set comprehension source is not List/Set (${src.kind}).`);
+      if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`${label} comprehension source is not List/Set (${src.kind}).`);
       const out: CanonValue[] = [];
       for (const item of src.elements) {
         const nextEnv = new Map(env);
@@ -191,28 +183,13 @@ export function evalIrExpr(
         }
         out.push(ev(expr.expr, nextEnv));
       }
-      return makeCanonSet(out);
+      return expr.kind === 'set_comp' ? makeCanonSet(out) : { kind: 'list', elements: out };
     }
     case 'closure':
       return evalClosureExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'terminal':
     case 'join_over':
       return evalV08BuiltinIrExpr({ expr, env, irArea, area, program, selfVal, depth, stateReader, evalExpr: evalIrExpr });
-    case 'list_comp': {
-      const src = ev(expr.iter);
-      if (src.kind !== 'list' && src.kind !== 'set') throw new EvalAbortError(`List comprehension source is not List/Set (${src.kind}).`);
-      const out: CanonValue[] = [];
-      for (const item of src.elements) {
-        const nextEnv = new Map(env);
-        nextEnv.set(expr.item, item);
-        if (expr.where !== undefined) {
-          const keep = ev(expr.where, nextEnv);
-          if (keep.kind !== 'bool' || !keep.value) continue;
-        }
-        out.push(ev(expr.expr, nextEnv));
-      }
-      return { kind: 'list', elements: out };
-    }
     case 'quantified':
       return evalQuantifiedIrExpr(expr, env, irArea, area, program, selfVal, depth, stateReader, evalIrExpr);
     case 'unary': {

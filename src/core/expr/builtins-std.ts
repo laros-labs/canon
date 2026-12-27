@@ -18,6 +18,26 @@ export function checkStdBuiltin(
   const v06Res = checkV06Builtin(name, args, span, ctx, ops, expectedHint);
   if (v06Res !== undefined) return v06Res;
   const requireArity = (n: number): boolean => requireBuiltinArity(name, args, n, span, ctx, ops);
+  const checkLinearOrdType = (t: SemType, u: SemType, altMsg: string, allowNever: boolean): SemType => {
+    if (u.kind === 'lattice' && u.isPartial) {
+      const suggest = name === 'min' || name === 'min_of' ? (name === 'min' ? 'meet' : 'meet_of') : (name === 'max' ? 'join' : 'join_of');
+      diag(ctx, 'E226', span, `"${name}" cannot be used on partial-order lattice "${u.name}"; use "${suggest}" instead.`);
+      return { kind: 'error' };
+    }
+    if (
+      u.kind !== 'error' &&
+      (!allowNever || u.kind !== 'never') &&
+      u.kind !== 'int' &&
+      !(u.kind === 'refined' && u.base === 'int') &&
+      u.kind !== 'timestamp' &&
+      u.kind !== 'duration' &&
+      u.kind !== 'lattice'
+    ) {
+      diag(ctx, 'E205', span, altMsg);
+      return { kind: 'error' };
+    }
+    return u.kind === 'refined' ? { kind: 'int' } : t;
+  };
 
   const hintUnwrapped = expectedHint !== undefined ? unwrapType(expectedHint) : undefined;
 
@@ -86,27 +106,12 @@ export function checkStdBuiltin(
         return { kind: 'error' };
       }
       const ju = unwrapType(joined);
-      if (ju.kind === 'lattice' && ju.isPartial) {
-        diag(
-          ctx,
-          'E226',
-          span,
-          `"${name}" cannot be used on partial-order lattice "${ju.name}"; use "${name === 'min' ? 'meet' : 'join'}" instead.`,
-        );
-        return { kind: 'error' };
-      }
-      if (
-        ju.kind !== 'error' &&
-        ju.kind !== 'int' &&
-        !(ju.kind === 'refined' && ju.base === 'int') &&
-        ju.kind !== 'timestamp' &&
-        ju.kind !== 'duration' &&
-        ju.kind !== 'lattice'
-      ) {
-        diag(ctx, 'E205', span, `"${name}" requires Int, Timestamp, Duration, or linear lattice values, got ${formatSemType(joined)}.`);
-        return { kind: 'error' };
-      }
-      return ju.kind === 'refined' ? { kind: 'int' } : joined;
+      return checkLinearOrdType(
+        joined,
+        ju,
+        `"${name}" requires Int, Timestamp, Duration, or linear lattice values, got ${formatSemType(joined)}.`,
+        false,
+      );
     }
     case 'min_of':
     case 'max_of': {
@@ -123,34 +128,12 @@ export function checkStdBuiltin(
           ? ops.checkExpr(args[1]!, elemHint, ctx)
           : ops.synthExpr(args[1]!, ctx);
       const targetT = elemHint !== undefined && elemHint.kind !== 'never' ? (lub(elemHint, defT) ?? { kind: 'error' as const }) : defT;
-      const tu = unwrapType(targetT);
-      if (tu.kind === 'lattice' && tu.isPartial) {
-        diag(
-          ctx,
-          'E226',
-          span,
-          `"${name}" cannot be used on partial-order lattice "${tu.name}"; use "${name === 'min_of' ? 'meet_of' : 'join_of'}" instead.`,
-        );
-        return { kind: 'error' };
-      }
-      if (
-        tu.kind !== 'error' &&
-        tu.kind !== 'never' &&
-        tu.kind !== 'int' &&
-        !(tu.kind === 'refined' && tu.base === 'int') &&
-        tu.kind !== 'timestamp' &&
-        tu.kind !== 'duration' &&
-        tu.kind !== 'lattice'
-      ) {
-        diag(
-          ctx,
-          'E205',
-          span,
-          `"${name}" element type must be Int, Timestamp, Duration, or linear lattice, got ${formatSemType(targetT)}.`,
-        );
-        return { kind: 'error' };
-      }
-      return tu.kind === 'refined' ? { kind: 'int' } : targetT;
+      return checkLinearOrdType(
+        targetT,
+        unwrapType(targetT),
+        `"${name}" element type must be Int, Timestamp, Duration, or linear lattice, got ${formatSemType(targetT)}.`,
+        true,
+      );
     }
     case 'size':
     case 'is_empty': {
@@ -165,10 +148,17 @@ export function checkStdBuiltin(
     case 'len': {
       if (!requireArity(1)) return { kind: 'int' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));
-      if (t.kind !== 'error' && t.kind !== 'string' && !(t.kind === 'refined' && t.base === 'string') && t.kind !== 'list') {
-        diag(ctx, 'E205', args[0]!.span, `"len" expects String or List, got ${formatSemType(t)}.`);
+      if (t.kind !== 'error' && t.kind !== 'string' && !(t.kind === 'refined' && t.base === 'string') && t.kind !== 'list' && t.kind !== 'bytes') {
+        diag(ctx, 'E205', args[0]!.span, `"len" expects String, Bytes, or List, got ${formatSemType(t)}.`);
       }
       return { kind: 'int' };
+    }
+    case 'declassify': {
+      if (!requireArity(1)) return { kind: 'error' };
+      if (!ctx.inViewCompute) {
+        diag(ctx, 'E343', span, '"declassify(...)" is only permitted inside a view compute clause with a because "..." rationale.');
+      }
+      return expectedHint !== undefined ? ops.checkExpr(args[0]!, expectedHint, ctx) : ops.synthExpr(args[0]!, ctx);
     }
     case 'contains': {
       if (!requireArity(2)) return { kind: 'bool' };

@@ -5,9 +5,11 @@
  * - `W526` (hand-written `const &[&str]` slices / literal `match` lookup tables)
  */
 
+import { resolvePresetUnusedPubMode } from '../../core/config-hygiene.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
+import { collectTransitiveViewTypeKeys, getViewProjectionSymbols } from '../../core/pub-inventory.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
 import {
@@ -209,7 +211,7 @@ function collectUsedByArea(
       if (inCfgTest) continue;
       if (item.kind === 'use') {
         for (const u of flattenUseTree(item.tree, item.leadingColon)) {
-          const segs = u.fullPath.split('::').filter(Boolean);
+          const segs = u.fullPath.split('::').filter(Boolean).map(s => s.replace(/^r#/, ''));
           const touchesGenDir = segs.some(s => genSegs.has(s)) || u.fullPath.includes('.canon');
           for (const [area, stems] of areaCanonModStems) {
             const bareHit = touchesGenDir && segs.some(s => s === area || s === toSnakeCase(area) || s.includes(toSnakeCase(area)));
@@ -222,7 +224,11 @@ function collectUsedByArea(
         }
       } else if (item.kind === 'fn' && item.hasBody) {
         for (const ref of collectIdentRefs(item.bodyTokens)) {
-          if (ref.path !== undefined || /^[A-Z]/.test(ref.name) || ref.name.startsWith('fn_')) {
+          if (
+            ref.path !== undefined ||
+            /^[A-Z]/.test(ref.name) ||
+            /^(?:fn_|project_|to_wire_|from_wire_|to_json_|from_json_|encode_|decode_)/.test(ref.name)
+          ) {
             nonTestIdents.add(ref.name);
             nonTestIdents.add(normName(ref.name));
           }
@@ -263,8 +269,8 @@ export function analyzeRustContractHygiene(
   const allowSet = new Set(ctx.config.hygiene.contract_allowlist ?? []);
   const { enums, records, pubSymbols, areaCanonModStems } = collectCanonContractSigs(ctx);
 
-  // Pillar 5a: `unused_pub` (`W518` / `E518`)
-  const unusedMode = rsCfg?.unused_pub;
+  // Pillar 5a: `unused_pub` (`W518` / `E518`) — honors `[hygiene].preset` when `unused_pub` is omitted
+  const unusedMode = resolvePresetUnusedPubMode(ctx.config.hygiene, rsCfg !== undefined, rsCfg?.unused_pub);
   if (unusedMode === 'warn' || unusedMode === 'error') {
     const rsMode = unusedMode === 'error' ? 'rs_unused_error' : 'rs_unused_warn';
     const callerRoots = rsCfg?.caller_roots && rsCfg.caller_roots.length > 0 ? rsCfg.caller_roots : ['src'];
@@ -277,7 +283,16 @@ export function analyzeRustContractHygiene(
     const queue: PubSymbolMeta[] = [];
     for (const sym of pubSymbols) {
       const u = usedByArea.get(sym.area);
-      if (u && (u.has(sym.name) || u.has(normName(sym.name)))) queue.push(sym);
+      if (!u) continue;
+      const isView = ctx.program.areas.get(sym.area)?.views?.has(sym.name) === true;
+      const viewProjHit = isView && getViewProjectionSymbols(sym.name).some(alias => u.has(alias) || u.has(normName(alias)));
+      if (u.has(sym.name) || u.has(normName(sym.name)) || viewProjHit) {
+        if (viewProjHit) {
+          u.add(sym.name);
+          u.add(normName(sym.name));
+        }
+        queue.push(sym);
+      }
     }
     const visited = new Set<string>();
     while (queue.length > 0) {
@@ -292,6 +307,21 @@ export function analyzeRustContractHygiene(
         u.add(normName(dep));
         const ds = symByAreaName.get(`${cur.area}::${dep}`);
         if (ds && !visited.has(`${cur.area}::${dep}`)) queue.push(ds);
+      }
+      const ownerArea = ctx.program.areas.get(cur.area);
+      if (ownerArea?.views?.has(cur.name)) {
+        for (const tKey of collectTransitiveViewTypeKeys(ownerArea, ctx.program, cur.name)) {
+          const sep = tKey.indexOf('::');
+          if (sep < 0) continue;
+          const tArea = tKey.slice(0, sep);
+          const tName = tKey.slice(sep + 2);
+          let targetSet = usedByArea.get(tArea);
+          if (!targetSet) { targetSet = new Set(); usedByArea.set(tArea, targetSet); }
+          targetSet.add(tName);
+          targetSet.add(normName(tName));
+          const ds = symByAreaName.get(tKey);
+          if (ds && !visited.has(tKey)) queue.push(ds);
+        }
       }
     }
 
@@ -344,53 +374,65 @@ export function analyzeRustContractHygiene(
       }
     }
 
+    const reportContractClone = (
+      code: 'W525' | 'W526',
+      item: { readonly name: string; readonly span: Parameters<typeof makeRsDiag>[2] },
+      match: { readonly name: string; readonly key: string; readonly upperConst?: string } | undefined,
+      message: string,
+      hint: string,
+      severity: 'warning' | 'error',
+    ): boolean => {
+      if (!match || importedNames.has(normName(match.name))) return false;
+      if (match.upperConst !== undefined && importedNames.has(normName(match.upperConst))) return false;
+      if (isContractAllowlisted(allowSet, file.path, item.name, match.key)) return false;
+      const dg = makeRsDiag(code, file.path, item.span, message, { severity, hint });
+      diags.push(attachContractRatchetKey(dg, `${code}|${file.path}|${item.name}|${match.key}`));
+      return true;
+    };
+
     for (const { item, inCfgTest } of items) {
       if (inCfgTest) continue;
       // W525: hand-written enum/struct duplicating generated Canon contract
       if (checkTypeClones && item.kind === 'enum' && item.variants.length >= 2) {
-        const key = sortedKey(item.variants.map(v => v.name));
-        const match = enumByKey.get(key);
-        if (match && !importedNames.has(normName(match.name)) && !isContractAllowlisted(allowSet, file.path, item.name, match.key)) {
-          const d = makeRsDiag(
+        const match = enumByKey.get(sortedKey(item.variants.map(v => v.name)));
+        if (match) {
+          reportContractClone(
             'W525',
-            file.path,
-            item.span,
+            item,
+            match,
             `Hand-written Rust enum "${item.name}" duplicates generated Canon enum "${match.key}".`,
-            { severity: typeCloneSev, hint: `Import "${match.name}" from the generated .canon.rs module instead.` },
+            `Import "${match.name}" from the generated .canon.rs module instead.`,
+            typeCloneSev,
           );
-          diags.push(attachContractRatchetKey(d, `W525|${file.path}|${item.name}|${match.key}`));
         }
       } else if (checkTypeClones && item.kind === 'struct' && item.structKind === 'named' && item.fields.length >= 2) {
         const fieldNames = item.fields.map(f => f.name).filter((n): n is string => typeof n === 'string');
-        const key = sortedKey(fieldNames);
-        const match = recByKey.get(key);
-        if (match && !importedNames.has(normName(match.name)) && !isContractAllowlisted(allowSet, file.path, item.name, match.key)) {
-          const d = makeRsDiag(
+        const match = recByKey.get(sortedKey(fieldNames));
+        if (match) {
+          reportContractClone(
             'W525',
-            file.path,
-            item.span,
+            item,
+            match,
             `Hand-written Rust struct "${item.name}" duplicates generated Canon record "${match.key}".`,
-            { severity: typeCloneSev, hint: `Import "${match.name}" from the generated .canon.rs module instead.` },
+            `Import "${match.name}" from the generated .canon.rs module instead.`,
+            typeCloneSev,
           );
-          diags.push(attachContractRatchetKey(d, `W525|${file.path}|${item.name}|${match.key}`));
         }
       }
 
       // W526: hand-written `const &[&str]` member slice duplicating Canon enum
       if (checkMemberClones && (item.kind === 'const' || item.kind === 'static') && item.valueText && item.typeText.includes('&str')) {
         const lits = [...item.valueText.matchAll(/"([^"]+)"/g)].map(m => m[1]!);
-        if (lits.length >= 2) {
-          const match = enumByKey.get(sortedKey(lits));
-          if (match && !importedNames.has(normName(match.name)) && !importedNames.has(normName(match.upperConst)) && !isContractAllowlisted(allowSet, file.path, item.name, match.key)) {
-            const d = makeRsDiag(
-              'W526',
-              file.path,
-              item.span,
-              `Hand-written Rust slice "${item.name}" duplicates generated Canon enum "${match.key}".`,
-              { severity: memberCloneSev, hint: `Reuse "${match.upperConst}" from the generated .canon.rs module instead.` },
-            );
-            diags.push(attachContractRatchetKey(d, `W526|${file.path}|${item.name}|${match.key}`));
-          }
+        const match = lits.length >= 2 ? enumByKey.get(sortedKey(lits)) : undefined;
+        if (match) {
+          reportContractClone(
+            'W526',
+            item,
+            match,
+            `Hand-written Rust slice "${item.name}" duplicates generated Canon enum "${match.key}".`,
+            `Reuse "${match.upperConst}" from the generated .canon.rs module instead.`,
+            memberCloneSev,
+          );
         }
       }
 
@@ -431,19 +473,19 @@ export function analyzeRustContractHygiene(
               j = k - 1;
             }
           }
-          if (armLits.length >= 2) {
-            const match = enumByKey.get(sortedKey(armLits));
-            if (match && !importedNames.has(normName(match.name)) && !importedNames.has(normName(match.upperConst)) && !isContractAllowlisted(allowSet, file.path, item.name, match.key)) {
-              const dg = makeRsDiag(
-                'W526',
-                file.path,
-                item.span,
-                `Hand-written match table in "${item.name}" duplicates generated Canon enum "${match.key}".`,
-                { severity: memberCloneSev, hint: `Match directly on "${match.name}" from the generated .canon.rs module.` },
-              );
-              diags.push(attachContractRatchetKey(dg, `W526|${file.path}|${item.name}|${match.key}`));
-              break;
-            }
+          const match = armLits.length >= 2 ? enumByKey.get(sortedKey(armLits)) : undefined;
+          if (
+            match &&
+            reportContractClone(
+              'W526',
+              item,
+              match,
+              `Hand-written match table in "${item.name}" duplicates generated Canon enum "${match.key}".`,
+              `Match directly on "${match.name}" from the generated .canon.rs module.`,
+              memberCloneSev,
+            )
+          ) {
+            break;
           }
         }
       }

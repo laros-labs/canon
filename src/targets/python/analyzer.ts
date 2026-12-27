@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import {
@@ -12,14 +10,21 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
-import { flattenGeneratedLock, GENERATED_LOCK_REL_PATH, parseGeneratedLock } from '../../core/generated-lock.ts';
 import { collectBoundAdapterCandidatePaths } from '../../core/hygiene-canon.ts';
+import { runTargetHygienePipeline } from '../../core/hygiene-pipeline.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { loadWorkspaceGeneratedLockMap } from '../shared-lock.ts';
 import { attachCloneMembers } from '../../core/hygiene-ratchet.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrExpr } from '../../core/ir/types.ts';
 import { visitIrExpr } from '../../core/ir/visit.ts';
-import { matchesFolderPrefix, normalizeOwnedPattern, ownedPathSpecificity, toPosixPath } from '../../core/paths.ts';
+import {
+  isConventionalGeneratedFilePath,
+  matchesFolderPrefix,
+  normalizeOwnedPattern,
+  ownedPathSpecificity,
+  toPosixPath,
+} from '../../core/paths.ts';
 import {
   clauseMatchesTarget,
   type ChangedSourceFile,
@@ -33,6 +38,7 @@ import {
 } from '../../core/target.ts';
 import { unwrapType } from '../../core/types.ts';
 import { PY_AST_BOUNDARIES_SCRIPT } from './py-ast-boundaries.ts';
+import { extractPythonPipelineHygiene } from './py-ast-pipeline.ts';
 import { PY_AST_SURFACE_SCRIPT } from './py-ast-surface.ts';
 import { analyzePythonCodeHygiene } from './py-code-hygiene.ts';
 import { analyzePythonContractHygiene } from './py-contract-hygiene.ts';
@@ -98,18 +104,6 @@ function schemaRefinedFields(semType: ReturnType<typeof unwrapType>): readonly s
   return [...semType.fields.entries()].filter(([, ft]) => ft.kind === 'refined' || ft.kind === 'refined_alias').map(([fn]) => fn);
 }
 
-function loadLockMap(workspaceRoot: string | undefined): ReadonlyMap<string, string> | null {
-  if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return null;
-  const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
-  if (!existsSync(lockPath)) return null;
-  try {
-    const parsed = parseGeneratedLock(readFileSync(lockPath, 'utf8'));
-    return parsed === null ? null : flattenGeneratedLock(parsed);
-  } catch {
-    return null;
-  }
-}
-
 function isGeneratedExempt(
   path: string,
   content: string | undefined,
@@ -117,6 +111,7 @@ function isGeneratedExempt(
   lockMap: ReadonlyMap<string, string> | null,
 ): boolean {
   const norm = toPosixPath(path);
+  if (isConventionalGeneratedFilePath(norm)) return true;
   if (genDirs.some(dir => matchesFolderPrefix(norm, dir))) return true;
   if (lockMap === null || content === undefined) return false;
   const expected = lockMap.get(norm);
@@ -223,7 +218,8 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
   for (const [k, v] of Object.entries(ctx.config.code_areas)) codeAreas[k] = sortPatterns(v);
 
   const genDirs = collectCodegenOutputDirs(ctx.config);
-  const lockMap = (ctx.config.boundaries.require_owned?.length ?? 0) > 0 ? loadLockMap(ctx.workspaceRoot) : null;
+  const lockMap =
+    (ctx.config.boundaries.require_owned?.length ?? 0) > 0 ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const exemptGenFiles =
     (ctx.config.boundaries.require_owned?.length ?? 0) > 0
       ? ctx.files.filter(f => isGeneratedExempt(f.path, f.content, genDirs, lockMap)).map(f => toPosixPath(f.path))
@@ -263,54 +259,28 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
   return out.diagnostics.map(toDiagnostic);
 }
 
-/** Checks Python `[hygiene]` line budgets (`W514`), AST skeleton clones (`W515`), contract hygiene (`W518`/`E518`/`W525`/`W526`), and semantic code hygiene (`W534`–`W537`). */
+/** Checks Python `[hygiene]` line budgets (`W514`), AST/pipeline clones (`W515`), contract hygiene (`W518`/`E518`/`W525`/`W526`), and semantic code hygiene (`W534`–`W537`). */
 export function analyzePythonHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
-  const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, near_clone_pct, clone_allowlist } =
-    ctx.config.hygiene;
-  const adapterFiles = [...collectBoundAdapterCandidatePaths(ctx.program, true)];
-  const genDirs = collectCodegenOutputDirs(ctx.config);
-  const lockMap = loadLockMap(ctx.workspaceRoot);
-  const filteredFiles = ctx.files.filter(f => !isGeneratedExempt(f.path, f.content, genDirs, lockMap));
-  const diags: Diagnostic[] = [];
-  const runLineBudgets = max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined;
-  if (runLineBudgets || min_clone_nodes !== undefined) {
-    const pyBin = resolvePythonTargetConfig(ctx.config).python;
-    const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[] }>(
-      ctx.workspaceRoot,
-      PY_AST_SURFACE_SCRIPT,
-      {
-        mode: 'hygiene_and_reuse',
-        runLineBudgets,
-        runReuse: false,
-        files: mapFiles(filteredFiles),
-        changedFiles: [],
-        maxCodeLines: max_code_lines ?? null,
-        maxTestLines: max_test_lines ?? null,
-        maxAdapterLines: max_adapter_lines ?? null,
-        adapterFiles,
-        testPatterns: test_patterns,
-        genDir: ctx.config.project.gen_dir,
-        genDirs,
-        minCloneNodes: min_clone_nodes ?? null,
-        nearCloneThreshold: near_clone_pct !== undefined ? near_clone_pct / 100 : null,
-        cloneAllowlist: clone_allowlist ?? [],
-        forbidReimplementation: false,
-        mustReuseRefs: [],
-        domainTypeNames: [],
-      },
-      pyBin,
-    );
-    diags.push(...out.diagnostics.map(toDiagnostic));
-  }
-  diags.push(...analyzePythonContractHygiene(ctx, filteredFiles));
-  diags.push(...analyzePythonCodeHygiene(ctx, filteredFiles));
-  return diags;
+  const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
+  const pyBin = resolvePythonTargetConfig(ctx.config).python;
+  return runTargetHygienePipeline(ctx, {
+    targetId: 'python',
+    lockMap,
+    minSizeRatio: 0.75,
+    isExempt: (normPath, content, _ctx, genDirs) => isGeneratedExempt(normPath, content, genDirs, lockMap),
+    isCodeFile: normPath => normPath.endsWith('.py'),
+    extract: (codeFiles, floorMinNodes) => extractPythonPipelineHygiene(ctx.workspaceRoot, codeFiles, floorMinNodes, pyBin),
+    analyzeTail: (tailCtx, files) => {
+      const inputs = files.map(f => ({ path: f.path, content: f.content }));
+      return [...analyzePythonContractHygiene(tailCtx, inputs), ...analyzePythonCodeHygiene(tailCtx, inputs)];
+    },
+  });
 }
 
 /** Computes newly added Python exports, classes, DB tables, and patch warnings for `canon diff`. */
 export function analyzePythonCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurfaceDelta {
   const genDirs = collectCodegenOutputDirs(ctx.config);
-  const lockMap = loadLockMap(ctx.workspaceRoot);
+  const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const filteredChanged = ctx.changedFiles.filter(cf => !isGeneratedExempt(cf.path, cf.headContent, genDirs, lockMap));
   const filteredWorkspace = (ctx.workspaceFiles ?? []).filter(f => !isGeneratedExempt(f.path, f.content, genDirs, lockMap));
   const pyBin = resolvePythonTargetConfig(ctx.config).python;
@@ -347,7 +317,7 @@ export function analyzePythonReuse(ctx: TargetReuseContext): TargetReuseResult {
   });
   const adapterFiles = [...collectBoundAdapterCandidatePaths(ctx.program, true)];
   const genDirs = collectCodegenOutputDirs(ctx.config);
-  const lockMap = loadLockMap(ctx.workspaceRoot);
+  const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const filteredFiles = ctx.files.filter(f => !isGeneratedExempt(f.path, f.content, genDirs, lockMap));
   const filteredChanged = ctx.changedFiles.filter(cf => !isGeneratedExempt(cf.path, cf.headContent, genDirs, lockMap));
   const pyBin = resolvePythonTargetConfig(ctx.config).python;

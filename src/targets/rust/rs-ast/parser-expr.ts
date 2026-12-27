@@ -183,24 +183,20 @@ export function extractMatchExprs(tokens: readonly RsToken[]): RsMatchExpr[] {
       results.push({ kind: 'match', scrutinee, arms, hasWildcard, span: mergeSpan(tok.span, tokens[closeBrace]!.span) });
     } else if (isIdentLike(tok) && tok.value === 'matches' && tokens[i + 1]?.value === '!' && tokens[i + 2]?.value === '(') {
       const closeParen = findMatchingDelim(tokens, i + 2, '(', ')');
-      let commaIdx = -1;
-      let depth = 0;
-      for (let j = i + 3; j < closeParen; j++) {
-        const t = tokens[j]!;
-        if (t.kind === 'punct' && (t.value === '(' || t.value === '[' || t.value === '{')) depth++;
-        else if (t.kind === 'punct' && (t.value === ')' || t.value === ']' || t.value === '}')) depth--;
-        else if (depth === 0 && t.kind === 'punct' && t.value === ',') { commaIdx = j; break; }
-      }
+      const findAtDepth0 = (start: number, pred: (t: RsToken) => boolean): number => {
+        let d = 0;
+        for (let j = start; j < closeParen; j++) {
+          const t = tokens[j]!;
+          if (t.kind === 'punct' && (t.value === '(' || t.value === '[' || t.value === '{')) d++;
+          else if (t.kind === 'punct' && (t.value === ')' || t.value === ']' || t.value === '}')) d--;
+          else if (d === 0 && pred(t)) return j;
+        }
+        return -1;
+      };
+      const commaIdx = findAtDepth0(i + 3, t => t.kind === 'punct' && t.value === ',');
       if (commaIdx !== -1) {
         const scrutinee = tokText(tokens, i + 3, commaIdx);
-        let ifIdx = -1;
-        let pDepth = 0;
-        for (let j = commaIdx + 1; j < closeParen; j++) {
-          const t = tokens[j]!;
-          if (t.kind === 'punct' && (t.value === '(' || t.value === '[' || t.value === '{')) pDepth++;
-          else if (t.kind === 'punct' && (t.value === ')' || t.value === ']' || t.value === '}')) pDepth--;
-          else if (pDepth === 0 && t.kind === 'keyword' && t.value === 'if') { ifIdx = j; break; }
-        }
+        const ifIdx = findAtDepth0(commaIdx + 1, t => t.kind === 'keyword' && t.value === 'if');
         const patEnd = ifIdx !== -1 ? ifIdx : closeParen;
         const patterns = splitOrPatterns(tokens, commaIdx + 1, patEnd);
         const guard = ifIdx !== -1 ? tokText(tokens, ifIdx + 1, closeParen) : undefined;

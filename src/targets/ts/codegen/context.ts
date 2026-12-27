@@ -92,9 +92,8 @@ export function nextTmp(ctx: CompileContext, prefix = '_t'): string {
   return `${prefix}${++ctx.tmpCounter.value}`;
 }
 
-/** Collects identifiers referenced as values/types in generated TS code, skipping strings, comments, and `.prop` accesses. */
-export function collectReferencedIdents(code: string): Set<string> {
-  const out = new Set<string>();
+/** Scans TypeScript/JS code invoking `onIdent(start, end)` for every identifier outside strings, comments, and templates. */
+export function scanTsCodeIdentifiers(code: string, onIdent: (start: number, end: number) => void): void {
   const n = code.length;
   const tplBraceStack: number[] = [];
   let i = 0;
@@ -128,6 +127,12 @@ export function collectReferencedIdents(code: string): Set<string> {
     const ch = code.charCodeAt(i);
     if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 47) {
       while (i < n && code.charCodeAt(i) !== 10) i++;
+      continue;
+    }
+    if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 42) {
+      i += 2;
+      while (i + 1 < n && !(code.charCodeAt(i) === 42 && code.charCodeAt(i + 1) === 47)) i++;
+      i += 2;
       continue;
     }
     if (ch === 39 || ch === 34) {
@@ -168,19 +173,25 @@ export function collectReferencedIdents(code: string): Set<string> {
       }
     }
     if (isIdentStart(ch)) {
-      const start = i;
-      i++;
+      const start = i++;
       while (i < n && isIdentPart(code.charCodeAt(i))) i++;
-      let p = start - 1;
-      while (p >= 0 && (code.charCodeAt(p) === 32 || code.charCodeAt(p) === 9)) p--;
-      const isMemberAccess = p >= 0 && code.charCodeAt(p) === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
-      if (!isMemberAccess) {
-        out.add(code.slice(start, i));
-      }
+      onIdent(start, i);
       continue;
     }
     i++;
   }
+}
+
+export function collectReferencedIdents(code: string): Set<string> {
+  const out = new Set<string>();
+  scanTsCodeIdentifiers(code, (start, end) => {
+    let p = start - 1;
+    while (p >= 0 && (code.charCodeAt(p) === 32 || code.charCodeAt(p) === 9)) p--;
+    const isMemberAccess = p >= 0 && code.charCodeAt(p) === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
+    if (!isMemberAccess) {
+      out.add(code.slice(start, end));
+    }
+  });
   return out;
 }
 
@@ -216,6 +227,7 @@ export function compareFnExprForType(t: SemType, ctx: CompileContext, depth = 0)
     return `((x: ${parentName}, y: ${parentName}) => ORDINAL_${parentName}[x] - ORDINAL_${parentName}[y])`;
   }
   if (u.kind === 'string' || u.kind === 'opaque') return 'compareCodePoints';
+  if (u.kind === 'bytes') return 'cmpBytes';
   if (u.kind === 'int' || u.kind === 'timestamp' || u.kind === 'duration') return 'compareBigInt';
   if (u.kind === 'decimal') return 'cmpCanonDecimal';
   if (u.kind === 'interval') {

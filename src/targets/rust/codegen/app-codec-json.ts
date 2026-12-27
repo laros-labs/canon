@@ -17,6 +17,7 @@ export function emitRustJsonHelpers(
   useRuntime(ctx, 'WireValue', 'DecodeResult');
   for (const td of orderedTypes) {
     if (skipTypeKeys?.has(td.key)) continue;
+    if (ctx.program.areas.get(td.areaName)?.types.get(td.origName)?.decl.kind === 'ViewDecl') continue;
     const vis = visForEntry(td);
     const rsName = ctx.rsNameByKey.get(td.key) ?? escapeRustIdent(td.tsName);
     const stem = rsCodecStem(ctx, td.areaName, td.origName);

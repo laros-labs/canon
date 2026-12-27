@@ -29,6 +29,7 @@ import { emitRowTransitionBody } from './app-row-transitions.ts';
 import { buildTsAppRuntime, emitPublicPureRules, emitPublicStatefulApi } from './app-runtime.ts';
 import { emitTsAppSharedRuntime } from './app-shared-runtime.ts';
 import { collectReferencedIdents } from './context.ts';
+import { emitTsConstDecls, emitTsViewDecls } from './const-view-emit.ts';
 import { typeKey } from './names.ts';
 import { compileRuleLines } from './rules.ts';
 import { buildTypeDeclItems } from './types-state.ts';
@@ -37,7 +38,8 @@ function joinDirFile(dir: string, fileName: string): string {
   return dir.length > 0 ? `${dir}/${fileName}` : fileName;
 }
 
-function treeShakeInternalBlocks(rootText: string, blocks: readonly NamedHelperBlock[]): readonly string[] {
+/** Transitively retains helper blocks referenced from `rootText`. */
+export function treeShakeInternalBlocks(rootText: string, blocks: readonly NamedHelperBlock[]): readonly string[] {
   const referenced = collectReferencedIdents(rootText);
   const kept = new Set<string>();
   let changed = true;
@@ -94,6 +96,7 @@ function buildPendingTypesFile(
   entry: AreaModularEntry,
   catalog: ReadonlyMap<string, AreaModularEntry>,
   path: string,
+  fnCase: 'snake' | 'camel',
   includeAllOracleTypes = false,
 ): PendingTypesFile {
   const isLocal = (td: OrderedTypeEntry) => isModularLocalEmittedType(td, entry);
@@ -139,7 +142,14 @@ function buildPendingTypesFile(
   );
   for (const blk of codecOut.internalCodecBlocks) internalBlocks.push(blk);
   for (const blk of collectInlineRuleBlocksForMissingRules(entry, catalog)) internalBlocks.push(blk);
-  return { entry, path, publicLines: [...codecOut.publicLines, ...contractLines], internalBlocks };
+  const constLines = emitTsConstDecls(entry.irArea.consts, entry.wireCtx, entry.filtered ? entry.pubSurface.pubRules : undefined, entry.meta, entry.meta.areaCodec);
+  const allowedViewNames = entry.filtered ? entry.pubSurface.pubTypes : undefined;
+  const viewLines = emitTsViewDecls(entry.irArea.views, entry.wireCtx, fnCase, allowedViewNames, {
+    oracleCtx: entry.oracleCtx,
+    meta: entry.meta,
+    baseOpts: entry.meta.areaCodec,
+  });
+  return { entry, path, publicLines: [...codecOut.publicLines, ...contractLines, ...constLines, ...viewLines], internalBlocks };
 }
 
 function buildPendingRulesFile(
@@ -279,7 +289,7 @@ export function emitTsAppProgram(
     if (entry.hasTypesFile) {
       const p = joinDirFile(entry.outDir, `${entry.areaName}.types${entry.fileSuffix}`);
       filePathByBasename.set(`${entry.areaName}.types${entry.fileSuffix}`, p);
-      pendingTypes.push(buildPendingTypesFile(entry, catalog, p, skipRuntimeShake));
+      pendingTypes.push(buildPendingTypesFile(entry, catalog, p, fnCase, skipRuntimeShake));
       anyForArea = true;
     }
     if (entry.hasRulesFile) {

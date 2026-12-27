@@ -8,7 +8,7 @@
 
 import type { Expr } from '../../../core/ast-expr.ts';
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveCodecBytesEncoding, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { resolveIntervalCompareStrategyForType } from '../../../core/ir/wire-plan/shape.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { TS_ISO_DURATION_RE, TS_PARSE_ISO_DURATION_HELPER_LINES } from '../shared/temporal.ts';
@@ -230,6 +230,10 @@ export function zodIntervalWireCmpExpr(elem: SemType, opts: CodecOptions): strin
   }
   if (u.kind === 'string' || (u.kind === 'refined' && u.base === 'string')) {
     return '_canonCmpCodePoint';
+  }
+  if (u.kind === 'bytes') {
+    const enc = resolveCodecBytesEncoding(opts);
+    return `((a: string | Uint8Array, b: string | Uint8Array) => cmpBytes(decodeBytesWire(a, ${JSON.stringify(enc)}), decodeBytesWire(b, ${JSON.stringify(enc)})))`;
   }
   if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
     if (u.intValues !== undefined) {

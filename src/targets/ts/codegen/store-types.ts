@@ -72,6 +72,61 @@ export function storeIntUsesBigInt(areaName: string, typeName: string | undefine
   return false;
 }
 
+export interface ReferencedNominalType {
+  readonly tsName: string;
+  readonly key: string;
+  readonly sem: SemType;
+}
+
+/** Walks `roots` collecting referenced nominal records, unions, refined aliases, and optional enum/lattice types. */
+export function walkNominalSemTypes(
+  roots: readonly SemType[],
+  tsNameByKey: ReadonlyMap<string, string>,
+  onEnum?: (u: Extract<SemType, { kind: 'enum' | 'subset' | 'lattice' }>, key: string) => void,
+): readonly ReferencedNominalType[] {
+  const out = new Map<string, ReferencedNominalType>();
+  const walk = (t: SemType, seen = new Set<string>()): void => {
+    if (t.kind === 'refined_alias') {
+      const k = typeKey(t.area, t.name);
+      if (seen.has(k)) return;
+      seen.add(k);
+      const n = tsNameByKey.get(k);
+      if (n !== undefined && !out.has(n)) out.set(n, { tsName: n, key: k, sem: t });
+      walk(t.base, seen);
+      return;
+    }
+    const u = unwrapType(t);
+    if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+      if (onEnum !== undefined) onEnum(u, typeKey(u.area, u.name));
+      return;
+    }
+    if ((u.kind === 'record' && u.area !== undefined && u.name !== undefined) || u.kind === 'union') {
+      const k = typeKey(u.area!, u.name!);
+      if (seen.has(k)) return;
+      seen.add(k);
+      const n = tsNameByKey.get(k);
+      if (n !== undefined && !out.has(n)) out.set(n, { tsName: n, key: k, sem: u });
+      if (u.kind === 'record') for (const ft of u.fields.values()) walk(ft, seen);
+      else for (const [vn, ats] of u.variants) for (const ft of u.namedVariants?.get(vn)?.map(f => f.type) ?? ats) walk(ft, seen);
+      return;
+    }
+    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') return walk(u.elem, seen);
+    if (u.kind === 'result') {
+      walk(u.ok, seen);
+      walk(u.err, seen);
+      return;
+    }
+    if (u.kind === 'map') {
+      walk(u.key, seen);
+      walk(u.value, seen);
+      return;
+    }
+    if (u.kind === 'tuple') for (const el of u.elems) walk(el, seen);
+  };
+  for (const r of roots) walk(r);
+  return [...out.values()];
+}
+
 export interface StoreEntityFieldPlan {
   readonly name: string;
   readonly sem: SemEntityField;
@@ -308,6 +363,8 @@ export function storeTypeToTS(
       return `CanonInterval<${storeTypeToTS(t.elem, plan, ownerArea, useLocalAliases)}>`;
     case 'string':
       return 'string';
+    case 'bytes':
+      return 'Uint8Array';
     case 'never':
       return 'never';
     case 'error':

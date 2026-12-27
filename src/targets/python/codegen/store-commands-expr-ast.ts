@@ -1,3 +1,4 @@
+import { storeRuleHelperStem } from '../../../core/ir/store-reach.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import {
@@ -290,8 +291,12 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
         const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx)),
           resVar = nextTmp(ctx, '_call'),
           nextKw = ctx.inNext ? ', _in_next=True' : ctx.dynamicInNext ? ', _in_next=_in_next' : '';
+        const helperStem =
+          expr.target.kind === 'query'
+            ? `_query_${toSnake(expr.target.name)}`
+            : `_rule_${toSnake(storeRuleHelperStem(ctx.meta.irArea.areaName, { area: expr.target.area ?? ctx.meta.irArea.areaName, name: expr.target.name }))}`;
         lines.push(
-          `${pad}${resVar} = await ${expr.target.kind === 'query' ? '_query_' : '_rule_'}${toSnake(expr.target.name)}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''}${nextKw})`,
+          `${pad}${resVar} = await ${helperStem}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''}${nextKw})`,
         );
         return resVar;
       }

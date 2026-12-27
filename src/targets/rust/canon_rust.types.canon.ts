@@ -35,11 +35,6 @@ export const RS_EXTENDED_BOUNDARY_VERDICT_MEMBERS: readonly ["rs_ext_clean", "rs
 export function decodeRsExtendedBoundaryVerdict(raw: unknown): DecodeResult<RsExtendedBoundaryVerdict> { return _runDecoder(_dec_RsExtendedBoundaryVerdict, raw); }
 export function assertRsExtendedBoundaryVerdict(raw: unknown): RsExtendedBoundaryVerdict { return _runAsserter("RsExtendedBoundaryVerdict", decodeRsExtendedBoundaryVerdict, raw); }
 
-export type RsCloneHygieneVerdict = "rs_hygiene_clean" | "rs_hygiene_only_w514" | "rs_hygiene_only_w515" | "rs_hygiene_only_e709" | "rs_hygiene_w514_and_w515" | "rs_hygiene_w514_and_e709";
-export const RS_CLONE_HYGIENE_VERDICT_MEMBERS: readonly ["rs_hygiene_clean", "rs_hygiene_only_w514", "rs_hygiene_only_w515", "rs_hygiene_only_e709", "rs_hygiene_w514_and_w515", "rs_hygiene_w514_and_e709"] = /* @__PURE__ */ Object.freeze(["rs_hygiene_clean", "rs_hygiene_only_w514", "rs_hygiene_only_w515", "rs_hygiene_only_e709", "rs_hygiene_w514_and_w515", "rs_hygiene_w514_and_e709"] as const);
-export function decodeRsCloneHygieneVerdict(raw: unknown): DecodeResult<RsCloneHygieneVerdict> { return _runDecoder(_dec_RsCloneHygieneVerdict, raw); }
-export function assertRsCloneHygieneVerdict(raw: unknown): RsCloneHygieneVerdict { return _runAsserter("RsCloneHygieneVerdict", decodeRsCloneHygieneVerdict, raw); }
-
 export type RsAdapterReplayVerdict = "rs_replay_ready" | "rs_replay_missing_init" | "rs_replay_missing_teardown" | "rs_replay_incomplete";
 export const RS_ADAPTER_REPLAY_VERDICT_MEMBERS: readonly ["rs_replay_ready", "rs_replay_missing_init", "rs_replay_missing_teardown", "rs_replay_incomplete"] = /* @__PURE__ */ Object.freeze(["rs_replay_ready", "rs_replay_missing_init", "rs_replay_missing_teardown", "rs_replay_incomplete"] as const);
 export function decodeRsAdapterReplayVerdict(raw: unknown): DecodeResult<RsAdapterReplayVerdict> { return _runDecoder(_dec_RsAdapterReplayVerdict, raw); }
@@ -160,7 +155,6 @@ type _O_RsUnusedPubMode = "rs_unused_off" | "rs_unused_warn" | "rs_unused_error"
 type _O_RsPubItemKind = "rs_pub_rule" | "rs_pub_grid" | "rs_pub_action" | "rs_pub_query" | "rs_pub_type" | "rs_pub_companion";
 type _O_RsUnusedPubVerdict = "rs_pub_ok" | "rs_pub_warn_w518" | "rs_pub_err_e518";
 type _O_RsExtendedBoundaryVerdict = "rs_ext_clean" | "rs_ext_unowned_e519" | "rs_ext_test_loc_e521" | "rs_ext_forbid_import_e522";
-type _O_RsCloneHygieneVerdict = "rs_hygiene_clean" | "rs_hygiene_only_w514" | "rs_hygiene_only_w515" | "rs_hygiene_only_e709" | "rs_hygiene_w514_and_w515" | "rs_hygiene_w514_and_e709";
 type _O_RsAdapterReplayVerdict = "rs_replay_ready" | "rs_replay_missing_init" | "rs_replay_missing_teardown" | "rs_replay_incomplete";
 type _O_RsAdapterStepVerdict = "rs_step_ok" | "rs_step_outcome_e506" | "rs_step_handle_e509" | "rs_step_projection_e506";
 type _O_RsProjKeyClass = "rs_pkey_db_id" | "rs_pkey_handle" | "rs_pkey_unknown" | "rs_pkey_ambiguous";
@@ -202,8 +196,6 @@ const _mapTo_RsUnusedPubVerdict: Readonly<Record<string, _O_RsUnusedPubVerdict>>
 function _dec_RsUnusedPubVerdict(raw: unknown, path: string, errs: DecodeError[]): RsUnusedPubVerdict { return _dEnum(raw, path, errs, _mapTo_RsUnusedPubVerdict, RS_UNUSED_PUB_VERDICT_MEMBERS, "RsUnusedPubVerdict") as RsUnusedPubVerdict; }
 const _mapTo_RsExtendedBoundaryVerdict: Readonly<Record<string, _O_RsExtendedBoundaryVerdict>> = { rs_ext_clean: "rs_ext_clean", rs_ext_unowned_e519: "rs_ext_unowned_e519", rs_ext_test_loc_e521: "rs_ext_test_loc_e521", rs_ext_forbid_import_e522: "rs_ext_forbid_import_e522" };
 function _dec_RsExtendedBoundaryVerdict(raw: unknown, path: string, errs: DecodeError[]): RsExtendedBoundaryVerdict { return _dEnum(raw, path, errs, _mapTo_RsExtendedBoundaryVerdict, RS_EXTENDED_BOUNDARY_VERDICT_MEMBERS, "RsExtendedBoundaryVerdict") as RsExtendedBoundaryVerdict; }
-const _mapTo_RsCloneHygieneVerdict: Readonly<Record<string, _O_RsCloneHygieneVerdict>> = { rs_hygiene_clean: "rs_hygiene_clean", rs_hygiene_only_w514: "rs_hygiene_only_w514", rs_hygiene_only_w515: "rs_hygiene_only_w515", rs_hygiene_only_e709: "rs_hygiene_only_e709", rs_hygiene_w514_and_w515: "rs_hygiene_w514_and_w515", rs_hygiene_w514_and_e709: "rs_hygiene_w514_and_e709" };
-function _dec_RsCloneHygieneVerdict(raw: unknown, path: string, errs: DecodeError[]): RsCloneHygieneVerdict { return _dEnum(raw, path, errs, _mapTo_RsCloneHygieneVerdict, RS_CLONE_HYGIENE_VERDICT_MEMBERS, "RsCloneHygieneVerdict") as RsCloneHygieneVerdict; }
 const _mapTo_RsAdapterReplayVerdict: Readonly<Record<string, _O_RsAdapterReplayVerdict>> = { rs_replay_ready: "rs_replay_ready", rs_replay_missing_init: "rs_replay_missing_init", rs_replay_missing_teardown: "rs_replay_missing_teardown", rs_replay_incomplete: "rs_replay_incomplete" };
 function _dec_RsAdapterReplayVerdict(raw: unknown, path: string, errs: DecodeError[]): RsAdapterReplayVerdict { return _dEnum(raw, path, errs, _mapTo_RsAdapterReplayVerdict, RS_ADAPTER_REPLAY_VERDICT_MEMBERS, "RsAdapterReplayVerdict") as RsAdapterReplayVerdict; }
 const _mapTo_RsAdapterStepVerdict: Readonly<Record<string, _O_RsAdapterStepVerdict>> = { rs_step_ok: "rs_step_ok", rs_step_outcome_e506: "rs_step_outcome_e506", rs_step_handle_e509: "rs_step_handle_e509", rs_step_projection_e506: "rs_step_projection_e506" };

@@ -1,12 +1,21 @@
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { enumerateFiniteValues } from '../eval/enumerate.ts';
-import { compareCanonValues, formatCanonValue, makeCanonMap, makeCanonSet, type CanonValue } from '../eval/values.ts';
+import { formatCanonValue, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrAction } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import { irExprUsesExternalBindsFn } from './examples.ts';
 import type { ExampleSeedInfo } from './examples.ts';
+import {
+  buildIntCandidateValues,
+  buildIntervalCandidates,
+  buildListCandidates,
+  buildMapCandidates,
+  buildOptionCandidates,
+  buildSetCandidates,
+  buildStringCandidateValues,
+} from './candidates.ts';
 import { buildSeededImportedStates, collectExprLiterals, collectIrExprLiterals } from './imported-seed.ts';
 import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
@@ -54,38 +63,17 @@ export function generateParamCandidates(
   const sub = (t: SemType) => generateParamCandidates(t, area, program, state, hintInts, hintStrings, depth + 1);
   switch (u.kind) {
     case 'int': {
-      const bounds = type.kind === 'refined' && type.base === 'int' ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n] : [];
-      const derivedStateInts: bigint[] = [];
-      for (const sv of state.state.values()) if (sv.kind === 'int') derivedStateInts.push(sv.value, sv.value + 1n, sv.value - 1n);
-      const neighborHints: bigint[] = [];
-      for (const hi of hintInts) neighborHints.push(hi, hi + 1n, hi - 1n);
-      const seen = new Set<bigint>();
-      const unique: bigint[] = [];
-      for (const c of [...bounds, ...neighborHints, ...derivedStateInts, 0n, 1n, -1n, 2n, 10n]) {
-        if (!seen.has(c)) {
-          seen.add(c);
-          unique.push(c);
-        }
-      }
-      return { values: filterValid(unique.map(value => ({ kind: 'int' as const, value }))).slice(0, 24), truncated: true };
+      const extras: bigint[] = [];
+      for (const hi of hintInts) extras.push(hi, hi + 1n, hi - 1n);
+      for (const sv of state.state.values()) if (sv.kind === 'int') extras.push(sv.value, sv.value + 1n, sv.value - 1n);
+      return { values: filterValid(buildIntCandidateValues(type, extras, [0n, 1n, -1n, 2n, 10n])).slice(0, 24), truncated: true };
     }
-    case 'string': {
-      const minLen = type.kind === 'refined' && type.base === 'string' ? Math.max(0, type.min) : 0;
-      const alpha = type.kind === 'refined' ? (type.alphabet ?? 'utf8') : 'utf8';
-      const fill = alpha === 'digits' ? '0' : 'a';
-      const unique = [...new Set(['', 'a', '0', fill.repeat(Math.max(minLen, 1)), ...hintStrings])].map(value => ({
-        kind: 'string' as const,
-        value,
-      }));
-      return { values: filterValid(unique).slice(0, 5), truncated: true };
-    }
+    case 'string':
+      return { values: filterValid(buildStringCandidateValues(type, hintStrings, false)).slice(0, 5), truncated: true };
     case 'option': {
       const elemCands = sub(u.elem);
       return {
-        values: filterValid([
-          { kind: 'option', value: null },
-          ...elemCands.values.slice(0, 2).map(v => ({ kind: 'option' as const, value: v })),
-        ]),
+        values: filterValid(buildOptionCandidates(elemCands.values, 2)),
         truncated: elemCands.truncated || elemCands.values.length > 2,
       };
     }
@@ -101,31 +89,17 @@ export function generateParamCandidates(
       };
     }
     case 'list': {
-      const minLen = u.lenBounds?.min ?? 0,
-        elemCands = sub(u.elem),
-        out: CanonValue[] = [];
-      if (minLen === 0) out.push({ kind: 'list', elements: [] });
-      if (elemCands.values.length > 0)
-        out.push({ kind: 'list', elements: Array.from({ length: Math.max(1, minLen) }, () => elemCands.values[0]!) });
-      return { values: filterValid(out), truncated: true };
+      const elemCands = sub(u.elem);
+      return { values: filterValid(buildListCandidates(elemCands.values, u.lenBounds?.min ?? 0)), truncated: true };
     }
     case 'set': {
-      const elemCands = sub(u.elem),
-        out: CanonValue[] = [makeCanonSet([])];
-      if (elemCands.values.length > 0) {
-        out.push(makeCanonSet([elemCands.values[0]!]));
-        if (elemCands.values.length > 1) out.push(makeCanonSet([elemCands.values[0]!, elemCands.values[1]!]));
-      }
-      return { values: filterValid(out), truncated: true };
+      const elemCands = sub(u.elem);
+      return { values: filterValid(buildSetCandidates(elemCands.values, 'combined')), truncated: true };
     }
     case 'map': {
       const kCands = sub(u.key),
-        vCands = sub(u.value),
-        out: CanonValue[] = [makeCanonMap([])];
-      if (kCands.values.length > 0 && vCands.values.length > 0) {
-        out.push(makeCanonMap([{ key: kCands.values[0]!, value: vCands.values[0]! }]));
-      }
-      return { values: filterValid(out), truncated: true };
+        vCands = sub(u.value);
+      return { values: filterValid(buildMapCandidates(kCands.values, vCands.values)), truncated: true };
     }
     case 'record': {
       let combos: { name: string; value: CanonValue }[][] = [[]];
@@ -200,20 +174,8 @@ export function generateParamCandidates(
       }));
       return { values: filterValid(raw).slice(0, 8), truncated: true };
     }
-    case 'interval': {
-      const elems = sub(u.elem).values.slice(0, 4);
-      const raw: CanonValue[] = [];
-      for (let i = 0; i < elems.length; i++) {
-        for (let j = i; j < elems.length; j++) {
-          if (compareCanonValues(elems[i]!, elems[j]!) <= 0) {
-            raw.push({ kind: 'interval', start: elems[i]!, end: elems[j]! });
-          }
-          if (raw.length >= 8) break;
-        }
-        if (raw.length >= 8) break;
-      }
-      return { values: filterValid(raw), truncated: true };
-    }
+    case 'interval':
+      return { values: filterValid(buildIntervalCandidates(sub(u.elem).values, 8)), truncated: true };
     case 'opaque':
       return {
         values: [

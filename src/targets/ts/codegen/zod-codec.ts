@@ -3,7 +3,9 @@
  */
 
 import { codecForType, codecForTypeEntry, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { resolveTsBytesCodecPlan, resolveTsCodecElemOpts, resolveTsNamedCodecRef } from './app-codec-wire.ts';
 import {
+  resolveCodecBytesEncoding,
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
   resolveVariantCodecOptions,
@@ -31,6 +33,8 @@ export function wireDiffersFromDomain(t: SemType, meta: AppCodecMeta, opts: Code
     case 'set':
     case 'decimal':
       return true;
+    case 'bytes':
+      return resolveCodecBytesEncoding(opts) !== 'raw';
     case 'timestamp':
     case 'duration':
       return opts.temporal === 'temporal_api';
@@ -93,33 +97,28 @@ export function emitCodecConvertExpr(
   skipNamedRef = false,
 ): string {
   if (!wireDiffersFromDomain(t, state.meta, opts)) return val;
-  if (!skipNamedRef && t.kind === 'refined_alias') {
-    const n = state.tsNameByKey.get(typeKey(t.area, t.name));
-    if (n !== undefined) return `${n}Codec.${dir}(${val} as Parameters<typeof ${n}Codec.${dir}>[0])`;
-  }
+  const namedRef = resolveTsNamedCodecRef(t, state.tsNameByKey, skipNamedRef);
+  if (namedRef !== undefined) return `${namedRef}Codec.${dir}(${val} as Parameters<typeof ${namedRef}Codec.${dir}>[0])`;
   const u = unwrapType(t);
-  if (!skipNamedRef && (u.kind === 'record' || u.kind === 'union') && u.area !== undefined && u.name !== undefined) {
-    const n = state.tsNameByKey.get(typeKey(u.area, u.name));
-    if (n !== undefined) return `${n}Codec.${dir}(${val} as Parameters<typeof ${n}Codec.${dir}>[0])`;
-  }
   const rec = (e: string, st: SemType) =>
-    emitCodecConvertExpr(
-      e,
-      st,
-      state,
-      codecForType(
-        st,
-        state.meta,
-        'area' in st && typeof st.area === 'string' ? (state.meta.byAreaName?.get(st.area) ?? state.meta.areaCodec) : opts,
-      ),
-      dir,
-    );
+    emitCodecConvertExpr(e, st, state, resolveTsCodecElemOpts(st, state.meta, opts), dir);
   switch (u.kind) {
     case 'decimal':
       if ((opts.decimal ?? 'string') === 'number') state.usesDecimalNumConv = true;
       if (state.decimalRuntime === 'metior') state.usesDecimalMetior = true;
       else state.usesDecimalBuiltin = true;
       return emitZodDecimalCodecExpr(val, u, opts, dir, state.decimalRuntime ?? 'builtin');
+    case 'bytes': {
+      const { encoding: enc, minB: minVal, maxB: maxVal } = resolveTsBytesCodecPlan(u, state.meta, opts);
+      if (enc === 'raw') return val;
+      state.usesBytesCodec = true;
+      if (dir === 'encode') return `encodeBytesWire(${val}, ${JSON.stringify(enc)}) as string`;
+      const minB = minVal ?? 'undefined';
+      const maxB = maxVal ?? 'undefined';
+      return minB === 'undefined' && maxB === 'undefined'
+        ? `decodeBytesWire(${val}, ${JSON.stringify(enc)})`
+        : `decodeBytesWire(${val}, ${JSON.stringify(enc)}, ${minB}, ${maxB})`;
+    }
     case 'timestamp':
     case 'duration': {
       const te = emitZodTemporalCodecExpr(val, u.kind, opts, dir);

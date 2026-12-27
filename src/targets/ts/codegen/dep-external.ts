@@ -131,22 +131,44 @@ function populateDepAreaExports(
   }
 
   if (rulesOut === undefined) return;
+  const pubRuleNames = assignExportedRuleNames(
+    tables,
+    depArea.areaName,
+    usedRuleNames,
+    fnCase,
+    ruleName => !((pub.areaHasPub || pubOnly) && !pub.pubRules.has(ruleName)),
+  );
+  for (const [ruleName, pubName] of pubRuleNames) {
+    rulesOut.set(callableKey(depArea.areaName, ruleName), {
+      areaName: depArea.areaName,
+      depFile: rulesFile,
+      exportedRuleName: pubName,
+    });
+  }
+}
+
+/** Assigns collision-free exported TypeScript names for pure rules in `areaName`. */
+export function assignExportedRuleNames(
+  tables: ReturnType<typeof buildNameTables>,
+  areaName: string,
+  usedRuleNames: Set<string>,
+  fnCase: 'snake' | 'camel',
+  shouldInclude: (ruleName: string) => boolean,
+): Map<string, string> {
+  const out = new Map<string, string>();
   for (const r of tables.rulesToEmit) {
     const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
-    if (isReader || r.irRule.area !== depArea.areaName || r.exportedName === null) continue;
-    if ((pub.areaHasPub || pubOnly) && !pub.pubRules.has(r.irRule.name)) continue;
+    if (isReader || r.irRule.area !== areaName || r.exportedName === null) continue;
+    if (!shouldInclude(r.irRule.name)) continue;
     let pubName = fnCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
     if (usedRuleNames.has(pubName)) {
       pubName = `${pubName}_rule`;
       while (usedRuleNames.has(pubName)) pubName += '_';
     }
     usedRuleNames.add(pubName);
-    rulesOut.set(callableKey(depArea.areaName, r.irRule.name), {
-      areaName: depArea.areaName,
-      depFile: rulesFile,
-      exportedRuleName: pubName,
-    });
+    out.set(r.irRule.name, pubName);
   }
+  return out;
 }
 
 /** Builds a lookup table of public type exports for all external dependency areas (mapped or unmapped). */

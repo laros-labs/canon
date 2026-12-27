@@ -3,6 +3,7 @@ import { ctorType, lookupType, resolveConstructor } from '../env.ts';
 import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
 import { instantiateGenericType } from '../resolver/generics.ts';
 import { diag, qnameText, resolveNamedTypeRefForExpr, type CheckContext } from './context.ts';
+import { checkNamedPatternFields, matchGenericHintTypeArgs } from './field-match.ts';
 
 export type SubPatternChecker = (pat: Pattern, rawScrutineeType: SemType, ctx: CheckContext) => Map<string, SemType>;
 
@@ -78,14 +79,10 @@ export function checkRecordPattern(
       ? ctx.program.areas.get(pat.typeRef.area.name)?.types.get(pat.typeRef.name.name)
       : lookupType(ctx.area, pat.typeRef.name.name);
   if (tDecl?.typeParams !== undefined && tDecl.typeParams.length > 0) {
-    if (
-      scrutineeType.kind === 'record' &&
-      scrutineeType.area === tDecl.area &&
-      (scrutineeType.genericBaseName ?? scrutineeType.name) === tDecl.name &&
-      scrutineeType.typeArgs !== undefined
-    ) {
+    const hintArgs = matchGenericHintTypeArgs(scrutineeType, 'record', tDecl.area, tDecl.name);
+    if (hintArgs !== undefined) {
       const owner = ctx.program.areas.get(tDecl.area) ?? ctx.area;
-      recRaw = instantiateGenericType(tDecl, scrutineeType.typeArgs, owner, ctx.program, pat.span, ctx.diags);
+      recRaw = instantiateGenericType(tDecl, hintArgs, owner, ctx.program, pat.span, ctx.diags);
     }
   }
   const recT = unwrapType(recRaw);
@@ -96,27 +93,15 @@ export function checkRecordPattern(
   if (scrutineeType.kind !== 'error' && !isSubtype(recRaw, rawScrutineeType)) {
     diag(ctx, 'E205', pat.span, `Record pattern ${formatSemType(recRaw)} cannot match ${formatSemType(rawScrutineeType)}.`);
   }
-  const seenFields = new Set<string>();
-  for (const f of pat.fields) {
-    if (seenFields.has(f.name.name)) {
-      diag(ctx, 'E221', f.name.span, `Duplicate field "${f.name.name}" in record pattern.`);
-      continue;
-    }
-    seenFields.add(f.name.name);
-    const fT = recT.fields.get(f.name.name);
-    if (fT === undefined) {
-      diag(ctx, 'E221', f.name.span, `Unknown field "${f.name.name}" on ${formatSemType(recRaw)}.`);
-    } else {
-      const subMap = checkSub(f.pattern, fT, ctx);
-      for (const [k, v] of subMap) {
-        if (out.has(k)) {
-          diag(ctx, 'E202', f.span, `Duplicate pattern variable binding "${k}".`);
-        } else {
-          out.set(k, v);
-        }
-      }
-    }
-  }
+  checkNamedPatternFields(
+    pat.fields,
+    recT.fields,
+    out,
+    ctx,
+    checkSub,
+    fn => `Duplicate field "${fn}" in record pattern.`,
+    fn => `Unknown field "${fn}" on ${formatSemType(recRaw)}.`,
+  );
   return out;
 }
 
@@ -187,27 +172,15 @@ export function checkVariantPattern(
       return out;
     }
     const schemaMap = new Map(namedSchema.map(f => [f.name, f.type] as const));
-    const seen = new Set<string>();
-    for (const fp of pat.namedFields) {
-      if (seen.has(fp.name.name)) {
-        diag(ctx, 'E221', fp.name.span, `Duplicate field "${fp.name.name}" in variant "${c.name}" pattern.`);
-        continue;
-      }
-      seen.add(fp.name.name);
-      const ft = schemaMap.get(fp.name.name);
-      if (ft === undefined) {
-        diag(ctx, 'E221', fp.name.span, `Unknown field "${fp.name.name}" on variant "${c.name}" of ${formatSemType(unionType)}.`);
-        continue;
-      }
-      const subMap = checkSub(fp.pattern, ft, ctx);
-      for (const [k, v] of subMap) {
-        if (out.has(k)) {
-          diag(ctx, 'E202', fp.span, `Duplicate pattern variable binding "${k}".`);
-        } else {
-          out.set(k, v);
-        }
-      }
-    }
+    const seen = checkNamedPatternFields(
+      pat.namedFields,
+      schemaMap,
+      out,
+      ctx,
+      checkSub,
+      fn => `Duplicate field "${fn}" in variant "${c.name}" pattern.`,
+      fn => `Unknown field "${fn}" on variant "${c.name}" of ${formatSemType(unionType)}.`,
+    );
     if (!pat.hasRest) {
       for (const nf of namedSchema) {
         if (!seen.has(nf.name)) {

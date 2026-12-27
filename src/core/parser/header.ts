@@ -16,7 +16,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   const start = p.peek().span.start;
   if (!p.atKw('canon')) {
     const tok = p.peek();
-    p.errorAt('E103', tok.span, `Expected version header "canon 0.9" or "canon 0.8", got ${p.describeToken(tok)}.`);
+    p.errorAt('E103', tok.span, `Expected version header "canon 0.10", "canon 0.9", or "canon 0.8", got ${p.describeToken(tok)}.`);
     if (tok.kind === 'ident' && tok.text === 'spec' && p.peek(1).kind === 'int') {
       p.advance();
     } else {
@@ -30,7 +30,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
   if (!supportedHeader('canon', major.raw, minor.raw)) {
-    p.errorAt('E103', span, `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.9 or 0.8 (or legacy 0.5–0.7).`);
+    p.errorAt('E103', span, `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.10, 0.9, or 0.8 (or legacy 0.5–0.7).`);
   }
   return { major: major.value, minor: minor.value, span };
 }
@@ -81,37 +81,46 @@ export function parseAreaHeader(
 
 function parseAreaClause(p: ParserCursor): AreaClause {
   const start = p.peek().span.start;
+  const errorClause = (msg: string, fallback: 'owns_code' | 'imports_only'): AreaClause => {
+    const tok = p.peek();
+    p.errorAt('E101', tok.span, `${msg}, got ${p.describeToken(tok)}.`);
+    return fallback === 'owns_code'
+      ? { kind: 'owns_code', paths: [], span: makeSpan(start, tok.span.end) }
+      : { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
+  };
+
+  const parseTwoFormClause = (
+    headKw: 'owns' | 'imports',
+    kw1: string,
+    kw2: string,
+    make1: () => AreaClause,
+    make2: () => AreaClause,
+    fallback: 'owns_code' | 'imports_only',
+  ): AreaClause => {
+    if (p.matchKw(kw1)) return make1();
+    if (p.matchKw(kw2)) return make2();
+    return errorClause(`Expected "${kw1}" or "${kw2}" after "${headKw}"`, fallback);
+  };
   if (p.matchKw('owns')) {
-    if (p.matchKw('code')) {
-      const paths = parseStringList(p);
-      return { kind: 'owns_code', paths, span: makeSpan(start, p.prev().span.end) };
-    }
-    if (p.matchKw('enum')) {
-      const enums = parseIdentList(p, 'pascal', 'Owned enum');
-      return { kind: 'owns_enum', enums, span: makeSpan(start, p.prev().span.end) };
-    }
-    const tok = p.peek();
-    p.errorAt('E101', tok.span, `Expected "code" or "enum" after "owns", got ${p.describeToken(tok)}.`);
-    return { kind: 'owns_code', paths: [], span: makeSpan(start, tok.span.end) };
+    return parseTwoFormClause(
+      'owns',
+      'code',
+      'enum',
+      () => ({ kind: 'owns_code', paths: parseStringList(p), span: makeSpan(start, p.prev().span.end) }),
+      () => ({ kind: 'owns_enum', enums: parseIdentList(p, 'pascal', 'Owned enum'), span: makeSpan(start, p.prev().span.end) }),
+      'owns_code',
+    );
   }
-
-  if (p.matchKw('guarded')) {
-    const paths = parseStringList(p);
-    return { kind: 'guarded', paths, span: makeSpan(start, p.prev().span.end) };
-  }
-
+  if (p.matchKw('guarded')) return { kind: 'guarded', paths: parseStringList(p), span: makeSpan(start, p.prev().span.end) };
   if (p.matchKw('imports')) {
-    if (p.matchKw('only')) {
-      const areas = parseIdentList(p, 'snake', 'Imported area');
-      return { kind: 'imports_only', areas, span: makeSpan(start, p.prev().span.end) };
-    }
-    if (p.matchKw('code')) {
-      const areas = parseIdentList(p, 'snake', 'Imported code area');
-      return { kind: 'imports_code', areas, span: makeSpan(start, p.prev().span.end) };
-    }
-    const tok = p.peek();
-    p.errorAt('E101', tok.span, `Expected "only" or "code" after "imports", got ${p.describeToken(tok)}.`);
-    return { kind: 'imports_only', areas: [], span: makeSpan(start, tok.span.end) };
+    return parseTwoFormClause(
+      'imports',
+      'only',
+      'code',
+      () => ({ kind: 'imports_only', areas: parseIdentList(p, 'snake', 'Imported area'), span: makeSpan(start, p.prev().span.end) }),
+      () => ({ kind: 'imports_code', areas: parseIdentList(p, 'snake', 'Imported code area'), span: makeSpan(start, p.prev().span.end) }),
+      'imports_only',
+    );
   }
 
   if (p.matchKw('reads')) {
@@ -125,53 +134,30 @@ function parseAreaClause(p: ParserCursor): AreaClause {
   }
 
   p.expectKw('binds');
-  const parseForTarget = () => (p.matchKw('for') ? p.expectContextualIdent('snake', 'Target name') : undefined);
-  if (p.matchKw('schema')) {
-    const target = parseTypeRef(p, 'pascal');
-    const forTarget = parseForTarget();
+  const parseBindTail = () => {
+    const forTarget = p.matchKw('for') ? p.expectContextualIdent('snake', 'Target name') : undefined;
     p.expectPunct('=');
     const endpoint = parseEndpoint(p);
     const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
     return {
-      kind: 'binds_schema',
-      target,
       ...(forTarget !== undefined ? { forTarget } : {}),
       endpoint,
       ...(codecOpts !== undefined ? { codecOpts } : {}),
       span: makeSpan(start, p.prev().span.end),
     };
+  };
+  if (p.matchKw('schema')) {
+    const target = parseTypeRef(p, 'pascal');
+    return { kind: 'binds_schema', target, ...parseBindTail() };
   }
   if (p.matchKw('fn')) {
     const name = p.expectIdent('snake', 'Bound function');
     const sig = p.atPunct('(') ? parseFnSig(p) : undefined;
-    const forTarget = parseForTarget();
-    p.expectPunct('=');
-    const endpoint = parseEndpoint(p);
-    const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
-    return {
-      kind: 'binds_fn',
-      name,
-      ...(sig !== undefined ? { sig } : {}),
-      ...(forTarget !== undefined ? { forTarget } : {}),
-      endpoint,
-      ...(codecOpts !== undefined ? { codecOpts } : {}),
-      span: makeSpan(start, p.prev().span.end),
-    };
+    return { kind: 'binds_fn', name, ...(sig !== undefined ? { sig } : {}), ...parseBindTail() };
   }
   if (p.matchKw('adapter')) {
     const name = p.expectIdent('snake', 'Bound adapter');
-    const forTarget = parseForTarget();
-    p.expectPunct('=');
-    const endpoint = parseEndpoint(p);
-    const codecOpts = p.atKw('with') ? parseCodecOpts(p) : undefined;
-    return {
-      kind: 'binds_adapter',
-      name,
-      ...(forTarget !== undefined ? { forTarget } : {}),
-      endpoint,
-      ...(codecOpts !== undefined ? { codecOpts } : {}),
-      span: makeSpan(start, p.prev().span.end),
-    };
+    return { kind: 'binds_adapter', name, ...parseBindTail() };
   }
 
   const tok = p.peek();

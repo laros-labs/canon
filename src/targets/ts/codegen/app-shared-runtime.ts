@@ -1,4 +1,5 @@
 import { buildCodecHelperBlocks } from './app-contracts.ts';
+import { BYTES_RUNTIME_VALUES } from './bytes-runtime.ts';
 import { buildSharedTemporalHelperBlocks } from '../shared/temporal.ts';
 import { collectReferencedIdents } from './context.ts';
 import { METIOR_TYPE_IMPORT_LINE, METIOR_VALUE_IMPORT_LINE } from './metior-runtime.ts';
@@ -61,6 +62,7 @@ export const SHARED_RUNTIME_VALUES = new Set<string>([
   'canonTerminal',
   'canonTerminalOpt',
   ...V09_RUNTIME_VALUES,
+  ...BYTES_RUNTIME_VALUES,
   ...buildCodecHelperBlocks().map(b => b.name),
   ...buildSharedTemporalHelperBlocks().map(b => b.name),
 ]);

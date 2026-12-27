@@ -93,7 +93,9 @@ export function compileStoreBuiltin(
       const inner =
         at.kind === 'string' || (at.kind === 'refined' && at.base === 'string')
           ? `[...(${compileExpr(args[0]!, ctx)})].length`
-          : `(${compileExpr(args[0]!, ctx)}).length`;
+          : at.kind === 'bytes'
+            ? `(${compileExpr(args[0]!, ctx)}).byteLength`
+            : `(${compileExpr(args[0]!, ctx)}).length`;
       return ctx.usesBigInt ? `BigInt(${inner})` : inner;
     }
     case 'is_empty':
@@ -265,6 +267,24 @@ export function compileStoreBuiltin(
       if (eu?.kind === 'timestamp') return `intervalSpanTimestamp(${arg})`;
       return `intervalSpanInt({ start: BigInt((${arg}).start), end: BigInt((${arg}).end) })`;
     }
+    case 'bytes_empty':
+      return 'bytesEmpty()';
+    case 'bytes_hex':
+      return `bytesHex(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_from_hex':
+      return `bytesFromHex(${compileExpr(args[0]!, ctx)})`;
+    case 'bytes_to_hex':
+      return `bytesToHex(${compileExpr(args[0]!, ctx)})`;
+    case 'byte_len': {
+      const inner = `(${compileExpr(args[0]!, ctx)}).byteLength`;
+      return ctx.usesBigInt ? `BigInt(${inner})` : inner;
+    }
+    case 'bytes_concat':
+      return `bytesConcat(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
+    case 'bytes_slice':
+      return `bytesSlice(${compileExpr(args[0]!, ctx)}, BigInt(${compileExpr(args[1]!, ctx)}), BigInt(${compileExpr(args[2]!, ctx)}))`;
+    case 'declassify':
+      return compileExpr(args[0]!, ctx);
     case 'disjoint':
       return `((_a: readonly unknown[], _b: readonly unknown[]) => !_a.some(_x => _b.some(_y => storeValuesEqual(_x, _y))))(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
     case 'subset_of':

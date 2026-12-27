@@ -221,8 +221,9 @@ export function collectRecMaxDepthByKey(area: AreaEnv, program: ProgramEnv): Rea
   const out = new Map<string, number>();
   for (const a of [area, ...program.areaOrder]) {
     for (const d of a.spec.decls) {
-      if ((d.kind === 'TypeDecl' || d.kind === 'RecordDecl') && d.maxDepth !== undefined) {
-        out.set(typeKey(a.areaName, d.name.name), d.maxDepth.value);
+      if (d.kind === 'TypeDecl' || d.kind === 'RecordDecl') {
+        const depth = a.types.get(d.name.name)?.maxDepth ?? d.maxDepth?.value;
+        if (depth !== undefined) out.set(typeKey(a.areaName, d.name.name), depth);
       }
     }
   }

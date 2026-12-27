@@ -1,4 +1,5 @@
 import type { TypeExpr } from '../ast.ts';
+import { resolveConstIntValue } from '../checker/const-eval.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
@@ -134,6 +135,7 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
     case 'timestamp':
     case 'duration':
     case 'string':
+    case 'bytes':
     case 'refined':
     case 'enum':
     case 'subset':
@@ -180,6 +182,22 @@ function canInhabitAtDepth1(t: SemType, visiting: Set<string>): boolean {
       const ok = [...t.variants.values()].some(args => args.every(at => canInhabitAtDepth1(at, visiting)));
       visiting.delete(key);
       return ok;
+    }
+  }
+}
+
+/** Resolves `rec ... depth CONST` references onto `entry.maxDepth` and `entry.semType.maxDepth` before type/generic resolution. */
+export function resolveRecTypeMaxDepths(area: AreaEnv, program: ProgramEnv): void {
+  for (const entry of area.types.values()) {
+    if (!entry.isRec || entry.maxDepth !== undefined) continue;
+    if (entry.decl.kind !== 'RecordDecl' && entry.decl.kind !== 'TypeDecl') continue;
+    const depthRef = entry.decl.maxDepthRef;
+    if (depthRef === undefined) continue;
+    const resolved = resolveConstIntValue(area, program, depthRef.name);
+    if (resolved === undefined) continue;
+    (entry as { maxDepth?: number }).maxDepth = resolved;
+    if (entry.semType.kind === 'record' || entry.semType.kind === 'union') {
+      (entry.semType as { maxDepth?: number }).maxDepth = resolved;
     }
   }
 }

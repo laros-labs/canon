@@ -140,7 +140,10 @@ export const liveSpecHygiene = memoTuple((linesOverLimit: boolean, hasCloneRules
   const { program } = checkProgram([{ file: 'specs/spec_hyg.canon', ast: p.ast }]);
   const diags = analyzeCanonSpecHygiene(
     program,
-    { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, max_spec_lines: 16, min_canon_clone_nodes: 10 } },
+    {
+      ...DEFAULT_CANON_CONFIG,
+      hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, max_spec_lines: 16, min_canon_clone_nodes: hasCloneRules ? 10 : 0 },
+    },
     new Map([['specs/spec_hyg.canon', content]]),
   );
   const has514 = diags.some(d => d.code === 'W514');

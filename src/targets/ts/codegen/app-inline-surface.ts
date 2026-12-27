@@ -6,7 +6,7 @@ import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../../core/env
 import { lowerProgram } from '../../../core/ir/lower.ts';
 import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
-import type { IrArea } from '../../../core/ir/types.ts';
+import type { IrArea, IrProgram } from '../../../core/ir/types.ts';
 import { resolveAreaAppCodec, type AppCodecMeta } from './app-codec.ts';
 import { pascalAreaName } from './app-contracts.ts';
 import { withEnumCompanionReservations } from './app-enum-companions.ts';
@@ -18,6 +18,7 @@ import { buildNameTables, typeKey } from './names.ts';
 import { collectLocalHandles } from './types-state.ts';
 
 export interface InlineAreaSurface {
+  readonly irProgram: IrProgram;
   readonly irArea: IrArea;
   readonly tables: ReturnType<typeof buildNameTables>;
   readonly orderedTypes: readonly OrderedTypeEntry[];
@@ -51,7 +52,8 @@ export function resolveInlineAreaSurface(
   manifestCodec?: CodecOptions,
   tsAppCfg?: TsFamilyCodegenConfig,
 ): InlineAreaSurface {
-  const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
+  const irProgram = stripGhostIr(lowerProgram(program));
+  const irArea = irProgram.areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea);
   const oracleTsNameByKey = new Map<string, string>();
   for (const [k, v] of tables.tsNameByKey) oracleTsNameByKey.set(k, `_O_${v}`);
@@ -114,6 +116,7 @@ export function resolveInlineAreaSurface(
     requiredTypes === undefined || requiredTypes.has(typeKey(td.areaName, td.origName));
 
   return {
+    irProgram,
     irArea,
     tables,
     orderedTypes,

@@ -1,20 +1,25 @@
 import type { ActionDecl, EffectDecl, EffectStmt, Expr } from '../ast.ts';
 import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { lookupCallable, type AreaEnv, type ProgramEnv } from '../env.ts';
+import type { AreaEnv, ProgramEnv } from '../env.ts';
 import {
   bindLocal,
   checkExpr,
   cloneContext,
   diag,
   narrowCondition,
-  qnameText,
   resolveNamedTypeRefForExpr,
   synthExpr,
   type CheckContext,
 } from '../expr.ts';
 import { formatSemType, unwrapType } from '../types.ts';
-import { checkCallableReturn, checkEffectDecl, checkPreEffectsSequence, initCallableContext } from './callables-v06.ts';
+import {
+  checkCallableReturn,
+  checkEffectDecl,
+  checkPreEffectsSequence,
+  initCallableContext,
+  resolveAndCheckCallableStmtArgs,
+} from './callables-v06.ts';
 import type { OnMatchExpr } from './shared.ts';
 
 export function checkActionDecl(decl: ActionDecl, area: AreaEnv, program: ProgramEnv, diags: Diagnostic[], onMatchExpr: OnMatchExpr): void {
@@ -232,6 +237,120 @@ function collectEffectStaticWrites(
   }
 }
 
+function checkAssignEffectStmt(
+  stmt: Extract<EffectStmt, { kind: 'assign' }>,
+  ctx: CheckContext,
+  written: Set<string>,
+  loopVars: ReadonlySet<string>,
+  mutatedEntityFields: Set<string>,
+): void {
+  if (stmt.target.root === 'state') {
+    if (stmt.target.area !== undefined && stmt.target.area.name !== ctx.area.areaName) {
+      diag(
+        ctx,
+        'E216',
+        stmt.target.span,
+        `Cross-area mutation: cannot modify state.${stmt.target.field.name} owned by area "${stmt.target.area.name}".`,
+      );
+      synthExpr(stmt.value, ctx);
+      return;
+    }
+    if (loopVars.size > 0) {
+      diag(
+        ctx,
+        'E215',
+        stmt.target.span,
+        `Cannot mutate state field "state.${stmt.target.field.name}" inside a "for each" loop (write-once per step).`,
+      );
+    }
+    const sf = ctx.area.stateFields.get(stmt.target.field.name);
+    if (sf === undefined) {
+      diag(ctx, 'E201', stmt.target.field.span, `Unknown state field "${stmt.target.field.name}".`);
+      synthExpr(stmt.value, ctx);
+      return;
+    }
+    if (sf.mutability === 'static') {
+      diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static state field "state.${stmt.target.field.name}".`);
+    }
+    const key = `state.${stmt.target.field.name}`;
+    if (written.has(key) || written.has(`seq:${stmt.target.field.name}`)) {
+      diag(
+        ctx,
+        'E215',
+        stmt.target.span,
+        `Field "state.${stmt.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`,
+      );
+    }
+    written.add(key);
+    collectNextSeqFields(stmt.value, written, ctx.area.areaName);
+    checkExpr(stmt.value, sf.type, ctx);
+    if (written.has(`seq:${stmt.target.field.name}`)) {
+      diag(
+        ctx,
+        'E215',
+        stmt.target.span,
+        `Cannot combine explicit assignment to "state.${stmt.target.field.name}" with next_seq(state.${stmt.target.field.name}).`,
+      );
+    }
+    return;
+  }
+  const rootName = stmt.target.root.name;
+  const rawRootT = ctx.locals.get(rootName);
+  if (rawRootT === undefined) {
+    diag(ctx, 'E201', stmt.target.root.span, `Unknown entity variable "${rootName}".`);
+    synthExpr(stmt.value, ctx);
+    return;
+  }
+  const rootT = unwrapType(rawRootT);
+  if (rootT.kind !== 'entity') {
+    if (rootT.kind !== 'error') {
+      diag(
+        ctx,
+        'E205',
+        stmt.target.root.span,
+        `Field assignment target "${rootName}" must be an entity, got ${formatSemType(rawRootT)}.`,
+      );
+    }
+    synthExpr(stmt.value, ctx);
+    return;
+  }
+  if (rootT.area !== ctx.area.areaName) {
+    diag(ctx, 'E216', stmt.target.span, `Cross-area mutation: cannot modify entity "${rootT.name}" owned by area "${rootT.area}".`);
+  }
+  const fInfo = rootT.fields.get(stmt.target.field.name);
+  if (fInfo === undefined) {
+    diag(ctx, 'E201', stmt.target.field.span, `Unknown field "${stmt.target.field.name}" on entity "${rootT.name}".`);
+    synthExpr(stmt.value, ctx);
+    return;
+  }
+  if (fInfo.isKey) {
+    diag(ctx, 'E422', stmt.target.field.span, `Cannot mutate immutable key field "${stmt.target.field.name}" on entity "${rootT.name}".`);
+  } else if (fInfo.mutability === 'static') {
+    diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static field "${stmt.target.field.name}" on entity "${rootT.name}".`);
+  }
+  const key = `var:${rootName}.${stmt.target.field.name}`;
+  mutatedEntityFields.add(`${rootT.name}.${stmt.target.field.name}`);
+  if (written.has(key) || (loopVars.size > 0 && !loopVars.has(rootName))) {
+    diag(ctx, 'E215', stmt.target.span, `Field "${rootName}.${stmt.target.field.name}" can be assigned at most once per action path.`);
+  }
+  written.add(key);
+  const beforeSeqCount = written.size;
+  collectNextSeqFields(stmt.value, written, ctx.area.areaName);
+  if (written.size >= beforeSeqCount) {
+    for (const k of written) {
+      if (k.startsWith('seq:') && written.has(`state.${k.slice(4)}`)) {
+        diag(
+          ctx,
+          'E215',
+          stmt.value.span,
+          `Cannot combine next_seq(state.${k.slice(4)}) with explicit assignment to "state.${k.slice(4)}".`,
+        );
+      }
+    }
+  }
+  checkExpr(stmt.value, fInfo.type, ctx);
+}
+
 export function checkEffectList(
   stmts: readonly EffectStmt[],
   ctx: CheckContext,
@@ -241,124 +360,9 @@ export function checkEffectList(
 ): void {
   for (const stmt of stmts) {
     switch (stmt.kind) {
-      case 'assign': {
-        if (stmt.target.root === 'state') {
-          if (stmt.target.area !== undefined && stmt.target.area.name !== ctx.area.areaName) {
-            diag(
-              ctx,
-              'E216',
-              stmt.target.span,
-              `Cross-area mutation: cannot modify state.${stmt.target.field.name} owned by area "${stmt.target.area.name}".`,
-            );
-            synthExpr(stmt.value, ctx);
-            break;
-          }
-          if (loopVars.size > 0) {
-            diag(
-              ctx,
-              'E215',
-              stmt.target.span,
-              `Cannot mutate state field "state.${stmt.target.field.name}" inside a "for each" loop (write-once per step).`,
-            );
-          }
-          const sf = ctx.area.stateFields.get(stmt.target.field.name);
-          if (sf === undefined) {
-            diag(ctx, 'E201', stmt.target.field.span, `Unknown state field "${stmt.target.field.name}".`);
-            synthExpr(stmt.value, ctx);
-          } else {
-            if (sf.mutability === 'static') {
-              diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static state field "state.${stmt.target.field.name}".`);
-            }
-            const key = `state.${stmt.target.field.name}`;
-            if (written.has(key) || written.has(`seq:${stmt.target.field.name}`)) {
-              diag(
-                ctx,
-                'E215',
-                stmt.target.span,
-                `Field "state.${stmt.target.field.name}" can be assigned at most once per action path (or combined with next_seq).`,
-              );
-            }
-            written.add(key);
-            collectNextSeqFields(stmt.value, written, ctx.area.areaName);
-            checkExpr(stmt.value, sf.type, ctx);
-            if (written.has(`seq:${stmt.target.field.name}`)) {
-              diag(
-                ctx,
-                'E215',
-                stmt.target.span,
-                `Cannot combine explicit assignment to "state.${stmt.target.field.name}" with next_seq(state.${stmt.target.field.name}).`,
-              );
-            }
-          }
-        } else {
-          const rootName = stmt.target.root.name;
-          const rawRootT = ctx.locals.get(rootName);
-          if (rawRootT === undefined) {
-            diag(ctx, 'E201', stmt.target.root.span, `Unknown entity variable "${rootName}".`);
-            synthExpr(stmt.value, ctx);
-            break;
-          }
-          const rootT = unwrapType(rawRootT);
-          if (rootT.kind !== 'entity') {
-            if (rootT.kind !== 'error') {
-              diag(
-                ctx,
-                'E205',
-                stmt.target.root.span,
-                `Field assignment target "${rootName}" must be an entity, got ${formatSemType(rawRootT)}.`,
-              );
-            }
-            synthExpr(stmt.value, ctx);
-            break;
-          }
-          if (rootT.area !== ctx.area.areaName) {
-            diag(ctx, 'E216', stmt.target.span, `Cross-area mutation: cannot modify entity "${rootT.name}" owned by area "${rootT.area}".`);
-          }
-          const fInfo = rootT.fields.get(stmt.target.field.name);
-          if (fInfo === undefined) {
-            diag(ctx, 'E201', stmt.target.field.span, `Unknown field "${stmt.target.field.name}" on entity "${rootT.name}".`);
-            synthExpr(stmt.value, ctx);
-            break;
-          }
-          if (fInfo.isKey) {
-            diag(
-              ctx,
-              'E422',
-              stmt.target.field.span,
-              `Cannot mutate immutable key field "${stmt.target.field.name}" on entity "${rootT.name}".`,
-            );
-          } else if (fInfo.mutability === 'static') {
-            diag(ctx, 'E211', stmt.target.field.span, `Cannot mutate static field "${stmt.target.field.name}" on entity "${rootT.name}".`);
-          }
-          const key = `var:${rootName}.${stmt.target.field.name}`;
-          mutatedEntityFields.add(`${rootT.name}.${stmt.target.field.name}`);
-          if (written.has(key) || (loopVars.size > 0 && !loopVars.has(rootName))) {
-            diag(
-              ctx,
-              'E215',
-              stmt.target.span,
-              `Field "${rootName}.${stmt.target.field.name}" can be assigned at most once per action path.`,
-            );
-          }
-          written.add(key);
-          const beforeSeqCount = written.size;
-          collectNextSeqFields(stmt.value, written, ctx.area.areaName);
-          if (written.size >= beforeSeqCount) {
-            for (const k of written) {
-              if (k.startsWith('seq:') && written.has(`state.${k.slice(4)}`)) {
-                diag(
-                  ctx,
-                  'E215',
-                  stmt.value.span,
-                  `Cannot combine next_seq(state.${k.slice(4)}) with explicit assignment to "state.${k.slice(4)}".`,
-                );
-              }
-            }
-          }
-          checkExpr(stmt.value, fInfo.type, ctx);
-        }
+      case 'assign':
+        checkAssignEffectStmt(stmt, ctx, written, loopVars, mutatedEntityFields);
         break;
-      }
 
       case 'destroy': {
         const rawTgtT = ctx.locals.get(stmt.target.name);
@@ -378,36 +382,18 @@ export function checkEffectList(
       }
 
       case 'effect_call': {
-        const lookup = lookupCallable(ctx.area, ctx.program, stmt.target);
-        if (lookup.entry === undefined) {
-          diag(ctx, lookup.code ?? 'E201', stmt.target.span, lookup.error ?? `Unknown effect "${qnameText(stmt.target)}".`);
-          for (const a of stmt.args) synthExpr(a, ctx);
-          break;
-        }
-        const effEntry = lookup.entry;
-        if (effEntry.kind !== 'effect') {
-          diag(
-            ctx,
-            'E205',
-            stmt.target.span,
-            `"effect" statement requires an effect declaration, got ${effEntry.kind} "${effEntry.name}".`,
-          );
-          for (const a of stmt.args) synthExpr(a, ctx);
-          break;
-        }
-        if (effEntry.area !== ctx.area.areaName) {
-          diag(
-            ctx,
-            'E216',
-            stmt.target.span,
-            `Cross-area mutation: cannot invoke effect "${effEntry.area}::${effEntry.name}" from another area.`,
-          );
-        }
-        if (stmt.args.length !== effEntry.params.length) {
-          diag(ctx, 'E205', stmt.span, `Effect "${effEntry.name}" expects ${effEntry.params.length} argument(s), got ${stmt.args.length}.`);
-          for (const a of stmt.args) synthExpr(a, ctx);
-        } else {
-          for (let i = 0; i < stmt.args.length; i++) checkExpr(stmt.args[i]!, effEntry.params[i]!.type, ctx);
+        const resolved = resolveAndCheckCallableStmtArgs('effect', stmt.target, stmt.args, stmt.span, ctx, effEntry => {
+          if (effEntry.area !== ctx.area.areaName) {
+            diag(
+              ctx,
+              'E216',
+              stmt.target.span,
+              `Cross-area mutation: cannot invoke effect "${effEntry.area}::${effEntry.name}" from another area.`,
+            );
+          }
+        });
+        if (resolved !== null && resolved.arityOk) {
+          const effEntry = resolved.entry;
           const argVars = stmt.args.map(a => (a.kind === 'ref' && a.name.segments.length === 1 ? a.name.segments[0]!.name : null));
           collectEffectStaticWrites(
             effEntry.decl.effects,

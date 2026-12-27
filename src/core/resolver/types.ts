@@ -4,6 +4,7 @@ import { extractRawCodecOpts, parseAstCodecOpts } from '../config-codec.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, resolveNamedTypeRef, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { BUILTIN_FUNCTION_NAMES, BUILTIN_TYPE_NAMES, formatSemType, typeEquals, type SemEntityField, type SemType } from '../types.ts';
+import { applyEntityMixinSpreads, resolveAreaMixins } from '../checker/mixins-check.ts';
 import { withTypeParams } from './generics.ts';
 import { createMixinResolutionState, expandNamedVariantMixins, resolveRecordDeclWithMixins } from './record-mixins.ts';
 
@@ -42,10 +43,17 @@ export function resolveAreaAliases(area: AreaEnv, program: ProgramEnv, diags: Di
     const visited = new Set<string>([`${area.areaName}::${decl.name.name}`]);
     const def = decl.def;
     const base = withTypeParams(area, decl.typeParams, () => resolveTypeExpr(area, program, def.base, diags, visited));
+    let stampedBase = base;
+    if (entry.aliasWhere === undefined && base.kind === 'bytes') {
+      const hasBindsSchema = area.bindsSchemaTargets.has(decl.name.name);
+      if (entry.codecOpts !== undefined || hasBindsSchema || base.area === undefined) {
+        stampedBase = { ...base, area: area.areaName, name: decl.name.name };
+      }
+    }
     entry.semType =
       entry.aliasWhere !== undefined && base.kind !== 'error'
         ? { kind: 'refined_alias', area: area.areaName, name: decl.name.name, base, where: entry.aliasWhere }
-        : base;
+        : stampedBase;
   }
 }
 
@@ -140,12 +148,35 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
     }
   }
 
+  // Pass 1: resolve all records first (lazily resolves pure mixins referenced by records, sharing cycle state).
+  for (const decl of area.spec.decls) {
+    if (decl.kind === 'RecordDecl') {
+      resolveRecordDeclWithMixins(area, program, decl, mixinState, diags);
+    }
+  }
+  // Pass 2: resolve all mixins now that record fields are populated (detects record<->mixin cycles and E333 collisions).
+  resolveAreaMixins(area, program, (te, ds) => resolveTypeExpr(area, program, te, ds), diags, mixinState);
+
   for (const decl of area.spec.decls) {
     switch (decl.kind) {
-      case 'RecordDecl': {
-        resolveRecordDeclWithMixins(area, program, decl, mixinState, diags);
+      case 'ConstDecl': {
+        const info = area.consts?.get(decl.name.name);
+        if (info !== undefined) {
+          info.type = resolveTypeExpr(area, program, decl.type, diags);
+        }
         break;
       }
+      case 'MixinDecl':
+        break;
+      case 'ViewDecl': {
+        const info = area.views?.get(decl.name.name);
+        if (info !== undefined) {
+          info.params = resolveParams(area, program, decl.params, diags);
+        }
+        break;
+      }
+      case 'RecordDecl':
+        break;
 
       case 'AtomDecl': {
         const entry = area.types.get(decl.name.name);
@@ -200,13 +231,21 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
             entityMeta.keyField = f.name.name;
           }
         }
+        applyEntityMixinSpreads(decl.name.name, decl.mixins, fields, area, program, 'spread_host_entity', diags);
         if (decl.indexes !== undefined && decl.indexes.length > 0) {
           entityMeta.indexes = decl.indexes.map(idx => ({ kind: idx.kind, name: idx.name.name, fields: idx.fields.map(f => f.name) }));
         }
         if (decl.acyclics !== undefined && decl.acyclics.length > 0) {
           entityMeta.acyclics = decl.acyclics.map(ac => ({
             field: ac.field.name,
-            maxHops: ac.maxHops !== undefined ? (ac.isNegative ? -Number(ac.maxHops.value) : Number(ac.maxHops.value)) : 32,
+            maxHops:
+              ac.maxHops !== undefined
+                ? ac.isNegative
+                  ? -Number(ac.maxHops.value)
+                  : Number(ac.maxHops.value)
+                : ac.maxHopsRef !== undefined
+                  ? (area.constInts?.get(ac.maxHopsRef.name) ?? 32)
+                  : 32,
           }));
         }
         break;

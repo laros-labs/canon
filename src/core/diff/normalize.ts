@@ -40,6 +40,12 @@ export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly na
       return { kind: 'atom', name: decl.name.name };
     case 'EntityDecl':
       return { kind: 'entity', name: decl.name.name };
+    case 'ConstDecl':
+      return { kind: 'const', name: decl.name.name };
+    case 'MixinDecl':
+      return { kind: 'mixin', name: decl.name.name };
+    case 'ViewDecl':
+      return { kind: 'view', name: decl.name.name };
     case 'StateDecl':
       return { kind: 'state', name: 'state' };
     case 'AssumeDecl':

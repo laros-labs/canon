@@ -46,6 +46,7 @@ export function emitPreambleCompare(lines: string[], decimalRuntime: 'builtin' |
   lines.push("  if (typeof v === 'string') return 5;");
   lines.push('  if (Array.isArray(v)) return 6;');
   lines.push('  if (v instanceof Map) return 7;');
+  lines.push('  if (v instanceof Uint8Array) return 9;');
   lines.push('  return 8;');
   lines.push('}');
   lines.push('');
@@ -82,6 +83,16 @@ export function emitPreambleCompare(lines: string[], decimalRuntime: 'builtin' |
   lines.push('        if (vc !== 0) return vc;');
   lines.push('      }');
   lines.push('      return ma.length - mb.length;');
+  lines.push('    }');
+  lines.push('    case 9: {');
+  lines.push('      const ba = a as Uint8Array;');
+  lines.push('      const bb = b as Uint8Array;');
+  lines.push('      const len = Math.min(ba.byteLength, bb.byteLength);');
+  lines.push('      for (let i = 0; i < len; i++) {');
+  lines.push('        const d = (ba[i] ?? 0) - (bb[i] ?? 0);');
+  lines.push('        if (d !== 0) return d;');
+  lines.push('      }');
+  lines.push('      return ba.byteLength - bb.byteLength;');
   lines.push('    }');
   lines.push('    default: {');
   lines.push('      const oa = a as Record<string, unknown>;');
@@ -135,6 +146,12 @@ export function emitPreambleCompare(lines: string[], decimalRuntime: 'builtin' |
   lines.push('    return true;');
   lines.push('  }');
   lines.push('  if (Array.isArray(a) || Array.isArray(b)) return false;');
+  lines.push('  if (a instanceof Uint8Array && b instanceof Uint8Array) {');
+  lines.push('    if (a.byteLength !== b.byteLength) return false;');
+  lines.push('    for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;');
+  lines.push('    return true;');
+  lines.push('  }');
+  lines.push('  if (a instanceof Uint8Array || b instanceof Uint8Array) return false;');
   lines.push('  if (a instanceof Map && b instanceof Map) {');
   lines.push('    if (a.size !== b.size) return false;');
   lines.push('    for (const [k, v] of a) {');

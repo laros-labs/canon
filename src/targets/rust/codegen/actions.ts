@@ -46,7 +46,8 @@ export function emitRustStateAndActions(
   const actions: readonly IrAction[] = irArea.actions ?? [];
   const queries: readonly IrQuery[] = irArea.queries ?? [];
   const entityEntries = [...(ctx.entityTables?.entries() ?? [])];
-  if (stateFields.length === 0 && actions.length === 0 && queries.length === 0 && entityEntries.length === 0) return;
+  const atomEntries = [...(ctx.atomFieldTables?.entries() ?? [])];
+  if (stateFields.length === 0 && actions.length === 0 && queries.length === 0 && entityEntries.length === 0 && atomEntries.length === 0) return;
 
   lines.push('#[derive(Debug, Clone, PartialEq)]');
   lines.push(`pub struct ${areaPascal}State {`);
@@ -55,6 +56,9 @@ export function emitRustStateAndActions(
   }
   for (const [, ent] of entityEntries) {
     lines.push(`    pub ${ent.field}: BTreeMap<String, ${ent.rowType}>,`);
+  }
+  for (const [, at] of atomEntries) {
+    lines.push(`    pub ${at.field}: BTreeMap<String, ${at.rowType}>,`);
   }
   if (entityEntries.length > 0) {
     lines.push('    pub _seq: u64,');
@@ -70,6 +74,9 @@ export function emitRustStateAndActions(
   }
   for (const [, ent] of entityEntries) {
     initFields.push(`        ${ent.field}: BTreeMap::new(),`);
+  }
+  for (const [, at] of atomEntries) {
+    initFields.push(`        ${at.field}: BTreeMap::new(),`);
   }
   if (entityEntries.length > 0) {
     initFields.push('        _seq: 0,');

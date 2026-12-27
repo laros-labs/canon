@@ -149,17 +149,21 @@ function parseAllowSpecItem(c: TaskCursor): AllowSpecItem | null {
   }
   const first = c.expectWord('declaration kind or area name');
   if (first === null) return null;
-  if (c.matchText('::') !== null) {
+  const parseAllowSymTail = (areaName: string, declKind?: TaskSpecDeclKind): AllowSpecItem | null => {
     const sym = parseWordOrQuoted(c, 'symbol name');
     if (sym === null) return null;
     return {
       kind: 'symbol',
       add: true,
-      area: first.text,
+      ...(declKind !== undefined ? { declKind } : {}),
+      area: areaName,
       symbol: sym.text,
       isQuotedName: sym.isQuotedName,
       span: makeSpan(plus.span.start, sym.span.end),
     };
+  };
+  if (c.matchText('::') !== null) {
+    return parseAllowSymTail(first.text);
   }
   if (!TASK_DECL_KINDS.has(first.text) || first.text === 'area_header') {
     c.err(first.span, `Invalid declaration kind "+${first.text}" in allow_spec.`);
@@ -169,17 +173,7 @@ function parseAllowSpecItem(c: TaskCursor): AllowSpecItem | null {
   const areaTok = c.expectWord('area name');
   if (areaTok === null) return null;
   if (c.matchText('::') !== null) {
-    const sym = parseWordOrQuoted(c, 'symbol name');
-    if (sym === null) return null;
-    return {
-      kind: 'symbol',
-      add: true,
-      declKind,
-      area: areaTok.text,
-      symbol: sym.text,
-      isQuotedName: sym.isQuotedName,
-      span: makeSpan(plus.span.start, sym.span.end),
-    };
+    return parseAllowSymTail(areaTok.text, declKind);
   }
   return { kind: 'add_kind', declKind, area: areaTok.text, span: makeSpan(plus.span.start, areaTok.span.end) };
 }

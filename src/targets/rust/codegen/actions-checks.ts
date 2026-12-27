@@ -9,53 +9,32 @@
 import { collectAreaHandleDecls } from '../../../core/ir/canonical.ts';
 import { typeKey } from '../../../core/ir/name-tables.ts';
 import type { IrAction, IrEffect, IrExpr, IrPreEffect, IrStateField } from '../../../core/ir/types.ts';
+import { visitIrEffectTree, visitIrExpr } from '../../../core/ir/visit.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { rsCodecStem, rsSnakeName, type RsCompileContext } from './context.ts';
 import { typeSupportsOrd } from './types-state.ts';
 
 function visitExprForNextSeq(expr: IrExpr | undefined, out: Set<string>): void {
   if (!expr) return;
-  if ((expr.kind === 'builtin' && expr.name === 'next_seq') || (expr.kind === 'call' && expr.target.kind === 'builtin' && expr.target.name === 'next_seq')) {
-    const a0 = expr.args[0];
-    if (a0 && a0.kind === 'state_field') out.add(a0.field);
-  }
-  switch (expr.kind) {
-    case 'paren': visitExprForNextSeq(expr.inner, out); break;
-    case 'labeled': visitExprForNextSeq(expr.expr, out); break;
-    case 'unary': visitExprForNextSeq(expr.operand, out); break;
-    case 'binary': visitExprForNextSeq(expr.left, out); visitExprForNextSeq(expr.right, out); break;
-    case 'if': visitExprForNextSeq(expr.cond, out); visitExprForNextSeq(expr.thenExpr, out); visitExprForNextSeq(expr.elseExpr, out); break;
-    case 'let': visitExprForNextSeq(expr.value, out); visitExprForNextSeq(expr.body, out); break;
-    case 'field': visitExprForNextSeq(expr.target, out); break;
-    case 'tuple_proj': visitExprForNextSeq(expr.target, out); break;
-    case 'tuple_lit': case 'list_lit': case 'set_lit': for (const e of expr.elements) visitExprForNextSeq(e, out); break;
-    case 'record_lit': for (const f of expr.fields) visitExprForNextSeq(f.value, out); break;
-    case 'record_update': visitExprForNextSeq(expr.target, out); for (const f of expr.fields) visitExprForNextSeq(f.value, out); break;
-    case 'map_of':
-      for (const en of expr.entries) { visitExprForNextSeq(en.key, out); visitExprForNextSeq(en.value, out); }
-      if (expr.comp) { visitExprForNextSeq(expr.comp.iter, out); visitExprForNextSeq(expr.comp.key, out); visitExprForNextSeq(expr.comp.value, out); visitExprForNextSeq(expr.comp.where, out); }
-      break;
-    case 'match': visitExprForNextSeq(expr.scrutinee, out); for (const a of expr.arms) visitExprForNextSeq(a.expr, out); break;
-    case 'builtin': case 'call': for (const a of expr.args) visitExprForNextSeq(a, out); break;
-    case 'quantified': visitExprForNextSeq(expr.iter, out); visitExprForNextSeq(expr.body, out); break;
-    case 'list_comp': case 'set_comp': visitExprForNextSeq(expr.iter, out); visitExprForNextSeq(expr.expr, out); visitExprForNextSeq(expr.where, out); break;
-    case 'combinator': visitExprForNextSeq(expr.list, out); visitExprForNextSeq(expr.init, out); visitExprForNextSeq(expr.body, out); break;
-    case 'join_over': visitExprForNextSeq(expr.iter, out); visitExprForNextSeq(expr.body, out); break;
-    case 'closure': visitExprForNextSeq(expr.roots, out); visitExprForNextSeq(expr.step, out); break;
-    case 'terminal': visitExprForNextSeq(expr.start, out); visitExprForNextSeq(expr.step, out); break;
-    default: break;
-  }
+  visitIrExpr(expr, node => {
+    if (
+      (node.kind === 'builtin' && node.name === 'next_seq') ||
+      (node.kind === 'call' && node.target.kind === 'builtin' && node.target.name === 'next_seq')
+    ) {
+      const a0 = node.args[0];
+      if (a0 && a0.kind === 'state_field') out.add(a0.field);
+    }
+  });
 }
 
 function visitEffectsForNextSeq(effects: readonly IrEffect[], out: Set<string>): void {
-  for (const eff of effects) {
+  visitIrEffectTree(effects, eff => {
     if (eff.kind === 'assign_state' || eff.kind === 'assign_entity') visitExprForNextSeq(eff.value, out);
-    else if (eff.kind === 'if') { visitExprForNextSeq(eff.condition, out); visitEffectsForNextSeq(eff.thenEffects, out); if (eff.elseEffects) visitEffectsForNextSeq(eff.elseEffects, out); }
-    else if (eff.kind === 'block') { for (const b of eff.bindings) visitExprForNextSeq(b.value, out); visitEffectsForNextSeq(eff.effects, out); }
-    else if (eff.kind === 'for_each') { visitExprForNextSeq(eff.where, out); visitEffectsForNextSeq(eff.effects, out); }
-    else if (eff.kind === 'for_each_in') { visitExprForNextSeq(eff.iter, out); visitEffectsForNextSeq(eff.effects, out); }
-    else if (eff.kind === 'ghost_block') visitEffectsForNextSeq(eff.effects, out);
-  }
+    else if (eff.kind === 'if') visitExprForNextSeq(eff.condition, out);
+    else if (eff.kind === 'block') { for (const b of eff.bindings) visitExprForNextSeq(b.value, out); }
+    else if (eff.kind === 'for_each') visitExprForNextSeq(eff.where, out);
+    else if (eff.kind === 'for_each_in') visitExprForNextSeq(eff.iter, out);
+  });
 }
 
 /** Collects all `state.<field>` names targeted by `next_seq(...)` in an action. */
@@ -188,25 +167,23 @@ function emitDanglingCheckForExpr(
         if (typeContainsEntity(el)) emitDanglingCheckForExpr(lines, `&(${valExpr}).${i}`, el, ctx, pad, depth + 1, visited);
       });
       return;
-    case 'result':
+    case 'result': {
       if (!typeContainsEntity(u.ok) && !typeContainsEntity(u.err)) return;
+      const emitArm = (ctor: 'Ok' | 'Err', bindPrefix: string, armTy: SemType): void => {
+        if (typeContainsEntity(armTy)) {
+          lines.push(`${pad}    ${ctor}(${bindPrefix}_${depth}) => {`);
+          emitDanglingCheckForExpr(lines, `${bindPrefix}_${depth}`, armTy, ctx, `${pad}        `, depth + 2, visited);
+          lines.push(`${pad}    }`);
+        } else {
+          lines.push(`${pad}    ${ctor}(_) => {}`);
+        }
+      };
       lines.push(`${pad}match ${valExpr} {`);
-      if (typeContainsEntity(u.ok)) {
-        lines.push(`${pad}    Ok(_do_${depth}) => {`);
-        emitDanglingCheckForExpr(lines, `_do_${depth}`, u.ok, ctx, `${pad}        `, depth + 2, visited);
-        lines.push(`${pad}    }`);
-      } else {
-        lines.push(`${pad}    Ok(_) => {}`);
-      }
-      if (typeContainsEntity(u.err)) {
-        lines.push(`${pad}    Err(_de_${depth}) => {`);
-        emitDanglingCheckForExpr(lines, `_de_${depth}`, u.err, ctx, `${pad}        `, depth + 2, visited);
-        lines.push(`${pad}    }`);
-      } else {
-        lines.push(`${pad}    Err(_) => {}`);
-      }
+      emitArm('Ok', '_do', u.ok);
+      emitArm('Err', '_de', u.err);
       lines.push(`${pad}}`);
       return;
+    }
     case 'record': {
       const k = u.name && u.area ? typeKey(u.area, u.name) : undefined;
       if (k && visited.has(k)) return;

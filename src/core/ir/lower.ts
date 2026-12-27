@@ -5,6 +5,7 @@ import { unwrapType, type SemType } from '../types.ts';
 import { getLocalHandleKinds, hasRefinement } from './canonical.ts';
 import { lowerActionDecl, lowerCreateFields, lowerLawDecl, lowerQueryDecl } from './lower-actions.ts';
 import { lowerExpr, lowerPattern, subLowerContext, type LowerContext } from './lower-expr.ts';
+import { lowerAreaConsts, lowerAreaViews } from './lower-v010.ts';
 import { collectAreaGeneratedTypes, createProgramMonoState, resolveTypeInCtx, type ProgramMonoState } from './monomorphize.ts';
 import type {
   IrAction,
@@ -276,6 +277,8 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
   laws.sort((a, b) => compareCodePoints(a.name, b.name));
   examples.sort((a, b) => compareCodePoints(a.name, b.name) || a.span.start.offset - b.span.start.offset);
   const generatedTypes = [...(monoState.generatedByArea.get(area.areaName)?.values() ?? [])];
+  const consts = lowerAreaConsts(baseCtx);
+  const views = lowerAreaViews(baseCtx);
   return {
     areaName: area.areaName,
     file: area.file,
@@ -289,6 +292,8 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
     invariants,
     laws,
     examples,
+    ...(consts.length > 0 ? { consts } : {}),
+    ...(views.length > 0 ? { views } : {}),
     ...(generatedTypes.length > 0 ? { generatedTypes } : {}),
   };
 }

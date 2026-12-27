@@ -6,7 +6,7 @@ import { unwrapType, type NamedVariantField, type SemType } from '../../../core/
 import { tsZodWireSchemaPure, zodOptionCombinator } from '../canon_typescript.rules.canon.ts';
 import type { WireOptionMode } from '../../../core/canon_core.types.canon.ts';
 import type { ZodOptionCombinator } from '../canon_typescript.types.canon.ts';
-import { isNoneDefaultExpr } from './app-codec-wire.ts';
+import { isNoneDefaultExpr, resolveTsBytesCodecPlan } from './app-codec-wire.ts';
 import { compileTsClosedDefaultExpr } from './default-value.ts';
 import { tsObjPropKey } from './app-rewrite.ts';
 import { screamingSnake } from './enum-companion-names.ts';
@@ -47,6 +47,7 @@ export interface ZodEmitState {
   usesIsoDurationParse?: boolean;
   usesTemporalApi?: boolean;
   usesMapDupCheck?: boolean;
+  usesBytesCodec?: boolean;
 }
 
 export function toZodOptionMode(mode: CodecFieldOptionMode): WireOptionMode {
@@ -178,6 +179,102 @@ export function buildZodMemberConstNames(orderedTypes: readonly OrderedTypeEntry
   return out;
 }
 
+function emitZodBytesWireSchema(u: Extract<SemType, { kind: 'bytes' }>, state: ZodEmitState, opts: CodecOptions): string {
+  const { encoding: enc, minB, maxB } = resolveTsBytesCodecPlan(u, state.meta, opts);
+  if (enc === 'raw') {
+    let expr = 'z.instanceof(Uint8Array)';
+    if (minB !== undefined || maxB !== undefined) {
+      const checks: string[] = [];
+      if (minB !== undefined) checks.push(`ctx.value.byteLength < ${minB}`);
+      if (maxB !== undefined) checks.push(`ctx.value.byteLength > ${maxB}`);
+      expr += `.check((ctx) => { if (${checks.join(' || ')}) ctx.issues.push({ code: "custom", message: "Bytes length out of bounds", input: ctx.value }); })`;
+    }
+    return expr;
+  }
+  if (enc === 'hex') {
+    let expr = 'z.string().regex(/^(?:[0-9a-fA-F]{2})*$/)';
+    if (minB !== undefined) expr += `.min(${minB * 2})`;
+    if (maxB !== undefined) expr += `.max(${maxB * 2})`;
+    return expr;
+  }
+  const rx = enc === 'base64url' ? '/^[A-Za-z0-9_-]*$/' : '/^[A-Za-z0-9+/]*={0,2}$/';
+  let expr = `z.string().regex(${rx})`;
+  const checks: string[] = [enc === 'base64url' ? 'ctx.value.length % 4 === 1' : '(ctx.value.length % 4 !== 0)'];
+  if (minB !== undefined || maxB !== undefined) {
+    const lenExpr =
+      enc === 'base64url'
+        ? 'Math.floor((ctx.value.length * 3) / 4)'
+        : '((ctx.value.length * 3) / 4 - (ctx.value.endsWith("==") ? 2 : ctx.value.endsWith("=") ? 1 : 0))';
+    if (minB !== undefined) checks.push(`${lenExpr} < ${minB}`);
+    if (maxB !== undefined) checks.push(`${lenExpr} > ${maxB}`);
+  }
+  expr += `.check((ctx) => { if (${checks.join(' || ')}) ctx.issues.push({ code: "custom", message: "Invalid ${enc} bytes or length out of bounds", input: ctx.value }); })`;
+  return expr;
+}
+
+function emitZodEnumWireSchema(
+  u: Extract<SemType, { kind: 'enum' | 'subset' | 'lattice' }>,
+  state: ZodEmitState,
+  opts: CodecOptions,
+): string {
+  if (u.intValues !== undefined) {
+    const vals = u.members.map(m => u.intValues!.get(m)!);
+    if (vals.length === 0) return 'z.never()';
+    return vals.length === 1
+      ? `z.literal(${vals[0]}).meta({ type: "integer" })`
+      : `z.literal([${vals.join(', ')}]).meta({ type: "integer" })`;
+  }
+  const constName = state.membersByKey.get(typeKey(u.area, u.name));
+  if (constName !== undefined) return `z.enum(${constName})`;
+  const mems = wireEnumMembers(u, namedCodec(u, state, opts));
+  return `z.enum([${mems.map(m => JSON.stringify(m)).join(', ')}])`;
+}
+
+function emitZodContainerWireSchema(
+  u: Extract<SemType, { kind: 'option' | 'result' | 'list' | 'set' | 'tuple' | 'map' }>,
+  state: ZodEmitState,
+  opts: CodecOptions,
+): string {
+  switch (u.kind) {
+    case 'option': {
+      const boxed = needsBoxedOption(u.elem);
+      const baseInnerOpts = namedCodec(u.elem, state, opts);
+      const innerOpts = boxed ? { ...baseInnerOpts, option: 'null' as const } : baseInnerOpts;
+      const inner = emitZodTypeExpr(u.elem, state, innerOpts);
+      return boxed
+        ? `z.discriminatedUnion("tag", [z.object({ tag: z.literal("none") }), z.object({ tag: z.literal("some"), value: ${inner} })])`
+        : applyZodOptionCombinator(inner, opts.option ?? 'null');
+    }
+    case 'result':
+      return `z.discriminatedUnion("ok", [z.object({ ok: z.literal(true), value: ${emitZodTypeExpr(u.ok, state, namedCodec(u.ok, state, opts))} }), z.object({ ok: z.literal(false), value: ${emitZodTypeExpr(u.err, state, namedCodec(u.err, state, opts))} })])`;
+    case 'list': {
+      let expr = `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))})`;
+      if (u.lenBounds !== undefined) {
+        if (u.lenBounds.min > 0) expr += `.min(${u.lenBounds.min})`;
+        if (u.lenBounds.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.lenBounds.max})`;
+      }
+      return expr;
+    }
+    case 'set':
+      state.usesUniqueItems = true;
+      return `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))}).check(_canonUniqueItems)${buildSetUniqueItemsMetaExpr()}`;
+    case 'tuple':
+      return `z.tuple([${u.elems.map(el => emitZodTypeExpr(el, state, codecForType(el, state.meta, opts))).join(', ')}])`;
+    case 'map': {
+      state.usesMapDupCheck = true;
+      const kOpts = codecForType(u.key, state.meta, opts);
+      const keyMode = tsMapKeyModeSpec(u.key, state.meta, kOpts);
+      const checkExpr = keyMode === 'default' ? '_canonUniqueMapKeys' : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
+      let expr = `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}]))`;
+      if (u.lenBounds !== undefined) {
+        if (u.lenBounds.min > 0) expr += `.min(${u.lenBounds.min})`;
+        if (u.lenBounds.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.lenBounds.max})`;
+      }
+      return `${expr}.check(${checkExpr})`;
+    }
+  }
+}
+
 /** Emits a Zod 4 schema expression for `t`. */
 export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOptions, skipNamedRef = false): string {
   if (!skipNamedRef && t.kind === 'refined_alias') {
@@ -195,6 +292,8 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       return 'z.boolean()';
     case 'string':
       return 'z.string()';
+    case 'bytes':
+      return emitZodBytesWireSchema(u, state, opts);
     case 'int':
       return opts.int === 'bigint' ? 'z.bigint()' : 'z.int()';
     case 'decimal': {
@@ -207,6 +306,7 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       const elU = unwrapType(u.elem);
       if (elU.kind === 'decimal' && (elOpts.decimal ?? 'string') !== 'number') state.usesDecimalCmpStr = true;
       if (elU.kind === 'string' || (elU.kind === 'refined' && elU.base === 'string')) state.usesCodePointCmp = true;
+      if (elU.kind === 'bytes') state.usesBytesCodec = true;
       if (elU.kind === 'duration' && (elOpts.temporal === 'iso_string' || elOpts.temporal === 'temporal_api'))
         state.usesIsoDurationParse = true;
       const cmpExpr = zodIntervalWireCmpExpr(u.elem, elOpts);
@@ -245,52 +345,15 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
       return 'z.string().min(1)';
     case 'enum':
     case 'subset':
-    case 'lattice': {
-      if (u.intValues !== undefined) {
-        const vals = u.members.map(m => u.intValues!.get(m)!);
-        if (vals.length === 0) return 'z.never()';
-        return vals.length === 1
-          ? `z.literal(${vals[0]}).meta({ type: "integer" })`
-          : `z.literal([${vals.join(', ')}]).meta({ type: "integer" })`;
-      }
-      const constName = state.membersByKey.get(typeKey(u.area, u.name));
-      if (constName !== undefined) return `z.enum(${constName})`;
-      const mems = wireEnumMembers(u, namedCodec(u, state, opts));
-      return `z.enum([${mems.map(m => JSON.stringify(m)).join(', ')}])`;
-    }
-    case 'option': {
-      const inner = emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts));
-      return needsBoxedOption(u.elem)
-        ? `z.discriminatedUnion("tag", [z.object({ tag: z.literal("none") }), z.object({ tag: z.literal("some"), value: ${inner} })])`
-        : applyZodOptionCombinator(inner, opts.option ?? 'null');
-    }
+    case 'lattice':
+      return emitZodEnumWireSchema(u, state, opts);
+    case 'option':
     case 'result':
-      return `z.discriminatedUnion("ok", [z.object({ ok: z.literal(true), value: ${emitZodTypeExpr(u.ok, state, namedCodec(u.ok, state, opts))} }), z.object({ ok: z.literal(false), value: ${emitZodTypeExpr(u.err, state, namedCodec(u.err, state, opts))} })])`;
-    case 'list': {
-      let expr = `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))})`;
-      if (u.lenBounds !== undefined) {
-        if (u.lenBounds.min > 0) expr += `.min(${u.lenBounds.min})`;
-        if (u.lenBounds.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.lenBounds.max})`;
-      }
-      return expr;
-    }
+    case 'list':
     case 'set':
-      state.usesUniqueItems = true;
-      return `z.array(${emitZodTypeExpr(u.elem, state, namedCodec(u.elem, state, opts))}).check(_canonUniqueItems)${buildSetUniqueItemsMetaExpr()}`;
     case 'tuple':
-      return `z.tuple([${u.elems.map(el => emitZodTypeExpr(el, state, codecForType(el, state.meta, opts))).join(', ')}])`;
-    case 'map': {
-      state.usesMapDupCheck = true;
-      const kOpts = codecForType(u.key, state.meta, opts);
-      const keyMode = tsMapKeyModeSpec(u.key, state.meta, kOpts);
-      const checkExpr = keyMode === 'default' ? '_canonUniqueMapKeys' : `(_ctx) => _canonUniqueMapKeys(_ctx, ${JSON.stringify(keyMode)})`;
-      let expr = `z.array(z.tuple([${emitZodTypeExpr(u.key, state, kOpts)}, ${emitZodTypeExpr(u.value, state, codecForType(u.value, state.meta, opts))}]))`;
-      if (u.lenBounds !== undefined) {
-        if (u.lenBounds.min > 0) expr += `.min(${u.lenBounds.min})`;
-        if (u.lenBounds.max < Number.MAX_SAFE_INTEGER) expr += `.max(${u.lenBounds.max})`;
-      }
-      return `${expr}.check(${checkExpr})`;
-    }
+    case 'map':
+      return emitZodContainerWireSchema(u, state, opts);
     case 'record':
     case 'union':
       return emitZodCompositeExpr(u, state, opts, emitZodTypeExpr, formatZodField);

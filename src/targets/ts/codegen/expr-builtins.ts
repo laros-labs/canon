@@ -65,10 +65,27 @@ export function compileBuiltinCall(
       return wrapPrec(`${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.length === 0`, PREC_EQ, parentPrec);
     case 'len': {
       const at = unwrapType(args[0]!.type);
+      if (at.kind === 'bytes') return `BigInt(${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.byteLength)`;
       return at.kind === 'string'
         ? `BigInt([...${compileExpr(args[0]!, ctx, PREC_LOWEST)}].length)`
         : `BigInt(${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.length)`;
     }
+    case 'bytes_empty':
+      return 'bytesEmpty()';
+    case 'bytes_hex':
+      return `bytesHex(${compileExpr(args[0]!, ctx, PREC_LOWEST)})`;
+    case 'bytes_from_hex':
+      return `bytesFromHex(${compileExpr(args[0]!, ctx, PREC_LOWEST)})`;
+    case 'bytes_to_hex':
+      return `bytesToHex(${compileExpr(args[0]!, ctx, PREC_LOWEST)})`;
+    case 'byte_len':
+      return `BigInt(${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.byteLength)`;
+    case 'bytes_concat':
+      return `bytesConcat(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
+    case 'bytes_slice':
+      return `bytesSlice(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)}, ${compileExpr(args[2]!, ctx, PREC_LOWEST)})`;
+    case 'declassify':
+      return compileExpr(args[0]!, ctx, parentPrec);
     case 'contains':
       return `${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.includes(${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
     case 'concat':

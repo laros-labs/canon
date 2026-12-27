@@ -18,6 +18,24 @@ import { compileIrExpr } from './expr.ts';
 import { emitImportedWorldHelpers } from './imported-world.ts';
 import { resolveTypeNameTS, sanitizeIdent, typeKey, type OrderedTypeEntry } from './names.ts';
 
+/** Applies lowered non-linear refinement predicates on `int` / `timestamp` / `duration` domains. */
+export function applyNonLinearRefinementFilters(
+  baseCode: string,
+  t: Extract<SemType, { kind: 'refined_alias' }>,
+  nonLinear: readonly import('../../../core/ast.ts').Expr[],
+  ctx: CompileContext,
+  wrapFilter: (code: string, pred: string) => string,
+): string {
+  let code = baseCode;
+  const ownerArea = ctx.program.areas.get(t.area) ?? ctx.area;
+  for (const nl of nonLinear) {
+    const nlIr = lowerExpr(nl, { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t.base }, { kind: 'bool' });
+    const pred = compileIrExpr(nlIr, cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }));
+    code = wrapFilter(code, pred);
+  }
+  return code;
+}
+
 /** Compiles a `fast-check` arbitrary expression for `t` with empty-pool & domain guards. */
 export function compileTypeArbitrary(t: SemType, ctx: CompileContext, stateVarForEntities?: string, recScope?: RecArbScope): string {
   const sVar = stateVarForEntities ?? 's0';
@@ -55,6 +73,12 @@ export function compileTypeArbitrary(t: SemType, ctx: CompileContext, stateVarFo
       return compileIntervalArbitrary(t, ctx, rec(t.elem));
     case 'string':
       return `fc.string({ minLength: 0, maxLength: 64, unit: 'grapheme-composite' })`;
+    case 'bytes': {
+      const minLength = t.lenBounds !== undefined ? Math.max(0, t.lenBounds.min) : 0;
+      const maxLength =
+        t.lenBounds !== undefined && t.lenBounds.max < Number.MAX_SAFE_INTEGER ? Math.max(minLength, t.lenBounds.max) : Math.max(minLength, 64);
+      return `fc.uint8Array({ minLength: ${minLength}, maxLength: ${maxLength} })`;
+    }
     case 'opaque': {
       const tsName = resolveTypeNameTS(t, ctx);
       return `fc.integer({ min: 1, max: 32 }).map((_n): ${tsName} => (${JSON.stringify(`${t.name}#`)} + _n) as ${tsName})`;
@@ -83,14 +107,13 @@ export function compileTypeArbitrary(t: SemType, ctx: CompileContext, stateVarFo
           const lbl = bk === 'int' ? 'Int' : bk === 'timestamp' ? 'Timestamp' : 'Duration';
           return `fc.constant(0n).map((): bigint => { throw new Error('Unsatisfiable ${lbl} refinement domain'); })`;
         }
-        let code = `fc.bigInt({ min: ${min}n, max: ${max}n })`;
-        const ownerArea = ctx.program.areas.get(t.area) ?? ctx.area;
-        for (const nl of nonLinear) {
-          const nlIr = lowerExpr(nl, { area: ownerArea, program: ctx.program, vars: new Map(), selfType: t.base }, { kind: 'bool' });
-          const pred = compileIrExpr(nlIr, cloneCompileCtx(ctx, { vars: new Map([['self', 'v_self']]), selfType: t.base }));
-          code = `$canonFilter(${code}, (v_self) => ${pred})`;
-        }
-        return code;
+        return applyNonLinearRefinementFilters(
+          `fc.bigInt({ min: ${min}n, max: ${max}n })`,
+          t,
+          nonLinear,
+          ctx,
+          (code, pred) => `$canonFilter(${code}, (v_self) => ${pred})`,
+        );
       }
       if (bk === 'decimal' && bu.kind === 'decimal') {
         const { min, max, hasNonLinear } = extractLinearDecimalBounds(t.where, bu.precision, bu.scale);

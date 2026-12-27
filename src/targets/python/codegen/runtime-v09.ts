@@ -7,7 +7,8 @@
 
 import { PY_SHARED_TEMPORAL_HELPER_SRC } from '../shared/temporal.ts';
 
-export const PY_RUNTIME_V09_IMPORTS = `from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+export const PY_RUNTIME_V09_IMPORTS = `import base64 as _base64
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz
 from decimal import (
     Context as _DecContext,
     Decimal as _Decimal,
@@ -397,5 +398,75 @@ def _canon_to_list(xs: Any, cmp: Callable[[Any, Any], int] = canon_compare) -> t
     if isinstance(xs, (set, frozenset)):
         return tuple(sorted(xs, key=functools.cmp_to_key(cmp)))
     return tuple(xs)
+
+def _canon_bytes_hex(s: str) -> bytes:
+    if not isinstance(s, str) or len(s) % 2 != 0 or re.fullmatch(r'[0-9a-fA-F]*', s) is None:
+        raise ValueError('Hex byte literal must contain an even number of ASCII hex digits')
+    return bytes.fromhex(s)
+
+def _canon_bytes_from_hex(s: str) -> CanonResult[bytes, str]:
+    try:
+        if not isinstance(s, str) or len(s) % 2 != 0 or not re.fullmatch(r'[0-9a-fA-F]*', s):
+            return err('Invalid hex string')
+        return ok(bytes.fromhex(s))
+    except ValueError as e:
+        return err(str(e))
+
+def _canon_bytes_to_hex(b: bytes) -> str:
+    return bytes(b).hex()
+
+def _canon_bytes_empty() -> bytes:
+    return b''
+
+def _canon_bytes_concat(a: bytes, b: bytes) -> bytes:
+    return bytes(a) + bytes(b)
+
+def _canon_bytes_slice(b: bytes, start: int, end: int) -> bytes:
+    return bytes(b)[max(0, int(start)):max(0, int(end))]
+
+def _canon_encode_bytes(b: bytes, enc: str = 'base64') -> Any:
+    raw = bytes(b)
+    if enc == 'base64url':
+        return _base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+    if enc == 'hex':
+        return raw.hex()
+    if enc == 'raw':
+        return raw
+    return _base64.b64encode(raw).decode('ascii')
+
+def _canon_decode_bytes(raw: Any, enc: str = 'base64', min_len: int = 0, max_len: int | None = None) -> bytes:
+    if enc == 'raw':
+        if not isinstance(raw, (bytes, bytearray)):
+            raise ValueError('Expected bytes')
+        out = bytes(raw)
+    else:
+        if not isinstance(raw, str):
+            raise ValueError(f'Expected {enc} string')
+        if enc == 'base64url':
+            if len(raw) % 4 == 1 or re.fullmatch(r'[A-Za-z0-9_-]*', raw) is None:
+                raise ValueError('Invalid base64url string')
+            out = _base64.urlsafe_b64decode(raw + '=' * ((4 - len(raw) % 4) % 4))
+            if _base64.urlsafe_b64encode(out).decode('ascii').rstrip('=') != raw:
+                raise ValueError('Non-canonical base64url string')
+        elif enc == 'hex':
+            if len(raw) % 2 != 0 or re.fullmatch(r'[0-9a-fA-F]*', raw) is None:
+                raise ValueError('Invalid hex string')
+            out = bytes.fromhex(raw)
+        else:
+            if len(raw) % 4 != 0 or re.fullmatch(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?', raw) is None:
+                raise ValueError('Invalid base64 string')
+            out = _base64.b64decode(raw, validate=True)
+            if _base64.b64encode(out).decode('ascii') != raw:
+                raise ValueError('Non-canonical base64 string')
+    if len(out) < min_len or (max_len is not None and len(out) > max_len):
+        raise ValueError(f'Byte length {len(out)} out of bounds')
+    return out
+
+def _d_bytes(raw: Any, path: str, errs: list[Any], enc: str = 'base64', min_len: int = 0, max_len: int | None = None) -> bytes:
+    try:
+        return _canon_decode_bytes(raw, enc, min_len, max_len)
+    except Exception as _e:
+        errs.append(DecodeError(path, str(_e)))
+        return b''
 
 ${PY_SHARED_TEMPORAL_HELPER_SRC}`;

@@ -143,17 +143,32 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
   };
 }
 
-function parseRecDepthClause(p: ParserCursor, recStart: Position | undefined, ownerLabel: string, anchor: IdentNode): IntNode | undefined {
+function parseRecDepthClause(
+  p: ParserCursor,
+  recStart: Position | undefined,
+  ownerLabel: string,
+  anchor: IdentNode,
+): { maxDepth?: IntNode; maxDepthRef?: IdentNode } {
   let maxDepth: IntNode | undefined;
+  let maxDepthRef: IdentNode | undefined;
   if (p.matchKw('depth')) {
-    maxDepth = p.expectInt();
-    if (recStart === undefined) {
-      p.errorAt('E101', maxDepth.span, `"depth ${maxDepth.raw}" requires "rec ${ownerLabel}".`);
+    const tok = p.peek();
+    if (tok.kind === 'ident') {
+      p.advance();
+      maxDepthRef = { name: tok.text, span: tok.span };
+      if (recStart === undefined) {
+        p.errorAt('E101', maxDepthRef.span, `"depth ${maxDepthRef.name}" requires "rec ${ownerLabel}".`);
+      }
+    } else {
+      maxDepth = p.expectInt();
+      if (recStart === undefined) {
+        p.errorAt('E101', maxDepth.span, `"depth ${maxDepth.raw}" requires "rec ${ownerLabel}".`);
+      }
     }
   } else if (recStart !== undefined) {
     p.errorAt('E101', anchor.span, `"rec ${ownerLabel} ${anchor.name}" requires "depth N".`);
   }
-  return maxDepth;
+  return { ...(maxDepth !== undefined ? { maxDepth } : {}), ...(maxDepthRef !== undefined ? { maxDepthRef } : {}) };
 }
 
 export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDecl {
@@ -161,7 +176,7 @@ export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDec
   const start = recStart ?? kwTok.span.start;
   const name = p.expectIdent('pascal', 'Record name');
   const typeParams = parseOptionalTypeParams(p);
-  const maxDepth = parseRecDepthClause(p, recStart, 'record', name);
+  const { maxDepth, maxDepthRef } = parseRecDepthClause(p, recStart, 'record', name);
   p.expectPunct('{');
   const fields: FieldDecl[] = [];
   const mixins: { readonly target: TypeExpr; readonly span: Span }[] = [];
@@ -198,6 +213,7 @@ export function parseRecordDecl(p: ParserCursor, recStart?: Position): RecordDec
     name,
     ...(typeParams !== undefined ? { typeParams } : {}),
     ...(maxDepth !== undefined ? { maxDepth } : {}),
+    ...(maxDepthRef !== undefined ? { maxDepthRef } : {}),
     fields,
     ...(mixins.length > 0 ? { mixins } : {}),
     ...(restField !== undefined ? { restField } : {}),
@@ -303,7 +319,7 @@ export function parseTypeDecl(p: ParserCursor, recStart?: Position): TypeDecl {
   const start = recStart ?? kwTok.span.start;
   const name = p.expectIdent('pascal', 'Type name');
   const typeParams = parseOptionalTypeParams(p);
-  const maxDepth = parseRecDepthClause(p, recStart, 'type', name);
+  const { maxDepth, maxDepthRef } = parseRecDepthClause(p, recStart, 'type', name);
   p.expectPunct('=');
 
   if (looksLikeTaggedUnion(p)) {
@@ -320,6 +336,7 @@ export function parseTypeDecl(p: ParserCursor, recStart?: Position): TypeDecl {
       name,
       ...(typeParams !== undefined ? { typeParams } : {}),
       ...(maxDepth !== undefined ? { maxDepth } : {}),
+      ...(maxDepthRef !== undefined ? { maxDepthRef } : {}),
       def: { kind: 'union', variants },
       ...(codecOpts !== undefined ? { codecOpts } : {}),
       span: makeSpan(start, p.prev().span.end),
@@ -338,6 +355,7 @@ export function parseTypeDecl(p: ParserCursor, recStart?: Position): TypeDecl {
     name,
     ...(typeParams !== undefined ? { typeParams } : {}),
     ...(maxDepth !== undefined ? { maxDepth } : {}),
+    ...(maxDepthRef !== undefined ? { maxDepthRef } : {}),
     def: { kind: 'alias', base, ...(where !== undefined ? { where } : {}) },
     ...(codecOpts !== undefined ? { codecOpts } : {}),
     span: makeSpan(start, p.prev().span.end),

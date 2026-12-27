@@ -50,7 +50,15 @@ function collectVarRoles(
   path: string,
   roles: Map<string, string[]>,
   firstSeen: Map<string, number>,
+  keyMemo: WeakMap<CanonNormNode, string>,
 ): void {
+  const erasedKey = (n: CanonNormNode): string => {
+    const cached = keyMemo.get(n);
+    if (cached !== undefined) return cached;
+    const k = paramErasedKey(n);
+    keyMemo.set(n, k);
+    return k;
+  };
   switch (node.kind) {
     case 'leaf':
       if (!node.tag.startsWith('var:$p')) return;
@@ -60,31 +68,31 @@ function collectVarRoles(
       roles.set(node.tag, list);
       return;
     case 'un':
-      collectVarRoles(node.operand, `${path}/u:${node.op}`, roles, firstSeen);
+      collectVarRoles(node.operand, `${path}/u:${node.op}`, roles, firstSeen, keyMemo);
       return;
     case 'assoc':
       for (const it of node.items) {
-        collectVarRoles(it, `${path}/a:${node.op}:${paramErasedKey(it)}`, roles, firstSeen);
+        collectVarRoles(it, `${path}/a:${node.op}:${erasedKey(it)}`, roles, firstSeen, keyMemo);
       }
       return;
     case 'bin': {
       const isComm = node.op === '==' || node.op === '!=';
-      const pk = isComm ? paramErasedKey(node) : node.op;
-      collectVarRoles(node.left, `${path}/b:${pk}:${isComm ? 'c' : 'l'}`, roles, firstSeen);
-      collectVarRoles(node.right, `${path}/b:${pk}:${isComm ? 'c' : 'r'}`, roles, firstSeen);
+      const pk = isComm ? erasedKey(node) : node.op;
+      collectVarRoles(node.left, `${path}/b:${pk}:${isComm ? 'c' : 'l'}`, roles, firstSeen, keyMemo);
+      collectVarRoles(node.right, `${path}/b:${pk}:${isComm ? 'c' : 'r'}`, roles, firstSeen, keyMemo);
       return;
     }
     case 'member_set':
-      collectVarRoles(node.target, `${path}/m:t`, roles, firstSeen);
-      for (const m of node.members) collectVarRoles(m, `${path}/m:c`, roles, firstSeen);
+      collectVarRoles(node.target, `${path}/m:t`, roles, firstSeen, keyMemo);
+      for (const m of node.members) collectVarRoles(m, `${path}/m:c`, roles, firstSeen, keyMemo);
       return;
     case 'if':
-      collectVarRoles(node.cond, `${path}/i:c`, roles, firstSeen);
-      collectVarRoles(node.thenNode, `${path}/i:t`, roles, firstSeen);
-      collectVarRoles(node.elseNode, `${path}/i:e`, roles, firstSeen);
+      collectVarRoles(node.cond, `${path}/i:c`, roles, firstSeen, keyMemo);
+      collectVarRoles(node.thenNode, `${path}/i:t`, roles, firstSeen, keyMemo);
+      collectVarRoles(node.elseNode, `${path}/i:e`, roles, firstSeen, keyMemo);
       return;
     case 'node':
-      node.args.forEach((a, idx) => collectVarRoles(a, `${path}/n:${node.tag}:${idx}`, roles, firstSeen));
+      node.args.forEach((a, idx) => collectVarRoles(a, `${path}/n:${node.tag}:${idx}`, roles, firstSeen, keyMemo));
       return;
   }
 }
@@ -107,7 +115,7 @@ function applyVarMap(node: CanonNormNode, map: ReadonlyMap<string, string>): Can
 function alphaRenumberNode(node: CanonNormNode): CanonNormNode {
   const roles = new Map<string, string[]>();
   const firstSeen = new Map<string, number>();
-  collectVarRoles(node, '', roles, firstSeen);
+  collectVarRoles(node, '', roles, firstSeen, new WeakMap());
   if (roles.size === 0) return node;
   const sorted = [...roles.entries()]
     .map(([tag, rList]) => ({ tag, sig: [...rList].sort().join('|'), first: firstSeen.get(tag) ?? 0 }))

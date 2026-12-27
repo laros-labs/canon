@@ -56,6 +56,9 @@ export function collectDiskPackageJsonFiles(workspaceRoot: string): Map<string, 
       // Ignore unreadable directories
     }
   };
-  for (const root of scanRoots) scanDir(root, 1);
+  for (const root of scanRoots) {
+    tryRead(root);
+    scanDir(root, 1);
+  }
   return found;
 }

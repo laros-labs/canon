@@ -19,6 +19,7 @@ def _diag(code: str, file: str, span: dict, message: str, area: str | None = Non
 def _revive_json(v):
     if isinstance(v, list): return [_revive_json(x) for x in v]
     if isinstance(v, dict) and len(v) == 1 and isinstance(v.get("$int"), str): return int(v["$int"])
+    if isinstance(v, dict) and len(v) == 1 and isinstance(v.get("$bytes"), str): return bytes.fromhex(v["$bytes"])
     if isinstance(v, dict) and len(v) == 1 and isinstance(v.get("$map"), list):
         ps = [[_revive_json(k), _revive_json(x)] for k, x in v["$map"]]
         try: return {k: x for k, x in ps}
@@ -33,6 +34,7 @@ def _is_none(v) -> bool: return v is None or type(v).__name__ in ("CanonNone", "
 def _is_some(v) -> bool: return type(v).__name__ == "CanonSome" or (isinstance(v, dict) and v.get("tag") == "some" and "value" in v)
 def _to_json_safe(v):
     if v is None or isinstance(v, (bool, int, float, str)): return v
+    if isinstance(v, (bytes, bytearray)): return bytes(v).hex()
     if isinstance(v, _PyDecimal): return str(v)
     if isinstance(v, enum.Enum): return v.value if isinstance(v.value, (str, int, bool)) else v.name
     if _is_none(v): return None
@@ -157,6 +159,9 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
             raise _WireDecodeError(f"Expected integer UTF-8 bytes for Timestamp, got {type(val).__name__}.")
         if not _is_strict_int(val): raise _WireDecodeError(f"Expected int for {k}, got {type(val).__name__}.")
         return val
+    if k == "bytes":
+        if isinstance(val, (bytes, bytearray)): return bytes(val)
+        raise _WireDecodeError(f"Expected bytes for Bytes, got {type(val).__name__}.")
     if k in ("string", "opaque", "atom", "entity") or (k == "refined" and t.get("base") == "string"):
         if k == "opaque" and codec.get("wire") == "bytes" and isinstance(val, (bytes, bytearray)):
             try: return bytes(val).decode("utf-8")

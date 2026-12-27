@@ -1,12 +1,15 @@
 import type { ProgramEnv } from '../../../core/env.ts';
+import { lowerProgram } from '../../../core/ir/lower.ts';
 import { getEnumOrder } from '../../../core/ir/plan-execution.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
-import type { IrAction, IrEffect, IrPreEffect, IrQuery, IrRule } from '../../../core/ir/types.ts';
+import { collectStoreReachableCallables, storeRuleHelperStem } from '../../../core/ir/store-reach.ts';
+import { stripGhostIr } from '../../../core/ir/strip-ghost.ts';
+import type { IrAction, IrEffect, IrPreEffect, IrProgram, IrQuery, IrRule } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
 import { emitBatchBuilderClass } from './store-batch-builder.ts';
 import { compileExprAsync } from './store-commands-expr-ast.ts';
 import { emitAccessPathFetch, lookupEnt, nextTmp, ordMapForType, tupleLit, withRow, withVar, type CmdCtx } from './store-commands-expr.ts';
-import { collectPyStoreReachable, compilePatternCondPy, PY_STORE_COMMANDS_RUNTIME } from './store-commands-runtime.ts';
+import { compilePatternCondPy, PY_STORE_COMMANDS_RUNTIME } from './store-commands-runtime.ts';
 import { entityKeyStr, pySafeIdent, pyStoreType, toPascal, toSnake, type StoreAreaMeta } from './store-types.ts';
 
 const isPubDecl = (meta: StoreAreaMeta, kind: 'ActionDecl' | 'QueryDecl', name: string) =>
@@ -215,8 +218,9 @@ function emitRuleHelper(lines: string[], r: IrRule, ctx0: CmdCtx): void {
     '_batch: SimultaneousBatchBuilder',
     ...r.params.map(p => `${pySafeIdent(`v_${p.name}`)}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`),
   ].join(', ');
+  const ruleStem = storeRuleHelperStem(ctx0.meta.irArea.areaName, r);
   lines.push(
-    `async def _rule_${toSnake(r.name)}(${paramStr}, *, _in_next: bool = False) -> Any:`,
+    `async def _rule_${toSnake(ruleStem)}(${paramStr}, *, _in_next: bool = False) -> Any:`,
     '    _tx = _batch.tx',
     '    _pre_state = await _batch.read_state()',
   );
@@ -334,7 +338,12 @@ function emitAction(lines: string[], a: IrAction, fnName: string, ctx0: CmdCtx):
 }
 
 /** Emits `<area>_commands_canon.py` (StorePort async commands & queries driven by Core `TransactionPlan`). */
-export function emitStoreCommandsPy(meta: StoreAreaMeta, program: ProgramEnv, pubOnly = true): string {
+export function emitStoreCommandsPy(
+  meta: StoreAreaMeta,
+  program: ProgramEnv,
+  pubOnly = true,
+  strippedProgram?: IrProgram,
+): string {
   const txPlan = planTransaction(meta.area, program, meta.irArea);
   const helperNameByKey = new Map(meta.helperTypes.map(h => [h.key, h.pyName] as const));
   const imports = [
@@ -400,11 +409,17 @@ export function emitStoreCommandsPy(meta: StoreAreaMeta, program: ProgramEnv, pu
   const expQueries = meta.irArea.queries.filter(q => !pubOnly || isPubDecl(meta, 'QueryDecl', q.name));
   const expActions = meta.irArea.actions.filter(a => !pubOnly || isPubDecl(meta, 'ActionDecl', a.name));
   const expQNames = new Set(expQueries.map(q => q.name));
-  const reachable = pubOnly
-    ? collectPyStoreReachable(meta.irArea, expActions, expQueries)
-    : { rules: meta.irArea.rules.filter(r => !r.isGhost), queries: meta.irArea.queries };
-  for (const r of reachable.rules) emitRuleHelper(lines, r, mkCtx());
-  for (const q of reachable.queries) {
+  const irProgram = strippedProgram ?? stripGhostIr(lowerProgram(program));
+  const reachable = collectStoreReachableCallables(meta.irArea, irProgram, {
+    rootActions: expActions,
+    rootQueries: expQueries,
+  });
+  const emitRules = pubOnly
+    ? reachable.rules.map(rr => rr.rule)
+    : [...meta.irArea.rules.filter(r => !r.isGhost), ...reachable.rules.filter(rr => rr.rule.area !== meta.irArea.areaName).map(rr => rr.rule)];
+  const emitQueries = pubOnly ? reachable.queries : meta.irArea.queries;
+  for (const r of emitRules) emitRuleHelper(lines, r, mkCtx());
+  for (const q of emitQueries) {
     const fn = toSnake(q.name),
       isExp = expQNames.has(q.name);
     if (isExp) exported.push(fn);

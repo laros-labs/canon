@@ -1,0 +1,53 @@
+canon 0.10
+
+area vault_views
+  imports only shared_wire, vault_ledger
+  reads vault_ledger
+
+use shared_wire::{ Tier, can_read_tier }
+use vault_ledger::{ Account, ChildEntry }
+
+pub view PublicChild of ChildEntry for (viewer: Tier) codec with {
+  option: "null",
+} because "Projects child entry without leaking dropped sort keys." {
+  keep id
+  keep label
+  drop hidden_sort_key
+  redact secret when can_read_tier(viewer, admin)
+}
+
+pub type RedactedSecret = shown(String) | redacted
+
+pub view PublicAccount of Account for (viewer: Tier) codec with {
+  option: "omit",
+  bytes_encoding: "hex",
+} because "Projects tenant account safely for a given viewer tier." {
+  keep id as account_id
+  keep tenant_id
+  keep label
+  keep tier
+  keep balance
+  keep digest
+  drop rev
+  drop parent
+  redact secret_note when can_read_tier(viewer, admin)
+  compute secret_badge: RedactedSecret = if can_read_tier(viewer, admin) then (match self.secret_note {
+  | some(let s) => shown(s)
+  | none => redacted
+}) else redacted
+  compute has_secret: Bool because "Discloses presence bit only." = declassify(self.secret_note != none)
+}
+
+pub record BundleRecord {
+  id: String
+  child: ChildEntry
+  internal_note: String
+}
+
+pub view PublicBundle of BundleRecord for (viewer: Tier) codec with {
+  option: "null",
+} because "Projects nested child entity exclusively through PublicChild." {
+  keep id
+  drop internal_note
+  redact child as PublicChild when can_read_tier(viewer, admin) => PublicChild(self.child, viewer) else PublicChild(self.child, guest)
+}

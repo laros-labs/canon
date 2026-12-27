@@ -3,6 +3,25 @@ import type { Diagnostic, Span } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ProgramEnv, type TypeDeclEntry } from '../env-state.ts';
 import { formatSemType, getRecordWhereClauses, lub, setRecordWhereClauses, type SemType } from '../types.ts';
 
+function populateSubstitutedVariants(
+  src: Extract<SemType, { kind: 'union' }>,
+  variants: Map<string, readonly SemType[]>,
+  namedVariants: Map<string, readonly import('../types.ts').NamedVariantField[]> | undefined,
+  subst: ReadonlyMap<string, SemType>,
+  cache: Map<SemType, SemType>,
+): void {
+  for (const [vn, argTs] of src.variants) {
+    const nf = src.namedVariants?.get(vn);
+    if (nf !== undefined && namedVariants !== undefined) {
+      const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, cache) }));
+      namedVariants.set(vn, substNf);
+      variants.set(vn, substNf.map(f => f.type));
+    } else {
+      variants.set(vn, argTs.map(a => substituteSemType(a, subst, cache)));
+    }
+  }
+}
+
 function sanitizePart(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_]/g, '_');
 }
@@ -64,6 +83,8 @@ export function typeKeySegment(t: SemType): string {
       return 'Duration';
     case 'string':
       return 'String';
+    case 'bytes':
+      return t.lenBounds !== undefined ? `Bytes_${t.lenBounds.min}_${t.lenBounds.max}` : 'Bytes';
     case 'state':
       return 'State';
     case 'any_result':
@@ -230,22 +251,7 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
         ...(namedVariants !== undefined ? { namedVariants } : {}),
       };
       cache.set(t, out);
-      for (const [vn, argTs] of t.variants) {
-        const nf = t.namedVariants?.get(vn);
-        if (nf !== undefined && namedVariants !== undefined) {
-          const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, cache) }));
-          namedVariants.set(vn, substNf);
-          variants.set(
-            vn,
-            substNf.map(f => f.type),
-          );
-        } else {
-          variants.set(
-            vn,
-            argTs.map(a => substituteSemType(a, subst, cache)),
-          );
-        }
-      }
+      populateSubstitutedVariants(t, variants, namedVariants, subst, cache);
       return out;
     }
     default:
@@ -341,22 +347,7 @@ export function instantiateGenericType(
     };
     cache.set(cacheKey, inst);
     const subCache = new Map<SemType, SemType>([[entry.semType, inst]]);
-    for (const [vn, argTs] of entry.semType.variants) {
-      const nf = entry.semType.namedVariants?.get(vn);
-      if (nf !== undefined && namedVariants !== undefined) {
-        const substNf = nf.map(f => ({ ...f, type: substituteSemType(f.type, subst, subCache) }));
-        namedVariants.set(vn, substNf);
-        variants.set(
-          vn,
-          substNf.map(f => f.type),
-        );
-      } else {
-        variants.set(
-          vn,
-          argTs.map(at => substituteSemType(at, subst, subCache)),
-        );
-      }
-    }
+    populateSubstitutedVariants(entry.semType, variants, namedVariants, subst, subCache);
     return inst;
   }
   const result = substituteSemType(entry.semType, subst);
@@ -433,4 +424,4 @@ export function inferTypeParams(
   return out;
 }
 
-export { checkGenericExpandingCycles, checkRecTypes } from './generics-check.ts';
+export { checkGenericExpandingCycles, checkRecTypes, resolveRecTypeMaxDepths } from './generics-check.ts';

@@ -1,7 +1,7 @@
 import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
-import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveCodecBytesEncoding, resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import { mapKeyModeSpec } from '../../../core/ir/wire-plan/defaults.ts';
+import { resolvePyMapKeyMode } from '../shared/map-key-mode.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { PY_ISO_DUR_RX } from '../shared/temporal.ts';
 import { compilePyDefaultWireExpr, pyLit, rewritePyOracleLinesSafe } from './app-codec-defaults.ts';
@@ -18,7 +18,8 @@ import {
 export { compilePyDefaultWireExpr, pyLit, rewritePyOracleLinesSafe, pyFieldIdent as pyWireIdent };
 
 /** Maps a Canon SemType to its Python wire type annotation. */
-export function wireTypePy(t: SemType, wireCtx: PyCompileContext, opts: CodecOptions): string {
+export function wireTypePy(t: SemType, wireCtx: PyCompileContext, opts: CodecOptions, meta?: AppCodecMeta): string {
+  const sub = (st: SemType) => wireTypePy(st, wireCtx, meta !== undefined ? codecForType(st, meta, opts) : opts, meta);
   if (t.kind === 'refined_alias') {
     const known = wireCtx.pyNameByKey.get(pyTypeKey(t.area, t.name));
     if (known !== undefined) return known;
@@ -31,6 +32,8 @@ export function wireTypePy(t: SemType, wireCtx: PyCompileContext, opts: CodecOpt
       return 'bool';
     case 'string':
       return 'str';
+    case 'bytes':
+      return resolveCodecBytesEncoding(opts) === 'raw' ? 'bytes' : 'str';
     case 'int':
       return 'int';
     case 'decimal':
@@ -66,16 +69,16 @@ export function wireTypePy(t: SemType, wireCtx: PyCompileContext, opts: CodecOpt
         ? (wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) ?? 'dict[str, Any]')
         : 'dict[str, Any]';
     case 'option':
-      return needsBoxedOption(u.elem) ? 'dict[str, Any]' : `${wireTypePy(u.elem, wireCtx, opts)} | None`;
+      return needsBoxedOption(u.elem) ? 'dict[str, Any]' : `${sub(u.elem)} | None`;
     case 'result':
-      return `CanonResult[${wireTypePy(u.ok, wireCtx, opts)}, ${wireTypePy(u.err, wireCtx, opts)}]`;
+      return `CanonResult[${sub(u.ok)}, ${sub(u.err)}]`;
     case 'list':
     case 'set':
-      return `list[${wireTypePy(u.elem, wireCtx, opts)}]`;
+      return `list[${sub(u.elem)}]`;
     case 'tuple':
-      return u.elems.length === 0 ? 'tuple[()]' : `tuple[${u.elems.map(et => wireTypePy(et, wireCtx, opts)).join(', ')}]`;
+      return u.elems.length === 0 ? 'tuple[()]' : `tuple[${u.elems.map(et => sub(et)).join(', ')}]`;
     case 'map':
-      return `list[tuple[${wireTypePy(u.key, wireCtx, opts)}, ${wireTypePy(u.value, wireCtx, opts)}]]`;
+      return `list[tuple[${sub(u.key)}, ${sub(u.value)}]]`;
     default:
       return 'Any';
   }
@@ -108,6 +111,12 @@ export function compilePyCodecConvertExpr(
     case 'int':
     case 'refined':
       return expr;
+    case 'bytes': {
+      const enc = JSON.stringify(resolveCodecBytesEncoding(opts));
+      const lo = u.lenBounds?.min ?? 0;
+      const hi = u.lenBounds?.max ?? 'None';
+      return dir === 'from' ? `_canon_encode_bytes(${expr}, ${enc})` : `_canon_decode_bytes(${expr}, ${enc}, ${lo}, ${hi})`;
+    }
     case 'decimal':
       if (dir === 'from') {
         return opts.decimal === 'number' ? `float(${expr})` : `_canon_format_decimal(${expr}, ${u.scale})`;
@@ -223,33 +232,67 @@ export function compilePyCodecConvertExpr(
   }
 }
 
-function appMapKeyMode(t: SemType, meta: AppCodecMeta, opts: CodecOptions, seen: Set<SemType> = new Set()): unknown {
-  if (seen.has(t)) return 'default';
-  seen.add(t);
-  const u = unwrapType(t);
-  if (u.kind === 'record') {
-    const rOpts = codecForType(u, meta, opts);
+function appMapKeyMode(t: SemType, meta: AppCodecMeta, opts: CodecOptions): unknown {
+  return resolvePyMapKeyMode(t, meta, opts, (u, rOpts) => {
     const entries = [...u.fields.entries()];
     const attrs = allocateUniquePyIdents(entries.map(([fn]) => resolveWireFieldName(fn, rOpts)));
-    const fields: Record<string, unknown> = {};
-    entries.forEach(([fn, ft], i) => {
-      const m = appMapKeyMode(ft, meta, codecForType(ft, meta, rOpts), seen);
-      if (m !== 'default') {
-        fields[attrs[i]!] = m;
-        fields[resolveWireFieldName(fn, rOpts)] = m;
-      }
-    });
-    return Object.keys(fields).length > 0 ? { fields } : 'default';
+    return entries.map(([fn, ft], i) => ({ type: ft, keys: [attrs[i]!, resolveWireFieldName(fn, rOpts)] }));
+  });
+}
+
+function compilePyDecodeContainerExpr(
+  rawExpr: string,
+  u: SemType,
+  pathExpr: string,
+  errsVar: string,
+  wireCtx: PyCompileContext,
+  meta: AppCodecMeta,
+  opts: CodecOptions,
+  subDec: (r: string, st: SemType, p: string, subOpts?: CodecOptions) => string,
+): string | null {
+  switch (u.kind) {
+    case 'record': {
+      const specs = [...u.fields.entries()].map(([fn2, ft]) => {
+        const wk = resolveWireFieldName(fn2, opts);
+        const uf = unwrapType(ft);
+        const isUnboxedOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
+        const fMode = isUnboxedOpt ? resolveFieldOptionMode(fn2, wk, opts) : undefined;
+        const fDec = isUnboxedOpt
+          ? `_d_opt(_rv, _rp, ${errsVar}, ${JSON.stringify(fMode)}, lambda _iv, _ip: ${subDec('_iv', uf.elem, '_ip', codecForType(uf.elem, meta, opts))})`
+          : subDec('_rv', ft, '_rp', codecForType(ft, meta, opts));
+        return `(${JSON.stringify(wk)}, lambda _rv, _rp: ${fDec}, ${fMode === 'omit' ? 'True' : 'False'})`;
+      });
+      return `_d_rec_fields(${rawExpr}, ${pathExpr}, ${errsVar}, (${specs.join(', ')}${specs.length === 1 ? ',' : ''}))`;
+    }
+    case 'option': {
+      const elemOpts = codecForType(u.elem, meta, opts);
+      return needsBoxedOption(u.elem)
+        ? `_d_box_opt(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rv, _rp: ${subDec('_rv', u.elem, '_rp', elemOpts)})`
+        : `_d_opt(${rawExpr}, ${pathExpr}, ${errsVar}, ${JSON.stringify(opts.option ?? 'null')}, lambda _rv, _rp: ${subDec('_rv', u.elem, '_rp', elemOpts)})`;
+    }
+    case 'result':
+      return `_d_res(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rv, _rp: ${subDec('_rv', u.ok, '_rp')}, lambda _rv, _rp: ${subDec('_rv', u.err, '_rp')})`;
+    case 'list':
+    case 'set': {
+      const minL = u.kind === 'list' && u.lenBounds !== undefined ? u.lenBounds.min : 0;
+      const maxL = u.kind === 'list' && u.lenBounds !== undefined ? String(u.lenBounds.max) : 'None';
+      return `_d_arr(${rawExpr}, ${pathExpr}, ${errsVar}, ${minL}, ${maxL}, lambda _rv, _rp: ${subDec('_rv', u.elem, '_rp')})`;
+    }
+    case 'tuple': {
+      const decs = u.elems.map((et, i) => `lambda _rv, _rp: ${subDec('_rv', et, `_jpi(_rp, ${i})`)}`).join(', ');
+      return `_d_tup(${rawExpr}, ${pathExpr}, ${errsVar}, (${decs}${u.elems.length === 1 ? ',' : ''}))`;
+    }
+    case 'map': {
+      const kOpts = codecForType(u.key, meta, opts);
+      const keyMode = appMapKeyMode(u.key, meta, kOpts);
+      const minL = u.lenBounds !== undefined ? u.lenBounds.min : 0;
+      const maxL = u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? String(u.lenBounds.max) : 'None';
+      const tailArgs = keyMode === 'default' && minL === 0 && maxL === 'None' ? '' : `, ${JSON.stringify(keyMode)}, ${minL}, ${maxL}`;
+      return `_d_map(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rk, _rp: ${subDec('_rk', u.key, '_rp', kOpts)}, lambda _rv, _rp: ${subDec('_rv', u.value, '_rp')}${tailArgs})`;
+    }
+    default:
+      return null;
   }
-  if (u.kind === 'tuple') {
-    const elems = u.elems.map(el => appMapKeyMode(el, meta, codecForType(el, meta, opts), seen));
-    return elems.some(m => m !== 'default') ? { tuple: elems } : 'default';
-  }
-  if (u.kind === 'list' || u.kind === 'set') {
-    const inner = appMapKeyMode(u.elem, meta, codecForType(u.elem, meta, opts), seen);
-    return inner !== 'default' ? { list: inner } : 'default';
-  }
-  return mapKeyModeSpec(t, meta, opts);
 }
 
 /** Compiles a Python wire decoder expression validating `rawExpr` of type `t`. */
@@ -277,6 +320,12 @@ export function compilePyDecodeValueExpr(
       return `_d_bool(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'string':
       return `_d_str(${rawExpr}, ${pathExpr}, ${errsVar})`;
+    case 'bytes': {
+      const enc = JSON.stringify(resolveCodecBytesEncoding(opts));
+      const lo = u.lenBounds?.min ?? 0;
+      const hi = u.lenBounds?.max ?? 'None';
+      return `_d_bytes(${rawExpr}, ${pathExpr}, ${errsVar}, ${enc}, ${lo}, ${hi})`;
+    }
     case 'int':
       return `_d_int(${rawExpr}, ${pathExpr}, ${errsVar})`;
     case 'decimal':
@@ -349,47 +398,15 @@ export function compilePyDecodeValueExpr(
       const fn =
         !skipNamedRef && u.area !== undefined && u.name !== undefined ? wireCtx.pyNameByKey.get(pyTypeKey(u.area, u.name)) : undefined;
       if (fn !== undefined) return `_dec_${fn}(${rawExpr}, ${pathExpr}, ${errsVar})`;
-      if (u.kind === 'record') {
-        const specs = [...u.fields.entries()].map(([fn2, ft]) => {
-          const wk = resolveWireFieldName(fn2, opts);
-          const uf = unwrapType(ft);
-          const isUnboxedOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
-          const fMode = isUnboxedOpt ? resolveFieldOptionMode(fn2, wk, opts) : undefined;
-          const fDec = isUnboxedOpt
-            ? `_d_opt(_rv, _rp, ${errsVar}, ${JSON.stringify(fMode)}, lambda _iv, _ip: ${subDec('_iv', uf.elem, '_ip', codecForType(uf.elem, meta, opts))})`
-            : subDec('_rv', ft, '_rp', codecForType(ft, meta, opts));
-          return `(${JSON.stringify(wk)}, lambda _rv, _rp: ${fDec}, ${fMode === 'omit' ? 'True' : 'False'})`;
-        });
-        return `_d_rec_fields(${rawExpr}, ${pathExpr}, ${errsVar}, (${specs.join(', ')}${specs.length === 1 ? ',' : ''}))`;
-      }
-      return rawExpr;
+      return compilePyDecodeContainerExpr(rawExpr, u, pathExpr, errsVar, wireCtx, meta, opts, subDec) ?? rawExpr;
     }
-    case 'option': {
-      const elemOpts = codecForType(u.elem, meta, opts);
-      return needsBoxedOption(u.elem)
-        ? `_d_box_opt(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rv, _rp: ${subDec('_rv', u.elem, '_rp', elemOpts)})`
-        : `_d_opt(${rawExpr}, ${pathExpr}, ${errsVar}, ${JSON.stringify(opts.option ?? 'null')}, lambda _rv, _rp: ${subDec('_rv', u.elem, '_rp', elemOpts)})`;
-    }
+    case 'option':
     case 'result':
-      return `_d_res(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rv, _rp: ${subDec('_rv', u.ok, '_rp')}, lambda _rv, _rp: ${subDec('_rv', u.err, '_rp')})`;
     case 'list':
-    case 'set': {
-      const minL = u.kind === 'list' && u.lenBounds !== undefined ? u.lenBounds.min : 0;
-      const maxL = u.kind === 'list' && u.lenBounds !== undefined ? String(u.lenBounds.max) : 'None';
-      return `_d_arr(${rawExpr}, ${pathExpr}, ${errsVar}, ${minL}, ${maxL}, lambda _rv, _rp: ${subDec('_rv', u.elem, '_rp')})`;
-    }
-    case 'tuple': {
-      const decs = u.elems.map((et, i) => `lambda _rv, _rp: ${subDec('_rv', et, `_jpi(_rp, ${i})`)}`).join(', ');
-      return `_d_tup(${rawExpr}, ${pathExpr}, ${errsVar}, (${decs}${u.elems.length === 1 ? ',' : ''}))`;
-    }
-    case 'map': {
-      const kOpts = codecForType(u.key, meta, opts);
-      const keyMode = appMapKeyMode(u.key, meta, kOpts);
-      const minL = u.lenBounds !== undefined ? u.lenBounds.min : 0;
-      const maxL = u.lenBounds !== undefined && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? String(u.lenBounds.max) : 'None';
-      const tailArgs = keyMode === 'default' && minL === 0 && maxL === 'None' ? '' : `, ${JSON.stringify(keyMode)}, ${minL}, ${maxL}`;
-      return `_d_map(${rawExpr}, ${pathExpr}, ${errsVar}, lambda _rk, _rp: ${subDec('_rk', u.key, '_rp', kOpts)}, lambda _rv, _rp: ${subDec('_rv', u.value, '_rp')}${tailArgs})`;
-    }
+    case 'set':
+    case 'tuple':
+    case 'map':
+      return compilePyDecodeContainerExpr(rawExpr, u, pathExpr, errsVar, wireCtx, meta, opts, subDec) ?? rawExpr;
     default:
       return rawExpr;
   }

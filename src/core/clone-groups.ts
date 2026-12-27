@@ -211,3 +211,143 @@ export function findNearClonePairsIndexed<T extends CloneCandidateSkeleton>(
   );
   return pairs.slice(0, maxPairs);
 }
+
+export const DEFAULT_CLONE_STEPS: readonly number[] = [80, 70, 60, 50];
+
+/**
+ * Returns `true` for repetitive low-entropy template skeletons (e.g., static codegen string arrays)
+ * where total shingle count exceeds 10 and a single shingle accounts for more than 65% of occurrences.
+ */
+export function isLowEntropyTemplateSkeleton(shingles: ReadonlyMap<string, number>): boolean {
+  let total = 0;
+  let maxSingle = 0;
+  for (const count of shingles.values()) {
+    total += count;
+    if (count > maxSingle) maxSingle = count;
+  }
+  return total > 10 && maxSingle / total > 0.65;
+}
+
+/**
+ * Builds a strictly descending progressive clone node-count ladder ending at `floorMinNodes`.
+ * Filters `steps` to values `>= floorMinNodes`, steps down by 10 when `floorMinNodes < min(steps)`,
+ * and always appends `floorMinNodes` as the final rung.
+ */
+export function buildProgressiveCloneLadder(steps: readonly number[] | undefined, floorMinNodes: number): readonly number[] {
+  const floor = Math.max(1, Math.floor(floorMinNodes));
+  const rawSteps = steps !== undefined && steps.length > 0 ? steps : DEFAULT_CLONE_STEPS;
+  const dedup = new Set<number>();
+  for (const s of rawSteps) {
+    if (Number.isInteger(s) && s >= floor) dedup.add(s);
+  }
+  const ladder = [...dedup].sort((a, b) => b - a);
+  if (ladder.length === 0) {
+    return [floor];
+  }
+  let cur = ladder[ladder.length - 1]!;
+  while (cur - 10 > floor) {
+    cur -= 10;
+    ladder.push(cur);
+  }
+  if (ladder[ladder.length - 1] !== floor) {
+    ladder.push(floor);
+  }
+  return ladder;
+}
+
+export interface ProgressiveCloneScanOptions<T extends CloneCandidateSkeleton> {
+  readonly mode: 'progressive' | 'all' | 'off';
+  readonly steps?: readonly number[];
+  readonly floorMinNodes: number;
+  readonly nearClonePct: number;
+  readonly minSizeRatio?: number;
+  readonly allowSet?: ReadonlySet<string>;
+  readonly maxPairs?: number;
+  readonly filterExactGroup?: (members: readonly T[]) => readonly T[];
+  readonly filterNearPair?: (pair: CloneNearPair<T>) => boolean;
+}
+
+export interface ProgressiveCloneScanResult<T extends CloneCandidateSkeleton> {
+  readonly activeTier: number;
+  readonly floorTier: number;
+  readonly exactGroups: readonly CloneExactGroup<T>[];
+  readonly nearPairs: readonly CloneNearPair<T>[];
+}
+
+/**
+ * Scans skeletons for exact and near clones using `'progressive'` (descending tier ladder stopping at the
+ * first tier with findings), `'all'` (directly at `floorMinNodes`), or `'off'` (empty result).
+ * Filters low-entropy template skeletons from near-clone candidates without hiding exact logic clones.
+ */
+export function scanClonesProgressive<T extends CloneCandidateSkeleton>(
+  skeletons: readonly T[],
+  options: ProgressiveCloneScanOptions<T>,
+): ProgressiveCloneScanResult<T> {
+  const floorTier = Math.max(0, Math.floor(options.floorMinNodes));
+  if (options.mode === 'off' || floorTier === 0 || skeletons.length < 2) {
+    return { activeTier: floorTier, floorTier, exactGroups: [], nearPairs: [] };
+  }
+  const ladder = options.mode === 'all' ? [floorTier] : buildProgressiveCloneLadder(options.steps, floorTier);
+  const nearCandidates = skeletons.filter(s => !isLowEntropyTemplateSkeleton(s.shingles));
+  const checkNear = options.nearClonePct < 100;
+
+  for (const tier of ladder) {
+    const rawExact = groupExactClones(skeletons, tier, options.allowSet);
+    const exactGroups: CloneExactGroup<T>[] = [];
+    for (const grp of rawExact) {
+      const members = options.filterExactGroup !== undefined ? options.filterExactGroup(grp.members) : grp.members;
+      if (members.length >= 2) exactGroups.push({ exactKey: grp.exactKey, members });
+    }
+    const rawNear = checkNear
+      ? findNearClonePairsIndexed(nearCandidates, {
+          minNodes: tier,
+          minSimilarity: options.nearClonePct / 100,
+          ...(options.minSizeRatio !== undefined ? { minSizeRatio: options.minSizeRatio } : {}),
+          ...(options.allowSet !== undefined ? { allowSet: options.allowSet } : {}),
+          ...(options.maxPairs !== undefined ? { maxPairs: options.maxPairs } : {}),
+        })
+      : [];
+    const nearPairs = options.filterNearPair !== undefined ? rawNear.filter(options.filterNearPair) : rawNear;
+    if (options.mode === 'all' || exactGroups.length > 0 || nearPairs.length > 0) {
+      return { activeTier: tier, floorTier, exactGroups, nearPairs };
+    }
+  }
+  return { activeTier: floorTier, floorTier, exactGroups: [], nearPairs: [] };
+}
+
+export interface ProgressiveBandResult<T> {
+  readonly items: readonly T[];
+  readonly activeTier: number;
+  readonly floorTier: number;
+}
+
+/**
+ * Selects the highest non-empty severity band from a descending ladder clamped to `floor`.
+ * Returns all eligible items (`scoreOf(x) >= floor`) when `progressive` is `false` or empty.
+ */
+export function selectProgressiveBand<T>(
+  items: readonly T[],
+  scoreOf: (item: T) => number,
+  ladder: readonly number[],
+  floor: number,
+  progressive: boolean,
+): ProgressiveBandResult<T> {
+  const floorTier = Math.floor(floor);
+  const eligible = items.filter(item => scoreOf(item) >= floorTier);
+  if (!progressive || eligible.length === 0) {
+    return { items: eligible, activeTier: floorTier, floorTier };
+  }
+  const dedup = new Set<number>();
+  for (const raw of ladder) {
+    if (Number.isFinite(raw) && raw >= floorTier) dedup.add(Math.floor(raw));
+  }
+  dedup.add(floorTier);
+  const ordered = [...dedup].sort((a, b) => b - a);
+  for (const tier of ordered) {
+    const matched = eligible.filter(item => scoreOf(item) >= tier);
+    if (matched.length > 0) {
+      return { items: matched, activeTier: tier, floorTier };
+    }
+  }
+  return { items: eligible, activeTier: floorTier, floorTier };
+}

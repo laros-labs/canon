@@ -110,13 +110,20 @@ function blockHasTerminalReturn(tokens: readonly RsToken[]): boolean {
   return false;
 }
 
+function hasTrailingZeroArgCall(toks: readonly RsToken[], method: string): boolean {
+  return (
+    toks.length >= 4 &&
+    toks[toks.length - 1]?.value === ')' &&
+    toks[toks.length - 2]?.value === '(' &&
+    toks[toks.length - 3]?.value === method &&
+    toks[toks.length - 4]?.value === '.'
+  );
+}
+
 function tryLiftFilterCount(tokens: readonly RsToken[], depth: number): { readonly list: CodeExprAst; readonly item: string; readonly predicate: CodeExprAst } | undefined {
   const cur = stripOuterParens(tokens);
   // Pattern: <list>.iter().filter(|x| pred).count()
-  if (cur.length < 10) return undefined;
-  if (cur[cur.length - 1]?.value !== ')' || cur[cur.length - 2]?.value !== '(' || cur[cur.length - 3]?.value !== 'count' || cur[cur.length - 4]?.value !== '.') {
-    return undefined;
-  }
+  if (cur.length < 10 || !hasTrailingZeroArgCall(cur, 'count')) return undefined;
   const beforeCount = cur.slice(0, -4);
   if (beforeCount[beforeCount.length - 1]?.value !== ')') return undefined;
   let openFilter = -1;
@@ -131,9 +138,7 @@ function tryLiftFilterCount(tokens: readonly RsToken[], depth: number): { readon
   }
   if (openFilter < 5 || beforeCount[openFilter - 1]?.value !== 'filter' || beforeCount[openFilter - 2]?.value !== '.') return undefined;
   const recv = beforeCount.slice(0, openFilter - 2);
-  if (recv.length < 4 || recv[recv.length - 1]?.value !== ')' || recv[recv.length - 2]?.value !== '(' || recv[recv.length - 3]?.value !== 'iter' || recv[recv.length - 4]?.value !== '.') {
-    return undefined;
-  }
+  if (!hasTrailingZeroArgCall(recv, 'iter')) return undefined;
   const list = parseExpr(recv.slice(0, -4), depth + 1);
   const cl = parseClosureBody(beforeCount.slice(openFilter + 1, beforeCount.length - 1));
   if (!list || !cl) return undefined;

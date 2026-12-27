@@ -14,6 +14,7 @@ import {
   parseStateDecl,
   parseTypeDecl,
 } from './decls-types.ts';
+import { parseConstDecl, parseMixinDecl, parseViewDecl } from './decls-v010.ts';
 import { parseAreaHeader, parseUseDecl, parseVersionHeader } from './header.ts';
 import type { ParserCursor } from './state.ts';
 
@@ -47,7 +48,7 @@ function synchronizeTopLevel(p: ParserCursor): void {
     const tok = p.peek();
     if (
       (tok.kind === 'kw' && (DECL_START_KEYWORDS.has(tok.text) || tok.text === 'use')) ||
-      (tok.kind === 'ident' && tok.text === 'pub') ||
+      (tok.kind === 'ident' && (tok.text === 'pub' || tok.text === 'const' || tok.text === 'mixin' || tok.text === 'view')) ||
       (tok.kind === 'punct' && tok.text === '@')
     ) {
       return;
@@ -134,6 +135,15 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
   }
   if (tok.kind === 'punct' && tok.text === '@') {
     return parsePrefixedCallableDecl(p);
+  }
+  if (tok.kind === 'ident' && tok.text === 'const') {
+    return parseConstDecl(p);
+  }
+  if (tok.kind === 'ident' && tok.text === 'mixin') {
+    return parseMixinDecl(p);
+  }
+  if (tok.kind === 'ident' && tok.text === 'view') {
+    return parseViewDecl(p);
   }
   if (tok.kind !== 'kw') {
     p.errorAt('E101', tok.span, `Expected top-level declaration, got ${p.describeToken(tok)}.`);

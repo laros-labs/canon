@@ -26,11 +26,48 @@ function formatContractArgFields(params: IrAction['params'], wireCtx: CompileCon
       if (uf.kind === 'option' && !needsBoxedOption(uf.elem)) {
         const fMode = resolveFieldOptionMode(p.name, wk, meta.areaCodec);
         const optMark = fMode === 'undefined' || fMode === 'omit' || fMode === 'nullish' ? '?' : '';
-        return `readonly ${tsTypePropKey(wk)}${optMark}: ${wireTypeTS(uf.elem, wireCtx, po)}${wireOptionSuffix(fMode)}`;
+        return `readonly ${tsTypePropKey(wk)}${optMark}: ${wireTypeTS(uf.elem, wireCtx, codecForType(uf.elem, meta, po), false, meta)}${wireOptionSuffix(fMode)}`;
       }
-      return `readonly ${tsTypePropKey(wk)}: ${wireTypeTS(p.type, wireCtx, po)}`;
+      return `readonly ${tsTypePropKey(wk)}: ${wireTypeTS(p.type, wireCtx, po, false, meta)}`;
     })
     .join('; ');
+}
+
+function emitContractEnvelopeTypes(
+  lines: string[],
+  inputTypeName: 'ActionInput' | 'QueryInput',
+  outcomeTypeName: 'ActionOutcome' | 'QueryOutcome',
+  tagKey: 'action' | 'query',
+  items: readonly (IrAction | IrQuery)[],
+  wireCtx: CompileContext,
+  meta: AppCodecMeta,
+): void {
+  lines.push(`export type ${inputTypeName} =`);
+  for (const item of items) {
+    const af = formatContractArgFields(item.params, wireCtx, meta);
+    lines.push(`  | { readonly ${tagKey}: ${JSON.stringify(item.name)}; readonly args: { ${af} } }`);
+  }
+  lines[lines.length - 1] += ';';
+  lines.push('');
+  lines.push(`export type ${outcomeTypeName} =`);
+  for (const item of items) {
+    const retW = wireTypeTS(item.returnType, wireCtx, codecForType(item.returnType, meta), false, meta);
+    const resW =
+      item.errorType.kind !== 'never'
+        ? `CanonResult<${retW}, ${wireTypeTS(item.errorType, wireCtx, codecForType(item.errorType, meta), false, meta)}>`
+        : retW;
+    lines.push(`  | { readonly ${tagKey}: ${JSON.stringify(item.name)}; readonly result: ${resW} }`);
+  }
+  lines[lines.length - 1] += ';';
+  lines.push('');
+  emitEnvelopeDecoder(
+    lines,
+    inputTypeName,
+    tagKey,
+    items.map(i => ({ name: i.name, params: i.params })),
+    wireCtx,
+    meta,
+  );
 }
 
 /** Emits wire-level `ActionInput`, `ActionOutcome`, `QueryInput`, `QueryOutcome`, decoders, `Handlers`, and dispatcher. */
@@ -58,32 +95,7 @@ export function emitAppContracts(
       );
     }
   } else {
-    lines.push('export type ActionInput =');
-    for (const act of actions) {
-      const af = formatContractArgFields(act.params, wireCtx, meta);
-      lines.push(`  | { readonly action: ${JSON.stringify(act.name)}; readonly args: { ${af} } }`);
-    }
-    lines[lines.length - 1] += ';';
-    lines.push('');
-    lines.push('export type ActionOutcome =');
-    for (const act of actions) {
-      const retW = wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta));
-      const resW =
-        act.errorType.kind !== 'never'
-          ? `CanonResult<${retW}, ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta))}>`
-          : retW;
-      lines.push(`  | { readonly action: ${JSON.stringify(act.name)}; readonly result: ${resW} }`);
-    }
-    lines[lines.length - 1] += ';';
-    lines.push('');
-    emitEnvelopeDecoder(
-      lines,
-      'ActionInput',
-      'action',
-      actions.map(a => ({ name: a.name, params: a.params })),
-      wireCtx,
-      meta,
-    );
+    emitContractEnvelopeTypes(lines, 'ActionInput', 'ActionOutcome', 'action', actions, wireCtx, meta);
     emitHandlersAndDispatcher(lines, areaPascal, actions, wireCtx, meta);
   }
   lines.push('');
@@ -97,30 +109,7 @@ export function emitAppContracts(
       );
     }
   } else {
-    lines.push('export type QueryInput =');
-    for (const q of queries) {
-      const qf = formatContractArgFields(q.params, wireCtx, meta);
-      lines.push(`  | { readonly query: ${JSON.stringify(q.name)}; readonly args: { ${qf} } }`);
-    }
-    lines[lines.length - 1] += ';';
-    lines.push('');
-    lines.push('export type QueryOutcome =');
-    for (const q of queries) {
-      const retW = wireTypeTS(q.returnType, wireCtx, codecForType(q.returnType, meta));
-      const resW =
-        q.errorType.kind !== 'never' ? `CanonResult<${retW}, ${wireTypeTS(q.errorType, wireCtx, codecForType(q.errorType, meta))}>` : retW;
-      lines.push(`  | { readonly query: ${JSON.stringify(q.name)}; readonly result: ${resW} }`);
-    }
-    lines[lines.length - 1] += ';';
-    lines.push('');
-    emitEnvelopeDecoder(
-      lines,
-      'QueryInput',
-      'query',
-      queries.map(q => ({ name: q.name, params: q.params })),
-      wireCtx,
-      meta,
-    );
+    emitContractEnvelopeTypes(lines, 'QueryInput', 'QueryOutcome', 'query', queries, wireCtx, meta);
   }
   lines.push('');
 }
@@ -199,8 +188,8 @@ function emitHandlersAndDispatcher(
     const af = formatContractArgFields(act.params, wireCtx, meta);
     const retForHandler =
       act.errorType.kind !== 'never'
-        ? `CanonResult<${wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta))}, ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta))}>`
-        : wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta), true);
+        ? `CanonResult<${wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta), false, meta)}, ${wireTypeTS(act.errorType, wireCtx, codecForType(act.errorType, meta), false, meta)}>`
+        : wireTypeTS(act.returnType, wireCtx, codecForType(act.returnType, meta), true, meta);
     lines.push(`  ${sanitizeIdent(act.name)}(args: { ${af} }): ${retForHandler} | Promise<${retForHandler}>;`);
   }
   lines.push('}');

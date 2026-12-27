@@ -24,7 +24,7 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
   const fail = (msg: string): never => {
     throw new Error(`Invalid coverage witness "${path}": ${msg}`);
   };
-  if (obj['version'] !== 1) fail(`expected version 1, got ${JSON.stringify(obj['version'])}.`);
+  if (obj['version'] !== undefined && obj['version'] !== 1) fail(`expected version 1, got ${JSON.stringify(obj['version'])}.`);
   if (obj['kind'] !== 'coverage' && obj['kind'] !== 'failure') fail(`expected kind "coverage" or "failure".`);
   const reqStr = (k: string): string => {
     const v = obj[k];

@@ -1,5 +1,6 @@
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
+import { resolveIrStepTargetParams } from '../../../core/ir/params.ts';
 import type { IrArea, IrExpr, IrLaw, IrQuantItem, IrStepTarget } from '../../../core/ir/types.ts';
 import { irExprUsesExternalBindsFn } from '../../../core/runtime/examples.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -58,14 +59,7 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
   const { law, indent, baseCtx, prevCtxVar, nextCtxVar, stepMode } = opts;
   const segPlans = buildPySegmentPlans(law.quantifiers);
   const segCount = segPlans.size;
-  const resolveParams = (tgt: IrStepTarget) => {
-    const ownerArea = baseCtx.program.areas.get(tgt.area) ?? baseCtx.area,
-      ownerIr = getOrLowerArea(ownerArea, baseCtx.program);
-    const cal = tgt.kind === 'query' ? ownerIr.queriesByName.get(tgt.name) : ownerIr.actions.find(a => a.name === tgt.name);
-    if (cal === undefined) return tgt.params.map(p => ({ paramName: p.paramName, bindName: p.name as string | undefined, type: p.type }));
-    const bm = new Map(tgt.params.map(p => [p.paramName, p.name] as const));
-    return cal.params.map(p => ({ paramName: p.name, bindName: bm.get(p.name), type: p.type }));
-  };
+  const resolveParams = (tgt: IrStepTarget) => resolveIrStepTargetParams(tgt, baseCtx.area, baseCtx.program);
   const recurse = (
     idx: number,
     pad: string,
@@ -174,6 +168,8 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
             nw.push(`${JSON.stringify(p.bindName)}: ${vn}`);
             lines.push(`${ip}${vn} = ${argsV}[${JSON.stringify(p.paramName)}]`);
           }
+        let resExpr: string;
+        let nextCtx = curPrev;
         if (tgt.kind === 'query') {
           const fnName = baseCtx.ruleFnByKey.get(pyCallableKey(tgt.area, tgt.name)) ?? `fn_query_${pyIdent(tgt.name)}`,
             resV = nextPyTmp(baseCtx, '_qres');
@@ -182,14 +178,7 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
             `${ip}${resV} = _query_exec(${curPrev}.state, ${JSON.stringify(tgt.name)}, ${argsV}, ${JSON.stringify(law.name)}) if _query_exec is not None else ${dfltQ}`,
           );
           nw.push(`'target': ${JSON.stringify(tgt.name)}`);
-          if (q.resultVar !== undefined) {
-            const rn = pyVar(q.resultVar);
-            nv.set(q.resultVar, rn);
-            nt.set(q.resultVar, q.resultType ?? tgt.resultType);
-            nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`);
-            lines.push(`${ip}${rn} = ${resV}`);
-          }
-          recurse(idx + 1, ip, curPrev, curPrev, nv, nt, nw, curStateName);
+          resExpr = resV;
         } else {
           const callV = nextPyTmp(baseCtx, '_qcall'),
             srV = nextPyTmp(baseCtx, '_qsr'),
@@ -202,16 +191,18 @@ function emitPyQuantLoop(lines: string[], opts: PyQuantOpts): void {
             `${ip}${nxtC} = EvalCtx(state=${srV}.next_state)`,
           );
           nw.push(`'call': ${callV}`, `'outcome': ${srV}.outcome`);
-          if (q.resultVar !== undefined) {
-            const rn = pyVar(q.resultVar);
-            nv.set(q.resultVar, rn);
-            nt.set(q.resultVar, q.resultType ?? tgt.resultType);
-            nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`);
-            lines.push(`${ip}${rn} = ${srV}.outcome.result`);
-          }
           if (curStateName !== undefined) nv.set(`__next_${curStateName}`, nxtC);
-          recurse(idx + 1, ip, curPrev, nxtC, nv, nt, nw, curStateName);
+          resExpr = `${srV}.outcome.result`;
+          nextCtx = nxtC;
         }
+        if (q.resultVar !== undefined) {
+          const rn = pyVar(q.resultVar);
+          nv.set(q.resultVar, rn);
+          nt.set(q.resultVar, q.resultType ?? tgt.resultType);
+          nw.push(`${JSON.stringify(q.resultVar)}: ${rn}`);
+          lines.push(`${ip}${rn} = ${resExpr}`);
+        }
+        recurse(idx + 1, ip, curPrev, nextCtx, nv, nt, nw, curStateName);
         lines.push(`${pad}    except (SpecExecutionAbortError, ValueError, ZeroDivisionError): continue`);
       }
       return;
@@ -425,8 +416,9 @@ export function emitPyLawsAndStrategies(
 
   const pureLaws = irArea.laws.filter(l => l.mode === 'pure'),
     anyLaws = irArea.laws.filter(l => l.mode === 'any');
+  const hasViews = (irArea.views?.length ?? 0) > 0;
   lines.push('def check_pure_laws(options: dict[str, Any] | None = None) -> LawFailure | None:');
-  if (pureLaws.length === 0) lines.push('    return None');
+  if (pureLaws.length === 0 && !hasViews) lines.push('    return None');
   else {
     lines.push(...optsHeader(64), '    pure_ctx = EvalCtx(state=create_initial_state()); mem: tuple[bool, ...] = ()');
     for (const l of pureLaws) {
@@ -442,6 +434,13 @@ export function emitPyLawsAndStrategies(
           stepMode: 'action',
         });
       });
+    }
+    if (hasViews) {
+      lines.push(
+        '    if _only_laws is None:',
+        '        _v2s = run_view_2safety_checks(options)',
+        '        if _v2s is not None: return _v2s',
+      );
     }
     lines.push('    return None');
   }

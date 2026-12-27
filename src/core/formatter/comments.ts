@@ -29,32 +29,23 @@ export class CommentCursor {
     this.comments = comments;
   }
 
-  takeLeading(beforeOffset: number): readonly Comment[] {
+  private takeWhile(pred: (c: Comment) => boolean): readonly Comment[] {
     const out: Comment[] = [];
     while (this.idx < this.comments.length) {
       const c = this.comments[this.idx]!;
-      if (c.span.start.offset < beforeOffset) {
-        out.push(c);
-        this.idx += 1;
-      } else {
-        break;
-      }
+      if (!pred(c)) break;
+      out.push(c);
+      this.idx += 1;
     }
     return out;
   }
 
+  takeLeading(beforeOffset: number): readonly Comment[] {
+    return this.takeWhile(c => c.span.start.offset < beforeOffset);
+  }
+
   takeSameLineTrailing(line: number): readonly Comment[] {
-    const out: Comment[] = [];
-    while (this.idx < this.comments.length) {
-      const c = this.comments[this.idx]!;
-      if (c.span.start.line === line) {
-        out.push(c);
-        this.idx += 1;
-      } else {
-        break;
-      }
-    }
-    return out;
+    return this.takeWhile(c => c.span.start.line === line);
   }
 
   takeRemaining(): readonly Comment[] {

@@ -5,12 +5,21 @@ import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { defaultPlaceholderValue, enumerateFiniteValues } from '../eval/enumerate.ts';
 import { evalIrExpr, evalPureExpr } from '../eval/ir-exec.ts';
 import { checkValueMatchesType as evalCheckType, type EvalRefinementExprFn } from '../eval/refinement.ts';
-import { compareCanonValues, isExternalCallAbort, makeCanonMap, makeCanonSet, type CanonValue } from '../eval/values.ts';
+import { isExternalCallAbort, type CanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { visitIrExpr } from '../ir/visit.ts';
 import { forEachSemType, unwrapType, type SemType } from '../types.ts';
+import {
+  buildIntCandidateValues,
+  buildIntervalCandidates,
+  buildListCandidates,
+  buildMapCandidates,
+  buildOptionCandidates,
+  buildSetCandidates,
+  buildStringCandidateValues,
+} from './candidates.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 export interface IrAssumeEntry {
@@ -154,53 +163,26 @@ function buildRuntimeFieldCandidates(
   if (finite !== null && finite.length > 0) return finite;
 
   switch (u.kind) {
-    case 'int': {
-      const bounds = type.kind === 'refined' && type.base === 'int' ? [BigInt(type.min), BigInt(type.max), BigInt(type.min) + 1n] : [];
-      const seen = new Set<bigint>();
-      const raw: CanonValue[] = [];
-      for (const n of [...bounds, ...hintInts, 0n, 1n, 2n, 3n, -1n, 4n, 10n]) {
-        if (!seen.has(n)) {
-          seen.add(n);
-          raw.push({ kind: 'int', value: n });
-        }
-      }
-      return filterValid(raw).slice(0, 10);
-    }
-    case 'string': {
-      const minLen = type.kind === 'refined' && type.base === 'string' ? Math.max(0, type.min) : 0;
-      const alpha = type.kind === 'refined' ? (type.alphabet ?? 'utf8') : 'utf8';
-      const fill = alpha === 'digits' || alpha === 'hex' ? '0' : 'a';
-      const alt = alpha === 'digits' || alpha === 'hex' ? '1' : 'b';
-      const strs = [...new Set(['', 'a', 'b', '0', '1', fill.repeat(minLen), alt.repeat(Math.max(1, minLen)), ...hintStrings])];
-      return filterValid(strs.map(value => ({ kind: 'string' as const, value }))).slice(0, 8);
-    }
+    case 'int':
+      return filterValid(buildIntCandidateValues(type, hintInts, [0n, 1n, 2n, 3n, -1n, 4n, 10n])).slice(0, 10);
+    case 'string':
+      return filterValid(buildStringCandidateValues(type, hintStrings, true)).slice(0, 8);
     case 'option': {
       const elemCands = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1);
-      return filterValid([{ kind: 'option', value: null }, ...elemCands.slice(0, 3).map(v => ({ kind: 'option' as const, value: v }))]);
+      return filterValid(buildOptionCandidates(elemCands, 3));
     }
     case 'list': {
-      const minLen = u.lenBounds?.min ?? 0;
       const elemCands = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1);
-      const out: CanonValue[] = [];
-      if (minLen === 0) out.push({ kind: 'list', elements: [] });
-      if (elemCands.length > 0) {
-        out.push({ kind: 'list', elements: Array.from({ length: Math.max(1, minLen) }, () => elemCands[0]!) });
-      }
-      return filterValid(out);
+      return filterValid(buildListCandidates(elemCands, u.lenBounds?.min ?? 0));
     }
     case 'set': {
       const elemCands = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1);
-      const out: CanonValue[] = [makeCanonSet([])];
-      if (elemCands.length > 0) out.push(makeCanonSet([elemCands[0]!]));
-      if (elemCands.length > 1) out.push(makeCanonSet([elemCands[1]!]));
-      return filterValid(out);
+      return filterValid(buildSetCandidates(elemCands, 'separate'));
     }
     case 'map': {
       const kCands = buildRuntimeFieldCandidates(u.key, ownerArea, program, state, hintInts, hintStrings, depth + 1);
       const vCands = buildRuntimeFieldCandidates(u.value, ownerArea, program, state, hintInts, hintStrings, depth + 1);
-      const out: CanonValue[] = [makeCanonMap([])];
-      if (kCands.length > 0 && vCands.length > 0) out.push(makeCanonMap([{ key: kCands[0]!, value: vCands[0]! }]));
-      return filterValid(out);
+      return filterValid(buildMapCandidates(kCands, vCands));
     }
     case 'timestamp':
     case 'duration': {
@@ -213,18 +195,8 @@ function buildRuntimeFieldCandidates(
       return filterValid(raw).slice(0, 8);
     }
     case 'interval': {
-      const elems = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1).slice(0, 4);
-      const raw: CanonValue[] = [];
-      for (let i = 0; i < elems.length; i++) {
-        for (let j = i; j < elems.length; j++) {
-          if (compareCanonValues(elems[i]!, elems[j]!) <= 0) {
-            raw.push({ kind: 'interval', start: elems[i]!, end: elems[j]! });
-          }
-          if (raw.length >= 6) break;
-        }
-        if (raw.length >= 6) break;
-      }
-      return filterValid(raw);
+      const elems = buildRuntimeFieldCandidates(u.elem, ownerArea, program, state, hintInts, hintStrings, depth + 1);
+      return filterValid(buildIntervalCandidates(elems, 6));
     }
     case 'opaque':
       return [

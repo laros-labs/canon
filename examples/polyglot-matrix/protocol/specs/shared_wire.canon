@@ -1,0 +1,89 @@
+canon 0.10
+
+area shared_wire
+
+pub const MAX_TREE_DEPTH: Int = 3
+
+pub const MIN_NAME_LEN: Int = 1
+
+pub const MAX_NAME_LEN: Int = 64
+
+pub const DIGEST_BYTES: Bytes(len: 4) = bytes_hex("deadbeef")
+
+pub const FEE_RATE: Decimal(6, 4) = 0.0250
+
+pub type B64Blob = Bytes(len: 1..64) codec with {
+  bytes_encoding: "base64",
+}
+
+pub type B64UrlBlob = Bytes(len: 1..64) codec with {
+  bytes_encoding: "base64url",
+}
+
+pub type HexDigest = Bytes(len: 4) codec with {
+  bytes_encoding: "hex",
+}
+
+pub type RawBlob = Bytes(len: 1..16) codec with {
+  bytes_encoding: "raw",
+}
+
+pub enum Tier = guest | staff | admin
+  subset Elevated = staff | admin
+  partition AccessBand {
+    PublicBand = guest,
+    StaffBand = staff,
+    AdminBand = admin,
+  }
+
+pub enum HttpCode: Int = ok_200 = 200 | bad_400 = 400 | denied_403 = 403
+
+pub lattice TrustLevel = untrusted < verified < attested
+
+pub lattice AccessCap { cap_none < cap_read < cap_full, cap_none < cap_write < cap_full }
+
+pub record AuditBase {
+  actor_id: String
+  ..meta: Map<String, String>
+}
+
+pub record LabelTag {
+  tag: String
+}
+
+pub record TaggedNote {
+  ...LabelTag
+  label: String
+}
+
+pub rec type TreeNode depth MAX_TREE_DEPTH = leaf { val: String } | branch { left: TreeNode, right: TreeNode }
+
+pub type WireEvent = ping | charged { amount: Decimal(18, 4), memo: String } codec with {
+  union_style: "tagged",
+  tag_field: "kind",
+}
+
+pub type RawPayload = raw_int(Int) | raw_str(String) codec with {
+  union_style: "untagged",
+}
+
+pub rule tier_rank(t: Tier) -> Int
+  because "Canonical numeric rank ordering for authorization tiers."
+  = match t {
+    | guest => 0
+    | staff => 1
+    | admin => 2
+  }
+
+pub grid can_read_tier(viewer: Tier, required: Tier) -> Bool
+  because "Authorization allows reading a tier when the viewer rank meets or exceeds the required tier."
+{
+  | viewer | required | => allowed |
+  | guest  | guest    | => true    |
+  | guest  | staff    | => false   |
+  | guest  | admin    | => false   |
+  | staff  | guest    | => true    |
+  | staff  | staff    | => true    |
+  | staff  | admin    | => false   |
+  | admin  | _        | => true    |
+}

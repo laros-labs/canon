@@ -54,6 +54,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E228` | Invalid callable phase                                                    |
 | `E229` | Reads area cycle                                                          |
 | `W230` | Return reads a mutated field without `next`                               |
+| `E231` | Invalid, cyclic, or non-constant `const` declaration initializer          |
 
 ## Decision coverage, codecs, and 0.9 types
 
@@ -92,8 +93,9 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E337` | String codec option (`enum_variants` or `strip_prefix`) applied to a numeric enum       |
 | `E338` | Predicate cannot be lowered to JSON Schema under `json_schema: "strict"`                |
 | `W339` | Advisory warning for residual JSON Schema predicates under `json_schema: "best_effort"` |
-
-`W308` is reserved for solver uncertainty.
+| `E341` | `view` omits one or more non-ghost source fields                                        |
+| `E342` | `view` duplicates a source or output field                                              |
+| `E343` | `view` taint violation (disclosed `drop` field, raw `self`, unguarded `redact`, or `declassify` without `because`) |
 
 ## State and verification
 
@@ -164,6 +166,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W535`          | Adapter oracle echo, hollow hook, `binds fn` passthrough, domain double cast, or unchecked JSON parse bypass (see [Code Hygiene](./code-hygiene.md)) |
 | `W536`          | Dead/test-only code export, superfluous local `export`, or revision/structural record shadow twin (see [Code Hygiene](./code-hygiene.md)) |
 | `W537`          | Vacuous or self-mocking test, exhaustively bound rule recitation, or `>= 3` unrolled test clone group (see [Code Hygiene](./code-hygiene.md)) |
+| `W538`          | Reserved `canon.toml` key authored explicitly with no current runtime effect (`project.locales`, `targets.python.test_runner`, `verification.alloy_*`, `verification.z3_timeout_ms`) |
 
 ## Governance and tasks
 

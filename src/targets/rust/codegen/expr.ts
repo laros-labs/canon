@@ -243,7 +243,36 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
         }
         return `${rsUnion}::${rv}(${args.join(', ')})`;
       }
-      const key = callableKey(target.area ?? ctx.areaName, target.name);
+      const tArea = target.area ?? ctx.areaName;
+      const rawTName = target.name.startsWith('project_') ? target.name.slice('project_'.length) : target.name;
+      const tAreaEnv = ctx.program.areas.get(tArea);
+      const isViewCall =
+        tAreaEnv?.views?.has(rawTName) === true ||
+        tAreaEnv?.types.get(rawTName)?.decl.kind === 'ViewDecl' ||
+        tAreaEnv?.views?.has(target.name) === true ||
+        tAreaEnv?.types.get(target.name)?.decl.kind === 'ViewDecl';
+      if (isViewCall) {
+        const viewName =
+          tAreaEnv?.views?.has(target.name) === true || tAreaEnv?.types.get(target.name)?.decl.kind === 'ViewDecl'
+            ? target.name
+            : rawTName;
+        const vArgs = expr.args.map((a, idx) => {
+          const val = emitRustExpr(a, ctx);
+          if (idx === 0) {
+            const au = unwrapType(a.type);
+            if (au.kind === 'entity') {
+              const rowMapParam = ctx.viewEntityRowTables?.get(typeKey(au.area, au.name));
+              if (rowMapParam !== undefined) {
+                return `${rowMapParam}.get(&(${val})).expect(${rsStrLit(`live entity ${au.name}`)})`;
+              }
+            }
+            return `&(${val})`;
+          }
+          return a.kind === 'local' ? `${val}.clone()` : val;
+        });
+        return `project_${rsSnakeName(viewName)}(${vArgs.join(', ')})`;
+      }
+      const key = callableKey(tArea, target.name);
       const fnName = ctx.ruleFnByKey.get(key) ?? rsSnakeName(target.name);
       const args = expr.args.map(a => {
         const val = emitRustExpr(a, ctx);

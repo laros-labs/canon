@@ -10,7 +10,7 @@ import type { TsFamilyCodegenConfig, TsZodCodecsMode } from '../../../core/confi
 import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../../core/env.ts';
 import type { IrProgram } from '../../../core/ir/types.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
-import { resolveCrossAreaImport } from './app-modular-imports.ts';
+import { emitGroupedImportLines, resolveCrossAreaImport } from './app-modular-imports.ts';
 import { collectAreaPubSurface } from './app-modular-pub.ts';
 import { hasImportMappingForArea } from './dep-external.ts';
 import { buildNameTables, typeKey } from './names.ts';
@@ -229,19 +229,7 @@ export function buildZodImportLines(params: {
     }
   }
 
-  for (const modPath of [...byModule.keys()].sort()) {
-    const dedup = new Map<string, ImportSpec>();
-    for (const it of byModule.get(modPath)!) {
-      dedup.set(`${it.isTypeOnly ? 'T' : 'V'}:${it.ownerName}:${it.localName}`, it);
-    }
-    const all = [...dedup.values()].sort((a, b) => a.localName.localeCompare(b.localName));
-    const fmt = (b: ImportSpec) => (b.ownerName === b.localName ? b.localName : `${b.ownerName} as ${b.localName}`);
-    const typeItems = all.filter(b => b.isTypeOnly);
-    const valItems = all.filter(b => !b.isTypeOnly);
-    if (typeItems.length > 0) lines.push(`import type { ${typeItems.map(fmt).join(', ')} } from ${JSON.stringify(modPath)};`);
-    if (valItems.length > 0) lines.push(`import { ${valItems.map(fmt).join(', ')} } from ${JSON.stringify(modPath)};`);
-  }
-
+  emitGroupedImportLines(lines, byModule);
   lines.push('');
   return lines;
 }

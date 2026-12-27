@@ -1,6 +1,5 @@
-import type { AreaEnv } from '../../../core/env.ts';
+import { getTransitiveDepsInOrder as coreGetTransitiveDepsInOrder, type AreaEnv } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
-import { compareCodePoints } from '../../../core/tokens.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
 import { cloneCompileCtx, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
@@ -14,22 +13,7 @@ export function importedStateInterfaceName(areaName: string): string {
 
 /** Returns transitive `reads` dependency areas in topological order (roots before dependents). */
 export function getTransitiveDepsInOrder(baseCtx: CompileContext): readonly AreaEnv[] {
-  if (baseCtx.area.transitiveReadsAreas.size === 0) return [];
-  const deps = baseCtx.program.areaOrder
-    .filter(a => baseCtx.area.transitiveReadsAreas.has(a.areaName))
-    .sort((a, b) => compareCodePoints(a.areaName, b.areaName));
-  const visited = new Set<string>();
-  const ordered: AreaEnv[] = [];
-  const visit = (a: AreaEnv): void => {
-    if (visited.has(a.areaName)) return;
-    visited.add(a.areaName);
-    for (const sub of deps) {
-      if (a.transitiveReadsAreas.has(sub.areaName)) visit(sub);
-    }
-    ordered.push(a);
-  };
-  for (const d of deps) visit(d);
-  return ordered;
+  return coreGetTransitiveDepsInOrder(baseCtx.area, baseCtx.program);
 }
 
 /** Returns direct/transitive dependencies of `dep` contained inside `allDeps`. */

@@ -181,6 +181,11 @@ export function compileBinaryIrExpr(
         const r = compileExpr(expr.right, ctx, PREC_LOWEST);
         return wrapPrec(`compareCodePoints(${l}, ${r}) ${expr.op} 0`, PREC_REL, parentPrec);
       }
+      if (t.kind === 'bytes') {
+        const l = compileExpr(expr.left, ctx, PREC_LOWEST);
+        const r = compileExpr(expr.right, ctx, PREC_LOWEST);
+        return wrapPrec(`cmpBytes(${l}, ${r}) ${expr.op} 0`, PREC_REL, parentPrec);
+      }
       const l = compileExpr(expr.left, ctx, PREC_REL + 1);
       const r = compileExpr(expr.right, ctx, PREC_REL + 1);
       return wrapPrec(`${l} ${expr.op} ${r}`, PREC_REL, parentPrec);

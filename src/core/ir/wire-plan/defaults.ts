@@ -246,6 +246,8 @@ export function canonicalSemanticKey(val: CanonValue, normalizeDecimal = true): 
       return `i:${val.value.toString()}`;
     case 'string':
       return `s:${JSON.stringify(val.value)}`;
+    case 'bytes':
+      return `b:${Array.from(val.value, x => x.toString(16).padStart(2, '0')).join('')}`;
     case 'decimal': {
       // Strip trailing fractional zeros and normalize -0 so 1.0 == 1.00 and -0.0 == 0.
       if (val.mantissa === 0n) return 'd:0';

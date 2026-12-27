@@ -5,6 +5,8 @@
  * diff, and hooks share a single strongly-typed manifest contract.
  */
 
+import { reservedConfigKeyVerdict } from './canon_core.rules.canon.ts';
+import type { ReservedConfigKey, ReservedConfigKeyVerdict } from './canon_core.types.canon.ts';
 import { DEFAULT_CODEC_CONFIG, parseManifestCodecConfig, type ManifestCodecConfig } from './config-codec.ts';
 import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig } from './config-codegen.ts';
 import { parseDependenciesConfig, type CanonDependencyEntry } from './config-dependencies.ts';
@@ -94,6 +96,7 @@ export interface CanonConfig {
   readonly hook: HookConfig;
   readonly workspace?: WorkspaceConfig;
   readonly extends?: MemberExtendsValue;
+  readonly explicitReservedKeys?: readonly string[];
 }
 
 export const RESERVED_CANON_CONFIG_KEYS = [
@@ -177,9 +180,9 @@ export function parseCanonConfig(source: string): CanonConfig {
   const projT = asTable(raw.project, 'project');
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
   const specVersion = readTomlScalar(projT.spec_version, 'project.spec_version', 'string', DEFAULT_CANON_CONFIG.project.spec_version);
-  if (specVersion !== '0.8' && specVersion !== '0.9') {
+  if (specVersion !== '0.8' && specVersion !== '0.9' && specVersion !== '0.10') {
     throw new CanonConfigError(
-      `Unsupported "project.spec_version = \"${specVersion}\"": expected "0.9" or "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
+      `Unsupported "project.spec_version = \"${specVersion}\"": expected "0.10", "0.9", or "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
     );
   }
   const projTargets = projT.targets !== undefined ? asStringArray(projT.targets, 'project.targets', []) : undefined;
@@ -329,6 +332,19 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const workspace = parseWorkspaceConfig(raw.workspace);
   const extendsVal = parseMemberExtends(raw.extends);
+  const pyT = typeof targets.python === 'object' && targets.python !== null ? targets.python : undefined;
+  const candidateKeys: ReadonlyArray<readonly [string, ReservedConfigKey, boolean]> = [
+    ['project.locales', 'key_project_locales', projT.locales !== undefined],
+    ['targets.python.test_runner', 'key_python_test_runner', pyT !== undefined && pyT.test_runner !== undefined],
+    ['verification.alloy_steps', 'key_verification_alloy', verT.alloy_steps !== undefined],
+    ['verification.alloy_int_bitwidth', 'key_verification_alloy', verT.alloy_int_bitwidth !== undefined],
+    ['verification.alloy_jar', 'key_verification_alloy', verT.alloy_jar !== undefined],
+    ['verification.alloy_solver', 'key_verification_alloy', verT.alloy_solver !== undefined],
+    ['verification.z3_timeout_ms', 'key_verification_z3_timeout_ms', verT.z3_timeout_ms !== undefined],
+  ];
+  const explicitReservedKeys = candidateKeys
+    .filter(([, rk, authored]) => reservedConfigKeyVerdict(rk, authored) === ('config_key_warn_w538' satisfies ReservedConfigKeyVerdict))
+    .map(([name]) => name);
 
   return {
     project,
@@ -344,6 +360,7 @@ export function parseCanonConfig(source: string): CanonConfig {
     hook,
     ...(workspace !== undefined ? { workspace } : {}),
     ...(extendsVal !== undefined ? { extends: extendsVal } : {}),
+    ...(explicitReservedKeys.length > 0 ? { explicitReservedKeys } : {}),
   };
 }
 

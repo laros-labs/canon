@@ -10,7 +10,7 @@ import type { IrProgram } from '../../../core/ir/types.ts';
 import { buildNameTables, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { relativePosixPath, toPosixPath } from '../../../core/paths.ts';
 import { unwrapType } from '../../../core/types.ts';
-import { PY_KEYWORDS, pyTypeKey } from './context.ts';
+import { PY_KEYWORDS } from './context.ts';
 import { collectTypeDeps, topoSortPydanticTypes } from './pydantic-types.ts';
 
 export const PYDANTIC_RESERVED_NAMES: readonly string[] = [
@@ -51,34 +51,17 @@ export function normalizePyDir(raw: string): string {
 export function collectPubTypeNames(area: AreaEnv): ReadonlySet<string> {
   const pub = new Set<string>();
   for (const d of area.spec.decls) {
-    if ((d.kind === 'TypeDecl' || d.kind === 'RecordDecl' || d.kind === 'EnumDecl' || d.kind === 'LatticeDecl') && d.isPub === true) {
+    if (
+      (d.kind === 'TypeDecl' || d.kind === 'RecordDecl' || d.kind === 'EnumDecl' || d.kind === 'LatticeDecl' || d.kind === 'ViewDecl') &&
+      d.isPub === true
+    ) {
       pub.add(d.name.name);
     }
   }
   return pub;
 }
 
-/** Maps record type keys to referenced alias type keys used by `collectNamedFieldAliasMap`. */
-export function collectRecordFieldAliasKeys(area: AreaEnv, program: ProgramEnv): ReadonlyMap<string, ReadonlySet<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const a of [area, ...program.areaOrder]) {
-    for (const d of a.spec.decls) {
-      if (d.kind !== 'RecordDecl') continue;
-      const rKey = pyTypeKey(a.areaName, d.name.name);
-      const keys = new Set<string>();
-      for (const f of d.fields) {
-        if (f.type.kind === 'named' && !f.type.optional && f.type.typeArgs.length === 0) {
-          const refArea = f.type.ref.area?.name ?? a.areaName;
-          const refName = f.type.ref.name.name;
-          const target = (program.areas.get(refArea) ?? a).types.get(refName);
-          if (target?.isAlias) keys.add(pyTypeKey(refArea, refName));
-        }
-      }
-      if (keys.size > 0) out.set(rKey, keys);
-    }
-  }
-  return out;
-}
+export { collectRecordFieldAliasKeys } from '../shared/named-aliases.ts';
 
 /** Builds a cross-area peer catalog of emitted Pydantic modules and their exported Python symbols. */
 export function buildPydanticPeerCatalog(

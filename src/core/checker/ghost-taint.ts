@@ -144,6 +144,30 @@ function checkPreEffectsGhostTaint(
   diags: Diagnostic[],
   localTaint: Map<string, GhostTaintLevel>,
 ): void {
+  const checkCreateFields = (
+    entityArea: string,
+    entityName: string,
+    fields: readonly { readonly name: string; readonly value: Parameters<typeof irExprTaint>[0] }[],
+  ): void => {
+    for (const f of fields) {
+      const isTargetGhost = isGhostEntityField(area, program, entityArea, entityName, f.name);
+      if (isTargetGhost) {
+        checkNoEffectInErasedContext(
+          f.value,
+          'erased_ghost_init',
+          area,
+          program,
+          diags,
+          `ghost field "${entityName}.${f.name}" initializer`,
+        );
+      }
+      const ft = irExprTaint(f.value, area, program, localTaint);
+      if (GHOST_SINK_CHECK(ft, 'runtime_mutation') && !isTargetGhost) {
+        reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${entityName}.${f.name}" with a ghost value.`);
+      }
+    }
+  };
+
   for (const pe of preEffects) {
     if (pe.kind === 'let_expr') {
       const vt = irExprTaint(pe.value, area, program, localTaint);
@@ -152,23 +176,7 @@ function checkPreEffectsGhostTaint(
       }
       localTaint.set(pe.name, vt);
     } else if (pe.kind === 'create') {
-      for (const f of pe.fields) {
-        const isTargetGhost = isGhostEntityField(area, program, pe.entityArea, pe.entityName, f.name);
-        if (isTargetGhost) {
-          checkNoEffectInErasedContext(
-            f.value,
-            'erased_ghost_init',
-            area,
-            program,
-            diags,
-            `ghost field "${pe.entityName}.${f.name}" initializer`,
-          );
-        }
-        const ft = irExprTaint(f.value, area, program, localTaint);
-        if (GHOST_SINK_CHECK(ft, 'runtime_mutation') && !isTargetGhost) {
-          reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${pe.entityName}.${f.name}" with a ghost value.`);
-        }
-      }
+      checkCreateFields(pe.entityArea, pe.entityName, pe.fields);
       if (pe.when !== undefined && GHOST_SINK_CHECK(irExprTaint(pe.when, area, program, localTaint), 'action_guard')) {
         reportLeak(diags, area, pe.when.span, `create ... when guard in "${ownerName}" cannot reference ghost values.`);
       }
@@ -178,24 +186,7 @@ function checkPreEffectsGhostTaint(
         reportLeak(diags, area, pe.iter.span, `create_each source in "${ownerName}" cannot reference ghost values.`);
       }
       const u = unwrapType(pe.entityType);
-      const eArea = u.kind === 'entity' ? u.area : area.areaName;
-      for (const f of pe.fields) {
-        const isTargetGhost = isGhostEntityField(area, program, eArea, pe.entityName, f.name);
-        if (isTargetGhost) {
-          checkNoEffectInErasedContext(
-            f.value,
-            'erased_ghost_init',
-            area,
-            program,
-            diags,
-            `ghost field "${pe.entityName}.${f.name}" initializer`,
-          );
-        }
-        const ft = irExprTaint(f.value, area, program, localTaint);
-        if (GHOST_SINK_CHECK(ft, 'runtime_mutation') && !isTargetGhost) {
-          reportLeak(diags, area, f.value.span, `Cannot initialize runtime field "${pe.entityName}.${f.name}" with a ghost value.`);
-        }
-      }
+      checkCreateFields(u.kind === 'entity' ? u.area : area.areaName, pe.entityName, pe.fields);
     } else if (pe.kind === 'choose') {
       if (pe.domain.kind === 'in' && GHOST_SINK_CHECK(irExprTaint(pe.domain.iter, area, program, localTaint), 'action_guard')) {
         reportLeak(diags, area, pe.domain.iter.span, `choose ... in domain in "${ownerName}" cannot reference ghost values.`);
@@ -271,32 +262,31 @@ export function checkAreaGhostTaint(area: AreaEnv, program: ProgramEnv, diags: D
     }
   }
 
-  for (const q of irArea.queries) {
+  const checkCallableGhostTaint = (
+    kindLabel: 'query' | 'action',
+    cal: {
+      readonly name: string;
+      readonly requires: (typeof irArea)['actions'][number]['requires'];
+      readonly preEffects: (typeof irArea)['actions'][number]['preEffects'];
+      readonly returnExpr?: (typeof irArea)['actions'][number]['returnExpr'];
+    },
+    effects?: (typeof irArea)['actions'][number]['effects'],
+  ): void => {
     const lt = new Map<string, GhostTaintLevel>();
-    for (const req of q.requires) {
+    for (const req of cal.requires) {
       if (GHOST_SINK_CHECK(irExprTaint(req, area, program, lt), 'action_guard')) {
-        reportLeak(diags, area, req.span, `"requires" clause in query "${q.name}" cannot reference ghost values.`);
+        reportLeak(diags, area, req.span, `"requires" clause in ${kindLabel} "${cal.name}" cannot reference ghost values.`);
       }
     }
-    checkPreEffectsGhostTaint(q.preEffects, q.name, area, program, diags, lt);
-    if (q.returnExpr !== undefined && GHOST_SINK_CHECK(irExprTaint(q.returnExpr, area, program, lt), 'action_return')) {
-      reportLeak(diags, area, q.returnExpr.span, `"return" expression in query "${q.name}" cannot reference ghost values.`);
+    checkPreEffectsGhostTaint(cal.preEffects, cal.name, area, program, diags, lt);
+    if (effects !== undefined) checkIrEffectsGhostTaint(effects, area, program, diags, lt, 'runtime');
+    if (cal.returnExpr !== undefined && GHOST_SINK_CHECK(irExprTaint(cal.returnExpr, area, program, lt), 'action_return')) {
+      reportLeak(diags, area, cal.returnExpr.span, `"return" expression in ${kindLabel} "${cal.name}" cannot reference ghost values.`);
     }
-  }
+  };
 
-  for (const act of irArea.actions) {
-    const lt = new Map<string, GhostTaintLevel>();
-    for (const req of act.requires) {
-      if (GHOST_SINK_CHECK(irExprTaint(req, area, program, lt), 'action_guard')) {
-        reportLeak(diags, area, req.span, `"requires" clause in action "${act.name}" cannot reference ghost values.`);
-      }
-    }
-    checkPreEffectsGhostTaint(act.preEffects, act.name, area, program, diags, lt);
-    checkIrEffectsGhostTaint(act.effects, area, program, diags, lt, 'runtime');
-    if (act.returnExpr !== undefined && GHOST_SINK_CHECK(irExprTaint(act.returnExpr, area, program, lt), 'action_return')) {
-      reportLeak(diags, area, act.returnExpr.span, `"return" expression in action "${act.name}" cannot reference ghost values.`);
-    }
-  }
+  for (const q of irArea.queries) checkCallableGhostTaint('query', q);
+  for (const act of irArea.actions) checkCallableGhostTaint('action', act, act.effects);
 
   for (const decl of area.spec.decls) {
     if (decl.kind === 'EffectDecl') {

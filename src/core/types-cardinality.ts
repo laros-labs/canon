@@ -29,6 +29,7 @@ export function finiteCardinality(
     case 'opaque':
     case 'type_param':
     case 'string':
+    case 'bytes':
     case 'refined':
     case 'state':
     case 'any_result':

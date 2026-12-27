@@ -65,11 +65,24 @@ export function emitRustRules(
     if (skipRuleKeys?.has(callableKey(ir.area, ir.name))) continue;
     const isPub = r.exportedName !== null;
     const fnName = escapeRustIdent(r.fnName);
-    const { sig, savedVars, savedTypes } = emitParamList(ir.params, ctx, ir.purity === 'state_reader', areaPascal);
+    const bodyLines: string[] = [];
+    const savedVars = new Map<string, string | undefined>();
+    const savedTypes = new Map<string, IrRule['params'][number]['type'] | undefined>();
+    for (const p of ir.params) {
+      const rName = rsSnakeName(p.name);
+      savedVars.set(p.name, ctx.vars.get(p.name));
+      savedTypes.set(p.name, ctx.varTypes.get(p.name));
+      ctx.vars.set(p.name, rName);
+      ctx.varTypes.set(p.name, p.type);
+    }
+    emitRustRuleBody(bodyLines, ir, ir.params, ctx);
+    restoreVars(ctx, savedVars, savedTypes);
+    const needsState = ir.purity === 'state_reader' || bodyLines.some(l => l.includes('_state.'));
+    const { sig, savedVars: sv2, savedTypes: st2 } = emitParamList(ir.params, ctx, needsState, areaPascal);
+    restoreVars(ctx, sv2, st2);
     const retTy = rsType(ir.returnType, ctx);
     lines.push(`${rsVis(ctx, isPub)}fn ${fnName}(${sig}) -> ${retTy} {`);
-    emitRustRuleBody(lines, ir, ir.params, ctx);
-    restoreVars(ctx, savedVars, savedTypes);
+    lines.push(...bodyLines);
     lines.push('}', '');
   }
 }

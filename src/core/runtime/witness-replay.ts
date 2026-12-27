@@ -20,7 +20,7 @@ export interface CanonicalTraceStep {
 }
 
 export interface CanonicalTrace {
-  readonly version?: string;
+  readonly version?: number | string;
   readonly area: string;
   readonly bounds?: Readonly<Record<string, number>>;
   readonly atomFields?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -79,6 +79,9 @@ export function parseCanonicalTraceJson(jsonText: string, filePath: string): Can
     throw new WitnessParseError(`Witness "${filePath}" must be a JSON object.`);
   }
   const obj = parsed as Record<string, unknown>;
+  if (obj['version'] !== undefined && obj['version'] !== 1) {
+    throw new WitnessParseError(`Witness "${filePath}" has unsupported version ${JSON.stringify(obj['version'])}; expected 1.`);
+  }
   if (typeof obj['area'] !== 'string' || obj['area'].length === 0) {
     throw new WitnessParseError(`Witness "${filePath}" is missing required non-empty "area" string.`);
   }

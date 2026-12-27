@@ -8,7 +8,7 @@
  * non-empty `Atom`/`Entity`, full string refinements, and recursive `Box<T>`.
  */
 
-import type { CodecOptions } from '../../../core/config-codec.ts';
+import { resolveCodecBytesEncoding, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { rsTimestampOffsetPolicy } from '../canon_rust.rules.canon.ts';
@@ -31,6 +31,22 @@ function intDecodeArm(wExpr: string, pExpr: string, intTy: string): string {
 }
 
 /** Emits a Rust expression decoding `wExpr` (`&WireValue`) at `pExpr` (`&str`) into `SemType`. */
+function formatLenBoundsCheckRs(
+  lenBounds: { readonly min: number; readonly max: number } | undefined,
+  pExpr: string,
+  label: 'list' | 'map',
+): string {
+  if (lenBounds === undefined) return '';
+  const bounds: string[] = [];
+  if (Number.isFinite(lenBounds.min) && lenBounds.min > 0) {
+    bounds.push(`if items.len() < ${lenBounds.min} { return Err(DecodeError::new(${pExpr}, "len_bounds", format!("${label} length {} < min ${lenBounds.min}", items.len()))); }`);
+  }
+  if (Number.isFinite(lenBounds.max) && lenBounds.max < Number.MAX_SAFE_INTEGER) {
+    bounds.push(`if items.len() > ${lenBounds.max} { return Err(DecodeError::new(${pExpr}, "len_bounds", format!("${label} length {} > max ${lenBounds.max}", items.len()))); }`);
+  }
+  return bounds.join(' ');
+}
+
 export function emitDecodeExpr(
   t: SemType,
   wExpr: string,
@@ -73,6 +89,21 @@ export function emitDecodeExpr(
       return `match ${wExpr} { WireValue::Str(s) => CanonDecimal::parse_fixed(s, ${u.precision}u8, ${u.scale}u8).map_err(|e| e.with_path(${pExpr}))?, _ => return Err(DecodeError::new(${pExpr}, "expected_decimal_str", "expected decimal string")) }`;
     case 'string':
       return `match ${wExpr} { WireValue::Str(s) => s.clone(), _ => return Err(DecodeError::new(${pExpr}, "expected_string", "expected string")) }`;
+    case 'bytes': {
+      useRuntime(ctx, 'CanonBytes');
+      const enc = resolveCodecBytesEncoding(opts);
+      const decFn =
+        enc === 'base64url'
+          ? 'bytes_decode_base64url'
+          : enc === 'hex'
+            ? 'bytes_decode_hex'
+            : enc === 'raw'
+              ? 'bytes_decode_raw'
+              : 'bytes_decode_base64';
+      const minOpt = u.lenBounds !== undefined && Number.isFinite(u.lenBounds.min) && u.lenBounds.min > 0 ? `Some(${u.lenBounds.min}usize)` : 'None';
+      const maxOpt = u.lenBounds !== undefined && Number.isFinite(u.lenBounds.max) && u.lenBounds.max < Number.MAX_SAFE_INTEGER ? `Some(${u.lenBounds.max}usize)` : 'None';
+      return `match ${wExpr} { WireValue::Str(s) => { let _b = ${decFn}(s, ${pExpr})?; bytes_check_len(_b, ${minOpt}, ${maxOpt}, ${pExpr})? }, _ => return Err(DecodeError::new(${pExpr}, "expected_bytes_str", "expected encoded byte string")) }`;
+    }
     case 'atom':
     case 'entity':
       return `match ${wExpr} { WireValue::Str(s) if !s.is_empty() => s.clone(), WireValue::Str(_) => return Err(DecodeError::new(${pExpr}, "min_len", "handle string must be non-empty")), _ => return Err(DecodeError::new(${pExpr}, "expected_string", "expected string")) }`;
@@ -115,32 +146,16 @@ export function emitDecodeExpr(
       }
       return `match ${wExpr} { WireValue::Null => None, _ => Some(${emitDecodeExpr(u.elem, wExpr, pExpr, ctx, opts, ownerKey)}) }`;
     case 'list': {
-      const bounds: string[] = [];
-      if (u.lenBounds !== undefined) {
-        if (Number.isFinite(u.lenBounds.min) && u.lenBounds.min > 0) {
-          bounds.push(`if items.len() < ${u.lenBounds.min} { return Err(DecodeError::new(${pExpr}, "len_bounds", format!("list length {} < min ${u.lenBounds.min}", items.len()))); }`);
-        }
-        if (Number.isFinite(u.lenBounds.max) && u.lenBounds.max < Number.MAX_SAFE_INTEGER) {
-          bounds.push(`if items.len() > ${u.lenBounds.max} { return Err(DecodeError::new(${pExpr}, "len_bounds", format!("list length {} > max ${u.lenBounds.max}", items.len()))); }`);
-        }
-      }
-      return `match ${wExpr} { WireValue::Array(items) => { ${bounds.join(' ')} let mut _out = Vec::with_capacity(items.len()); for (_i, _it) in items.iter().enumerate() { _out.push(${emitDecodeExpr(u.elem, '_it', `&format!("{}[{}]", ${pExpr}, _i)`, ctx, opts)}); } _out }, _ => return Err(DecodeError::new(${pExpr}, "expected_array", "expected array")) }`;
+      const boundCode = formatLenBoundsCheckRs(u.lenBounds, pExpr, 'list');
+      return `match ${wExpr} { WireValue::Array(items) => { ${boundCode} let mut _out = Vec::with_capacity(items.len()); for (_i, _it) in items.iter().enumerate() { _out.push(${emitDecodeExpr(u.elem, '_it', `&format!("{}[{}]", ${pExpr}, _i)`, ctx, opts)}); } _out }, _ => return Err(DecodeError::new(${pExpr}, "expected_array", "expected array")) }`;
     }
     case 'set':
       return `match ${wExpr} { WireValue::Array(items) => { let mut _out = BTreeSet::new(); for (_i, _it) in items.iter().enumerate() { let _el = ${emitDecodeExpr(u.elem, '_it', `&format!("{}[{}]", ${pExpr}, _i)`, ctx, opts)}; if !_out.insert(_el) { return Err(DecodeError::new(${pExpr}, "duplicate_set_item", "set contains duplicate items")); } } _out }, _ => return Err(DecodeError::new(${pExpr}, "expected_array", "expected array for set")) }`;
     case 'map': {
-      const bounds: string[] = [];
-      if (u.lenBounds !== undefined) {
-        if (Number.isFinite(u.lenBounds.min) && u.lenBounds.min > 0) {
-          bounds.push(`if items.len() < ${u.lenBounds.min} { return Err(DecodeError::new(${pExpr}, "len_bounds", format!("map length {} < min ${u.lenBounds.min}", items.len()))); }`);
-        }
-        if (Number.isFinite(u.lenBounds.max) && u.lenBounds.max < Number.MAX_SAFE_INTEGER) {
-          bounds.push(`if items.len() > ${u.lenBounds.max} { return Err(DecodeError::new(${pExpr}, "len_bounds", format!("map length {} > max ${u.lenBounds.max}", items.len()))); }`);
-        }
-      }
+      const boundCode = formatLenBoundsCheckRs(u.lenBounds, pExpr, 'map');
       const valDec = emitDecodeExpr(u.value, '_mv', `&format!("{}[{}][1]", ${pExpr}, _i)`, ctx, opts);
       const keyDec = emitDecodeExpr(u.key, '_mk', `&format!("{}[{}][0]", ${pExpr}, _i)`, ctx, opts);
-      return `match ${wExpr} { WireValue::Array(items) => { ${bounds.join(' ')} let mut _out = BTreeMap::new(); for (_i, _pair) in items.iter().enumerate() { match _pair { WireValue::Array(kv) if kv.len() == 2 => { let _mk = &kv[0]; let _mv = &kv[1]; let _k = ${keyDec}; if _out.contains_key(&_k) { return Err(DecodeError::new(${pExpr}, "duplicate_key", "duplicate semantic map key")); } let _v = ${valDec}; _out.insert(_k, _v); }, _ => return Err(DecodeError::new(${pExpr}, "expected_pair", "expected [key, value] pair")), } } _out }, _ => return Err(DecodeError::new(${pExpr}, "expected_map", "expected [key, value] array for map")) }`;
+      return `match ${wExpr} { WireValue::Array(items) => { ${boundCode} let mut _out = BTreeMap::new(); for (_i, _pair) in items.iter().enumerate() { match _pair { WireValue::Array(kv) if kv.len() == 2 => { let _mk = &kv[0]; let _mv = &kv[1]; let _k = ${keyDec}; if _out.contains_key(&_k) { return Err(DecodeError::new(${pExpr}, "duplicate_key", "duplicate semantic map key")); } let _v = ${valDec}; _out.insert(_k, _v); }, _ => return Err(DecodeError::new(${pExpr}, "expected_pair", "expected [key, value] pair")), } } _out }, _ => return Err(DecodeError::new(${pExpr}, "expected_map", "expected [key, value] array for map")) }`;
     }
     case 'tuple': {
       const elems = u.elems.map((el, i) => `let _t${i} = { let _ew = &_arr[${i}]; ${emitDecodeExpr(el, '_ew', `&format!("{}[${i}]", ${pExpr})`, ctx, opts, ownerKey)} };`).join(' ');
@@ -182,6 +197,19 @@ export function emitEncodeExpr(t: SemType, vExpr: string, ctx: RsCompileContext,
     case 'refined': return u.base === 'int' ? `WireValue::Int(*${vExpr} as i128)` : `WireValue::Str((${vExpr}).clone())`;
     case 'decimal': return `WireValue::Str((${vExpr}).to_wire_string())`;
     case 'string': case 'atom': case 'entity': return `WireValue::Str((${vExpr}).clone())`;
+    case 'bytes': {
+      useRuntime(ctx, 'CanonBytes');
+      const enc = resolveCodecBytesEncoding(opts);
+      const encFn =
+        enc === 'base64url'
+          ? 'bytes_encode_base64url'
+          : enc === 'hex'
+            ? 'bytes_encode_hex'
+            : enc === 'raw'
+              ? 'bytes_encode_raw'
+              : 'bytes_encode_base64';
+      return `WireValue::Str(${encFn}(${vExpr}))`;
+    }
     case 'timestamp': {
       const isIso = opts.temporal === 'iso_string' || opts.temporal === 'temporal_api';
       if (!isIso) {

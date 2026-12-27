@@ -5,6 +5,7 @@ import {
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
+  makeDiagnostic,
   parse,
   type CheckedFileInput,
   type Diagnostic,
@@ -38,7 +39,7 @@ import {
   governanceVerifierCalled,
 } from './canon_cli.rules.canon.ts';
 import { checkWorkspaceCodegenFreshness, splitCheckAndCodegenTargets } from './codegen-check.ts';
-import { loadWorkspaceDependencies } from './dependencies.ts';
+import { loadWorkspaceDependencies, mergeLoadedWorkspaceDependencies } from './dependencies.ts';
 import { runWorkspaceSecretScan } from './secret-scan.ts';
 import { parseTargetListFlag } from './target-select.ts';
 import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
@@ -162,6 +163,21 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       : undefined;
 
   const allDiags: Diagnostic[] = [];
+  if (cfgRes.hasConfigFile && cfgRes.config.explicitReservedKeys !== undefined && cfgRes.config.explicitReservedKeys.length > 0) {
+    const zeroPos = { line: 1, col: 1, offset: 0 };
+    const cfgSpan = { start: zeroPos, end: zeroPos };
+    for (const key of cfgRes.config.explicitReservedKeys) {
+      allDiags.push(
+        makeDiagnostic(
+          'W538',
+          cfgRes.configFileName,
+          cfgSpan,
+          `Config key "${key}" is reserved and currently has no runtime effect.`,
+          { severity: 'warning' },
+        ),
+      );
+    }
+  }
   const tParseStart = profile ? Date.now() : 0;
   const explicitEntries: ParsedSpecEntry[] = [];
   for (const file of targetFiles) {
@@ -201,19 +217,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
   }
   const originByFile = depRes?.ok ? depRes.originByFile : undefined;
   const depDigestInputs = depRes?.ok ? depRes.depDigestInputs : undefined;
-  if (depRes !== undefined && depRes.ok && depRes.checkedSpecs.length > 0) {
-    const seenFiles = new Set(parsedSpecs.map(s => s.file));
-    for (const s of depRes.checkedSpecs) {
-      if (!seenFiles.has(s.file)) {
-        seenFiles.add(s.file);
-        parsedSpecs.push(s);
-      }
-    }
-    for (const [k, v] of depRes.contents) {
-      if (!contents.has(k)) contents.set(k, v);
-    }
-    allDiags.push(...depRes.diagnostics);
-  }
+  mergeLoadedWorkspaceDependencies(depRes, parsedSpecs, contents, allDiags);
 
   const strictImportsOnly = cfgRes.hasConfigFile && !usedExplicitFiles;
   const checkCache = cfgRes.hasConfigFile && !noCache ? loadCheckCache(workspaceRoot) : undefined;

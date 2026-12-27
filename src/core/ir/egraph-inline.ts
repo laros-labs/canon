@@ -9,7 +9,7 @@ import {
   collectPatBinders,
   wouldCaptureFreeVar,
 } from './egraph-alpha.ts';
-import type { IrArea, IrExpr, IrOutcome, IrPat, IrRule } from './types.ts';
+import type { IrArea, IrExpr, IrFieldInit, IrOutcome, IrPat, IrRule, IrView } from './types.ts';
 
 export { collectPatBinders, wouldCaptureFreeVar };
 
@@ -213,6 +213,8 @@ export function substIrExpr(expr: IrExpr, bindings: ReadonlyMap<string, IrExpr>)
   if (bindings.size === 0) return expr;
   const rec = (e: IrExpr, b = bindings) => substIrExpr(e, b);
   switch (expr.kind) {
+    case 'self':
+      return bindings.get('self') ?? expr;
     case 'local':
       return bindings.get(expr.name) ?? expr;
     case 'paren':
@@ -297,6 +299,136 @@ export function substIrExpr(expr: IrExpr, bindings: ReadonlyMap<string, IrExpr>)
   }
 }
 
+function tryUnrollCollectionQuant(
+  iterExpr: IrExpr,
+  itemName: string,
+  body: IrExpr,
+  isAll: boolean,
+  span: IrExpr['span'],
+  rec: (e: IrExpr) => IrExpr,
+  unrollBudget: { n: number },
+): IrExpr | null {
+  const resolved = resolveIrProjectionTarget(iterExpr);
+  if (
+    (resolved.kind !== 'list_lit' && resolved.kind !== 'set_lit') ||
+    resolved.elements.length > 8 ||
+    unrollBudget.n < resolved.elements.length ||
+    !resolved.elements.every(el => !wouldCaptureFreeVar(el, body))
+  ) {
+    return null;
+  }
+  unrollBudget.n -= Math.max(1, resolved.elements.length);
+  if (resolved.elements.length === 0) return { kind: 'bool', value: isAll, type: { kind: 'bool' }, span };
+  const op = isAll ? 'and' : 'or';
+  let acc = rec(substIrExpr(body, new Map([[itemName, resolved.elements[0]!]])));
+  for (let i = 1; i < resolved.elements.length; i++) {
+    const next = rec(substIrExpr(body, new Map([[itemName, resolved.elements[i]!]])));
+    acc = {
+      kind: 'binary',
+      op,
+      left: acc,
+      right: next,
+      leftType: { kind: 'bool' },
+      rightType: { kind: 'bool' },
+      type: { kind: 'bool' },
+      span,
+    };
+  }
+  return acc;
+}
+
+/** Resolves a local `IrView` projection call target, stripping any optional `project_` prefix. */
+export function resolveLocalViewCall(expr: IrExpr, irArea: IrArea): IrView | null {
+  if (expr.kind !== 'call' || expr.target.kind !== 'unresolved') return null;
+  if (expr.target.area !== undefined && expr.target.area !== irArea.areaName) return null;
+  const views = irArea.views;
+  if (views === undefined || views.length === 0) return null;
+  const qualIdx = expr.target.name.lastIndexOf('::');
+  if (qualIdx >= 0 && expr.target.name.slice(0, qualIdx) !== irArea.areaName) return null;
+  const bare = qualIdx >= 0 ? expr.target.name.slice(qualIdx + 2) : expr.target.name;
+  const viewName = bare.startsWith('project_') ? bare.slice('project_'.length) : bare;
+  return views.find(v => v.name === viewName) ?? null;
+}
+
+/** Converts a local `IrView` into a `record_lit` of its lowered output fields (omitting `drop` clauses). */
+export function viewToRecordExpr(view: IrView): IrExpr {
+  const fields: IrFieldInit[] = [];
+  const srcKind =
+    view.sourceType.kind === 'atom' || view.sourceType.kind === 'entity' || view.sourceType.kind === 'record'
+      ? view.sourceType.kind
+      : 'unknown';
+  for (const cl of view.clauses) {
+    if (cl.kind === 'drop') continue;
+    if (cl.kind === 'keep') {
+      fields.push({
+        name: cl.field,
+        value: {
+          kind: 'field',
+          target: { kind: 'self', type: view.sourceType, span: cl.span },
+          field: cl.field,
+          targetKind: srcKind,
+          type: cl.type,
+          span: cl.span,
+        },
+        span: cl.span,
+      });
+    } else if (cl.kind === 'redact') {
+      fields.push({
+        name: cl.field,
+        value: {
+          kind: 'if',
+          cond: cl.whenExpr,
+          thenExpr: cl.thenExpr,
+          elseExpr: cl.elseExpr,
+          type: cl.outType,
+          span: cl.span,
+        },
+        span: cl.span,
+      });
+    } else {
+      fields.push({
+        name: cl.name,
+        value: cl.expr,
+        span: cl.span,
+      });
+    }
+  }
+  return {
+    kind: 'record_lit',
+    fields,
+    type: { kind: 'record', area: view.area, name: view.name, fields: view.outputFields },
+    span: view.span,
+  };
+}
+
+function inlineSubstitutedCall(
+  bodyExpr: IrExpr,
+  paramNames: readonly string[],
+  args: readonly IrExpr[],
+  key: string,
+  irArea: IrArea,
+  depth: number,
+  visiting: Set<string>,
+  budget: { n: number },
+  unrollBudget: { n: number },
+  inlineCounter: { n: number },
+  inlineViews: boolean,
+): IrExpr {
+  budget.n--;
+  let renamed = bodyExpr;
+  if (args.some(a => wouldCaptureFreeVar(a, renamed))) {
+    const avoid = new Set<string>();
+    collectFreeLocals(renamed, new Set(), avoid);
+    for (const a of args) collectFreeLocals(a, new Set(), avoid);
+    renamed = alphaRenameExprBinders(renamed, inlineCounter, avoid);
+  }
+  const bindings = new Map<string, IrExpr>();
+  for (let i = 0; i < paramNames.length; i++) bindings.set(paramNames[i]!, args[i]!);
+  const nextVis = new Set(visiting);
+  nextVis.add(key);
+  return inlineInner(substIrExpr(renamed, bindings), irArea, depth - 1, nextVis, budget, unrollBudget, inlineCounter, inlineViews);
+}
+
 function inlineInner(
   expr: IrExpr,
   irArea: IrArea,
@@ -305,8 +437,9 @@ function inlineInner(
   budget: { n: number },
   unrollBudget: { n: number },
   inlineCounter: { n: number },
+  inlineViews: boolean,
 ): IrExpr {
-  const rec = (e: IrExpr) => inlineInner(e, irArea, depth, visiting, budget, unrollBudget, inlineCounter);
+  const rec = (e: IrExpr) => inlineInner(e, irArea, depth, visiting, budget, unrollBudget, inlineCounter, inlineViews);
   switch (expr.kind) {
     case 'paren':
       return { ...expr, inner: rec(expr.inner) };
@@ -322,8 +455,14 @@ function inlineInner(
       return { ...expr, left: rec(expr.left), right: rec(expr.right) };
     case 'if':
       return { ...expr, cond: rec(expr.cond), thenExpr: rec(expr.thenExpr), elseExpr: rec(expr.elseExpr) };
-    case 'let':
-      return { ...expr, value: rec(expr.value), body: rec(expr.body) };
+    case 'let': {
+      const val = rec(expr.value);
+      const body = rec(expr.body);
+      if (inlineViews && val.kind === 'record_lit' && !wouldCaptureFreeVar(val, body)) {
+        return rec(substIrExpr(body, new Map([[expr.name, val]])));
+      }
+      return { ...expr, value: val, body };
+    }
     case 'builtin':
       return { ...expr, args: expr.args.map(rec) };
     case 'list_lit':
@@ -336,64 +475,22 @@ function inlineInner(
       return { ...expr, target: rec(expr.target), fields: expr.fields.map(f => ({ ...f, value: rec(f.value) })) };
     case 'quantified': {
       const iter = rec(expr.iter);
-      const resolved = resolveIrProjectionTarget(iter);
-      if (
-        (resolved.kind === 'list_lit' || resolved.kind === 'set_lit') &&
-        resolved.elements.length <= 8 &&
-        unrollBudget.n >= resolved.elements.length &&
-        resolved.elements.every(el => !wouldCaptureFreeVar(el, expr.body))
-      ) {
-        const isAll = expr.quantifier === 'all';
-        unrollBudget.n -= Math.max(1, resolved.elements.length);
-        if (resolved.elements.length === 0) return { kind: 'bool', value: isAll, type: { kind: 'bool' }, span: expr.span };
-        const op = isAll ? 'and' : 'or';
-        let acc = rec(substIrExpr(expr.body, new Map([[expr.item, resolved.elements[0]!]])));
-        for (let i = 1; i < resolved.elements.length; i++) {
-          const next = rec(substIrExpr(expr.body, new Map([[expr.item, resolved.elements[i]!]])));
-          acc = {
-            kind: 'binary',
-            op,
-            left: acc,
-            right: next,
-            leftType: { kind: 'bool' },
-            rightType: { kind: 'bool' },
-            type: { kind: 'bool' },
-            span: expr.span,
-          };
-        }
-        return acc;
-      }
-      return { ...expr, iter, body: rec(expr.body) };
+      const unrolled = tryUnrollCollectionQuant(iter, expr.item, expr.body, expr.quantifier === 'all', expr.span, rec, unrollBudget);
+      return unrolled ?? { ...expr, iter, body: rec(expr.body) };
     }
     case 'combinator': {
       const list = rec(expr.list);
-      const resolved = resolveIrProjectionTarget(list);
-      if (
-        (expr.combinator === 'list_any' || expr.combinator === 'list_all') &&
-        (resolved.kind === 'list_lit' || resolved.kind === 'set_lit') &&
-        resolved.elements.length <= 8 &&
-        unrollBudget.n >= resolved.elements.length &&
-        resolved.elements.every(el => !wouldCaptureFreeVar(el, expr.body))
-      ) {
-        const isAll = expr.combinator === 'list_all';
-        unrollBudget.n -= Math.max(1, resolved.elements.length);
-        if (resolved.elements.length === 0) return { kind: 'bool', value: isAll, type: { kind: 'bool' }, span: expr.span };
-        const op = isAll ? 'and' : 'or';
-        let acc = rec(substIrExpr(expr.body, new Map([[expr.itemParam, resolved.elements[0]!]])));
-        for (let i = 1; i < resolved.elements.length; i++) {
-          const next = rec(substIrExpr(expr.body, new Map([[expr.itemParam, resolved.elements[i]!]])));
-          acc = {
-            kind: 'binary',
-            op,
-            left: acc,
-            right: next,
-            leftType: { kind: 'bool' },
-            rightType: { kind: 'bool' },
-            type: { kind: 'bool' },
-            span: expr.span,
-          };
-        }
-        return acc;
+      if (expr.combinator === 'list_any' || expr.combinator === 'list_all') {
+        const unrolled = tryUnrollCollectionQuant(
+          list,
+          expr.itemParam,
+          expr.body,
+          expr.combinator === 'list_all',
+          expr.span,
+          rec,
+          unrollBudget,
+        );
+        if (unrolled !== null) return unrolled;
       }
       return {
         ...expr,
@@ -415,20 +512,42 @@ function inlineInner(
         const key = `${t.area}::${t.name}`;
         const callee = irArea.rulesByName.get(t.name);
         if (callee !== undefined && callee.purity === 'pure' && !visiting.has(key) && callee.params.length === args.length) {
-          let bodyExpr = ruleBodyToExpr(callee);
+          const bodyExpr = ruleBodyToExpr(callee);
           if (bodyExpr !== null) {
-            budget.n--;
-            if (args.some(a => wouldCaptureFreeVar(a, bodyExpr!))) {
-              const avoid = new Set<string>();
-              collectFreeLocals(bodyExpr, new Set(), avoid);
-              for (const a of args) collectFreeLocals(a, new Set(), avoid);
-              bodyExpr = alphaRenameExprBinders(bodyExpr, inlineCounter, avoid);
-            }
-            const bindings = new Map<string, IrExpr>();
-            for (let i = 0; i < callee.params.length; i++) bindings.set(callee.params[i]!.name, args[i]!);
-            const nextVis = new Set(visiting);
-            nextVis.add(key);
-            return inlineInner(substIrExpr(bodyExpr, bindings), irArea, depth - 1, nextVis, budget, unrollBudget, inlineCounter);
+            return inlineSubstitutedCall(
+              bodyExpr,
+              callee.params.map(p => p.name),
+              args,
+              key,
+              irArea,
+              depth,
+              visiting,
+              budget,
+              unrollBudget,
+              inlineCounter,
+              inlineViews,
+            );
+          }
+        }
+      }
+      if (inlineViews && depth > 0 && budget.n > 0) {
+        const view = resolveLocalViewCall(expr, irArea);
+        if (view !== null && args.length === view.params.length + 1) {
+          const key = `view:${view.area}::${view.name}`;
+          if (!visiting.has(key)) {
+            return inlineSubstitutedCall(
+              viewToRecordExpr(view),
+              ['self', ...view.params.map(p => p.name)],
+              args,
+              key,
+              irArea,
+              depth,
+              visiting,
+              budget,
+              unrollBudget,
+              inlineCounter,
+              true,
+            );
           }
         }
       }
@@ -441,5 +560,10 @@ function inlineInner(
 
 /** Transitively beta-inlines local non-recursive pure `rule`/`grid` calls inside `expr`. */
 export function inlineLocalPureCalls(expr: IrExpr, irArea: IrArea, maxDepth = 6): IrExpr {
-  return inlineInner(expr, irArea, maxDepth, new Set(), { n: MAX_CANON_INLINES }, { n: MAX_UNROLL_BUDGET }, { n: 0 });
+  return inlineInner(expr, irArea, maxDepth, new Set(), { n: MAX_CANON_INLINES }, { n: MAX_UNROLL_BUDGET }, { n: 0 }, false);
+}
+
+/** Transitively beta-inlines local pure `rule`/`grid` AND local `view` projection calls inside `expr`. */
+export function inlineLocalPureAndViewCalls(expr: IrExpr, irArea: IrArea, maxDepth = 6): IrExpr {
+  return inlineInner(expr, irArea, maxDepth, new Set(), { n: MAX_CANON_INLINES }, { n: MAX_UNROLL_BUDGET }, { n: 0 }, true);
 }

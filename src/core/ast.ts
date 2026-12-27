@@ -110,6 +110,9 @@ export type Decl =
   | LatticeDecl
   | EnumDecl
   | RecordDecl
+  | MixinDecl
+  | ViewDecl
+  | ConstDecl
   | TypeDecl
   | AtomDecl
   | EntityDecl
@@ -125,6 +128,61 @@ export type Decl =
   | LawDecl
   | SweepDecl
   | ExampleDecl;
+
+export interface ConstDecl {
+  readonly kind: 'ConstDecl';
+  readonly isPub?: boolean;
+  readonly name: IdentNode;
+  readonly type: TypeExpr;
+  readonly because?: StringNode;
+  readonly value: Expr;
+  readonly span: Span;
+}
+
+export interface MixinDecl {
+  readonly kind: 'MixinDecl';
+  readonly isPub?: boolean;
+  readonly name: IdentNode;
+  readonly fields: readonly EntityField[];
+  readonly mixins?: readonly { readonly target: TypeExpr; readonly span: Span }[];
+  readonly span: Span;
+}
+
+export type ViewFieldClause =
+  | { readonly kind: 'keep'; readonly field: IdentNode; readonly wireAlias?: IdentNode; readonly span: Span }
+  | { readonly kind: 'drop'; readonly field: IdentNode; readonly span: Span }
+  | {
+      readonly kind: 'redact';
+      readonly field: IdentNode;
+      readonly outType?: TypeExpr;
+      readonly whenExpr: Expr;
+      readonly thenExpr?: Expr;
+      readonly elseExpr?: Expr;
+      readonly shorthand: boolean;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'compute';
+      readonly name: IdentNode;
+      readonly type: TypeExpr;
+      readonly because?: StringNode;
+      readonly expr: Expr;
+      readonly span: Span;
+    };
+
+export interface ViewDecl {
+  readonly kind: 'ViewDecl';
+  readonly isPub?: boolean;
+  readonly name: IdentNode;
+  readonly source: TypeRef;
+  readonly params: readonly Param[];
+  readonly codecOpts?: CodecOpts;
+  readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
+  readonly clauses: readonly ViewFieldClause[];
+  readonly span: Span;
+}
 
 export interface LatticeDecl {
   readonly kind: 'LatticeDecl';
@@ -164,6 +222,7 @@ export interface RecordDecl {
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
   readonly maxDepth?: IntNode;
+  readonly maxDepthRef?: IdentNode;
   readonly fields: readonly FieldDecl[];
   readonly mixins?: readonly { readonly target: TypeExpr; readonly span: Span }[];
   readonly restField?: FieldDecl;
@@ -179,6 +238,7 @@ export interface TypeDecl {
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
   readonly maxDepth?: IntNode;
+  readonly maxDepthRef?: IdentNode;
   readonly def:
     | { readonly kind: 'union'; readonly variants: readonly VariantDecl[] }
     | { readonly kind: 'alias'; readonly base: TypeExpr; readonly where?: Expr }
@@ -246,6 +306,7 @@ export interface AtomDecl {
   readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly bound?: IntNode;
+  readonly boundRef?: IdentNode;
   readonly fields: readonly FieldDecl[];
   readonly hasBraces: boolean;
   readonly span: Span;
@@ -261,6 +322,7 @@ export interface EntityIndexDecl {
 export interface EntityAcyclicDecl {
   readonly field: IdentNode;
   readonly maxHops?: IntNode;
+  readonly maxHopsRef?: IdentNode;
   readonly isNegative?: boolean;
   readonly span: Span;
 }
@@ -270,7 +332,9 @@ export interface EntityDecl {
   readonly isPub?: boolean;
   readonly name: IdentNode;
   readonly bound?: IntNode;
+  readonly boundRef?: IdentNode;
   readonly fields: readonly EntityField[];
+  readonly mixins?: readonly { readonly target: TypeExpr; readonly span: Span }[];
   readonly keys?: readonly EntityField[];
   readonly indexes?: readonly EntityIndexDecl[];
   readonly acyclics?: readonly EntityAcyclicDecl[];

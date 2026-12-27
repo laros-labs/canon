@@ -2,7 +2,7 @@ import type { EmittedFile } from '../../../core/emitter.ts';
 import { tsAppInlinePassthroughPolicy, tsAppInternalExportPolicy } from '../canon_typescript.rules.canon.ts';
 import type { NamedHelperBlock } from './app-contracts.ts';
 import { buildModularImportLines, type AreaModularEntry } from './app-modular-imports.ts';
-import { collectReferencedIdents } from './context.ts';
+import { collectReferencedIdents, scanTsCodeIdentifiers } from './context.ts';
 
 export interface StructuredTypeBlock {
   readonly name: string;
@@ -118,102 +118,24 @@ function renameIdentifiersInCode(code: string, renames: ReadonlyMap<string, stri
   if (renames.size === 0) return code;
   const n = code.length;
   const out: string[] = [];
-  const tplStack: number[] = [];
-  let inTpl = false;
-  let i = 0;
   let copyFrom = 0;
-  const isStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
-  const isPart = (c: number): boolean => isStart(c) || (c >= 48 && c <= 57);
-  while (i < n) {
-    if (inTpl) {
-      const ch = code.charCodeAt(i);
-      if (ch === 92) {
-        i += 2;
-        continue;
-      }
-      if (ch === 96) {
-        inTpl = false;
-        i++;
-        continue;
-      }
-      if (ch === 36 && i + 1 < n && code.charCodeAt(i + 1) === 123) {
-        inTpl = false;
-        tplStack.push(1);
-        i += 2;
-        continue;
-      }
-      i++;
-      continue;
+  scanTsCodeIdentifiers(code, (start, end) => {
+    const id = code.slice(start, end);
+    const rep = renames.get(id);
+    if (rep === undefined) return;
+    let p = start - 1;
+    while (p >= 0 && (code.charCodeAt(p) === 32 || code.charCodeAt(p) === 9)) p--;
+    const pc = p >= 0 ? code.charCodeAt(p) : -1;
+    const isProp = pc === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
+    let q = end;
+    while (q < n && (code.charCodeAt(q) === 32 || code.charCodeAt(q) === 9)) q++;
+    const afterColon = code.charCodeAt(q) === 58 || (code.charCodeAt(q) === 63 && code.charCodeAt(q + 1) === 58);
+    const isKey = afterColon && (pc < 0 || pc === 123 || pc === 44 || pc === 59 || pc === 10);
+    if (!isProp && !isKey) {
+      out.push(code.slice(copyFrom, start), rep);
+      copyFrom = end;
     }
-    const ch = code.charCodeAt(i);
-    if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 47) {
-      while (i < n && code.charCodeAt(i) !== 10) i++;
-      continue;
-    }
-    if (ch === 47 && i + 1 < n && code.charCodeAt(i + 1) === 42) {
-      i += 2;
-      while (i + 1 < n && !(code.charCodeAt(i) === 42 && code.charCodeAt(i + 1) === 47)) i++;
-      i += 2;
-      continue;
-    }
-    if (ch === 39 || ch === 34) {
-      const q = ch;
-      i++;
-      while (i < n) {
-        const sc = code.charCodeAt(i);
-        if (sc === 92) {
-          i += 2;
-          continue;
-        }
-        i++;
-        if (sc === q) break;
-      }
-      continue;
-    }
-    if (ch === 96) {
-      inTpl = true;
-      i++;
-      continue;
-    }
-    if (tplStack.length > 0) {
-      if (ch === 123) {
-        tplStack[tplStack.length - 1]!++;
-        i++;
-        continue;
-      }
-      if (ch === 125) {
-        const top = tplStack[tplStack.length - 1]! - 1;
-        if (top === 0) {
-          tplStack.pop();
-          inTpl = true;
-        } else tplStack[tplStack.length - 1] = top;
-        i++;
-        continue;
-      }
-    }
-    if (isStart(ch)) {
-      const start = i++;
-      while (i < n && isPart(code.charCodeAt(i))) i++;
-      const id = code.slice(start, i);
-      const rep = renames.get(id);
-      if (rep !== undefined) {
-        let p = start - 1;
-        while (p >= 0 && (code.charCodeAt(p) === 32 || code.charCodeAt(p) === 9)) p--;
-        const pc = p >= 0 ? code.charCodeAt(p) : -1;
-        const isProp = pc === 46 && (p - 1 < 0 || code.charCodeAt(p - 1) !== 46);
-        let q = i;
-        while (q < n && (code.charCodeAt(q) === 32 || code.charCodeAt(q) === 9)) q++;
-        const afterColon = code.charCodeAt(q) === 58 || (code.charCodeAt(q) === 63 && code.charCodeAt(q + 1) === 58);
-        const isKey = afterColon && (pc < 0 || pc === 123 || pc === 44 || pc === 59 || pc === 10);
-        if (!isProp && !isKey) {
-          out.push(code.slice(copyFrom, start), rep);
-          copyFrom = i;
-        }
-      }
-      continue;
-    }
-    i++;
-  }
+  });
   if (copyFrom === 0) return code;
   out.push(code.slice(copyFrom));
   return out.join('');

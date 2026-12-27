@@ -79,6 +79,96 @@ function getRustSchemaMembers(item: RsStructDecl | RsEnumDecl): readonly string[
   return item.fields.map(f => f.name).filter((n): n is string => n !== undefined);
 }
 
+type RustAstItem = ReturnType<typeof collectRustItemsRecursive>[number]['item'];
+type RustBoundClause = {
+  readonly forTarget?: { readonly name: string };
+  readonly endpoint: { readonly module: { readonly value: string }; readonly exportName: { readonly name: string } };
+  readonly span: { readonly start: { readonly line: number; readonly col: number }; readonly end: { readonly line: number; readonly col: number } };
+};
+type AreaHeaderClause = TargetAnalysisContext['program']['areaOrder'][number]['header']['clauses'][number];
+type AreaEnvEntry = TargetAnalysisContext['program']['areaOrder'][number];
+type IrAreaEntry = ReturnType<typeof getOrLowerArea>;
+
+function resolveRustBoundItem<T extends Extract<RustAstItem, { readonly name: string }>>(
+  byPath: ReadonlyMap<string, ParsedRustFile>,
+  area: AreaEnvEntry,
+  clause: RustBoundClause,
+  label: string,
+  matchKind: (it: RustAstItem) => it is T,
+  diags: Diagnostic[],
+): { readonly target: ParsedRustFile; readonly found: T; readonly expName: string } | undefined {
+  if (!clauseMatchesTarget(clause.forTarget?.name, 'rust')) return undefined;
+  const target = findRustFile(byPath, clause.endpoint.module.value, area.file);
+  const expName = clause.endpoint.exportName.name;
+  const found = target
+    ? collectRustItemsRecursive(target.ast.items).map(x => x.item).find((it): it is T => matchKind(it) && it.name === expName)
+    : undefined;
+  if (!target || !found) {
+    diags.push(makeRsDiag('E501', target?.path ?? clause.endpoint.module.value, { start: 0, end: 0, line: clause.span.start.line, col: clause.span.start.col, endLine: clause.span.end.line, endCol: clause.span.end.col }, `Missing bound Rust ${label} "${expName}" in "${clause.endpoint.module.value}".`, { area: area.areaName }));
+    return undefined;
+  }
+  return { target, found, expName };
+}
+
+function checkRustBindsFn(
+  byPath: ReadonlyMap<string, ParsedRustFile>,
+  area: AreaEnvEntry,
+  clause: Extract<AreaHeaderClause, { readonly kind: 'binds_fn' }>,
+  diags: Diagnostic[],
+): void {
+  const res = resolveRustBoundItem<RsFnDecl>(byPath, area, clause, 'fn', (it): it is RsFnDecl => it.kind === 'fn', diags);
+  if (!res) return;
+  const { target, found: foundFn, expName: fnName } = res;
+  const callable = area.callables.get(clause.name.name);
+  const expectedParams = callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? foundFn.params.length);
+  if (foundFn.params.length !== expectedParams) {
+    diags.push(makeRsDiag('E502', target.path, foundFn.span, `Bound Rust fn "${fnName}" has ${foundFn.params.length} param(s), expected ${expectedParams} for "${clause.name.name}".`, { area: area.areaName }));
+  }
+}
+
+function checkRustBindsSchema(
+  byPath: ReadonlyMap<string, ParsedRustFile>,
+  area: AreaEnvEntry,
+  clause: Extract<AreaHeaderClause, { readonly kind: 'binds_schema' }>,
+  manifestCodec: TargetAnalysisContext['config']['codec'],
+  areaCodec: ReturnType<typeof parseAstCodecOpts>,
+  diags: Diagnostic[],
+): void {
+  const res = resolveRustBoundItem<RsStructDecl | RsEnumDecl>(byPath, area, clause, 'schema', (it): it is RsStructDecl | RsEnumDecl => it.kind === 'struct' || it.kind === 'enum', diags);
+  if (!res) return;
+  const { target, found, expName } = res;
+  const entry = area.types.get(clause.target.name.name);
+  if (!entry) return;
+  const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
+  const expected = expectedMemberNamesFor(unwrapType(entry.semType)).map(m => resolveWireMemberName(m, merged));
+  const actual = new Set(getRustSchemaMembers(found));
+  const missing = expected.filter(m => !actual.has(m));
+  if (missing.length > 0 && found.kind === 'enum') {
+    diags.push(makeRsDiag('E502', target.path, found.span, `Bound Rust enum "${expName}" is missing variant(s): ${missing.join(', ')}.`, { area: area.areaName }));
+  } else if (missing.length > 0 && found.kind === 'struct' && found.structKind === 'named') {
+    diags.push(makeRsDiag('E502', target.path, found.span, `Bound Rust struct "${expName}" is missing field(s): ${missing.join(', ')}.`, { area: area.areaName }));
+  }
+}
+
+function checkRustBindsAdapter(
+  byPath: ReadonlyMap<string, ParsedRustFile>,
+  area: AreaEnvEntry,
+  irArea: IrAreaEntry,
+  hasMultiCreate: boolean,
+  clause: Extract<AreaHeaderClause, { readonly kind: 'binds_adapter' }>,
+  diags: Diagnostic[],
+): void {
+  const res = resolveRustBoundItem<RsFnDecl | RsTraitDecl | RsStructDecl>(byPath, area, clause, 'adapter', (it): it is RsFnDecl | RsTraitDecl | RsStructDecl => it.kind === 'fn' || it.kind === 'trait' || it.kind === 'struct', diags);
+  if (!res) return;
+  const { target, found, expName } = res;
+  const anyLaws = irArea.laws.filter(l => l.mode === 'any' && l.adapters.includes(clause.name.name));
+  const needsProject =
+    hasMultiCreate || anyLaws.some(l => !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body));
+  if (needsProject && !hasRustAstMember(target, 'project')) {
+    diags.push(makeRsDiag('E510', target.path, found.span, `Bound Rust adapter "${expName}" requires a "project" capability for "${clause.name.name}".`, { area: area.areaName }));
+  }
+}
+
 /** `E501` / `E502` / `E510`: validates `binds fn`, `binds schema`, and `binds adapter` for Rust targets using shared Core codec & adapter helpers. */
 export function checkRustBinds(
   ctx: TargetAnalysisContext,
@@ -95,67 +185,11 @@ export function checkRustBinds(
     const hasMultiCreate = findMultiCreateAction(area, ctx.program) !== null;
     for (const clause of area.header.clauses) {
       if (clause.kind === 'binds_fn') {
-        if (!clauseMatchesTarget(clause.forTarget?.name, 'rust')) continue;
-        const target = findRustFile(byPath, clause.endpoint.module.value, area.file);
-        const fnName = clause.endpoint.exportName.name;
-        const foundFn = target
-          ? collectRustItemsRecursive(target.ast.items)
-              .map(x => x.item)
-              .find((it): it is RsFnDecl => it.kind === 'fn' && it.name === fnName)
-          : undefined;
-        if (!target || !foundFn) {
-          diags.push(makeRsDiag('E501', target?.path ?? clause.endpoint.module.value, { start: 0, end: 0, line: clause.span.start.line, col: clause.span.start.col, endLine: clause.span.end.line, endCol: clause.span.end.col }, `Missing bound Rust fn "${fnName}" in "${clause.endpoint.module.value}".`, { area: area.areaName }));
-          continue;
-        }
-        const callable = area.callables.get(clause.name.name);
-        const expectedParams = callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? foundFn.params.length);
-        if (foundFn.params.length !== expectedParams) {
-          diags.push(makeRsDiag('E502', target.path, foundFn.span, `Bound Rust fn "${fnName}" has ${foundFn.params.length} param(s), expected ${expectedParams} for "${clause.name.name}".`, { area: area.areaName }));
-        }
+        checkRustBindsFn(byPath, area, clause, diags);
       } else if (clause.kind === 'binds_schema') {
-        if (!clauseMatchesTarget(clause.forTarget?.name, 'rust')) continue;
-        const target = findRustFile(byPath, clause.endpoint.module.value, area.file);
-        const expName = clause.endpoint.exportName.name;
-        const found = target
-          ? collectRustItemsRecursive(target.ast.items)
-              .map(x => x.item)
-              .find((it): it is RsStructDecl | RsEnumDecl => (it.kind === 'struct' || it.kind === 'enum') && it.name === expName)
-          : undefined;
-        if (!target || !found) {
-          diags.push(makeRsDiag('E501', target?.path ?? clause.endpoint.module.value, { start: 0, end: 0, line: clause.span.start.line, col: clause.span.start.col, endLine: clause.span.end.line, endCol: clause.span.end.col }, `Missing bound Rust schema "${expName}" in "${clause.endpoint.module.value}".`, { area: area.areaName }));
-          continue;
-        }
-        const entry = area.types.get(clause.target.name.name);
-        if (entry) {
-          const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
-          const expected = expectedMemberNamesFor(unwrapType(entry.semType)).map(m => resolveWireMemberName(m, merged));
-          const actual = new Set(getRustSchemaMembers(found));
-          const missing = expected.filter(m => !actual.has(m));
-          if (missing.length > 0 && found.kind === 'enum') {
-            diags.push(makeRsDiag('E502', target.path, found.span, `Bound Rust enum "${expName}" is missing variant(s): ${missing.join(', ')}.`, { area: area.areaName }));
-          } else if (missing.length > 0 && found.kind === 'struct' && found.structKind === 'named') {
-            diags.push(makeRsDiag('E502', target.path, found.span, `Bound Rust struct "${expName}" is missing field(s): ${missing.join(', ')}.`, { area: area.areaName }));
-          }
-        }
+        checkRustBindsSchema(byPath, area, clause, manifestCodec, areaCodec, diags);
       } else if (clause.kind === 'binds_adapter') {
-        if (!clauseMatchesTarget(clause.forTarget?.name, 'rust')) continue;
-        const target = findRustFile(byPath, clause.endpoint.module.value, area.file);
-        const expName = clause.endpoint.exportName.name;
-        const found = target
-          ? collectRustItemsRecursive(target.ast.items)
-              .map(x => x.item)
-              .find((it): it is RsFnDecl | RsTraitDecl | RsStructDecl => (it.kind === 'fn' || it.kind === 'trait' || it.kind === 'struct') && it.name === expName)
-          : undefined;
-        if (!target || !found) {
-          diags.push(makeRsDiag('E501', target?.path ?? clause.endpoint.module.value, { start: 0, end: 0, line: clause.span.start.line, col: clause.span.start.col, endLine: clause.span.end.line, endCol: clause.span.end.col }, `Missing bound Rust adapter "${expName}" in "${clause.endpoint.module.value}".`, { area: area.areaName }));
-          continue;
-        }
-        const anyLaws = irArea.laws.filter(l => l.mode === 'any' && l.adapters.includes(clause.name.name));
-        const needsProject =
-          hasMultiCreate || anyLaws.some(l => !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body));
-        if (needsProject && !hasRustAstMember(target, 'project')) {
-          diags.push(makeRsDiag('E510', target.path, found.span, `Bound Rust adapter "${expName}" requires a "project" capability for "${clause.name.name}".`, { area: area.areaName }));
-        }
+        checkRustBindsAdapter(byPath, area, irArea, hasMultiCreate, clause, diags);
       }
     }
   }

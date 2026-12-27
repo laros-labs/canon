@@ -146,6 +146,16 @@ export function emitCanonValueToTs(val: CanonValue, semType: SemType, opts: Emit
       const entries = val.entries.map(e => `[${rec(e.key, kT)}, ${rec(e.value, vT)}] as const`).join(', ');
       return `[${entries}].sort((_a, _b) => ${enumOrderCmpCallExpr(kT, '_a[0]', '_b[0]', enumOrders)})`;
     }
+    case 'bytes': {
+      if (val.value.byteLength === 0) {
+        opts.rtNeeds.add('bytesEmpty');
+        return 'bytesEmpty()';
+      }
+      opts.rtNeeds.add('bytesHex');
+      let hex = '';
+      for (let i = 0; i < val.value.byteLength; i++) hex += (val.value[i] ?? 0).toString(16).padStart(2, '0');
+      return `bytesHex(${JSON.stringify(hex)})`;
+    }
     case 'record': {
       const fields = val.fields.map(
         f =>

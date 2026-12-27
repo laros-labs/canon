@@ -1,6 +1,6 @@
 import { forEachSemType, unwrapType, type SemType } from '../types.ts';
 import type { IrArea, IrEffect, IrExpr, IrPat, IrPreEffect, IrProgram, IrRuleBody } from './types.ts';
-import { visitIrExpr } from './visit.ts';
+import { visitIrEffectTree, visitIrExpr } from './visit.ts';
 
 export interface GhostSymbols {
   readonly stateFields: ReadonlyMap<string, ReadonlySet<string>>;
@@ -324,25 +324,15 @@ export function collectGhostEntityFieldsFromType(t: SemType, out: Map<string, Se
 }
 
 function collectGhostEntityFieldsFromEffects(effects: readonly IrEffect[], out: Map<string, Set<string>>): void {
-  for (const eff of effects) {
-    if (eff.kind === 'for_each') {
-      collectGhostEntityFieldsFromType(eff.entityType, out);
-      collectGhostEntityFieldsFromEffects(eff.effects, out);
-    } else if (eff.kind === 'for_each_in') {
-      collectGhostEntityFieldsFromType(eff.itemType, out);
-      collectGhostEntityFieldsFromEffects(eff.effects, out);
-    } else if (eff.kind === 'if') {
-      collectGhostEntityFieldsFromEffects(eff.thenEffects, out);
-      if (eff.elseEffects !== undefined) collectGhostEntityFieldsFromEffects(eff.elseEffects, out);
-    } else if (eff.kind === 'block') {
+  visitIrEffectTree(effects, eff => {
+    if (eff.kind === 'for_each') collectGhostEntityFieldsFromType(eff.entityType, out);
+    else if (eff.kind === 'for_each_in') collectGhostEntityFieldsFromType(eff.itemType, out);
+    else if (eff.kind === 'block') {
       for (const b of eff.bindings) collectGhostEntityFieldsFromType(b.type, out);
-      collectGhostEntityFieldsFromEffects(eff.effects, out);
-    } else if (eff.kind === 'ghost_block') {
-      collectGhostEntityFieldsFromEffects(eff.effects, out);
     } else if (eff.kind === 'assign_state' || eff.kind === 'assign_entity') {
       collectGhostEntityFieldsFromType(eff.fieldType, out);
     }
-  }
+  });
 }
 
 function collectGhostEntityFieldsFromPreEffects(preEffects: readonly IrPreEffect[], out: Map<string, Set<string>>): void {
