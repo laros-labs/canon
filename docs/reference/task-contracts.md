@@ -26,7 +26,7 @@ Every subcommand accepts `--task <path>` and `--config <path>`. The default cont
 | `feature`  | List permitted spec changes in `allow_spec`.                                                                                                       |
 | `refactor` | Requires an empty semantic spec diff. Leave `allow_spec` empty or omit it.                                                                         |
 
-`base` is a Git ref. Verification compares that ref with current working-tree content, including local changes. Use `allow_code` for path patterns and `owns(area)` for paths owned by an area. In `allow_spec`, use `area::symbol` to permit an edit, `+area::symbol` to permit a named addition, or `+rule area` or `+example area` to allow new declarations of that kind.
+`base` is a Git ref. Verification compares that ref with current working-tree content, including local changes. Use `allow_code` for path patterns and `owns(area)` for `owns code` paths owned by an area. For Canon 1.0 host glue, `owns_glue(area)`, `owns_glue(area, role)`, and `owns_all(area)` extend selection against the locked baseline (see [Host Glue and Ports](./host-glue.md#task-selectors)). In `allow_spec`, use `area::symbol` to permit an edit, `+area::symbol` to permit a named addition, or `+rule area` or `+example area` to allow new declarations of that kind.
 
 ## Reproduction targets
 

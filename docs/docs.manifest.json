@@ -33,7 +33,8 @@
         { "page": "reference/code-hygiene", "label": "Code Hygiene" },
         { "page": "reference/wire-codecs", "label": "Wire Codecs" },
         { "page": "reference/cli-and-manifest", "label": "CLI and Manifest" },
-        { "page": "reference/task-contracts", "label": "Task Contracts" }
+        { "page": "reference/task-contracts", "label": "Task Contracts" },
+        { "page": "reference/host-glue", "label": "Host Glue and Ports" }
       ]
     },
     { "group": "Case Studies", "items": [{ "page": "case-studies/python-limits", "label": "Python Rate Limits" }] }

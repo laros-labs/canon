@@ -118,3 +118,10 @@ When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
 3. **Separate adapter authoring from implementation**: Keep stateful `SpecAdapter` files outside the implementation agent's `allow_code` scope (blind-to-code adapter pattern).
 4. **Reuse before writing new helpers**: Run `canon task context` first (`E709` / `W515` catch duplicate reimplementations).
 5. **Verify & finish**: Replace the scaffold `repro` placeholder with a failing `base` example, implement the fix, run `canon task verify`, then `canon task finish`.
+
+## 5. Host Glue & Ports (Canon 1.0 Draft)
+
+- **`owns glue "<dir>" implements <roles>`**: Declares adapter ownership (`store`, `externs`, `ffi`, `surface`, `port(P)`, `component(C)`). Multiple roles on one path must be explicit; `owns(area)` admits only `owns code`, while `owns_glue(area[, role])` and `owns_all(area)` admit glue paths against locked baseline ownership.
+- **`extern fn` & `given fn`**: Deterministic host computations with `requires`/`ensures [res =>]` contracts, offline stubs (`E820`), live target bindings (`E821`), and runtime guards preserving domain errors when `ensures` holds.
+- **`port` & `op`**: External effect capabilities returning `Result<T, E>` (`E823`), isolated from pure/contract/transactional contexts (`E822`), emitted via `--features port` with deterministic seeded fakes (`W830`).
+- **Diagnostics**: `E820`–`E827` (`E828` deferred Rust FFI), `W829`–`W831`. See `docs/reference/host-glue.md`.

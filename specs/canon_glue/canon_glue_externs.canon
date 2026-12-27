@@ -1,0 +1,272 @@
+canon 0.10
+
+area canon_glue_externs
+
+pub enum ExternCallSite = site_const_init | site_rule_or_grid | site_check_or_effect | site_query_or_action | site_view_or_invariant | site_extern_contract
+
+pub enum ExternSiteVerdict = extern_site_ok | extern_site_reject_e231 | extern_site_reject_e824
+
+pub grid classify_extern_call_site(site: ExternCallSite, has_contract_cycle: Bool) -> ExternSiteVerdict
+  because "Constant initializers reject extern calls with E231; contract cycles or extern calls inside extern contracts reject with E824."
+{
+  | site                                                                                  | has_contract_cycle | => verdict                 |
+  | site_const_init                                                                       | _                  | => extern_site_reject_e231 |
+  | site_extern_contract                                                                  | _                  | => extern_site_reject_e824 |
+  | site_rule_or_grid, site_check_or_effect, site_query_or_action, site_view_or_invariant | true               | => extern_site_reject_e824 |
+  | site_rule_or_grid, site_check_or_effect, site_query_or_action, site_view_or_invariant | false              | => extern_site_ok          |
+}
+
+pub enum ContractPredicateVerdict = contract_pred_ok | contract_pred_reject_e822 | contract_pred_reject_e824
+
+pub enum DependencyKind = dep_pure | dep_state | dep_impure | dep_port | dep_extern
+
+pub record DependencyPath {
+  helpers: List<String>
+  terminal: String
+  kind: DependencyKind
+}
+
+pub record PredicateCheck {
+  verdict: ContractPredicateVerdict
+  path: DependencyPath
+}
+
+pub rule classify_contract_predicate_scope(post: Bool, reads_result: Bool, bad_binder: Bool, path: DependencyPath) -> PredicateCheck
+  because "Preserve the complete helper chain and give forbidden port edges priority over scope errors."
+  = { path: path, verdict: if path.kind == dep_port then contract_pred_reject_e822 else if bad_binder or (reads_result and not post) or path.kind != dep_pure then contract_pred_reject_e824 else contract_pred_ok }
+
+pub enum OfflineExternStubVerdict = stub_match_ok | stub_reject_contradiction_e824 | stub_reject_contract_e506 | stub_reject_missing_e820
+
+pub grid classify_offline_extern_stub(has_contradictory_duplicate: Bool, has_matching_stub: Bool, stub_satisfies_contract: Bool) -> OfflineExternStubVerdict
+  because "Offline canon check requires an unambiguous matching stub satisfying the contract without running host code."
+{
+  | has_contradictory_duplicate | has_matching_stub | stub_satisfies_contract | => verdict                        |
+  | true                        | _                 | _                       | => stub_reject_contradiction_e824 |
+  | false                       | false             | _                       | => stub_reject_missing_e820       |
+  | false                       | true              | false                   | => stub_reject_contract_e506      |
+  | false                       | true              | true                    | => stub_match_ok                  |
+}
+
+pub enum LiveExternBindingVerdict = live_extern_ok | live_extern_skip_draft | live_extern_reject_missing_e821
+
+pub grid classify_live_extern_binding(target_active: Bool, is_draft: Bool, has_missing_reachable_binding: Bool) -> LiveExternBindingVerdict
+  because "Every active non-draft target requires live bindings for all reachable externs (E821)."
+{
+  | target_active | is_draft | has_missing_reachable_binding | => verdict                         |
+  | false         | _        | _                             | => live_extern_ok                  |
+  | true          | true     | _                             | => live_extern_skip_draft          |
+  | true          | false    | true                          | => live_extern_reject_missing_e821 |
+  | true          | false    | false                         | => live_extern_ok                  |
+}
+
+pub enum RuntimeExternGuardVerdict = guard_pass_value | guard_pass_domain_err | guard_abort_input_e506 | guard_abort_output_e506
+
+pub grid classify_extern_runtime_guard(input_refinement_ok: Bool, requires_ok: Bool, output_shape_and_refinement_ok: Bool, is_domain_err_variant: Bool, ensures_ok: Bool) -> RuntimeExternGuardVerdict
+  because "Runtime extern guards validate inputs before calling and outputs afterward, preserving legal domain errors as data when ensures holds."
+{
+  | input_refinement_ok | requires_ok | output_shape_and_refinement_ok | is_domain_err_variant | ensures_ok | => verdict                 |
+  | false               | _           | _                              | _                     | _          | => guard_abort_input_e506  |
+  | true                | false       | _                              | _                     | _          | => guard_abort_input_e506  |
+  | true                | true        | false                          | _                     | _          | => guard_abort_output_e506 |
+  | true                | true        | true                           | _                     | false      | => guard_abort_output_e506 |
+  | true                | true        | true                           | true                  | true       | => guard_pass_domain_err   |
+  | true                | true        | true                           | false                 | true       | => guard_pass_value        |
+}
+
+pub enum ExternReplayMode = replay_exact_live | replay_cross_target | replay_recorded_response
+
+pub enum ExternReplayVerdict = replay_run_live | replay_run_simulated | replay_reject_profile_mismatch | replay_reject_missing_fixture
+
+pub grid classify_extern_replay(mode: ExternReplayMode, exact_target_profile_matches: Bool, semantic_profile_compatible: Bool, has_validated_fixture: Bool) -> ExternReplayVerdict
+  because "Exact live replay checks exact profile identity, cross-target checks semantic profile compatibility, and recorded-response replay never runs live or falls back silently."
+{
+  | mode                     | exact_target_profile_matches | semantic_profile_compatible | has_validated_fixture | => verdict                        |
+  | replay_exact_live        | true                         | _                           | _                     | => replay_run_live                |
+  | replay_exact_live        | false                        | _                           | _                     | => replay_reject_profile_mismatch |
+  | replay_cross_target      | _                            | true                        | _                     | => replay_run_live                |
+  | replay_cross_target      | _                            | false                       | _                     | => replay_reject_profile_mismatch |
+  | replay_recorded_response | _                            | _                           | true                  | => replay_run_simulated           |
+  | replay_recorded_response | _                            | _                           | false                 | => replay_reject_missing_fixture  |
+}
+
+pub enum UnusedHostDeclVerdict = host_decl_used_ok | host_decl_warn_w831
+
+pub grid classify_unused_public_host_decl(is_pub: Bool, area_ignored: Bool, has_spec_consumer: Bool, has_package_consumer: Bool, has_glue_consumer: Bool) -> UnusedHostDeclVerdict
+  because "Public extern and port declarations emit W831 when no spec, package, or glue consumer references them."
+{
+  | is_pub | area_ignored | has_spec_consumer | has_package_consumer | has_glue_consumer | => verdict             |
+  | false  | _            | _                 | _                    | _                 | => host_decl_used_ok   |
+  | true   | true         | _                 | _                    | _                 | => host_decl_used_ok   |
+  | true   | false        | true              | _                    | _                 | => host_decl_used_ok   |
+  | true   | false        | false             | true                 | _                 | => host_decl_used_ok   |
+  | true   | false        | false             | false                | true              | => host_decl_used_ok   |
+  | true   | false        | false             | false                | false             | => host_decl_warn_w831 |
+}
+
+law const_init_always_rejects_e231 [pure]
+  because "Extern calls inside const initializers always fail with E231 regardless of cycle status."
+{
+  for any has_cycle: Bool:
+    classify_extern_call_site(site_const_init, has_cycle) == extern_site_reject_e231
+}
+
+law recorded_replay_never_runs_live [pure]
+  because "Recorded-response replay never produces replay_run_live."
+{
+  for any exact_ok: Bool, sem_ok: Bool, has_fix: Bool:
+    classify_extern_replay(replay_recorded_response, exact_ok, sem_ok, has_fix) != replay_run_live
+}
+
+law domain_err_preserved_iff_ensures_holds [pure]
+  because "A legal domain error variant passes as data if and only if input, output shape, and ensures all hold."
+{
+  for any in_ok: Bool, req_ok: Bool, out_ok: Bool, ens_ok: Bool:
+    (classify_extern_runtime_guard(in_ok, req_ok, out_ok, true, ens_ok) == guard_pass_domain_err) == (in_ok and req_ok and out_ok and ens_ok)
+}
+
+example "G01 extern call sites, contract scope, and offline stubs"
+  because "Covers const rejection, contract cycles, postcondition binder scope, and offline stub resolution."
+{
+  expect classify_extern_call_site(site_const_init, false) == extern_site_reject_e231
+  expect classify_extern_call_site(site_extern_contract, false) == extern_site_reject_e824
+  expect classify_extern_call_site(site_rule_or_grid, true) == extern_site_reject_e824
+  expect classify_extern_call_site(site_rule_or_grid, false) == extern_site_ok
+  let edge: DependencyPath = { helpers: ["validate", "load"], terminal: "remote.read", kind: dep_port }
+  let violation = classify_contract_predicate_scope(false, true, true, edge)
+  expect violation.verdict == contract_pred_reject_e822 and violation.path == edge
+  expect classify_contract_predicate_scope(true, false, false, edge with { kind: dep_impure }).verdict == contract_pred_reject_e824
+  expect classify_contract_predicate_scope(false, true, false, edge with { kind: dep_pure }).verdict == contract_pred_reject_e824
+  expect classify_contract_predicate_scope(true, true, false, edge with { kind: dep_pure }).verdict == contract_pred_ok
+  expect classify_offline_extern_stub(true, true, true) == stub_reject_contradiction_e824
+  expect classify_offline_extern_stub(false, false, false) == stub_reject_missing_e820
+  expect classify_offline_extern_stub(false, true, false) == stub_reject_contract_e506
+  expect classify_offline_extern_stub(false, true, true) == stub_match_ok
+}
+
+example "G02-G03 guards, live bindings, replay modes, and unused pub"
+  because "Covers runtime guard preservation/aborts, draft skipping, replay profile checks, and W831."
+{
+  expect classify_extern_runtime_guard(false, true, true, false, true) == guard_abort_input_e506
+  expect classify_extern_runtime_guard(true, true, false, false, true) == guard_abort_output_e506
+  expect classify_extern_runtime_guard(true, true, true, true, true) == guard_pass_domain_err
+  expect classify_extern_runtime_guard(true, true, true, false, true) == guard_pass_value
+  expect classify_live_extern_binding(true, false, true) == live_extern_reject_missing_e821
+  expect classify_live_extern_binding(true, true, true) == live_extern_skip_draft
+  expect classify_live_extern_binding(false, false, true) == live_extern_ok
+  expect classify_extern_replay(replay_exact_live, false, true, true) == replay_reject_profile_mismatch
+  expect classify_extern_replay(replay_cross_target, false, true, false) == replay_run_live
+  expect classify_extern_replay(replay_recorded_response, true, true, true) == replay_run_simulated
+  expect classify_extern_replay(replay_recorded_response, true, true, false) == replay_reject_missing_fixture
+  expect classify_unused_public_host_decl(true, false, false, false, false) == host_decl_warn_w831
+  expect classify_unused_public_host_decl(true, false, false, true, false) == host_decl_used_ok
+}
+
+pub const MAX_FRAME: Int = 8
+
+pub record GenericCall {
+  qualified_name: String
+  type_args: List<String>
+  argument: Bytes
+}
+
+pub record StubAnswer {
+  call: GenericCall
+  answer: Bytes
+}
+
+pub rule propagate_dependencies(caller: String, direct: List<DependencyPath>, inherited: List<DependencyPath>) -> List<DependencyPath>
+  because "Each helper contributes its direct calls and prepends its name to every inherited dependency."
+  = list_flat_map([direct, list_map(inherited, fn(edge) => edge with { helpers: list_flat_map([[caller], edge.helpers], fn(parts) => parts) })], fn(paths) => paths)
+
+pub rule required_externs(edges: List<DependencyPath>) -> List<String>
+  because "Collect dictionary keys from every reachable leaf across direct and imported helper chains."
+  = list_map(list_dedup_by(list_filter(edges, fn(e) => e.kind == dep_extern), fn(e) => e.terminal), fn(e) => e.terminal)
+
+pub rule conflicting_answers(hits: List<StubAnswer>) -> Bool
+  because "Duplicate identical answers are harmless, distinct answers are ambiguous."
+  = len(list_dedup_by(hits, fn(h) => h.answer)) > 1
+
+pub rule resolve_echo_stub(call: GenericCall, stubs: List<StubAnswer>) -> OfflineExternStubVerdict
+  because "Qualified instantiations and byte values form the key. Echo is the fixture postcondition."
+  = let hits = list_filter(stubs, fn(s) => s.call == call); classify_offline_extern_stub(conflicting_answers(hits), len(hits) > 0, list_all(hits, fn(h) => run_echo(call.argument, some(h.answer), none).guard == guard_pass_value))
+
+pub record EchoRun {
+  frozen: Bytes
+  calls: Int
+  guard: RuntimeExternGuardVerdict
+  published: Bytes?
+}
+
+pub rule response_fits(response: Bytes?, frozen: Bytes) -> Bool
+  because "Check the response bound using the input snapshot when the provider returns no frame."
+  = byte_len(unwrap_or(response, frozen)) <= MAX_FRAME
+
+pub rule run_echo(buffer: Bytes, response: Bytes?, previous: Bytes?) -> EchoRun
+  because "Snapshot a borrowed frame before invoking the provider. Legal domain errors and guard failures cannot publish a replacement."
+  = let frozen = bytes_slice(buffer, 0, byte_len(buffer)); let guard = classify_extern_runtime_guard(byte_len(frozen) <= MAX_FRAME, byte_len(frozen) > 0, response_fits(response, frozen), response == none, response == none or response == some(frozen)); { frozen: frozen, calls: if guard == guard_abort_input_e506 then 0 else 1, guard: guard, published: if guard == guard_pass_value then response else previous }
+
+pub record EchoVector {
+  frame: Bytes
+  expected: Bytes?
+  observed: Bytes?
+}
+
+pub rule has_success_vector(vectors: List<EchoVector>) -> Bool
+  because "Conformance must exercise at least one successful response."
+  = list_any(vectors, fn(v) => v.expected != none)
+
+pub rule conforms_echo(vectors: List<EchoVector>) -> Bool
+  because "Require an independently expected success and check every observed outcome against both vector and contract."
+  = has_success_vector(vectors) and list_all(vectors, fn(v) => v.expected == v.observed and run_echo(v.frame, v.observed, none).guard == (if v.expected == none then guard_pass_domain_err else guard_pass_value))
+
+law helper_preserves_dictionary [pure]
+  because "Introducing a helper must preserve all required bindings, including those already reached indirectly."
+{
+  for any paths: List<DependencyPath>(len: 0..3), name: String:
+    required_externs(propagate_dependencies(name, [], paths)) == required_externs(paths)
+}
+
+law failed_echo_preserves_publication [pure]
+  because "An invalid response must preserve even a previously published nonempty value."
+{
+  for any frame: Bytes(len: 1..8), prior: Bytes(len: 0..4):
+    run_echo(frame, some(bytes_empty()), some(prior)).published == some(prior)
+}
+
+example "G01-G02 nested imported generic echo and structural stub keys"
+  because "Equal buffers match independently of construction. Name, type and content changes miss."
+{
+  let leaf: DependencyPath = { helpers: ["outer", "inner"], terminal: "pkg.echo", kind: dep_extern }
+  let inner = propagate_dependencies("inner", [], [leaf with { helpers: [] }])
+  let outer = propagate_dependencies("outer", [leaf with { kind: dep_pure, terminal: "skip" }], inner)
+  expect last(outer) == some(leaf)
+  expect required_externs(outer) == ["pkg.echo"]
+  expect classify_live_extern_binding(true, false, list_any(required_externs(outer), fn(name) => name not in {"other.echo"})) == live_extern_reject_missing_e821
+  let call: GenericCall = { qualified_name: leaf.terminal, type_args: ["Bytes"], argument: bytes_hex("ff00") }
+  let stub: StubAnswer = { call: call, answer: call.argument }
+  expect resolve_echo_stub(call with { argument: bytes_concat(bytes_hex("ff"), bytes_hex("00")) }, [stub]) == stub_match_ok
+  expect resolve_echo_stub(call with { qualified_name: "other.echo" }, [stub]) == stub_reject_missing_e820
+  expect resolve_echo_stub(call with { type_args: ["Blob"] }, [stub]) == stub_reject_missing_e820
+  expect resolve_echo_stub(call with { argument: bytes_hex("ff01") }, [stub]) == stub_reject_missing_e820
+  expect resolve_echo_stub(call, [stub, stub with { answer: bytes_empty() }]) == stub_reject_contradiction_e824
+}
+
+example "G02-G03 provider success is mandatory and publication is atomic"
+  because "A borrowed input may change after capture. Malformed and incorrect outputs abort."
+{
+  let original = bytes_hex("abcd")
+  let changed = bytes_hex("abce")
+  let good: EchoVector = { frame: original, expected: some(original), observed: some(original) }
+  let failure = good with { expected: none, observed: none }
+  expect conforms_echo([good, failure])
+  expect not conforms_echo([good with { observed: none }, failure])
+  expect not conforms_echo([failure])
+  let captured = run_echo(original, some(original), none)
+  let borrowed_after = bytes_concat(original, changed)
+  expect captured.frozen == original and captured.frozen != borrowed_after
+  expect captured.published == some(original)
+  expect resolve_echo_stub({ qualified_name: "pkg.echo", type_args: ["Bytes"], argument: original }, []) == stub_reject_missing_e820
+  expect run_echo(original, some(changed), none).published == none
+  expect run_echo(original, some(bytes_hex("010203040506070809")), none).guard == guard_abort_output_e506
+  expect run_echo(bytes_empty(), none, none).calls == 0
+}

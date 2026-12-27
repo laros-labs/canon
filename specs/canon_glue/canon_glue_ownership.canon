@@ -1,0 +1,299 @@
+canon 0.10
+
+area canon_glue_ownership
+
+use canon_guardrails::{ HygienePreset, SpecStrictnessProfile, resolve_hygiene_preset_modes }
+
+pub enum GlueRoleKind = role_store | role_externs | role_ffi | role_surface | role_port | role_component
+
+pub enum OwnershipOverlapVerdict = ownership_ok | ownership_reject_e825
+
+pub grid classify_ownership_overlap(same_area: Bool, existing_is_glue: Bool, candidate_is_glue: Bool, paths_overlap: Bool) -> OwnershipOverlapVerdict
+  because "Cross-area overlaps and same-area code-vs-glue overlaps fail with E825; multiple explicit roles on one owns glue entry remain allowed."
+{
+  | same_area | existing_is_glue | candidate_is_glue | paths_overlap | => verdict               |
+  | _         | _                | _                 | false         | => ownership_ok          |
+  | false     | _                | _                 | true          | => ownership_reject_e825 |
+  | true      | true             | false             | true          | => ownership_reject_e825 |
+  | true      | false            | true              | true          | => ownership_reject_e825 |
+  | true      | true             | true              | true          | => ownership_reject_e825 |
+  | true      | false            | false             | true          | => ownership_ok          |
+}
+
+pub enum GlueEvidenceKind = ev_none | ev_filename_only | ev_unused_type_import | ev_props_only_import | ev_resolved_contract_and_export
+
+pub enum RoleEvidenceVerdict = role_evidence_ok | role_evidence_reject_e826 | role_evidence_unsupported
+
+pub grid classify_glue_role_evidence(analysis_supported: Bool, evidence: GlueEvidenceKind) -> RoleEvidenceVerdict
+  because "Declared glue roles require resolved contract and export evidence (E826); unsupported analysis is reported separately."
+{
+  | analysis_supported | evidence                                                               | => verdict                   |
+  | false              | _                                                                      | => role_evidence_unsupported |
+  | true               | ev_resolved_contract_and_export                                        | => role_evidence_ok          |
+  | true               | ev_none, ev_filename_only, ev_unused_type_import, ev_props_only_import | => role_evidence_reject_e826 |
+}
+
+pub enum GluePackageImportVerdict = pkg_import_ok | pkg_import_reject_e827 | pkg_import_reject_explicit_ban
+
+pub grid classify_glue_role_package_import(explicitly_banned: Bool, is_role_restricted_pkg: Bool, in_owns_glue: Bool, file_has_matching_role: Bool) -> GluePackageImportVerdict
+  because "Explicit bans always override role grants; role-restricted packages require an owns glue path carrying the matching role (E827)."
+{
+  | explicitly_banned | is_role_restricted_pkg | in_owns_glue | file_has_matching_role | => verdict                        |
+  | true              | _                      | _            | _                      | => pkg_import_reject_explicit_ban |
+  | false             | false                  | _            | _                      | => pkg_import_ok                  |
+  | false             | true                   | true         | true                   | => pkg_import_ok                  |
+  | false             | true                   | true         | false                  | => pkg_import_reject_e827         |
+  | false             | true                   | false        | _                      | => pkg_import_reject_e827         |
+}
+
+pub enum GlueBudgetVerdict = glue_budget_ok | glue_budget_warn_w829
+
+pub rule resolve_default_max_glue_lines(explicit: Int?) -> Int
+  because "Glue files default to a 250-line hygiene budget unless explicitly overridden."
+  = unwrap_or(explicit, 250)
+
+pub rule resolve_default_max_glue_branch_depth(explicit: Int?) -> Int
+  because "Glue files default to a branch depth limit of 5 unless explicitly overridden."
+  = unwrap_or(explicit, 5)
+
+pub rule classify_glue_budget(lines: Int, max_lines: Int, branch_depth: Int, max_branch_depth: Int) -> GlueBudgetVerdict
+  because "Glue files exceeding max_glue_lines or max_glue_branch_depth emit W829."
+  = if lines > max_lines or branch_depth > max_branch_depth then glue_budget_warn_w829 else glue_budget_ok
+
+pub enum TaskSelectorKind = sel_owns_code | sel_owns_glue_any | sel_owns_glue_role | sel_owns_all
+
+pub grid task_selector_admits_path(selector: TaskSelectorKind, baseline_is_code: Bool, baseline_is_glue: Bool, all_path_roles_authorized: Bool) -> Bool
+  because "Task selectors evaluate against locked baseline ownership: owns(area) admits only code, and multi-role glue paths require all roles authorized."
+{
+  | selector           | baseline_is_code | baseline_is_glue | all_path_roles_authorized | => admitted |
+  | sel_owns_code      | true             | false            | _                         | => true     |
+  | sel_owns_code      | true             | true             | _                         | => false    |
+  | sel_owns_code      | false            | _                | _                         | => false    |
+  | sel_owns_glue_any  | _                | true             | true                      | => true     |
+  | sel_owns_glue_any  | _                | true             | false                     | => false    |
+  | sel_owns_glue_any  | _                | false            | _                         | => false    |
+  | sel_owns_glue_role | _                | true             | true                      | => true     |
+  | sel_owns_glue_role | _                | true             | false                     | => false    |
+  | sel_owns_glue_role | _                | false            | _                         | => false    |
+  | sel_owns_all       | true             | false            | _                         | => true     |
+  | sel_owns_all       | _                | true             | true                      | => true     |
+  | sel_owns_all       | _                | true             | false                     | => false    |
+  | sel_owns_all       | false            | false            | _                         | => false    |
+}
+
+pub enum GlueHeaderDiffKind = glue_diff_none | glue_diff_added | glue_diff_removed | glue_diff_roles_changed
+
+pub rule classify_glue_header_diff(in_base: Bool, in_head: Bool, roles_equal: Bool) -> GlueHeaderDiffKind
+  because "Semantic diff classifies owns glue headers as added, removed, roles_changed, or unchanged."
+  = if not in_base and in_head then glue_diff_added else if in_base and not in_head then glue_diff_removed else if in_base and in_head and not roles_equal then glue_diff_roles_changed else glue_diff_none
+
+pub enum GlueRegistrationError = ownership_conflict_e825 | missing_glue_role_e826
+
+pub record GlueRole {
+  kind: GlueRoleKind
+  target: String?
+}
+
+pub rule valid_role(r: GlueRole) -> Bool
+  because "Only component and port carry a nonempty qualified target."
+  = if r.kind == role_component or r.kind == role_port then len(trim(unwrap_or(r.target, ""))) > 0 else r.target == none
+
+pub enum ExportEvidence = store_factory | bound_export | bridge_codec | route_contract | provider_export | typed_driver
+
+pub rule required_export(kind: GlueRoleKind) -> ExportEvidence
+  because "An implementation of one contract cannot establish an unrelated role."
+  = match kind {
+    | role_store => store_factory
+    | role_externs => bound_export
+    | role_ffi => bridge_codec
+    | role_surface => route_contract
+    | role_port => provider_export
+    | role_component => typed_driver
+  }
+
+pub rule check_role_export(declared: GlueRole, resolved: GlueRole, symbol: ExportEvidence, evidence: GlueEvidenceKind) -> RoleEvidenceVerdict
+  because "Follow the barrel to the original symbol and verify its contract and qualified target."
+  = classify_glue_role_evidence(true, if valid_role(declared) and declared == resolved and required_export(declared.kind) == symbol then evidence else ev_none)
+
+pub rule imports_any(chain: List<String>, packages: Set<String>) -> Bool
+  because "A package can appear at any depth in the resolved import chain."
+  = list_any(chain, fn(pkg) => pkg in packages)
+
+pub rule check_barrel_import(chain: List<String>, banned: Set<String>, restricted: Set<String>, grants: Set<GlueRoleKind>, roles: Set<GlueRoleKind>) -> GluePackageImportVerdict
+  because "Check both direct imports and every resolved re-export against the importing file's roles."
+  = classify_glue_role_package_import(imports_any(chain, banned), imports_any(chain, restricted), not is_empty(roles), not is_empty(roles inter grants))
+
+pub rule locked_path_access(selector: TaskSelectorKind, baseline: Set<GlueRole>, proposed: Set<GlueRole>, authorized: Set<GlueRole>) -> Bool
+  because "A new path or a role edit cannot widen locked glue access. All original roles need grants."
+  = task_selector_admits_path(selector, false, not is_empty(baseline), baseline == proposed and is_empty(baseline diff authorized))
+
+pub rule glue_strictness(preset: HygienePreset, override_mode: SpecStrictnessProfile?) -> SpecStrictnessProfile
+  because "Glue honors the common explicit code override before inherited preset defaults."
+  = resolve_hygiene_preset_modes(some(preset), none, override_mode, none, true).code_strictness
+
+pub type PathPrefix = List<String>(len: 1..4)
+
+pub rule normalize_segments(parts: PathPrefix, aliases: Map<String, String>, root: List<String>) -> List<String>
+  because "Resolve each directory alias and collapse relative components against the physical root."
+  = list_fold(parts, root, fn(acc, part) => if part == "." or part == "" then acc else if part == ".." then (let depth = len(acc); list_take(acc, depth - 1)) else list_flat_map([acc, [unwrap_or(get(aliases, part), part)]], fn(chunk) => chunk))
+
+pub rule normalized_prefix(parts: PathPrefix, aliases: Map<String, String>) -> List<String>
+  because "Keep physical directory components separate so sibling names cannot share a partial prefix."
+  = normalize_segments(parts, aliases, [])
+
+pub rule paths_overlap(left: List<String>, right: List<String>) -> Bool
+  because "Either resolved root may be an ancestor of the other."
+  = if len(left) >= len(right) then list_take(left, len(right)) == right else list_take(right, len(left)) == left
+
+atom AreaId bound 3
+
+entity GluePathBinding bound 4 {
+  overlaps: Set<GluePathBinding>
+  path: List<String>
+  owner: AreaId
+  is_glue: Bool
+  roles: List<GlueRole>
+}
+
+pub rule valid_glue_roles(roles: List<GlueRole>) -> Bool
+  because "Each glue binding requires at least one role and every target must be well formed."
+  = len(roles) > 0 and list_all(roles, fn(r) => valid_role(r))
+
+action register_glue_ownership(owner: AreaId, parts: PathPrefix, is_glue: Bool, roles: List<GlueRole>(len: 0..2)) -> GluePathBinding ! GlueRegistrationError
+  because "Register a single explicit multi-role entry per resolved glue root."
+{
+  let path = normalized_prefix(parts, map_of(["@app" -> "app"]))
+  refuse when is_glue and (not valid_glue_roles(roles)) => missing_glue_role_e826
+  refuse when exists(b in instances(GluePathBinding): classify_ownership_overlap(b.owner == owner, b.is_glue, is_glue, paths_overlap(b.path, path)) == ownership_reject_e825) => ownership_conflict_e825
+  let binding = create GluePathBinding {
+    overlaps: {b for b in instances(GluePathBinding) where paths_overlap(b.path, path)},
+    path: path,
+    owner: owner,
+    is_glue: is_glue,
+    roles: roles,
+  }
+  return binding
+}
+
+law disjoint_ownership_bindings [reachable]
+  because "Every pair of distinct registrations must pass the same overlap policy."
+{
+  for any step:
+    next(all(a in instances(GluePathBinding): all(b in instances(GluePathBinding): a != b implies classify_ownership_overlap(a.owner == b.owner, a.is_glue, b.is_glue, a in b.overlaps or b in a.overlaps) == ownership_ok)))
+}
+
+law explicit_ban_always_overrides_role [pure]
+  because "An explicitly banned package is always rejected regardless of glue path or matching role."
+{
+  for any is_restricted: Bool, in_glue: Bool, has_role: Bool:
+    classify_glue_role_package_import(true, is_restricted, in_glue, has_role) == pkg_import_reject_explicit_ban
+}
+
+law owns_code_never_admits_glue [pure]
+  because "The owns(area) selector never admits glue paths even when all roles are authorized."
+{
+  for any is_code: Bool, all_auth: Bool:
+    not task_selector_admits_path(sel_owns_code, is_code, true, all_auth)
+}
+
+law glue_overlap_symmetry [pure]
+  because "Code-vs-glue overlap detection is symmetric in the order bindings are registered."
+{
+  for any same_area: Bool, a_glue: Bool, b_glue: Bool, overlap: Bool:
+    classify_ownership_overlap(same_area, a_glue, b_glue, overlap) == classify_ownership_overlap(same_area, b_glue, a_glue, overlap)
+}
+
+law budget_monotone [pure]
+  because "Increasing either allowance cannot turn a passing file into a warning."
+{
+  for any lines: Int(range: 0..500), depth: Int(range: 0..12), extra: Int(range: 0..100):
+    classify_glue_budget(lines, 250, depth, 5) == glue_budget_ok implies classify_glue_budget(lines, 250 + extra, depth, 5 + extra) == glue_budget_ok
+}
+
+law budget_boundaries [pure]
+  because "Both limits are inclusive and either single-unit excess suffices."
+{
+  for any n: Int(range: 0..500), d: Int(range: 0..20):
+    classify_glue_budget(n, n, d, d) == glue_budget_ok and classify_glue_budget(n + 1, n, d, d) == glue_budget_warn_w829 and classify_glue_budget(n, n, d + 1, d) == glue_budget_warn_w829
+}
+
+example "G06 ownership overlap and role evidence"
+  because "Covers cross-area overlap, code-vs-glue conflict, multi-role glue entry, and weak vs resolved evidence."
+{
+  expect classify_ownership_overlap(false, true, true, true) == ownership_reject_e825
+  expect classify_ownership_overlap(true, true, false, true) == ownership_reject_e825
+  expect classify_ownership_overlap(true, true, true, true) == ownership_reject_e825
+  expect classify_ownership_overlap(false, true, false, false) == ownership_ok
+  expect classify_glue_role_evidence(false, ev_resolved_contract_and_export) == role_evidence_unsupported
+  expect classify_glue_role_evidence(true, ev_filename_only) == role_evidence_reject_e826
+  expect classify_glue_role_evidence(true, ev_unused_type_import) == role_evidence_reject_e826
+  expect classify_glue_role_evidence(true, ev_props_only_import) == role_evidence_reject_e826
+  expect classify_glue_role_evidence(true, ev_resolved_contract_and_export) == role_evidence_ok
+}
+
+example "G06 package rules, budgets, selectors, and header diff"
+  because "Covers explicit ban precedence, W829 budgets, multi-role selector authorization, and header diff classification."
+{
+  expect classify_glue_role_package_import(true, true, true, true) == pkg_import_reject_explicit_ban
+  expect classify_glue_role_package_import(false, true, true, true) == pkg_import_ok
+  expect classify_glue_role_package_import(false, true, true, false) == pkg_import_reject_e827
+  expect classify_glue_role_package_import(false, true, false, true) == pkg_import_reject_e827
+  expect classify_glue_role_package_import(false, false, false, false) == pkg_import_ok
+  expect classify_glue_budget(250, 250, 5, 5) == glue_budget_ok
+  expect classify_glue_budget(251, 250, 5, 5) == glue_budget_warn_w829
+  expect classify_glue_budget(200, 250, 6, 5) == glue_budget_warn_w829
+  expect task_selector_admits_path(sel_owns_code, true, false, false) == true
+  expect task_selector_admits_path(sel_owns_code, false, true, true) == false
+  expect task_selector_admits_path(sel_owns_glue_role, false, true, false) == false
+  expect task_selector_admits_path(sel_owns_all, false, true, true) == true
+  expect classify_glue_header_diff(false, true, false) == glue_diff_added
+  expect classify_glue_header_diff(true, false, false) == glue_diff_removed
+  expect classify_glue_header_diff(true, true, false) == glue_diff_roles_changed
+}
+
+example "G06 alias and directory boundaries"
+  because "Separate glue entries cannot duplicate an existing physical root or nest under it."
+{
+  given team: AreaId
+  let driver: GlueRole = { kind: role_component, target: some("ui.Editor") }
+  let provider: GlueRole = { kind: role_port, target: some("io.Save") }
+  step ok(root) = register_glue_ownership(team, ["@app", ".", "ui"], true, [driver, provider])
+  step err(duplicate) = register_glue_ownership(team, ["app", "ui"], true, [driver])
+  step err(nested) = register_glue_ownership(team, ["app", "ui", "child"], false, [])
+  step ok(sibling) = register_glue_ownership(team, ["app", "uikit"], false, [])
+  expect duplicate == ownership_conflict_e825 and nested == duplicate
+  expect normalized_prefix(["app", "temp", "..", "ui"], map_empty()) == root.path
+  expect root.path == ["app", "ui"] and sibling.path == ["app", "uikit"]
+  expect check_role_export(driver, driver, typed_driver, ev_resolved_contract_and_export) == role_evidence_ok
+  expect check_role_export(provider, provider with { target: some("other.Save") }, provider_export, ev_resolved_contract_and_export) == role_evidence_reject_e826
+  expect check_role_export(driver, driver, provider_export, ev_resolved_contract_and_export) == role_evidence_reject_e826
+}
+
+example "G06 locked grants, re-exports and preset overrides"
+  because "Indirect imports retain package restrictions and shared paths require every locked grant."
+{
+  let store_role: GlueRole = { kind: role_store, target: none }
+  let surface_role: GlueRole = { kind: role_surface, target: none }
+  let roles = {store_role, surface_role}
+  expect not locked_path_access(sel_owns_glue_role, roles, roles, {store_role})
+  expect locked_path_access(sel_owns_glue_any, roles, roles, roles)
+  expect not locked_path_access(sel_owns_all, {}, roles, roles)
+  expect not locked_path_access(sel_owns_glue_role, roles, {store_role}, {store_role})
+  expect check_barrel_import(["index", "pg"], {}, {"pg"}, {role_store}, {role_surface}) == pkg_import_reject_e827
+  expect check_barrel_import(["index", "pg"], {"pg"}, {"pg"}, {role_store}, {role_store, role_surface}) == pkg_import_reject_explicit_ban
+  expect glue_strictness(preset_strict, some(strictness_warn)) == strictness_warn
+  expect glue_strictness(preset_none, some(strictness_strict)) == strictness_strict
+}
+
+example "G06 grants bind exact port and component targets"
+  because "Changing only the target changes both the locked declaration and the grant required."
+{
+  let provider: GlueRole = { kind: role_port, target: some("A") }
+  let driver: GlueRole = { kind: role_component, target: some("A") }
+  let other_provider = provider with { target: some("B") }
+  let other_driver = driver with { target: some("B") }
+  expect locked_path_access(sel_owns_glue_role, {provider}, {provider}, {provider})
+  expect not locked_path_access(sel_owns_glue_role, {provider}, {other_provider}, {provider, other_provider})
+  expect not locked_path_access(sel_owns_glue_any, {driver}, {other_driver}, {driver, other_driver})
+  expect not locked_path_access(sel_owns_all, {driver}, {driver}, {other_driver})
+}

@@ -60,6 +60,8 @@ caller_roots = ["src"]
 unused_pub = "error"
 runtime_roots = ["src/core", "src/cli", "src/targets"]
 adapter_out_dir = "tests/dogfood-adapters/gen"
+# Drained progressively across Glue Slices A -> B -> C; restored to [] in Slice C.
+unused_pub_ignore_areas = ["canon_glue_ownership", "canon_glue_externs", "canon_glue_ports"]
 
 [codegen.ts.areas]
 canon_core = "src/core"
@@ -74,6 +76,9 @@ canon_targets = "src/targets"
 canon_typescript = "src/targets/ts"
 canon_python = "src/targets/python"
 canon_rust = "src/targets/rust"
+canon_glue_ownership = "src/core/glue"
+canon_glue_externs = "src/core/glue"
+canon_glue_ports = "src/core/glue"
 
 [codegen.ts.area_features]
 canon_cli_workspace = ["app", "adapter"]

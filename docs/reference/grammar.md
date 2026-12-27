@@ -284,4 +284,8 @@ SweepDecl       ::= "sweep" Ident "on" QualifiedName
                     "}"
 ```
 
-See [Decision Grids](./decision-grids.md#grammar) for `grid` and `rule` syntax.
+See [Decision Grids](./decision-grids.md#grammar) for `grid` and `rule` syntax, and [Host Glue and Ports](./host-glue.md#grammar-canon-10) for the proposed `canon 1.0` `owns glue`, `extern fn`, `given fn`, `port`, and `op` grammar.
+
+The proposed Canon 1.0 grammar treats `glue`, `implements`, `store`, `externs`, `ffi`, `surface`, `port`, `component`, `extern`, and `op` as contextual words. They remain legal identifiers elsewhere, preserving Canon 0.8–0.10 compatibility without new `E104` errors.
+
+In `ensures [SnakeIdent "=>"] Expr`, consume a result binder only when lookahead finds a snake-case identifier immediately followed by `=>`. Otherwise parse the entire expression, including a leading identifier or parenthesis, as the predicate.
