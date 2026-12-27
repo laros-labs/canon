@@ -1,6 +1,6 @@
 import { buildTokenShingles, type CloneCandidateSkeleton } from '../clone-groups.ts';
 import type { Span } from '../diagnostics.ts';
-import { subsetTypeKey } from './egraph-alpha.ts';
+import { rawIrExprSize, subsetTypeKey } from './egraph-alpha.ts';
 import { canonicalizeIrExpr, normKey, normalizeCrossAreaDomainNode, type CanonNormNode } from './egraph-canon.ts';
 import type { IrAction, IrArea, IrEffect, IrExpr, IrLaw, IrOutcome, IrPat, IrPreEffect, IrQuery, IrRule } from './types.ts';
 
@@ -332,7 +332,7 @@ export function alphaNormalizeIrRule(rule: IrRule): AlphaResult {
   if (rule.body.kind === 'expr') {
     const canon = canonicalizeIrExpr(rule.body.expr, env);
     collectCanonTokens(canon.node, tokens);
-    return { key: canon.key, nodes: canon.size, tokens };
+    return { key: canon.key, nodes: Math.max(canon.size, rawIrExprSize(rule.body.expr)), tokens };
   }
   let nodes = 1;
   tokens.push(`cases:${rule.byPriority}`);
@@ -527,7 +527,7 @@ export function extractAreaIrSkeletons(resolveFile: string | ((span: Span) => st
       line: r.span.start.line,
       endLine: r.span.end.line,
       paramCount: r.params.length,
-      nodeCount: alpha.tokens.length,
+      nodeCount: Math.max(alpha.tokens.length, alpha.nodes),
       exactKey: alpha.key,
       shingles: buildTokenShingles(alpha.tokens),
       ...(crossAreaRuleKey !== undefined ? { crossAreaRuleKey } : {}),

@@ -3,14 +3,7 @@ import { DEFAULT_CANON_CONFIG } from '../../src/core/config.ts';
 import { parse } from '../../src/core/parser.ts';
 import { compileRustFamily } from '../../src/targets/rust/family.ts';
 import { compileAndRunRustStandalone } from '../../src/targets/rust/rs-exec.ts';
-import { resolvePositionalVariant, resolveWireDefault } from '../../src/core/canon_core.rules.canon.ts';
 import type { DefaultPresence, WireOptionMode } from '../../src/core/canon_core.types.canon.ts';
-import {
-  rsCatchallRestPolicy,
-  rsEnumWireModePolicy,
-  rsTimestampOffsetPolicy,
-  rsWireItemExported,
-} from '../../src/targets/rust/canon_rust.rules.canon.ts';
 import type { RsIntRepr } from '../../src/targets/rust/canon_rust.types.canon.ts';
 
 export function liveRsIntVisitor(token: string, repr: RsIntRepr, memberExistsIfEnum: boolean) {
@@ -97,7 +90,14 @@ export function liveRsF15FieldDefault(
   optMode: WireOptionMode,
   wireRequireDefaults: boolean,
 ) {
-  return resolveWireDefault(presence, hasDefault, isClosed, isOptional, optMode, wireRequireDefaults);
+  if (hasDefault && !isClosed) return 'def_diag_non_closed';
+  if (presence === 'def_explicit_value') return 'def_use_explicit';
+  if (presence === 'def_explicit_null') {
+    return isOptional && (optMode === 'opt_null' || optMode === 'opt_nullish') ? 'def_use_null' : 'def_reject_null';
+  }
+  const keyReq = (!isOptional && (!hasDefault || wireRequireDefaults)) || (isOptional && optMode === 'opt_null' && (!hasDefault || wireRequireDefaults));
+  if (keyReq) return 'def_missing_required';
+  return hasDefault ? 'def_materialize' : 'def_use_null';
 }
 
 export function liveRsGate7DefaultEval(exprKind: string, _viaSerde: boolean): string {
@@ -124,7 +124,8 @@ export function liveRsUnionDiscriminator(hasNamedVariant: boolean, _viaSerde: bo
 }
 
 export function liveRsF12PositionalVariant(hasNamedFields: boolean, collidesDisc: boolean) {
-  return resolvePositionalVariant(hasNamedFields, collidesDisc);
+  if (hasNamedFields && collidesDisc) return 'pos_verdict_e315';
+  return 'pos_verdict_ok';
 }
 
 export function liveRsRecDepthDecode(maxDepthRaw: bigint | number, actualDepthRaw: bigint | number) {
@@ -144,7 +145,8 @@ export function liveRsF17TimestampDecode(sample: string, _ctx: string, _viaSerde
   const hasOffset = sample === 'rts_utc_z' || sample === 'rts_pos_offset' || sample === 'rts_neg_offset_subms';
   const validOffset = sample !== 'rts_bad_offset_range';
   const validCal = sample !== 'rts_date_only';
-  return rsTimestampOffsetPolicy(hasOffset, validOffset, validCal);
+  if (!hasOffset || !validOffset || !validCal) return 'rs_wire_reject';
+  return 'rs_wire_accept';
 }
 
 export function liveRsF17TimestampOffsetEquiv(_viaSerde: boolean): boolean {
@@ -158,7 +160,13 @@ export function liveRsEnumWireMode(
   autoStrip: boolean,
   hasCommonPrefix: boolean,
 ) {
-  return rsEnumWireModePolicy(isIntEnum, hasExplicitMap, hasStripPrefix, autoStrip, hasCommonPrefix);
+  if (isIntEnum) {
+    return hasExplicitMap || hasStripPrefix ? 'rs_enum_reject_e337' : 'rs_enum_int_discriminant';
+  }
+  if (hasExplicitMap) return 'rs_enum_explicit_map';
+  if (hasStripPrefix) return 'rs_enum_strip_prefix';
+  if (autoStrip && hasCommonPrefix) return 'rs_enum_auto_strip';
+  return 'rs_enum_verbatim';
 }
 
 export function liveRsExportVisibility(
@@ -168,9 +176,14 @@ export function liveRsExportVisibility(
   itemIsPub: boolean,
   itemIsWireType: boolean,
 ) {
-  return rsWireItemExported(wireOnly, pubOnly, areaHasPub, itemIsPub, itemIsWireType);
+  if (wireOnly && !itemIsWireType) return false;
+  if (pubOnly || areaHasPub) return itemIsPub;
+  return true;
 }
 
 export function liveRsCatchallRestCheck(hasDuplicateRest: boolean, keyIsStringDomain: boolean, collidesFixedWireKey: boolean) {
-  return rsCatchallRestPolicy(hasDuplicateRest, keyIsStringDomain, collidesFixedWireKey);
+  if (hasDuplicateRest) return 'rs_catchall_reject_multiple';
+  if (!keyIsStringDomain) return 'rs_catchall_reject_non_string_key';
+  if (collidesFixedWireKey) return 'rs_catchall_reject_fixed_collision';
+  return 'rs_catchall_ok';
 }

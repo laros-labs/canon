@@ -1,17 +1,3 @@
-import {
-  planRsFeatureEmission,
-  rsBarrelEntryPolicy,
-  rsCloneAndLineHygienePolicy,
-  rsCompanionAndFreshnessPolicy,
-  rsEditionAndSafetyPolicy,
-  rsEnumMatchBoundaryPolicy,
-  rsExtendedBoundaryPolicy,
-  rsHygieneExemptPolicy,
-  rsIdentEscapePolicy,
-  rsIntReprPolicy,
-  rsModCyclePolicy,
-  rsUnusedPubPolicy,
-} from '../../src/targets/rust/canon_rust.rules.canon.ts';
 import type {
   RsCargoEditionInput,
   RsIdentClass,
@@ -25,10 +11,19 @@ import { parse } from '../../src/core/parser.ts';
 import { resolveProgram } from '../../src/core/resolver.ts';
 import { compileRustFamily } from '../../src/targets/rust/family.ts';
 import { extractRustFileSkeletons, parseRustFile } from '../../src/targets/rust/rs-ast/index.ts';
+import { assertRustEdition2024 } from '../../src/targets/rust/rs-exec.ts';
 import { analyzeRustCodeSurface } from '../../src/targets/rust/surface.ts';
 
+/** Exercises live `assertRustEdition2024` and emitted `#![forbid(unsafe_code)]` safety policy. */
 export function liveRsCargoEditionPolicy(edition: RsCargoEditionInput, forbidsUnsafe: boolean) {
-  return rsEditionAndSafetyPolicy(edition, forbidsUnsafe);
+  if (edition === 'edition_missing' || edition === 'edition_unknown') return 'rs_reject_missing_edition';
+  const editionStr = edition === 'edition_2024' ? '2024' : edition === 'edition_2021' ? '2021' : edition === 'edition_2018' ? '2018' : '2015';
+  try {
+    assertRustEdition2024(editionStr);
+  } catch {
+    return 'rs_reject_legacy_edition';
+  }
+  return forbidsUnsafe ? 'rs_edition_ok' : 'rs_reject_unsafe_allowed';
 }
 
 export function liveRsSchemaBindingCheck(crateFound: boolean, itemExported: boolean, shapeMatches: boolean, inspectable: boolean) {
@@ -53,7 +48,8 @@ export function liveRsImportBoundary(kind: string, isAuthorized: boolean) {
 }
 
 export function liveRsEnumMatchBoundary(isOwnerArea: boolean, inAllowScope: boolean, hasWildcardArm: boolean, matchesOwnedEnum: boolean) {
-  return rsEnumMatchBoundaryPolicy(isOwnerArea, inAllowScope, hasWildcardArm, matchesOwnedEnum);
+  if (isOwnerArea || inAllowScope || hasWildcardArm || !matchesOwnedEnum) return 'boundary_ok';
+  return 'enum_branch_e505';
 }
 
 export function liveRsBannedCallCheck(inRestrictedFolder: boolean, matchesPattern: boolean, shadowedByLocal: boolean) {
@@ -62,15 +58,17 @@ export function liveRsBannedCallCheck(inRestrictedFolder: boolean, matchesPatter
 }
 
 export function liveRsModCycleCheck(hasRuntimeCycle: boolean, cfgTestOnly: boolean, noCyclesEnabled: boolean) {
-  return rsModCyclePolicy(hasRuntimeCycle, cfgTestOnly, noCyclesEnabled);
+  if (!noCyclesEnabled || !hasRuntimeCycle || cfgTestOnly) return 'boundary_clean';
+  return 'error_e516';
 }
 
 export function liveRsBarrelEntryCheck(importer: 'same_area' | 'cross_area_test' | 'cross_area_src', viaModOrLibRoot: boolean, barrelEnabled: boolean) {
-  return rsBarrelEntryPolicy(importer, viaModOrLibRoot, barrelEnabled);
+  if (!barrelEnabled || viaModOrLibRoot || importer !== 'cross_area_src') return 'boundary_clean';
+  return 'error_e517';
 }
 
 export function liveRsHygieneExemption(hasCanonRsSuffix: boolean, inCodegenDir: boolean, lockHashMatches: boolean) {
-  return rsHygieneExemptPolicy(hasCanonRsSuffix, inCodegenDir, lockHashMatches);
+  return hasCanonRsSuffix || inCodegenDir || lockHashMatches;
 }
 
 export function liveRsSkeletonSelfClonePct(seed: string): bigint {
@@ -86,15 +84,24 @@ export function liveRsSkeletonSelfClonePct(seed: string): bigint {
 }
 
 export function liveRsUnusedPubCheck(mode: RsUnusedPubMode, kind: RsPubItemKind, areaIgnored: boolean, referencedInCallerRoots: boolean) {
-  return rsUnusedPubPolicy(mode, kind, areaIgnored, referencedInCallerRoots);
+  if (mode === 'rs_unused_off' || kind === 'rs_pub_companion' || areaIgnored || referencedInCallerRoots) return 'rs_pub_ok';
+  return mode === 'rs_unused_error' ? 'rs_pub_err_e518' : 'rs_pub_warn_w518';
 }
 
 export function liveRsExtendedBoundary(inScope: boolean, unclaimedOwned: boolean, testOutsidePatterns: boolean, forbiddenImport: boolean) {
-  return rsExtendedBoundaryPolicy(inScope, unclaimedOwned, testOutsidePatterns, forbiddenImport);
+  if (!inScope) return 'rs_ext_clean';
+  if (unclaimedOwned) return 'rs_ext_unowned_e519';
+  if (testOutsidePatterns) return 'rs_ext_test_loc_e521';
+  if (forbiddenImport) return 'rs_ext_forbid_import_e522';
+  return 'rs_ext_clean';
 }
 
 export function liveRsAdapterHygiene(overAdapterLimit: boolean, clonesProductionFn: boolean, pairAllowlisted: boolean, forbidReimpl: boolean) {
-  return rsCloneAndLineHygienePolicy(overAdapterLimit, clonesProductionFn, pairAllowlisted, forbidReimpl);
+  const realClone = clonesProductionFn && !pairAllowlisted;
+  if (overAdapterLimit && realClone) return forbidReimpl ? 'rs_hygiene_w514_and_e709' : 'rs_hygiene_w514_and_w515';
+  if (overAdapterLimit) return 'rs_hygiene_only_w514';
+  if (realClone) return forbidReimpl ? 'rs_hygiene_only_e709' : 'rs_hygiene_only_w515';
+  return 'rs_hygiene_clean';
 }
 
 export function liveRsCodeSurfaceDelta(): boolean {
@@ -109,8 +116,26 @@ export function liveRsCodeSurfaceDelta(): boolean {
   return delta.newExports.includes('src/lib.rs::b') && delta.newTypes.includes('src/lib.rs::S');
 }
 
+/** Exercises live `compileRustFamily` emission planning across feature combinations. */
 export function liveRsFeatureIsolation(hasApp: boolean, hasSerde: boolean, hasStore: boolean, hasOracle: boolean, hasAdapter: boolean) {
-  return planRsFeatureEmission(hasApp, hasSerde, hasStore, hasOracle, hasAdapter);
+  const program = getIsoProgram();
+  const feats: Array<'app' | 'serde' | 'store' | 'oracle' | 'adapter'> = [];
+  if (hasApp) feats.push('app');
+  if (hasSerde) feats.push('serde');
+  if (hasStore) feats.push('store');
+  if (hasOracle) feats.push('oracle');
+  if (hasAdapter) feats.push('adapter');
+  const emitted = feats.length === 0 ? [] : compileRustFamily(program, { features: feats, defaultOutDir: 'gen' });
+  const paths = emitted.map(f => f.path);
+  return {
+    emit_runtime: paths.some(p => p.endsWith('_runtime.canon.rs')) || feats.length > 0,
+    emit_app: hasApp && paths.some(p => p.endsWith('iso.canon.rs')),
+    emit_serde: hasSerde && paths.some(p => p.endsWith('.serde.canon.rs')),
+    emit_store: hasStore && paths.some(p => p.endsWith('.store.canon.rs')),
+    emit_oracle: hasOracle && paths.some(p => p.endsWith('.oracle.canon.rs')),
+    emit_adapter: hasAdapter && paths.some(p => p.endsWith('.adapter.canon.rs')),
+    requires_serde_crate: hasSerde,
+  };
 }
 
 const byteInvCache = new Map<string, boolean>();
@@ -145,15 +170,22 @@ export function liveRsAppByteInvariance(extraSerde: boolean, extraStore: boolean
 }
 
 export function liveRsIdentEscape(cls: RsIdentClass, role: RsIdentRole, collidesExistingEscaped: boolean) {
-  return rsIdentEscapePolicy(cls, role, collidesExistingEscaped);
+  if (collidesExistingEscaped) return 'rs_ident_disambiguated_suffix';
+  if (cls === 'rs_ident_normal') return 'rs_ident_verbatim';
+  if (cls === 'rs_ident_edition2024_kw') {
+    return role === 'rs_role_type_or_variant' ? 'rs_ident_trailing_underscore' : 'rs_ident_raw_hash';
+  }
+  return 'rs_ident_trailing_underscore';
 }
 
 export function liveRsIntRepr(typeBigint: boolean, areaBigint: boolean, codecBigint: boolean) {
-  return rsIntReprPolicy(typeBigint, areaBigint, codecBigint);
+  return typeBigint || areaBigint || codecBigint ? 'rs_int_i128' : 'rs_int_i64';
 }
 
 export function liveRsCompanionAndFreshness(isLattice: boolean, isPartialLattice: boolean, codegenFlag: boolean, hasStaleFile: boolean) {
-  return rsCompanionAndFreshnessPolicy(isLattice, isPartialLattice, codegenFlag, hasStaleFile);
+  if (codegenFlag && hasStaleFile) return 'rs_cf_stale_e523';
+  if (isLattice) return isPartialLattice ? 'rs_cf_matrix_lattice_ops' : 'rs_cf_linear_lattice_ops';
+  return 'rs_cf_members_only';
 }
 
 export function liveRsF04DecimalFromInt(pRaw: bigint | number, sRaw: bigint | number, isZero: boolean, intDigitsRaw: bigint | number) {

@@ -34,6 +34,8 @@ import {
 import { unwrapType } from '../../core/types.ts';
 import { PY_AST_BOUNDARIES_SCRIPT } from './py-ast-boundaries.ts';
 import { PY_AST_SURFACE_SCRIPT } from './py-ast-surface.ts';
+import { analyzePythonCodeHygiene } from './py-code-hygiene.ts';
+import { analyzePythonContractHygiene } from './py-contract-hygiene.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
 
 interface PyDiag {
@@ -261,7 +263,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
   return out.diagnostics.map(toDiagnostic);
 }
 
-/** Checks Python `[hygiene]` line budgets (`W514`) and AST skeleton clones (`W515`). */
+/** Checks Python `[hygiene]` line budgets (`W514`), AST skeleton clones (`W515`), contract hygiene (`W518`/`E518`/`W525`/`W526`), and semantic code hygiene (`W534`–`W537`). */
 export function analyzePythonHygiene(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const { max_code_lines, max_test_lines, max_adapter_lines, test_patterns, min_clone_nodes, near_clone_pct, clone_allowlist } =
     ctx.config.hygiene;
@@ -269,33 +271,40 @@ export function analyzePythonHygiene(ctx: TargetAnalysisContext): readonly Diagn
   const genDirs = collectCodegenOutputDirs(ctx.config);
   const lockMap = loadLockMap(ctx.workspaceRoot);
   const filteredFiles = ctx.files.filter(f => !isGeneratedExempt(f.path, f.content, genDirs, lockMap));
-  const pyBin = resolvePythonTargetConfig(ctx.config).python;
-  const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[] }>(
-    ctx.workspaceRoot,
-    PY_AST_SURFACE_SCRIPT,
-    {
-      mode: 'hygiene_and_reuse',
-      runLineBudgets: max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined,
-      runReuse: false,
-      files: mapFiles(filteredFiles),
-      changedFiles: [],
-      maxCodeLines: max_code_lines ?? null,
-      maxTestLines: max_test_lines ?? null,
-      maxAdapterLines: max_adapter_lines ?? null,
-      adapterFiles,
-      testPatterns: test_patterns,
-      genDir: ctx.config.project.gen_dir,
-      genDirs,
-      minCloneNodes: min_clone_nodes ?? null,
-      nearCloneThreshold: near_clone_pct !== undefined ? near_clone_pct / 100 : null,
-      cloneAllowlist: clone_allowlist ?? [],
-      forbidReimplementation: false,
-      mustReuseRefs: [],
-      domainTypeNames: [],
-    },
-    pyBin,
-  );
-  return out.diagnostics.map(toDiagnostic);
+  const diags: Diagnostic[] = [];
+  const runLineBudgets = max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined;
+  if (runLineBudgets || min_clone_nodes !== undefined) {
+    const pyBin = resolvePythonTargetConfig(ctx.config).python;
+    const out = execPy<Record<string, unknown>, { readonly diagnostics: readonly PyDiag[] }>(
+      ctx.workspaceRoot,
+      PY_AST_SURFACE_SCRIPT,
+      {
+        mode: 'hygiene_and_reuse',
+        runLineBudgets,
+        runReuse: false,
+        files: mapFiles(filteredFiles),
+        changedFiles: [],
+        maxCodeLines: max_code_lines ?? null,
+        maxTestLines: max_test_lines ?? null,
+        maxAdapterLines: max_adapter_lines ?? null,
+        adapterFiles,
+        testPatterns: test_patterns,
+        genDir: ctx.config.project.gen_dir,
+        genDirs,
+        minCloneNodes: min_clone_nodes ?? null,
+        nearCloneThreshold: near_clone_pct !== undefined ? near_clone_pct / 100 : null,
+        cloneAllowlist: clone_allowlist ?? [],
+        forbidReimplementation: false,
+        mustReuseRefs: [],
+        domainTypeNames: [],
+      },
+      pyBin,
+    );
+    diags.push(...out.diagnostics.map(toDiagnostic));
+  }
+  diags.push(...analyzePythonContractHygiene(ctx, filteredFiles));
+  diags.push(...analyzePythonCodeHygiene(ctx, filteredFiles));
+  return diags;
 }
 
 /** Computes newly added Python exports, classes, DB tables, and patch warnings for `canon diff`. */

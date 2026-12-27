@@ -12,6 +12,8 @@ import {
   parseRustWorkspace,
 } from './boundaries-helpers.ts';
 import { rsCloneAndLineHygienePolicy } from './canon_rust.rules.canon.ts';
+import { analyzeRustCodeHygiene } from './code-hygiene.ts';
+import { analyzeRustContractHygiene } from './contract-hygiene.ts';
 import { extractRustFileSkeletons, type RsFunctionSkeleton } from './rs-ast/index.ts';
 
 function findNearRustClonePairs(
@@ -118,6 +120,9 @@ export function analyzeRustHygiene(ctx: TargetAnalysisContext): readonly Diagnos
       }
     }
   }
+
+  diags.push(...analyzeRustContractHygiene(ctx, parsed, genDirs, lockMap));
+  diags.push(...analyzeRustCodeHygiene(ctx, parsed, genDirs, lockMap));
 
   return diags;
 }

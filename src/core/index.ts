@@ -1,4 +1,4 @@
-export const VERSION = '0.9.1-next4';
+export const VERSION = '0.9.1';
 
 export { codecForTypeEntry } from './app-codec.ts';
 export {
@@ -37,6 +37,15 @@ export * from './hook.ts';
 export * from './hygiene-canon.ts';
 export * from './hygiene-ratchet.ts';
 export * from './hygiene-secrets.ts';
+export * from './code-hygiene/code-ast.ts';
+export * from './code-hygiene/code-egraph.ts';
+export * from './code-hygiene/code-twins-and-tests.ts';
+export {
+  effectiveCodeHygieneMode,
+  effectiveSpecHygieneMode,
+  hasAnyCodeHygieneEnabled,
+  isCodeHygieneAllowlisted,
+} from './config-hygiene.ts';
 export * from './law-coverage.ts';
 export * from './law-obligations.ts';
 export * from './ir/index.ts';

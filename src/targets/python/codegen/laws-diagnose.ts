@@ -1,4 +1,6 @@
+import { unwrapTopImplies } from '../../../core/ir/temporal.ts';
 import type { IrExpr, IrLaw } from '../../../core/ir/types.ts';
+export { unwrapTopImplies };
 import { visitIrExpr } from '../../../core/ir/visit.ts';
 import { flattenAndConjuncts } from '../../../core/law-coverage.ts';
 import type { SemType } from '../../../core/types.ts';
@@ -15,12 +17,6 @@ export interface PyQuantOpts {
   readonly isStep?: boolean;
   readonly statesVar?: string;
 }
-
-export const unwrapTopImplies = (expr: IrExpr): { antecedent: IrExpr; consequent: IrExpr } | null => {
-  let cur = expr;
-  while (cur.kind === 'paren' || cur.kind === 'labeled') cur = cur.kind === 'paren' ? cur.inner : cur.expr;
-  return cur.kind === 'binary' && cur.op === 'implies' ? { antecedent: cur.left, consequent: cur.right } : null;
-};
 
 export const exprHasLabels = (expr: IrExpr): boolean => {
   let found = false;

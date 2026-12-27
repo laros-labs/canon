@@ -45,6 +45,31 @@ export const HOOK_WIRE_VERDICT_MEMBERS: readonly ["emit_allow", "emit_agy_force_
 export function decodeHookWireVerdict(raw: unknown): DecodeResult<HookWireVerdict> { return _runDecoder(_dec_HookWireVerdict, raw); }
 export function assertHookWireVerdict(raw: unknown): HookWireVerdict { return _runAsserter("HookWireVerdict", decodeHookWireVerdict, raw); }
 
+export type CodeHygieneCheckKind = "chk_policy_shadow" | "chk_adapter_honesty" | "chk_code_islands" | "chk_test_hygiene";
+export const CODE_HYGIENE_CHECK_KIND_MEMBERS: readonly ["chk_policy_shadow", "chk_adapter_honesty", "chk_code_islands", "chk_test_hygiene"] = /* @__PURE__ */ Object.freeze(["chk_policy_shadow", "chk_adapter_honesty", "chk_code_islands", "chk_test_hygiene"] as const);
+export function decodeCodeHygieneCheckKind(raw: unknown): DecodeResult<CodeHygieneCheckKind> { return _runDecoder(_dec_CodeHygieneCheckKind, raw); }
+export function assertCodeHygieneCheckKind(raw: unknown): CodeHygieneCheckKind { return _runAsserter("CodeHygieneCheckKind", decodeCodeHygieneCheckKind, raw); }
+
+export type PolicyShadowVerdict = "policy_shadow_ok" | "policy_exact_egraph_shadow_w534" | "policy_drifted_domain_shadow_w534";
+export const POLICY_SHADOW_VERDICT_MEMBERS: readonly ["policy_shadow_ok", "policy_exact_egraph_shadow_w534", "policy_drifted_domain_shadow_w534"] = /* @__PURE__ */ Object.freeze(["policy_shadow_ok", "policy_exact_egraph_shadow_w534", "policy_drifted_domain_shadow_w534"] as const);
+export function decodePolicyShadowVerdict(raw: unknown): DecodeResult<PolicyShadowVerdict> { return _runDecoder(_dec_PolicyShadowVerdict, raw); }
+export function assertPolicyShadowVerdict(raw: unknown): PolicyShadowVerdict { return _runAsserter("PolicyShadowVerdict", decodePolicyShadowVerdict, raw); }
+
+export type AdapterHonestyVerdict = "adapter_honesty_ok" | "adapter_oracle_echo_w535" | "adapter_hollow_hook_w535" | "boundary_cast_bypass_w535";
+export const ADAPTER_HONESTY_VERDICT_MEMBERS: readonly ["adapter_honesty_ok", "adapter_oracle_echo_w535", "adapter_hollow_hook_w535", "boundary_cast_bypass_w535"] = /* @__PURE__ */ Object.freeze(["adapter_honesty_ok", "adapter_oracle_echo_w535", "adapter_hollow_hook_w535", "boundary_cast_bypass_w535"] as const);
+export function decodeAdapterHonestyVerdict(raw: unknown): DecodeResult<AdapterHonestyVerdict> { return _runDecoder(_dec_AdapterHonestyVerdict, raw); }
+export function assertAdapterHonestyVerdict(raw: unknown): AdapterHonestyVerdict { return _runAsserter("AdapterHonestyVerdict", decodeAdapterHonestyVerdict, raw); }
+
+export type CodeIslandVerdict = "code_decl_live_ok" | "code_shadow_twin_w536" | "code_test_only_or_dead_export_w536";
+export const CODE_ISLAND_VERDICT_MEMBERS: readonly ["code_decl_live_ok", "code_shadow_twin_w536", "code_test_only_or_dead_export_w536"] = /* @__PURE__ */ Object.freeze(["code_decl_live_ok", "code_shadow_twin_w536", "code_test_only_or_dead_export_w536"] as const);
+export function decodeCodeIslandVerdict(raw: unknown): DecodeResult<CodeIslandVerdict> { return _runDecoder(_dec_CodeIslandVerdict, raw); }
+export function assertCodeIslandVerdict(raw: unknown): CodeIslandVerdict { return _runAsserter("CodeIslandVerdict", decodeCodeIslandVerdict, raw); }
+
+export type TestHygieneVerdict = "test_hygiene_ok" | "test_vacuous_or_self_mock_w537" | "test_bound_rule_recitation_w537" | "test_unrolled_clone_group_w537";
+export const TEST_HYGIENE_VERDICT_MEMBERS: readonly ["test_hygiene_ok", "test_vacuous_or_self_mock_w537", "test_bound_rule_recitation_w537", "test_unrolled_clone_group_w537"] = /* @__PURE__ */ Object.freeze(["test_hygiene_ok", "test_vacuous_or_self_mock_w537", "test_bound_rule_recitation_w537", "test_unrolled_clone_group_w537"] as const);
+export function decodeTestHygieneVerdict(raw: unknown): DecodeResult<TestHygieneVerdict> { return _runDecoder(_dec_TestHygieneVerdict, raw); }
+export function assertTestHygieneVerdict(raw: unknown): TestHygieneVerdict { return _runAsserter("TestHygieneVerdict", decodeTestHygieneVerdict, raw); }
+
 export type SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
 export const SPEC_STRICTNESS_PROFILE_MEMBERS: readonly ["strictness_standard", "strictness_warn", "strictness_strict"] = /* @__PURE__ */ Object.freeze(["strictness_standard", "strictness_warn", "strictness_strict"] as const);
 export function decodeSpecStrictnessProfile(raw: unknown): DecodeResult<SpecStrictnessProfile> { return _runDecoder(_dec_SpecStrictnessProfile, raw); }
@@ -100,6 +125,11 @@ type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new
 type _O_HookSpecLockMode = "deny" | "ask";
 type _O_HookHostFormat = "antigravity" | "claude";
 type _O_HookWireVerdict = "emit_allow" | "emit_agy_force_ask" | "emit_agy_deny" | "emit_claude_ask" | "emit_claude_deny";
+type _O_CodeHygieneCheckKind = "chk_policy_shadow" | "chk_adapter_honesty" | "chk_code_islands" | "chk_test_hygiene";
+type _O_PolicyShadowVerdict = "policy_shadow_ok" | "policy_exact_egraph_shadow_w534" | "policy_drifted_domain_shadow_w534";
+type _O_AdapterHonestyVerdict = "adapter_honesty_ok" | "adapter_oracle_echo_w535" | "adapter_hollow_hook_w535" | "boundary_cast_bypass_w535";
+type _O_CodeIslandVerdict = "code_decl_live_ok" | "code_shadow_twin_w536" | "code_test_only_or_dead_export_w536";
+type _O_TestHygieneVerdict = "test_hygiene_ok" | "test_vacuous_or_self_mock_w537" | "test_bound_rule_recitation_w537" | "test_unrolled_clone_group_w537";
 type _O_SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
 type _O_SpecHygieneMode = "hygiene_off" | "hygiene_warn" | "hygiene_error";
 type _O_SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy";
@@ -125,6 +155,16 @@ const _mapTo_HookHostFormat: Readonly<Record<string, _O_HookHostFormat>> = { ant
 function _dec_HookHostFormat(raw: unknown, path: string, errs: DecodeError[]): HookHostFormat { return _dEnum(raw, path, errs, _mapTo_HookHostFormat, HOOK_HOST_FORMAT_MEMBERS, "HookHostFormat") as HookHostFormat; }
 const _mapTo_HookWireVerdict: Readonly<Record<string, _O_HookWireVerdict>> = { emit_allow: "emit_allow", emit_agy_force_ask: "emit_agy_force_ask", emit_agy_deny: "emit_agy_deny", emit_claude_ask: "emit_claude_ask", emit_claude_deny: "emit_claude_deny" };
 function _dec_HookWireVerdict(raw: unknown, path: string, errs: DecodeError[]): HookWireVerdict { return _dEnum(raw, path, errs, _mapTo_HookWireVerdict, HOOK_WIRE_VERDICT_MEMBERS, "HookWireVerdict") as HookWireVerdict; }
+const _mapTo_CodeHygieneCheckKind: Readonly<Record<string, _O_CodeHygieneCheckKind>> = { chk_policy_shadow: "chk_policy_shadow", chk_adapter_honesty: "chk_adapter_honesty", chk_code_islands: "chk_code_islands", chk_test_hygiene: "chk_test_hygiene" };
+function _dec_CodeHygieneCheckKind(raw: unknown, path: string, errs: DecodeError[]): CodeHygieneCheckKind { return _dEnum(raw, path, errs, _mapTo_CodeHygieneCheckKind, CODE_HYGIENE_CHECK_KIND_MEMBERS, "CodeHygieneCheckKind") as CodeHygieneCheckKind; }
+const _mapTo_PolicyShadowVerdict: Readonly<Record<string, _O_PolicyShadowVerdict>> = { policy_shadow_ok: "policy_shadow_ok", policy_exact_egraph_shadow_w534: "policy_exact_egraph_shadow_w534", policy_drifted_domain_shadow_w534: "policy_drifted_domain_shadow_w534" };
+function _dec_PolicyShadowVerdict(raw: unknown, path: string, errs: DecodeError[]): PolicyShadowVerdict { return _dEnum(raw, path, errs, _mapTo_PolicyShadowVerdict, POLICY_SHADOW_VERDICT_MEMBERS, "PolicyShadowVerdict") as PolicyShadowVerdict; }
+const _mapTo_AdapterHonestyVerdict: Readonly<Record<string, _O_AdapterHonestyVerdict>> = { adapter_honesty_ok: "adapter_honesty_ok", adapter_oracle_echo_w535: "adapter_oracle_echo_w535", adapter_hollow_hook_w535: "adapter_hollow_hook_w535", boundary_cast_bypass_w535: "boundary_cast_bypass_w535" };
+function _dec_AdapterHonestyVerdict(raw: unknown, path: string, errs: DecodeError[]): AdapterHonestyVerdict { return _dEnum(raw, path, errs, _mapTo_AdapterHonestyVerdict, ADAPTER_HONESTY_VERDICT_MEMBERS, "AdapterHonestyVerdict") as AdapterHonestyVerdict; }
+const _mapTo_CodeIslandVerdict: Readonly<Record<string, _O_CodeIslandVerdict>> = { code_decl_live_ok: "code_decl_live_ok", code_shadow_twin_w536: "code_shadow_twin_w536", code_test_only_or_dead_export_w536: "code_test_only_or_dead_export_w536" };
+function _dec_CodeIslandVerdict(raw: unknown, path: string, errs: DecodeError[]): CodeIslandVerdict { return _dEnum(raw, path, errs, _mapTo_CodeIslandVerdict, CODE_ISLAND_VERDICT_MEMBERS, "CodeIslandVerdict") as CodeIslandVerdict; }
+const _mapTo_TestHygieneVerdict: Readonly<Record<string, _O_TestHygieneVerdict>> = { test_hygiene_ok: "test_hygiene_ok", test_vacuous_or_self_mock_w537: "test_vacuous_or_self_mock_w537", test_bound_rule_recitation_w537: "test_bound_rule_recitation_w537", test_unrolled_clone_group_w537: "test_unrolled_clone_group_w537" };
+function _dec_TestHygieneVerdict(raw: unknown, path: string, errs: DecodeError[]): TestHygieneVerdict { return _dEnum(raw, path, errs, _mapTo_TestHygieneVerdict, TEST_HYGIENE_VERDICT_MEMBERS, "TestHygieneVerdict") as TestHygieneVerdict; }
 const _mapTo_SpecStrictnessProfile: Readonly<Record<string, _O_SpecStrictnessProfile>> = { strictness_standard: "strictness_standard", strictness_warn: "strictness_warn", strictness_strict: "strictness_strict" };
 function _dec_SpecStrictnessProfile(raw: unknown, path: string, errs: DecodeError[]): SpecStrictnessProfile { return _dEnum(raw, path, errs, _mapTo_SpecStrictnessProfile, SPEC_STRICTNESS_PROFILE_MEMBERS, "SpecStrictnessProfile") as SpecStrictnessProfile; }
 const _mapTo_SpecHygieneMode: Readonly<Record<string, _O_SpecHygieneMode>> = { hygiene_off: "hygiene_off", hygiene_warn: "hygiene_warn", hygiene_error: "hygiene_error" };

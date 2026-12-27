@@ -1,0 +1,115 @@
+canon 0.9
+
+fragment area canon_guardrails
+
+pub enum CodeHygieneCheckKind = chk_policy_shadow | chk_adapter_honesty | chk_code_islands | chk_test_hygiene
+
+pub enum PolicyShadowVerdict = policy_shadow_ok | policy_exact_egraph_shadow_w534 | policy_drifted_domain_shadow_w534
+
+pub grid classify_policy_shadow(is_generated_or_bound_target: Bool, exact_egraph_match: Bool, shares_domain_types: Bool, shingle_overlap_ge_75: Bool) -> PolicyShadowVerdict
+  because "Generated or bound targets are always exempt from shadow checks; otherwise exact e-graph matches precede drifted domain-type shingle overlaps."
+{
+  | is_generated_or_bound_target | exact_egraph_match | shares_domain_types | shingle_overlap_ge_75 | => verdict                           |
+  | true                         | _                  | _                   | _                     | => policy_shadow_ok                  |
+  | false                        | true               | _                   | _                     | => policy_exact_egraph_shadow_w534   |
+  | false                        | false              | true                | true                  | => policy_drifted_domain_shadow_w534 |
+  | false                        | false              | true                | false                 | => policy_shadow_ok                  |
+  | false                        | false              | false               | _                     | => policy_shadow_ok                  |
+}
+
+pub enum AdapterHonestyVerdict = adapter_honesty_ok | adapter_oracle_echo_w535 | adapter_hollow_hook_w535 | boundary_cast_bypass_w535
+
+pub grid classify_adapter_honesty(in_adapter_or_binds_file: Bool, imports_generated_oracle_or_rules: Bool, has_hollow_hook_or_swallowed_err: Bool, in_owned_prod_file: Bool, has_domain_cast_or_unchecked_parse: Bool) -> AdapterHonestyVerdict
+  because "Adapter and binds files flag oracle echoes before hollow hooks or swallowed errors; owned production files flag domain casts and unchecked parses."
+{
+  | in_adapter_or_binds_file | imports_generated_oracle_or_rules | has_hollow_hook_or_swallowed_err | in_owned_prod_file | has_domain_cast_or_unchecked_parse | => verdict                   |
+  | true                     | true                              | _                                | _                  | _                                  | => adapter_oracle_echo_w535  |
+  | true                     | false                             | true                             | _                  | _                                  | => adapter_hollow_hook_w535  |
+  | true                     | false                             | false                            | true               | true                               | => boundary_cast_bypass_w535 |
+  | true                     | false                             | false                            | true               | false                              | => adapter_honesty_ok        |
+  | true                     | false                             | false                            | false              | _                                  | => adapter_honesty_ok        |
+  | false                    | _                                 | _                                | true               | true                               | => boundary_cast_bypass_w535 |
+  | false                    | _                                 | _                                | true               | false                              | => adapter_honesty_ok        |
+  | false                    | _                                 | _                                | false              | _                                  | => adapter_honesty_ok        |
+}
+
+pub enum CodeIslandVerdict = code_decl_live_ok | code_shadow_twin_w536 | code_test_only_or_dead_export_w536
+
+pub grid classify_code_liveness(has_revision_or_structural_twin: Bool, is_entrypoint_or_bound_or_reexported: Bool, has_non_test_caller: Bool) -> CodeIslandVerdict
+  because "Revision or structural shadow twins are always flagged; otherwise declarations lacking entrypoints, bindings, re-exports, and non-test callers are dead or test-only."
+{
+  | has_revision_or_structural_twin | is_entrypoint_or_bound_or_reexported | has_non_test_caller | => verdict                            |
+  | true                            | _                                    | _                   | => code_shadow_twin_w536              |
+  | false                           | false                                | false               | => code_test_only_or_dead_export_w536 |
+  | false                           | true                                 | _                   | => code_decl_live_ok                  |
+  | false                           | false                                | true                | => code_decl_live_ok                  |
+}
+
+pub enum TestHygieneVerdict = test_hygiene_ok | test_vacuous_or_self_mock_w537 | test_bound_rule_recitation_w537 | test_unrolled_clone_group_w537
+
+pub grid classify_test_hygiene(has_zero_or_trivial_assertions: Bool, mocks_subject_under_test: Bool, recites_exhaustively_bound_rule: Bool, unrolled_clone_group_ge_3: Bool) -> TestHygieneVerdict
+  because "Vacuous assertions and self-mocking take precedence over bound-rule recitation, which takes precedence over unrolled clone groups of size three or more."
+{
+  | has_zero_or_trivial_assertions | mocks_subject_under_test | recites_exhaustively_bound_rule | unrolled_clone_group_ge_3 | => verdict                         |
+  | true                           | _                        | _                               | _                         | => test_vacuous_or_self_mock_w537  |
+  | false                          | true                     | _                               | _                         | => test_vacuous_or_self_mock_w537  |
+  | false                          | false                    | true                            | _                         | => test_bound_rule_recitation_w537 |
+  | false                          | false                    | false                           | true                      | => test_unrolled_clone_group_w537  |
+  | false                          | false                    | false                           | false                     | => test_hygiene_ok                 |
+}
+
+law policy_shadow_bound_target_exempt [pure]
+  because "Generated code and bound targets never trigger policy shadow diagnostics regardless of similarity flags."
+{
+  for any eq: Bool, sd: Bool, sh: Bool:
+    classify_policy_shadow(true, eq, sd, sh) == policy_shadow_ok
+}
+
+law adapter_honesty_non_owned_non_adapter_clean [pure]
+  because "Files outside both adapter or binds scope and owned production scope never trigger adapter honesty diagnostics."
+{
+  for any imp: Bool, hh: Bool, dc: Bool:
+    classify_adapter_honesty(false, imp, hh, false, dc) == adapter_honesty_ok
+}
+
+law code_liveness_twin_always_flagged [pure]
+  because "Any declaration with a revision or structural twin is flagged even when exported or called by production code."
+{
+  for any ep: Bool, nc: Bool:
+    classify_code_liveness(true, ep, nc) == code_shadow_twin_w536
+}
+
+law test_hygiene_vacuous_or_mock_always_flagged [pure]
+  because "Tests with zero or trivial assertions or mocking their subject under test are always flagged regardless of other flags."
+{
+  for any z: Bool, m: Bool, r: Bool, u: Bool:
+    (z or m) implies (classify_test_hygiene(z, m, r, u) == test_vacuous_or_self_mock_w537)
+}
+
+law live_classify_policy_shadow_matches [pure]
+  because "Live TypeScript policy shadow analyzer matches classify_policy_shadow across all exemption, exact, domain, and shingle flags."
+{
+  for any ex: Bool, eq: Bool, sd: Bool, sh: Bool:
+    live_classify_policy_shadow(ex, eq, sd, sh) == classify_policy_shadow(ex, eq, sd, sh)
+}
+
+law live_classify_boundary_honesty_matches [pure]
+  because "Live TypeScript adapter honesty analyzer matches classify_adapter_honesty across all adapter, oracle, hollow-hook, owned-file, and cast flags."
+{
+  for any ad: Bool, io: Bool, hh: Bool, ow: Bool, dc: Bool:
+    live_classify_boundary_honesty(ad, io, hh, ow, dc) == classify_adapter_honesty(ad, io, hh, ow, dc)
+}
+
+law live_classify_code_island_or_twin_matches [pure]
+  because "Live TypeScript code liveness analyzer matches classify_code_liveness across all twin, entrypoint, and caller flags."
+{
+  for any tw: Bool, ep: Bool, nc: Bool:
+    live_classify_code_island_or_twin(tw, ep, nc) == classify_code_liveness(tw, ep, nc)
+}
+
+law live_classify_test_hygiene_matches [pure]
+  because "Live TypeScript test hygiene analyzer matches classify_test_hygiene across all vacuous, mock, recitation, and unrolled-group flags."
+{
+  for any z: Bool, m: Bool, r: Bool, u: Bool:
+    live_classify_test_hygiene(z, m, r, u) == classify_test_hygiene(z, m, r, u)
+}

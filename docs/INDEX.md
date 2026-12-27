@@ -43,6 +43,7 @@ Try a decision grid in the [Browser Playground](https://laros.systems/canon/#pla
 - [Task Workflow](./TASK_WORKFLOW.md) — `.canon/task.canon` contracts, ~12ms Claude Code and Antigravity pre-tool hooks, `canon task context` reuse catalogs, and the blind-to-code pattern.
 - [Spec Review Checklist](./SPEC_REVIEW.md) — best-practices checklist for reviewing `.canon` specs, area boundaries, honest contracts, and live bindings (also via `canon docs --review`).
 - [Spec Hygiene](./reference/spec-hygiene.md) — semantic spec hygiene checks (`W528`–`W533` and e-graph `W515`), `spec_strictness`, `deny`, and downward-only `--ratchet`.
+- [Code Hygiene](./reference/code-hygiene.md) — semantic code hygiene checks (`W534`–`W537`, semantic `W515`, and Pillar 5 `W518`/`W525`/`W526`) across TypeScript, Python 3.12+, and Rust (Edition 2024).
 - [Python Rate Limits](./case-studies/python-limits.md) — how Canon found and shrank 4 unreported bugs in `alisaifee/limits`.
 
 ## Reference and architecture

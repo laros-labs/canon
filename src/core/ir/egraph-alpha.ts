@@ -385,3 +385,39 @@ export function renderPatKey(
       return rec(pat.inner);
   }
 }
+
+/** Counts raw AST/IR nodes in `expr` (peeling `paren`/`labeled`) before algebraic folding. */
+export function rawIrExprSize(expr: IrExpr): number {
+  const rec = rawIrExprSize;
+  const sum = (xs: readonly IrExpr[]) => xs.reduce((acc, x) => acc + rec(x), 0);
+  switch (expr.kind) {
+    case 'paren': return rec(expr.inner);
+    case 'labeled': return rec(expr.expr);
+    case 'field': case 'tuple_proj': return 1 + rec(expr.target);
+    case 'unary': return 1 + rec(expr.operand);
+    case 'binary': return 1 + rec(expr.left) + rec(expr.right);
+    case 'if': return 1 + rec(expr.cond) + rec(expr.thenExpr) + rec(expr.elseExpr);
+    case 'let': return 1 + rec(expr.value) + rec(expr.body);
+    case 'call': case 'builtin': return 1 + sum(expr.args);
+    case 'list_lit': case 'set_lit': case 'tuple_lit': return 1 + sum(expr.elements);
+    case 'record_lit': return 1 + expr.fields.reduce((acc, f) => acc + rec(f.value), 0);
+    case 'record_update': return 1 + rec(expr.target) + expr.fields.reduce((acc, f) => acc + rec(f.value), 0);
+    case 'map_of': {
+      const es = expr.entries.reduce((acc, e) => acc + rec(e.key) + rec(e.value), 0);
+      const c = expr.comp;
+      return 1 + es + (c ? rec(c.key) + rec(c.value) + rec(c.iter) + (c.where ? rec(c.where) : 0) : 0);
+    }
+    case 'set_comp': case 'list_comp': return 1 + rec(expr.iter) + rec(expr.expr) + (expr.where ? rec(expr.where) : 0);
+    case 'closure': return 1 + rec(expr.roots) + rec(expr.step);
+    case 'terminal': return 1 + rec(expr.start) + rec(expr.step);
+    case 'join_over': return 1 + rec(expr.iter) + rec(expr.body);
+    case 'quantified': return 1 + rec(expr.iter) + rec(expr.body);
+    case 'combinator':
+      return 1 + rec(expr.list) + (expr.init ? rec(expr.init) : 0) + rec(expr.body) + (expr.sortKeys?.reduce((acc, k) => acc + rec(k.expr), 0) ?? 0);
+    case 'match': return 1 + rec(expr.scrutinee) + expr.arms.reduce((acc, a) => acc + rec(a.expr), 0);
+    case 'unit': case 'bool': case 'int': case 'decimal': case 'string': case 'none':
+    case 'local': case 'self': case 'state_field': case 'unchanged_all':
+    case 'ctor_ref': case 'type_ref': case 'unresolved': case 'hole':
+      return 1;
+  }
+}

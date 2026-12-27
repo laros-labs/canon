@@ -6,7 +6,18 @@ import { ratchetCloneGroupVerdict, ratchetLineLimitVerdict } from './canon_guard
 const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
 const CONTRACT_RATCHET_KEY = new WeakMap<Diagnostic, string>();
 const SPEC_HYGIENE_RATCHET_KEY = new WeakMap<Diagnostic, string>();
-const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set(['W528', 'W529', 'W530', 'W531', 'W532', 'W533']);
+const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set([
+  'W528',
+  'W529',
+  'W530',
+  'W531',
+  'W532',
+  'W533',
+  'W534',
+  'W535',
+  'W536',
+  'W537',
+]);
 
 /** Attaches the complete member list (`file::name` keys) to a `W515` clone diagnostic. */
 export function attachCloneMembers(diag: Diagnostic, members: readonly string[]): Diagnostic {
@@ -36,10 +47,16 @@ export function attachSpecHygieneRatchetKey(diag: Diagnostic, key: string): Diag
   return diag;
 }
 
-/** Returns the attached ratchet key for a `W528`–`W533` diagnostic, if any. */
+/** Returns the attached ratchet key for a `W528`–`W537` diagnostic, if any. */
 export function getSpecHygieneRatchetKey(diag: Diagnostic): string | undefined {
   return SPEC_HYGIENE_RATCHET_KEY.get(diag);
 }
+
+/** Attaches a line-number-independent ratchet key to a `W534`–`W537` code-hygiene diagnostic. */
+export const attachCodeHygieneRatchetKey = attachSpecHygieneRatchetKey;
+
+/** Returns the attached ratchet key for a `W534`–`W537` code-hygiene diagnostic, if any. */
+export const getCodeHygieneRatchetKey = getSpecHygieneRatchetKey;
 
 /** Promotes any warning diagnostic whose code appears in `deny` to `severity: 'error'`. */
 export function applyHygieneDenyList(diags: readonly Diagnostic[], deny: readonly string[] | undefined): Diagnostic[] {
@@ -108,14 +125,48 @@ export function cloneRatchetKey(diag: Diagnostic): string {
   return occ !== null ? `n=${occ[1]}|${base}` : base;
 }
 
+function assignOrdinalKeys(diags: readonly Diagnostic[]): Map<number, string> {
+  const entries: Array<{ idx: number; code: string; file: string; line: number; col: number; base: string }> = [];
+  for (let i = 0; i < diags.length; i++) {
+    const d = diags[i]!;
+    let base: string | null = null;
+    if (d.code === 'W525' || d.code === 'W526') {
+      base = getContractRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+    } else if (SPEC_HYGIENE_CODES.has(d.code)) {
+      base = getSpecHygieneRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+    }
+    if (base !== null) {
+      entries.push({ idx: i, code: d.code, file: d.file, line: d.span.start.line, col: d.span.start.col, base });
+    }
+  }
+  entries.sort(
+    (a, b) =>
+      compareCodePoints(a.base, b.base) ||
+      compareCodePoints(a.file, b.file) ||
+      a.line - b.line ||
+      a.col - b.col ||
+      compareCodePoints(a.code, b.code),
+  );
+  const counts = new Map<string, number>();
+  const out = new Map<number, string>();
+  for (const e of entries) {
+    const n = (counts.get(e.base) ?? 0) + 1;
+    counts.set(e.base, n);
+    out.set(e.idx, n === 1 ? e.base : `${e.base}#${n}`);
+  }
+  return out;
+}
+
 /** Builds a sorted deterministic ratchet baseline from current `W514`/`W515` warnings. */
 export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]): HygieneRatchetBaseline {
   const budgets: Record<string, number> = {};
   const cloneSet = new Set<string>();
   const contractCloneSet = new Set<string>();
   const specHygieneSet = new Set<string>();
+  const ordinalKeys = assignOrdinalKeys(diags);
 
-  for (const d of diags) {
+  for (let i = 0; i < diags.length; i++) {
+    const d = diags[i]!;
     if (d.code === 'W514') {
       const count = parseLineCountFromW514(d.message);
       if (count !== null && (budgets[d.file] === undefined || count > budgets[d.file]!)) {
@@ -124,9 +175,9 @@ export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]
     } else if (d.code === 'W515') {
       cloneSet.add(cloneRatchetKey(d));
     } else if (d.code === 'W525' || d.code === 'W526') {
-      contractCloneSet.add(getContractRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`);
+      contractCloneSet.add(ordinalKeys.get(i)!);
     } else if (SPEC_HYGIENE_CODES.has(d.code)) {
-      specHygieneSet.add(getSpecHygieneRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`);
+      specHygieneSet.add(ordinalKeys.get(i)!);
     }
   }
 
@@ -210,9 +261,15 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
   const seenSpecHygiene = new Set<string>();
 
   const parsedBaselineClones = baseline.clones.map(c => parseCloneRatchetKey(c));
+  const ordinalKeys = assignOrdinalKeys(diags);
 
-  for (const d of diags) {
+  for (let i = 0; i < diags.length; i++) {
+    const d = diags[i]!;
     if (d.severity === 'error') {
+      if (d.code === 'W514') seenW514Files.add(d.file);
+      else if (d.code === 'W515') seenClones.add(cloneRatchetKey(d));
+      else if (d.code === 'W525' || d.code === 'W526') seenContractClones.add(ordinalKeys.get(i)!);
+      else if (SPEC_HYGIENE_CODES.has(d.code)) seenSpecHygiene.add(ordinalKeys.get(i)!);
       out.push(d);
       continue;
     }
@@ -302,7 +359,7 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
     }
 
     if (d.code === 'W525' || d.code === 'W526') {
-      const key = getContractRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+      const key = ordinalKeys.get(i)!;
       seenContractClones.add(key);
       if (baselineContractClones.has(key)) {
         out.push(d);
@@ -315,48 +372,50 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
           `${d.message} [ratchet failure: new duplicate contract not in baseline]`,
           { severity: 'error', ...(d.area !== undefined ? { area: d.area } : {}) },
         );
-        out.push(attachContractRatchetKey(failedDiag, key));
+        out.push(attachContractRatchetKey(failedDiag, getContractRatchetKey(d) ?? key));
       }
       continue;
     }
 
     if (SPEC_HYGIENE_CODES.has(d.code)) {
-      const key = getSpecHygieneRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+      const baseKey = getSpecHygieneRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+      const key = ordinalKeys.get(i)!;
       seenSpecHygiene.add(key);
       if (baselineSpecHygiene.has(key)) {
         out.push(d);
         continue;
       }
-      if (d.code === 'W531') {
-        const parts = key.split('|');
-        if (parts.length === 4) {
+      if (d.code === 'W531' || d.code === 'W537') {
+        const parts = baseKey.split('|');
+        if (parts.length === 4 && (d.code !== 'W537' || parts[2] === 'unrolled')) {
           const prefix = `${parts[0]}|${parts[1]}|${parts[2]}|`;
           const curMembers = parts[3]!.split(',').filter(Boolean);
-          const shrunkBase = [...baselineSpecHygiene].find(baseKey => {
-            if (!baseKey.startsWith(prefix)) return false;
-            const baseSet = new Set(baseKey.slice(prefix.length).split(',').filter(Boolean));
+          const shrunkBase = [...baselineSpecHygiene].find(bk => {
+            if (!bk.startsWith(prefix)) return false;
+            const baseSet = new Set(bk.slice(prefix.length).split(',').filter(Boolean));
             return curMembers.length > 0 && curMembers.length < baseSet.size && curMembers.every(m => baseSet.has(m));
           });
           if (shrunkBase !== undefined) {
             seenSpecHygiene.add(shrunkBase);
             improvements += 1;
+            const label = d.code === 'W531' ? 'Unfactored law group' : 'Unrolled test group';
             const shrunkDiag = makeDiagnostic(d.code, d.file, d.span, d.message, {
               severity: 'warning',
               ...(d.area !== undefined ? { area: d.area } : {}),
               ...(d.because !== undefined ? { because: d.because } : {}),
-              hint: 'Unfactored law group shrank compared to ratchet baseline; tighten via "--ratchet-update".',
+              hint: `${label} shrank compared to ratchet baseline; tighten via "--ratchet-update".`,
             });
-            out.push(attachSpecHygieneRatchetKey(shrunkDiag, key));
+            out.push(attachSpecHygieneRatchetKey(shrunkDiag, baseKey));
             continue;
           }
         }
       }
       if (d.code === 'W530') {
-        const parts = key.split('|');
+        const parts = baseKey.split('|');
         if (parts.length === 3 && parts[1]!.includes('::') && !parts[2]!.includes('::')) {
           const prefix = `${parts[0]}|${parts[1]}|`;
           const matchedBase = [...baselineSpecHygiene].find(
-            baseKey => baseKey.startsWith(prefix) && !baseKey.slice(prefix.length).includes('::'),
+            bk => bk.startsWith(prefix) && !bk.slice(prefix.length).includes('::'),
           );
           if (matchedBase !== undefined) {
             seenSpecHygiene.add(matchedBase);
@@ -378,7 +437,7 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
           ...(d.hint !== undefined ? { hint: d.hint } : {}),
         },
       );
-      out.push(attachSpecHygieneRatchetKey(failedDiag, key));
+      out.push(attachSpecHygieneRatchetKey(failedDiag, baseKey));
       continue;
     }
 

@@ -3,9 +3,15 @@
  */
 
 import { resolveSpecHygieneMode } from './canon_guardrails.rules.canon.ts';
-import type { SpecHygieneCheckKind, SpecHygieneMode, SpecStrictnessProfile } from './canon_guardrails.types.canon.ts';
+import type {
+  CodeHygieneCheckKind,
+  SpecHygieneCheckKind,
+  SpecHygieneMode,
+  SpecStrictnessProfile,
+} from './canon_guardrails.types.canon.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
 import type { DiagnosticCode } from './diagnostics.ts';
+import { toPosixPath } from './paths.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
 
 export type HygieneCloneMode = 'off' | 'warn' | 'error';
@@ -45,6 +51,12 @@ export interface HygieneConfig {
   readonly max_example_steps?: number;
   readonly deny?: readonly string[];
   readonly spec_hygiene_allowlist?: readonly string[];
+  readonly code_strictness?: SpecStrictnessMode;
+  readonly policy_shadow?: HygieneCloneMode;
+  readonly adapter_honesty?: HygieneCloneMode;
+  readonly code_islands?: HygieneCloneMode;
+  readonly test_hygiene?: HygieneCloneMode;
+  readonly code_hygiene_allowlist?: readonly string[];
 }
 
 export const DEFAULT_HYGIENE_CONFIG: HygieneConfig = {
@@ -57,6 +69,8 @@ export const DEFAULT_HYGIENE_CONFIG: HygieneConfig = {
   spec_strictness: 'standard',
   deny: [],
   spec_hygiene_allowlist: [],
+  code_strictness: 'standard',
+  code_hygiene_allowlist: [],
 };
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
@@ -89,6 +103,12 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'max_example_steps',
   'deny',
   'spec_hygiene_allowlist',
+  'code_strictness',
+  'policy_shadow',
+  'adapter_honesty',
+  'code_islands',
+  'test_hygiene',
+  'code_hygiene_allowlist',
 ]);
 
 const ALLOWED_HYGIENE_SECRETS_KEYS = new Set(['ignore_paths', 'enabled_rules', 'disabled_rules', 'allowlist_fingerprints']);
@@ -112,11 +132,11 @@ function readOptionalCloneMode(val: TomlValue | undefined, key: string): Hygiene
   throw new CanonConfigError(`Expected "${key}" to be "off", "warn", or "error".`);
 }
 
-function readSpecStrictness(val: TomlValue | undefined): SpecStrictnessMode {
-  const raw = readTomlScalar(val, 'hygiene.spec_strictness', 'opt_string');
+function readSpecStrictness(val: TomlValue | undefined, key = 'hygiene.spec_strictness'): SpecStrictnessMode {
+  const raw = readTomlScalar(val, key, 'opt_string');
   if (raw === undefined) return 'standard';
   if (raw === 'standard' || raw === 'warn' || raw === 'strict') return raw;
-  throw new CanonConfigError('Expected "hygiene.spec_strictness" to be "standard", "warn", or "strict".');
+  throw new CanonConfigError(`Expected "${key}" to be "standard", "warn", or "strict".`);
 }
 
 function toSpecStrictnessProfile(mode: SpecStrictnessMode | undefined): SpecStrictnessProfile {
@@ -175,6 +195,69 @@ export function effectiveSpecHygieneMode(
   );
 }
 
+function overrideForCodeHygieneCheck(hygiene: HygieneConfig, kind: CodeHygieneCheckKind): HygieneCloneMode | undefined {
+  switch (kind) {
+    case 'chk_policy_shadow':
+      return hygiene.policy_shadow;
+    case 'chk_adapter_honesty':
+      return hygiene.adapter_honesty;
+    case 'chk_code_islands':
+      return hygiene.code_islands;
+    case 'chk_test_hygiene':
+      return hygiene.test_hygiene;
+  }
+}
+
+/** Resolves effective mode for a semantic code hygiene check (`W534`–`W537`) via `resolve_spec_hygiene_mode`. */
+export function effectiveCodeHygieneMode(
+  hygiene: HygieneConfig,
+  kind: CodeHygieneCheckKind,
+  code: DiagnosticCode,
+): SpecHygieneMode {
+  const override = overrideForCodeHygieneCheck(hygiene, kind);
+  const inDeny = hygiene.deny?.includes(code) === true;
+  return resolveSpecHygieneMode(
+    toSpecStrictnessProfile(hygiene.code_strictness),
+    override !== undefined,
+    toSpecHygieneMode(override),
+    inDeny,
+  );
+}
+
+/** Returns `true` when any semantic code hygiene pillar (`W534`–`W537`) is active. */
+export function hasAnyCodeHygieneEnabled(hygiene: HygieneConfig): boolean {
+  if (hygiene.code_strictness === 'warn' || hygiene.code_strictness === 'strict') return true;
+  return (
+    hygiene.policy_shadow === 'warn' ||
+    hygiene.policy_shadow === 'error' ||
+    hygiene.adapter_honesty === 'warn' ||
+    hygiene.adapter_honesty === 'error' ||
+    hygiene.code_islands === 'warn' ||
+    hygiene.code_islands === 'error' ||
+    hygiene.test_hygiene === 'warn' ||
+    hygiene.test_hygiene === 'error'
+  );
+}
+
+/** Checks whether a semantic code hygiene finding matches `[hygiene].code_hygiene_allowlist`. */
+export function isCodeHygieneAllowlisted(
+  allowlist: readonly string[] | undefined,
+  file: string,
+  symbol: string,
+  code: string,
+): boolean {
+  if (allowlist === undefined || allowlist.length === 0) return false;
+  const normFile = toPosixPath(file);
+  for (const raw of allowlist) {
+    const entry = raw.trim();
+    if (entry === `${code}|${normFile}::${symbol}`) return true;
+    if (entry === `${code}|${normFile}`) return true;
+    if (entry === `${code}|${symbol}`) return true;
+    if (entry === `${normFile}::${symbol}`) return true;
+  }
+  return false;
+}
+
 function parseHygieneSecretsConfig(rawVal: TomlValue | undefined): HygieneSecretsConfig | undefined {
   if (rawVal === undefined) return undefined;
   const secT = asTable(rawVal, 'hygiene.secrets');
@@ -231,6 +314,12 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     }
   }
   const specHygieneAllowlist = asStringArray(hygT.spec_hygiene_allowlist, 'hygiene.spec_hygiene_allowlist', []);
+  const codeStrictness = readSpecStrictness(hygT.code_strictness, 'hygiene.code_strictness');
+  const policyShadow = readOptionalCloneMode(hygT.policy_shadow, 'hygiene.policy_shadow');
+  const adapterHonesty = readOptionalCloneMode(hygT.adapter_honesty, 'hygiene.adapter_honesty');
+  const codeIslands = readOptionalCloneMode(hygT.code_islands, 'hygiene.code_islands');
+  const testHygiene = readOptionalCloneMode(hygT.test_hygiene, 'hygiene.test_hygiene');
+  const codeHygieneAllowlist = asStringArray(hygT.code_hygiene_allowlist, 'hygiene.code_hygiene_allowlist', []);
   return {
     ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
@@ -258,5 +347,11 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     ...(maxExampleSteps !== undefined ? { max_example_steps: maxExampleSteps } : {}),
     deny,
     spec_hygiene_allowlist: specHygieneAllowlist,
+    code_strictness: codeStrictness,
+    ...(policyShadow !== undefined ? { policy_shadow: policyShadow } : {}),
+    ...(adapterHonesty !== undefined ? { adapter_honesty: adapterHonesty } : {}),
+    ...(codeIslands !== undefined ? { code_islands: codeIslands } : {}),
+    ...(testHygiene !== undefined ? { test_hygiene: testHygiene } : {}),
+    code_hygiene_allowlist: codeHygieneAllowlist,
   };
 }

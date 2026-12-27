@@ -101,6 +101,9 @@ export interface PythonFamilyCodegenConfig {
   readonly one_of?: boolean;
   readonly enum_strip_prefix?: boolean;
   readonly enum_prefixes?: Readonly<Record<string, string>>;
+  readonly caller_roots?: readonly string[];
+  readonly unused_pub?: TsAppUnusedPubMode;
+  readonly unused_pub_ignore_areas?: readonly string[];
 }
 
 export interface RustFamilyCodegenConfig {
@@ -182,6 +185,9 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'one_of',
   'enum_strip_prefix',
   'enum_prefixes',
+  'caller_roots',
+  'unused_pub',
+  'unused_pub_ignore_areas',
 ]);
 
 const ALLOWED_RUST_FAMILY_KEYS = new Set([
@@ -407,6 +413,15 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
   const oneOf = readOptBool(t, section, 'one_of');
   const enumStripPrefix = readOptBool(t, section, 'enum_strip_prefix');
   const enumPrefixes = t.enum_prefixes !== undefined ? parseEnumPrefixesTable(t.enum_prefixes, `${section}.enum_prefixes`) : undefined;
+  const callerRoots = t.caller_roots !== undefined ? parseRelDirList(t.caller_roots, `${section}.caller_roots`) : undefined;
+  const unusedPub = parseEnumOption(t, section, 'unused_pub', ['off', 'warn', 'error'] as const);
+  const unusedPubIgnoreAreas =
+    t.unused_pub_ignore_areas !== undefined
+      ? dedupeTrimmedStrings(
+          asStringArray(t.unused_pub_ignore_areas, `${section}.unused_pub_ignore_areas`, []),
+          `${section}.unused_pub_ignore_areas`,
+        )
+      : undefined;
 
   return {
     ...(features !== undefined ? { features } : {}),
@@ -424,6 +439,9 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
     ...(oneOf !== undefined ? { one_of: oneOf } : {}),
     ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
     ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
+    ...(callerRoots !== undefined ? { caller_roots: callerRoots } : {}),
+    ...(unusedPub !== undefined ? { unused_pub: unusedPub } : {}),
+    ...(unusedPubIgnoreAreas !== undefined ? { unused_pub_ignore_areas: unusedPubIgnoreAreas } : {}),
   };
 }
 

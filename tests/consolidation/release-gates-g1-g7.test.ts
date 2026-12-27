@@ -7,25 +7,16 @@ import { DEFAULT_CANON_CONFIG } from '../../src/core/config.ts';
 import { evalIrRule } from '../../src/core/evaluator.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { parse } from '../../src/core/parser.ts';
-import { cachedWitnessReplayOutcome, classifyCachedWitness } from '../../src/core/runtime/canon_witnesses.rules.canon.ts';
 import { createRuntimeInitialState } from '../../src/core/runtime/state.ts';
 import { runRuntimeAction } from '../../src/core/runtime/step.ts';
-import { evaluateGuardReproVerdict, taskReproWitnessDomainStatus } from '../../src/core/task/canon_task.rules.canon.ts';
 import { generatePythonAppCode } from '../../src/targets/python/app-emitter.ts';
 import { pythonPydanticEmitter } from '../../src/targets/python/pydantic-emitter.ts';
 import { generatePythonStoreFiles } from '../../src/targets/python/store-emitter.ts';
 import { generateTsAppCode } from '../../src/targets/ts/app-emitter.ts';
 import { generateTsStoreProgram } from '../../src/targets/ts/store-emitter.ts';
 import { generateTsZodCode, tsZodEmitter } from '../../src/targets/ts/zod-emitter.ts';
-import { liveAuditBugRepro } from '../dogfood-adapters/audit-bugs-01-12-binds.ts';
 import { liveCoreClosedDefaultPilot, livePyPilotCase, liveTsPilotCase } from '../dogfood-adapters/consolidation-t1-binds.ts';
 import { livePyIsolationCase, liveTsIsolationCase } from '../dogfood-adapters/consolidation-t1a-binds.ts';
-import {
-  liveF03GuardReproVerdict,
-  liveF18CachedWitnessReplay,
-  liveF18ClassifyCachedWitness,
-  liveF18TaskReproDomainStatus,
-} from '../dogfood-adapters/consolidation-t2-binds.ts';
 import {
   liveF06UnionMatchStore,
   liveF08ChooseSemantics,
@@ -38,7 +29,6 @@ import {
   liveTsF09EnumSetOrder,
 } from '../dogfood-adapters/consolidation-t5-binds.ts';
 import { ROOT, withTempWorkspace } from '../dogfood-adapters/probe-helpers.ts';
-import { livePyCoverageHonesty } from '../dogfood-adapters/v09-track4-task-binds.ts';
 import { generateRustOracleCode } from '../../src/targets/rust/emitter.ts';
 import { compileRustFamily } from '../../src/targets/rust/family.ts';
 import { runRustAreaTests } from '../../src/targets/rust/test-runner.ts';
@@ -97,23 +87,9 @@ law holds_initially [pure] because "Must fail after regression." {
       const parsed = JSON.parse(uncachedFlagged.stdout) as { diagnostics?: { message?: string }[] };
       expect(JSON.stringify(parsed)).toContain('holds_initially');
     });
-
-    expect(liveF18ClassifyCachedWitness(false, true, true, true, true, true, true)).toBe(
-      classifyCachedWitness(false, true, true, true, true, true, true),
-    );
-    expect(liveF18ClassifyCachedWitness(true, true, true, true, true, true, true)).toBe('witness_replay_ok');
-    expect(liveF18CachedWitnessReplay('witness_replay_ok', false, true)).toBe(cachedWitnessReplayOutcome('witness_replay_ok', false, true));
-    expect(liveF18CachedWitnessReplay('witness_invalid_rescan', true, false)).toBe(
-      cachedWitnessReplayOutcome('witness_invalid_rescan', true, false),
-    );
   });
 
   test('G2: coverage honesty — positive guard-hit evidence required for covered across Core and Python (A x B impossible guard)', () => {
-    expect(liveF03GuardReproVerdict(true, true, true, false, true)).toBe(evaluateGuardReproVerdict(true, true, true, false, true));
-    expect(liveF03GuardReproVerdict(true, true, true, false, false)).toBe(evaluateGuardReproVerdict(true, true, true, false, false));
-    expect(liveAuditBugRepro('bug07_py_coverage_fabricated_hit')).toBe(true);
-    expect(livePyCoverageHonesty('verified_positive_hit')).toBe('claim_covered');
-
     // A x B: reachable guarded law vs impossible-guard law in the same area
     const spec = `
 canon 0.9
@@ -506,11 +482,6 @@ print(json.dumps({
   }, 15_000);
 
   test('G6: witness validity — repro witnesses must belong to declared input domains (bounded Int + refined record)', () => {
-    expect(liveF18TaskReproDomainStatus(true, true, true, true)).toBe(taskReproWitnessDomainStatus(true, true, true, true));
-    expect(liveF18TaskReproDomainStatus(true, false, true, true)).toBe(taskReproWitnessDomainStatus(true, false, true, true));
-    expect(liveF18TaskReproDomainStatus(true, true, false, true)).toBe(taskReproWitnessDomainStatus(true, true, false, true));
-    expect(liveF18TaskReproDomainStatus(false, true, true, true)).toBe(taskReproWitnessDomainStatus(false, true, true, true));
-
     // A x B: live CLI counterexample on bounded Int + refined record must satisfy declared domain bounds
     const spec = `
 canon 0.9

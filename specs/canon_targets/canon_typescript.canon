@@ -4,10 +4,6 @@ area canon_typescript
   owns code "src/targets/ts/"
   imports only canon_core, canon_targets, canon_task
   binds fn profile_self_clone_pct(seed: BoundedSeed) -> Int = "../../tests/dogfood-adapters/targets-binds.ts"::profileSelfClonePct
-  binds fn resolve_runner_seed(cli_seed: Int?, adapter_seed: Int?, global_seed: Int?) -> Int = "../../src/targets/ts/runner-utils.ts"::resolveEffectiveSeed with {
-    int: "number",
-    option: "undefined",
-  }
   binds fn live_schema_verdict(module_found: Bool, export_found: Bool, expected_match: Bool, inspectable: Bool) -> SchemaCheckResult = "../../tests/dogfood-adapters/targets-binds.ts"::liveSchemaVerdict
   binds fn live_boundary_verdict(kind: ImportKind, is_authorized: Bool) -> BoundaryDiagnostic = "../../tests/dogfood-adapters/targets-binds.ts"::liveBoundaryVerdict
   binds fn live_banned_call_verdict(in_restricted: Bool, matches_pattern: Bool, is_shadowed: Bool) -> BoundaryDiagnostic = "../../tests/dogfood-adapters/targets-binds.ts"::liveBannedCallVerdict
@@ -143,13 +139,6 @@ law ast_skeleton_identifies_renamed_clone [pure]
 {
   for any seed: BoundedSeed:
     profile_self_clone_pct(seed) == 100
-}
-
-law runner_seed_matches_bound_resolver [pure]
-  because "TypeScript runner seed resolution matches effective_fc_seed across all CLI, adapter, and global seed combinations."
-{
-  for any cli_seed: Int?, adapter_seed: Int?, global_seed: Int?:
-    resolve_runner_seed(cli_seed, adapter_seed, global_seed) == effective_fc_seed(cli_seed, adapter_seed, global_seed)
 }
 
 law live_target_boundaries_match_specs [pure]

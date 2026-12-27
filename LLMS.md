@@ -88,6 +88,8 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 # spec_strictness = "warn"           # "standard" | "warn" | "strict" (W528–W533; docs/reference/spec-hygiene.md)
 # law_recitation = "warn"            # W528; also spec_islands (W529), domain_opacity (W530), unfactored_laws (W531)
 # example_bloat = "warn"             # W532; witness_redundancy (W533), max_example_lines, max_example_steps
+# code_strictness = "warn"           # "standard" | "warn" | "strict" (W534–W537 across TS/Py/Rust; docs/reference/code-hygiene.md)
+# policy_shadow = "warn"             # W534; also adapter_honesty (W535), code_islands (W536), test_hygiene (W537)
 # deny = ["W528", "W530"]            # promote listed codes to error consistently with --ratchet / ratchet_file
 ```
 

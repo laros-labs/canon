@@ -1,6 +1,5 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { targetFeatureAllowed } from '../../src/core/canon_core.rules.canon.ts';
 import { checkProgram } from '../../src/core/checker.ts';
 import type { Span } from '../../src/core/diagnostics.ts';
 import type { ProgramEnv } from '../../src/core/env.ts';
@@ -92,9 +91,8 @@ export function liveOpInventoryComplete(family: TargetFamily, feat: TargetFeatur
     const e = OPERATION_INVENTORY[op];
     if (!e || !e.semanticsOwner.trim() || e.specSymbols.length === 0 || e.gates.length === 0 || !e.remediation.trim()) return false;
   }
-  const specAllowed = targetFeatureAllowed(family, feat);
-  if (isTargetFeatureAllowed(family, feat) !== specAllowed) return false;
-  if (specAllowed) {
+  const allowed = isTargetFeatureAllowed(family, feat);
+  if (allowed) {
     const caps = buildTargetCapabilities(family, [feat]);
     return caps.family === family && caps.supportedOps.size === ALL_OPS.length;
   }

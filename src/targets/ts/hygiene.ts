@@ -7,6 +7,10 @@ import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import type { CodeSurfaceDelta, TargetAnalysisContext, TargetCodeSurfaceContext } from '../../core/target.ts';
 import { findNearTsClonePairs } from './ast-clones.ts';
+import { analyzeTsAdapterHonesty } from './code-hygiene-honesty.ts';
+import { analyzeTsCodeIslands } from './code-hygiene-islands.ts';
+import { analyzeTsPolicyShadows } from './code-hygiene-policy.ts';
+import { analyzeTsTestHygiene } from './code-hygiene-tests.ts';
 import { analyzeTsContractDuplicates } from './contract-dupes.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
@@ -119,6 +123,10 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<s
   }
   analyzeTsContractDuplicates(ctx, codegenDirs, lockMap, sourceCache, diags);
   analyzeUnusedPubCallers(ctx, codegenDirs, lockMap, diags, sourceCache);
+  analyzeTsPolicyShadows(ctx, codegenDirs, lockMap, sourceCache, diags);
+  analyzeTsAdapterHonesty(ctx, codegenDirs, lockMap, sourceCache, diags);
+  analyzeTsCodeIslands(ctx, codegenDirs, lockMap, sourceCache, diags);
+  analyzeTsTestHygiene(ctx, codegenDirs, lockMap, sourceCache, diags);
   return diags;
 }
 

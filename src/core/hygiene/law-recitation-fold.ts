@@ -2,6 +2,7 @@
  * Pure-fold & pass-through alias analysis helpers for Pillar 1 (`W528`).
  */
 
+import { rawIrExprSize } from '../ir/egraph-alpha.ts';
 import { canonicalizeIrExpr, inlineLocalPureCalls, ruleBodyToExpr } from '../ir/egraph-canon.ts';
 import type { IrArea, IrExpr, IrLaw } from '../ir/types.ts';
 
@@ -229,7 +230,10 @@ export function analyzePureFold(law: IrLaw, irArea: IrArea): PureFoldAnalysis | 
   if (callee === undefined || callee.purity !== 'pure') return null;
   const calleeBody = ruleBodyToExpr(callee);
   if (calleeBody === null) return null;
-  const calleeSize = canonicalizeIrExpr(inlineLocalPureCalls(calleeBody, irArea)).size;
+  const calleeSize = Math.max(
+    canonicalizeIrExpr(inlineLocalPureCalls(calleeBody, irArea)).size,
+    rawIrExprSize(calleeBody),
+  );
   const lawSize = canonicalizeIrExpr(fullExpr).size;
   const qVars = new Set<string>();
   for (const q of law.quantifiers) {

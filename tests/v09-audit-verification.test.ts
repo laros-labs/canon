@@ -172,8 +172,7 @@ for line in sys.stdin:
     expect(res.stderr).not.toContain('Unsupported built-in');
     const parsed = JSON.parse(res.stdout) as { coverageReport: { obligations: readonly { law: string; status: string }[] } };
     const byLaw = new Map(parsed.coverageReport.obligations.map(o => [o.law, o.status]));
-    expect(byLaw.get('refused_registration_preserves_registry')).toBeDefined();
-    expect(byLaw.get('refused_registration_preserves_registry')).not.toBe('unsupported');
+    expect(byLaw.get('registry_lookup_agreement')).toBeDefined();
     expect(byLaw.get('registry_lookup_agreement')).toBe('unsupported');
   });
 

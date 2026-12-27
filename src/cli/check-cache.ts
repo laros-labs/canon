@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, posix as pathPosix } from 'node:path';
 import {
   attachCloneMembers,
   attachContractRatchetKey,
+  attachSpecHygieneRatchetKey,
   collectBoundAdapterCandidatePaths,
   extractRawCodecOpts,
   formatDeclWithoutComments,
@@ -11,7 +12,10 @@ import {
   getCloneMembers,
   getContractRatchetKey,
   getDeclName,
+  getSpecHygieneRatchetKey,
+  hasAnyCodeHygieneEnabled,
   parseAstCodecOpts,
+  toPosixPath,
   VERSION,
   type AreaEnv,
   type CanonConfig,
@@ -24,6 +28,7 @@ import { getSpanFile } from '../core/span-files.ts';
 import { collectExtraBoundaryCacheInputs, serializeSpecBoundarySurface } from './check-cache-surface.ts';
 import { depMutationInvalidatesConsumer } from './canon_cli.rules.canon.ts';
 import type { DepDigestInput } from './dependencies.ts';
+import { collectDiskPackageJsonFiles } from '../targets/ts/workspace-pkg-files.ts';
 
 const MAX_AREA_ENTRIES = 256;
 const MAX_TARGET_ENTRIES = 16;
@@ -32,6 +37,7 @@ interface CachedDiagEntry {
   readonly diag: Diagnostic;
   readonly cloneMembers?: readonly string[];
   readonly contractRatchetKey?: string;
+  readonly specHygieneRatchetKey?: string;
 }
 
 export interface CheckCacheFile {
@@ -131,10 +137,12 @@ export function serializeCachedDiags(diags: readonly Diagnostic[]): readonly Cac
   return diags.map(diag => {
     const members = getCloneMembers(diag);
     const contractKey = getContractRatchetKey(diag);
+    const specHygieneKey = getSpecHygieneRatchetKey(diag);
     return {
       diag,
       ...(members !== undefined ? { cloneMembers: members } : {}),
       ...(contractKey !== undefined ? { contractRatchetKey: contractKey } : {}),
+      ...(specHygieneKey !== undefined ? { specHygieneRatchetKey: specHygieneKey } : {}),
     };
   });
 }
@@ -144,6 +152,7 @@ export function deserializeCachedDiags(entries: readonly CachedDiagEntry[]): rea
     const diag: Diagnostic = { ...e.diag };
     if (e.cloneMembers !== undefined) attachCloneMembers(diag, e.cloneMembers);
     if (e.contractRatchetKey !== undefined) attachContractRatchetKey(diag, e.contractRatchetKey);
+    if (e.specHygieneRatchetKey !== undefined) attachSpecHygieneRatchetKey(diag, e.specHygieneRatchetKey);
     return diag;
   });
 }
@@ -274,8 +283,10 @@ export function computeTargetHygieneCacheKey(
       for (const c of a.header.clauses) {
         if (c.kind === 'binds_schema') {
           parts.push(
-            `ts_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
+            `ts_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
           );
+        } else if (c.kind === 'binds_fn' || c.kind === 'binds_adapter') {
+          parts.push(`ts_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
         } else if (c.kind === 'owns_code') {
           parts.push(`ts_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
         } else if (c.kind === 'imports_code' || c.kind === 'imports_only') {
@@ -287,14 +298,31 @@ export function computeTargetHygieneCacheKey(
       }
     }
   }
+  const codeHygieneOn = hasAnyCodeHygieneEnabled(config.hygiene);
   if (
+    codeHygieneOn ||
     config.codegen.ts?.unused_pub === 'warn' ||
     config.codegen.ts?.unused_pub === 'error' ||
+    config.codegen.python?.unused_pub === 'warn' ||
+    config.codegen.python?.unused_pub === 'error' ||
     config.codegen.rust?.unused_pub === 'warn' ||
     config.codegen.rust?.unused_pub === 'error'
   ) {
     for (const a of program.areaOrder) {
       let areaHasPub = false;
+      if (codeHygieneOn) {
+        for (const c of a.header.clauses) {
+          if (c.kind === 'binds_schema') {
+            parts.push(
+              `hyg_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`,
+            );
+          } else if (c.kind === 'binds_fn' || c.kind === 'binds_adapter') {
+            parts.push(`hyg_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
+          } else if (c.kind === 'owns_code') {
+            parts.push(`hyg_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
+          }
+        }
+      }
       for (const d of a.spec.decls) {
         if ('isPub' in d && d.isPub === true) {
           areaHasPub = true;
@@ -303,8 +331,42 @@ export function computeTargetHygieneCacheKey(
           );
         }
       }
-      if (areaHasPub && (isPython || isRust || config.codegen.ts === undefined)) {
+      if (codeHygieneOn || (areaHasPub && (isPython || isRust || config.codegen.ts === undefined))) {
         for (const d of a.spec.decls) parts.push(formatDeclWithoutComments(d));
+      }
+    }
+  }
+  const codeIslandsOn =
+    config.hygiene.code_islands === 'warn' ||
+    config.hygiene.code_islands === 'error' ||
+    ((config.hygiene.code_strictness === 'warn' || config.hygiene.code_strictness === 'strict') &&
+      config.hygiene.code_islands !== 'off');
+  if (codeIslandsOn && workspaceRoot !== undefined) {
+    const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot);
+    const seenFilePaths = new Set(sortedFiles.map(f => f.path.replace(/^(?:\.\/)+/, '')));
+    for (const [pkgRel, pkgRaw] of [...pkgFiles.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      parts.push(`pkg_json:${pkgRel}:${pkgRaw}`);
+      try {
+        const pkg = JSON.parse(pkgRaw) as Record<string, unknown>;
+        const pkgDirRel = dirname(pkgRel) === '.' ? '' : toPosixPath(dirname(pkgRel));
+        const entryPaths: string[] = [];
+        const collectStrs = (v: unknown): void => {
+          if (typeof v === 'string') entryPaths.push(v);
+          else if (v !== null && typeof v === 'object') {
+            for (const child of Object.values(v as Record<string, unknown>)) collectStrs(child);
+          }
+        };
+        for (const field of ['main', 'module', 'types', 'typings', 'bin', 'exports']) collectStrs(pkg[field]);
+        for (const ep of [...new Set(entryPaths)].sort()) {
+          const clean = ep.replace(/^(?:\.\/)+/, '');
+          if (clean.length === 0 || clean.includes('..')) continue;
+          const wsRel = pkgDirRel === '' ? clean : pathPosix.join(pkgDirRel, clean);
+          if (seenFilePaths.has(wsRel)) continue;
+          const abs = join(workspaceRoot, wsRel);
+          if (existsSync(abs)) parts.push(`pkg_entry:${wsRel}:${readOptionalText(abs)}`);
+        }
+      } catch {
+        // Ignore malformed package.json; raw text is already hashed.
       }
     }
   }

@@ -7,6 +7,7 @@ import type { BinaryOp } from '../ast.ts';
 import { renderPatKey, wouldCaptureFreeVar } from './egraph-alpha.ts';
 import { inlineLocalPureCalls, resolveIrProjectionTarget, ruleBodyToExpr, substIrExpr } from './egraph-inline.ts';
 import {
+  canonicalizeIfNode,
   flattenConjunctNodes,
   isBoolLit,
   normalizeCrossAreaDomainNode,
@@ -57,7 +58,7 @@ function isSomeLiteralNode(n: CanonNormNode): boolean {
   return n.kind === 'node' && n.tag === 'some' && n.args.length === 1 && isSimpleLiteralLeaf(n.args[0]!);
 }
 
-function mkNot(n: CanonNormNode): CanonNormNode {
+export function mkNot(n: CanonNormNode): CanonNormNode {
   if (isBoolLit(n, true)) return BOOL_FALSE;
   if (isBoolLit(n, false)) return BOOL_TRUE;
   if (n.kind === 'un' && n.op === 'not') return n.operand;
@@ -115,7 +116,7 @@ function mkOrd(op: '<' | '<=', left: CanonNormNode, right: CanonNormNode): Canon
   return { kind: 'bin', op, left, right };
 }
 
-function mkEq(op: '==' | '!=', a: CanonNormNode, b: CanonNormNode): CanonNormNode {
+export function mkEq(op: '==' | '!=', a: CanonNormNode, b: CanonNormNode): CanonNormNode {
   const ka = normKey(a);
   const kb = normKey(b);
   if (ka === kb) return op === '==' ? BOOL_TRUE : BOOL_FALSE;
@@ -129,13 +130,13 @@ function mkEq(op: '==' | '!=', a: CanonNormNode, b: CanonNormNode): CanonNormNod
   return ka <= kb ? { kind: 'bin', op, left: a, right: b } : { kind: 'bin', op, left: b, right: a };
 }
 
-function dedupSortNodes(nodes: readonly CanonNormNode[]): CanonNormNode[] {
+export function dedupSortNodes(nodes: readonly CanonNormNode[]): CanonNormNode[] {
   const byKey = new Map<string, CanonNormNode>();
   for (const n of nodes) byKey.set(normKey(n), n);
   return [...byKey.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, n]) => n);
 }
 
-function mkMemberSet(target: CanonNormNode, members: readonly CanonNormNode[]): CanonNormNode {
+export function mkMemberSet(target: CanonNormNode, members: readonly CanonNormNode[]): CanonNormNode {
   const uniq = dedupSortNodes(members);
   if (uniq.length === 0) return BOOL_FALSE;
   if (uniq.length === 1) return mkEq('==', target, uniq[0]!);
@@ -153,7 +154,7 @@ function extractEqMember(n: CanonNormNode): { target: CanonNormNode; members: re
   return null;
 }
 
-function mkAnd(raw: readonly CanonNormNode[]): CanonNormNode {
+export function mkAnd(raw: readonly CanonNormNode[]): CanonNormNode {
   const flat: CanonNormNode[] = [];
   for (const it of raw) {
     if (isBoolLit(it, false)) return BOOL_FALSE;
@@ -169,7 +170,7 @@ function mkAnd(raw: readonly CanonNormNode[]): CanonNormNode {
   return { kind: 'assoc', op: 'and', items: uniq };
 }
 
-function mkOr(raw: readonly CanonNormNode[]): CanonNormNode {
+export function mkOr(raw: readonly CanonNormNode[]): CanonNormNode {
   const flat: CanonNormNode[] = [];
   for (const it of raw) {
     if (isBoolLit(it, true)) return BOOL_TRUE;
@@ -412,7 +413,11 @@ function toNode(
       if (isBoolLit(c, false)) return e;
       if (isBoolLit(t, true) && isBoolLit(e, false)) return c;
       if (isBoolLit(t, false) && isBoolLit(e, true)) return mkNot(c);
-      return normKey(t) === normKey(e) ? t : { kind: 'if', cond: c, thenNode: t, elseNode: e };
+      if (isBoolLit(t, false)) return mkAnd([mkNot(c), e]);
+      if (isBoolLit(t, true)) return mkOr([c, e]);
+      if (isBoolLit(e, false)) return mkAnd([c, t]);
+      if (isBoolLit(e, true)) return mkOr([mkNot(c), t]);
+      return canonicalizeIfNode(c, t, e, mkNot);
     }
     case 'let': {
       const val = rec(expr.value);

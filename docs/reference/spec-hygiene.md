@@ -190,6 +190,7 @@ Remediation: drop redundant duplicate examples or adjust inputs so each example 
 
 ## Related Documentation
 
+- [Code Hygiene](./code-hygiene.md)
 - [Diagnostic Codes](./diagnostics.md)
 - [CLI and Manifest](./cli-and-manifest.md)
 - [Spec Review Checklist](../SPEC_REVIEW.md)

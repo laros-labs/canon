@@ -40,16 +40,39 @@ export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfi
 
 export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false): boolean {
   if (skipHygiene) return false;
-  const { max_code_lines, max_test_lines, max_adapter_lines, min_clone_nodes } = config.hygiene;
+  const {
+    max_code_lines,
+    max_test_lines,
+    max_adapter_lines,
+    min_clone_nodes,
+    code_strictness,
+    policy_shadow,
+    adapter_honesty,
+    code_islands,
+    test_hygiene,
+  } = config.hygiene;
   const unusedPub = config.codegen.ts?.unused_pub;
+  const pythonUnusedPub = config.codegen.python?.unused_pub;
   const rustUnusedPub = config.codegen.rust?.unused_pub;
   return (
     max_code_lines !== undefined ||
     max_test_lines !== undefined ||
     max_adapter_lines !== undefined ||
     min_clone_nodes !== undefined ||
+    code_strictness === 'warn' ||
+    code_strictness === 'strict' ||
+    policy_shadow === 'warn' ||
+    policy_shadow === 'error' ||
+    adapter_honesty === 'warn' ||
+    adapter_honesty === 'error' ||
+    code_islands === 'warn' ||
+    code_islands === 'error' ||
+    test_hygiene === 'warn' ||
+    test_hygiene === 'error' ||
     unusedPub === 'warn' ||
     unusedPub === 'error' ||
+    pythonUnusedPub === 'warn' ||
+    pythonUnusedPub === 'error' ||
     rustUnusedPub === 'warn' ||
     rustUnusedPub === 'error' ||
     (config.codegen.ts !== undefined &&

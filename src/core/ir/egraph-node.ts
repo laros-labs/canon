@@ -101,3 +101,23 @@ export function flattenConjunctNodes(node: CanonNormNode): readonly CanonNormNod
   if (isBoolLit(node, true)) return [];
   return [node];
 }
+
+/**
+ * Canonically orients `if(c, t, e)` between `(c, t, e)` and `(mkNot(c), e, t)`
+ * so negated comparisons and De Morgan guards collapse to one normal form.
+ */
+export function canonicalizeIfNode(
+  c: CanonNormNode,
+  t: CanonNormNode,
+  e: CanonNormNode,
+  mkNotFn: (n: CanonNormNode) => CanonNormNode,
+): CanonNormNode {
+  if (normKey(t) === normKey(e)) return t;
+  const nc = mkNotFn(c);
+  const cIsNot = c.kind === 'un' && c.op === 'not';
+  const ncIsNot = nc.kind === 'un' && nc.op === 'not';
+  if (cIsNot && !ncIsNot) return { kind: 'if', cond: nc, thenNode: e, elseNode: t };
+  if (!cIsNot && ncIsNot) return { kind: 'if', cond: c, thenNode: t, elseNode: e };
+  if (normKey(nc) < normKey(c)) return { kind: 'if', cond: nc, thenNode: e, elseNode: t };
+  return { kind: 'if', cond: c, thenNode: t, elseNode: e };
+}

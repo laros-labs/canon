@@ -51,36 +51,206 @@ def collect_local_names(fn_node):
   for st in fn_node.body: walk_locals(st)
   return locals_set
 
+def _is_bool_const(n, val):
+  return isinstance(n, ast.Constant) and type(n.value) is bool and n.value is val
+
+def _negate_expr(e):
+  if isinstance(e, ast.UnaryOp) and isinstance(e.op, ast.Not):
+    return _norm_expr(e.operand)
+  if isinstance(e, ast.Compare) and len(e.ops) == 1 and len(e.comparators) == 1:
+    inv = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.Lt: ast.GtE, ast.LtE: ast.Gt, ast.Gt: ast.LtE, ast.GtE: ast.Lt, ast.Is: ast.IsNot, ast.IsNot: ast.Is, ast.In: ast.NotIn, ast.NotIn: ast.In}
+    op_t = type(e.ops[0])
+    if op_t in inv:
+      return _norm_expr(ast.Compare(left=e.left, ops=[inv[op_t]()], comparators=e.comparators))
+  if isinstance(e, ast.BoolOp) and isinstance(e.op, ast.And):
+    return _norm_expr(ast.BoolOp(op=ast.Or(), values=[_negate_expr(v) for v in e.values]))
+  if isinstance(e, ast.BoolOp) and isinstance(e.op, ast.Or):
+    return _norm_expr(ast.BoolOp(op=ast.And(), values=[_negate_expr(v) for v in e.values]))
+  return ast.UnaryOp(op=ast.Not(), operand=e)
+
+def _extract_eq_lit(node, neg):
+  if not isinstance(node, ast.Compare) or len(node.ops) != 1 or len(node.comparators) != 1: return None
+  op_t = ast.NotEq if neg else ast.Eq
+  if not isinstance(node.ops[0], op_t): return None
+  l, r = node.left, node.comparators[0]
+  if isinstance(r, ast.Constant): return (ast.dump(l), l, r)
+  if isinstance(l, ast.Constant): return (ast.dump(r), r, l)
+  return None
+
+def _is_nonempty_comp_len(node):
+  if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1): return None
+  arg = node.args[0]
+  if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "list" and len(arg.args) == 1:
+    arg = arg.args[0]
+  if isinstance(arg, (ast.ListComp, ast.GeneratorExp)) and len(arg.generators) == 1 and len(arg.generators[0].ifs) >= 1:
+    g = arg.generators[0]
+    pred = g.ifs[0] if len(g.ifs) == 1 else ast.BoolOp(op=ast.And(), values=g.ifs)
+    return ast.Call(func=ast.Name(id="any", ctx=ast.Load()), args=[ast.GeneratorExp(elt=pred, generators=[ast.comprehension(target=g.target, iter=g.iter, ifs=[], is_async=g.is_async)])], keywords=[])
+  return None
+
+def _flatten_boolop(op_t, vals):
+  out = []
+  for v in vals:
+    nv = _norm_expr(v)
+    if isinstance(nv, ast.BoolOp) and isinstance(nv.op, op_t): out.extend(nv.values)
+    else: out.append(nv)
+  return out
+
+def _norm_expr(n):
+  if n is None or not isinstance(n, ast.AST): return n
+  if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+    return _negate_expr(_norm_expr(n.operand))
+  if isinstance(n, ast.Compare) and len(n.ops) == 1 and len(n.comparators) == 1:
+    op, l, r = n.ops[0], _norm_expr(n.left), _norm_expr(n.comparators[0])
+    if isinstance(op, (ast.Eq, ast.Is)):
+      if _is_bool_const(r, True): return l
+      if _is_bool_const(l, True): return r
+      if _is_bool_const(r, False): return _negate_expr(l)
+      if _is_bool_const(l, False): return _negate_expr(r)
+    if isinstance(op, (ast.NotEq, ast.IsNot)):
+      if _is_bool_const(r, True): return _negate_expr(l)
+      if _is_bool_const(l, True): return _negate_expr(r)
+      if _is_bool_const(r, False): return l
+      if _is_bool_const(l, False): return r
+    if isinstance(op, ast.Gt) and isinstance(r, ast.Constant) and type(r.value) is int and r.value == 0:
+      any_e = _is_nonempty_comp_len(l)
+      if any_e is not None: return _norm_expr(any_e)
+    if isinstance(op, ast.Eq) and isinstance(r, ast.Constant) and type(r.value) is int and r.value == 0:
+      any_e = _is_nonempty_comp_len(l)
+      if any_e is not None: return _negate_expr(_norm_expr(any_e))
+    if isinstance(op, ast.NotEq) and isinstance(r, ast.Constant) and type(r.value) is int and r.value == 0:
+      any_e = _is_nonempty_comp_len(l)
+      if any_e is not None: return _norm_expr(any_e)
+    if isinstance(op, (ast.In, ast.NotIn)) and isinstance(r, (ast.Tuple, ast.List, ast.Set)):
+      elts = sorted((_norm_expr(e) for e in r.elts), key=ast.dump)
+      return ast.Compare(left=l, ops=[op], comparators=[ast.Set(elts=elts)])
+    if isinstance(op, ast.Gt): return ast.Compare(left=r, ops=[ast.Lt()], comparators=[l])
+    if isinstance(op, ast.GtE): return ast.Compare(left=r, ops=[ast.LtE()], comparators=[l])
+    if isinstance(op, (ast.Eq, ast.NotEq)) and ast.dump(r) < ast.dump(l):
+      return ast.Compare(left=r, ops=[op], comparators=[l])
+    return ast.Compare(left=l, ops=[op], comparators=[r])
+  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "bool" and len(n.args) == 1:
+    a0 = _norm_expr(n.args[0])
+    if isinstance(a0, ast.ListComp) and len(a0.generators) == 1 and len(a0.generators[0].ifs) >= 1:
+      g = a0.generators[0]
+      pred = g.ifs[0] if len(g.ifs) == 1 else ast.BoolOp(op=ast.And(), values=g.ifs)
+      return _norm_expr(ast.Call(func=ast.Name(id="any", ctx=ast.Load()), args=[ast.GeneratorExp(elt=pred, generators=[ast.comprehension(target=g.target, iter=g.iter, ifs=[], is_async=g.is_async)])], keywords=[]))
+  if isinstance(n, ast.BoolOp) and isinstance(n.op, (ast.Or, ast.And)):
+    is_and = isinstance(n.op, ast.And)
+    vals = _flatten_boolop(type(n.op), n.values)
+    # Collapse x == a or x == b <-> x in {a, b} (and != / and <-> not in)
+    groups, rest = {}, []
+    for v in vals:
+      hit = _extract_eq_lit(v, is_and)
+      if hit is not None:
+        tk, tgt, lit = hit
+        groups.setdefault(tk, (tgt, []))[1].append(lit)
+      else:
+        rest.append(v)
+    merged = list(rest)
+    for tgt, lits in groups.values():
+      if len(lits) >= 2:
+        uniq = list({ast.dump(x): x for x in lits}.values())
+        uniq.sort(key=ast.dump)
+        merged.append(ast.Compare(left=tgt, ops=[ast.NotIn() if is_and else ast.In()], comparators=[ast.Set(elts=uniq)]))
+      else:
+        merged.append(ast.Compare(left=tgt, ops=[ast.NotEq() if is_and else ast.Eq()], comparators=[lits[0]]))
+    merged.sort(key=ast.dump)
+    return merged[0] if len(merged) == 1 else ast.BoolOp(op=n.op, values=merged)
+  if isinstance(n, ast.IfExp):
+    return ast.IfExp(test=_norm_expr(n.test), body=_norm_expr(n.body), orelse=_norm_expr(n.orelse))
+  return n
+
+def _norm_stmts(stmts):
+  out = []
+  i = 0
+  while i < len(stmts):
+    st = stmts[i]
+    if isinstance(st, ast.If) and len(st.body) == 1 and isinstance(st.body[0], ast.Return) and st.body[0].value is not None:
+      if len(st.orelse) == 1 and isinstance(st.orelse[0], ast.Return) and st.orelse[0].value is not None:
+        out.append(ast.Return(value=_norm_expr(ast.IfExp(test=st.test, body=st.body[0].value, orelse=st.orelse[0].value))))
+        i += 1; continue
+      if not st.orelse and i + 1 < len(stmts):
+        rest = _norm_stmts(stmts[i + 1:])
+        if len(rest) == 1 and isinstance(rest[0], ast.Return) and rest[0].value is not None:
+          out.append(ast.Return(value=_norm_expr(ast.IfExp(test=st.test, body=st.body[0].value, orelse=rest[0].value))))
+          return out
+    out.append(st)
+    i += 1
+  return out
+
 def canonical_skeleton(fn_node):
   locals_set, rename_map, counter, nodes = collect_local_names(fn_node), {}, [0], [0]
   def alpha(name):
     if name not in locals_set: return name
     if name not in rename_map: rename_map[name] = "$" + str(counter[0]); counter[0] += 1
     return rename_map[name]
+  def _erased_key(x):
+    return re.sub(r"'\$\d+'", "'$_'", repr(x))
+  def _renumber_alpha(node, rm, cnt):
+    if isinstance(node, tuple):
+      if len(node) == 3 and node[0] == "Name" and isinstance(node[1], str) and node[1].startswith("$"):
+        if node[1] not in rm: rm[node[1]] = "$" + str(cnt[0]); cnt[0] += 1
+        return ("Name", rm[node[1]], node[2])
+      if len(node) == 2 and node[0] == "arg" and isinstance(node[1], str) and node[1].startswith("$"):
+        if node[1] not in rm: rm[node[1]] = "$" + str(cnt[0]); cnt[0] += 1
+        return ("arg", rm[node[1]])
+      return tuple(_renumber_alpha(x, rm, cnt) for x in node)
+    return node
   def ser(n):
     nodes[0] += 1
     if n is not fn_node and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)): return ("FN_CHILD",)
+    if isinstance(n, ast.expr): n = _norm_expr(n)
     if isinstance(n, ast.arg): return ("arg", alpha(n.arg))
     if isinstance(n, ast.Name): return ("Name", alpha(n.id), type(n.ctx).__name__)
     if isinstance(n, ast.Constant): return ("Const", type(n.value).__name__, repr(n.value))
     if isinstance(n, ast.Attribute): return ("Attr", ser(n.value), n.attr, type(n.ctx).__name__)
+    if isinstance(n, ast.BoolOp) and isinstance(n.op, (ast.And, ast.Or)):
+      items = sorted((ser(v) for v in n.values), key=_erased_key)
+      return (type(n.op).__name__, tuple(items))
+    if isinstance(n, ast.Compare) and len(n.ops) == 1 and len(n.comparators) == 1 and isinstance(n.ops[0], (ast.Eq, ast.NotEq)):
+      l_s, r_s = ser(n.left), ser(n.comparators[0])
+      pair = (l_s, r_s) if _erased_key(l_s) <= _erased_key(r_s) else (r_s, l_s)
+      return ("CmpEq", type(n.ops[0]).__name__, pair)
+    if isinstance(n, ast.Set):
+      return ("Set", tuple(sorted((ser(e) for e in n.elts), key=_erased_key)))
+    if isinstance(n, ast.If) and stmts_is_ret_chain(n):
+      return ser(ast.Return(value=if_to_expr(n)))
     parts = [type(n).__name__]
     for f, v in ast.iter_fields(n):
       if f in ("name", "decorator_list", "returns", "annotation", "type_comment", "type_params"): continue
       if isinstance(v, ast.AST): parts.append((f, ser(v)))
-      elif isinstance(v, list): parts.append((f, tuple(ser(x) if isinstance(x, ast.AST) else x for x in v)))
+      elif isinstance(v, list):
+        seq = _norm_stmts(v) if f in ("body", "orelse") else v
+        parts.append((f, tuple(ser(x) if isinstance(x, ast.AST) else x for x in seq)))
       else: parts.append((f, v))
     return tuple(parts)
-  args_s = tuple(alpha(a.arg) for a in list(fn_node.args.posonlyargs) + list(fn_node.args.args) + list(fn_node.args.kwonlyargs))
-  body_s = tuple(ser(st) for st in fn_node.body)
-  return repr((type(fn_node).__name__, args_s, body_s)), nodes[0]
+  def stmts_is_ret_chain(ifn):
+    return len(ifn.body) == 1 and isinstance(ifn.body[0], ast.Return) and ifn.body[0].value is not None and len(ifn.orelse) == 1 and ((isinstance(ifn.orelse[0], ast.Return) and ifn.orelse[0].value is not None) or (isinstance(ifn.orelse[0], ast.If) and stmts_is_ret_chain(ifn.orelse[0])))
+  def if_to_expr(ifn):
+    alt = ifn.orelse[0].value if isinstance(ifn.orelse[0], ast.Return) else if_to_expr(ifn.orelse[0])
+    return _norm_expr(ast.IfExp(test=ifn.test, body=ifn.body[0].value, orelse=alt))
+  arity = len(list(fn_node.args.posonlyargs) + list(fn_node.args.args) + list(fn_node.args.kwonlyargs))
+  body_s = _renumber_alpha(tuple(ser(st) for st in _norm_stmts(fn_node.body)), {}, [0])
+  return repr((type(fn_node).__name__, arity, body_s)), nodes[0]
 
 def extract_skeletons(fp, txt, min_nodes):
   try: tree = ast.parse(txt, filename=fp)
   except SyntaxError: return []
   out = []
   def sk_tokens(n):
+    if isinstance(n, ast.expr): n = _norm_expr(n)
     toks = [type(n).__name__]
+    if isinstance(n, (ast.If, ast.FunctionDef, ast.AsyncFunctionDef)):
+      for f, v in ast.iter_fields(n):
+        if f in ("body", "orelse") and isinstance(v, list):
+          for ch in _norm_stmts(v): toks.extend(sk_tokens(ch))
+        elif isinstance(v, ast.AST): toks.extend(sk_tokens(v))
+        elif isinstance(v, list):
+          for ch in v:
+            if ch is not n and isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)): toks.append("FN_CHILD")
+            elif isinstance(ch, ast.AST): toks.extend(sk_tokens(ch))
+      return toks
     for ch in ast.iter_child_nodes(n):
       if ch is not n and isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)): toks.append("FN_CHILD")
       else: toks.extend(sk_tokens(ch))

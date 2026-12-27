@@ -4,6 +4,25 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-27
+
+### Added
+
+- **Semantic Code Hygiene Engine (`W534`–`W537` + Semantic `W515` + 3-Target Pillar 5 Parity)**: Added `[hygiene].code_strictness` (`standard` | `warn` | `strict`), per-check overrides (`policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`), and `code_hygiene_allowlist` across **TypeScript**, **Python 3.12+**, and **Rust Edition 2024**.
+  - `W534` (`policy_shadow`): Shared pure-Core `CodeExprAst` → `CanonNormNode` e-graph matcher with structural role-signature parameter alpha-renumbering, `refined_alias` domain tracking, canonical `if` orientation, multiset `+`/`*` sorting, `byExactKey`∪`byWireKey` union, and `>= 75%` shingle drifted policy-shadow detection.
+  - `W535` (`adapter_honesty`): Oracle-echo and rule-import ban on non-`owns code` `binds_fn` files, 1-call generated-rule passthrough detection in `owns code` `binds_fn` exports, hollow adapter hook detection, bidirectional domain double-casts, and unchecked `JSON.parse`/`json.loads`/`serde_json::from_str` bypasses (single-emit, excluding built-in utility/std types).
+  - `W536` (`code_islands`): Transitive BFS liveness from package/workspace/crate entrypoints and `binds` targets (handling default/`export * as ns`/local re-exports, `__init__.py`, and Rust `pub use`), word-bounded revision-affix twins, and unfactored record field shadow twins (`>= 4` shared fields, Jaccard `>= 0.80` or containment `>= 0.85`).
+  - `W537` (`test_hygiene`): Vacuous/trivial assertion detection (incl. `.not`/`.resolves`/`.rejects`, `with raises`, `#[should_panic]`, `assert_matches!`), test-scoped `spyOn` / `mocker.spy` precision, assertion-level constant recitations on `0`-`where` equality/match/if pure laws, and per-group distinct-callee unrolled clone groups (`>= 3`).
+  - Semantic `W515` normalization and full Python & Rust Pillar 5 parity (`W518`/`E518` `unused_pub`, `W525`/`W526` honoring `contract_allowlist`, error severities, `#[cfg(test)]`, and `MatchOr` / exact `match` arm boundaries).
+- **Ratchet & Check-Cache Soundness**: Added deterministic `#2`/`#3` ordinal multiplicity keys and `deny`-error `seen*` preservation in `src/core/hygiene-ratchet.ts`, persisted `specHygieneRatchetKey` across `CachedDiagEntry` serialize/deserialize (fixing cached `canon check --ratchet` invariance), and hashed `binds_fn`/`binds_adapter`/`binds_schema`, non-`pub` decls, and workspace sub-package `package.json` files in `computeTargetHygieneCacheKey`.
+- **Self-Dogfood & Documentation**: Eliminated circular `*.rules.canon.ts` imports in `tests/dogfood-adapters/{rust-binds,rust-store-binds,rust-serde-binds,consolidation-t1-binds}.ts`, removed circular `resolve_runner_seed` from `specs/canon_targets/canon_typescript.canon`, removed redundant `task_repro_kind_exclusive`, deduped internal `W515` clones (`canon check --codegen --json` → `[]`), added `docs/reference/code-hygiene.md`, updated `docs/docs.manifest.json`, reference guides, `LLMS.md`, `README.md`, and `SKILL.md`, and synced the embedded offline docs corpus.
+
+### Fixed
+
+- Preserved raw IR node counts (`rawIrExprSize`) in `law-recitation-fold.ts` and `skeleton.ts` so algebraic folding cannot deflate node counts below non-interference slice or `min_canon_clone_nodes` thresholds.
+- Extracted zero-`typescript` `src/targets/ts/workspace-pkg-files.ts` so `dist/cli/bin.js` runs cleanly without `node_modules/typescript`.
+- Scoped TS `ast-skeleton.ts` early-return `if`→`COND` folding to `if/else` and 2-statement guard functions so multi-guard near-clone similarity stays accurate.
+
 ## [0.9.1-next4] - 2026-12-27
 
 ### Added

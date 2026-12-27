@@ -160,6 +160,10 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W531`          | Unfactored law boilerplate detected via LGG anti-unification across enum variants, actions, or refuse guards (see [Spec Hygiene](./spec-hygiene.md))     |
 | `W532`          | Oversized `example` exceeding `max_example_lines`, `max_example_steps`, or 15 pure `expect` assertions (see [Spec Hygiene](./spec-hygiene.md))          |
 | `W533`          | Redundant `example` adding zero dynamic branch/trace coverage beyond earlier examples (see [Spec Hygiene](./spec-hygiene.md))                           |
+| `W534`          | Hand-written pure function duplicates or drifted-shadows a `.canon` rule/grid across TS, Python, or Rust (opt-in via `[hygiene].code_strictness`; see [Code Hygiene](./code-hygiene.md)) |
+| `W535`          | Adapter oracle echo, hollow hook, `binds fn` passthrough, domain double cast, or unchecked JSON parse bypass (see [Code Hygiene](./code-hygiene.md)) |
+| `W536`          | Dead/test-only code export, superfluous local `export`, or revision/structural record shadow twin (see [Code Hygiene](./code-hygiene.md)) |
+| `W537`          | Vacuous or self-mocking test, exhaustively bound rule recitation, or `>= 3` unrolled test clone group (see [Code Hygiene](./code-hygiene.md)) |
 
 ## Governance and tasks
 

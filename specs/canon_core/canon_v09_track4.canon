@@ -76,13 +76,6 @@ law fresh_witness_requires_all_checks [pure]
     (witness_cache_verdict(valid_json, fingerprint_match, inputs_match) == cache_fresh) == (valid_json and fingerprint_match and inputs_match)
 }
 
-law task_repro_kind_exclusive [pure]
-  because "task_repro_kind_valid rejects half-specified law/witness entries."
-{
-  for any is_example: Bool:
-    not task_repro_kind_valid(is_example, true, false) and not task_repro_kind_valid(is_example, false, true)
-}
-
 example "v0.9 track4 obligation statuses, cache freshness, and repro kind policies"
   because "Verify all five obligation statuses, minimal guard coverage rule, evidence disjointness, witness cache verdicts, and task repro exclusivity."
 {

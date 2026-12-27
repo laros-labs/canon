@@ -29,6 +29,7 @@
         { "page": "reference/grammar", "label": "Language Grammar" },
         { "page": "reference/diagnostics", "label": "Diagnostic Codes" },
         { "page": "reference/spec-hygiene", "label": "Spec Hygiene" },
+        { "page": "reference/code-hygiene", "label": "Code Hygiene" },
         { "page": "reference/wire-codecs", "label": "Wire Codecs" },
         { "page": "reference/cli-and-manifest", "label": "CLI and Manifest" },
         { "page": "reference/task-contracts", "label": "Task Contracts" }
