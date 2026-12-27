@@ -19,6 +19,7 @@ import {
 import { compilePyExpr } from './expr.ts';
 import { compilePyPattern, type PyCompiledPattern } from './patterns-compile.ts';
 import { compilePyRefinementExpr } from './types-state.ts';
+import { canReachPyType, cyclicPyTypeKey, wrapPyCyclicFns } from './types-state-pred.ts';
 
 export { compilePyPattern, type PyCompiledPattern };
 
@@ -126,9 +127,31 @@ function joinAnd(xs: readonly (string | null)[]): string | null {
   return f.length > 0 ? `(${f.join(' and ')})` : null;
 }
 
-function compilePyLivenessExpr(valExpr: string, t: SemType, stateExpr: string, ctx: PyCompileContext): string | null {
+function compilePyLivenessExprInner(
+  valExpr: string,
+  t: SemType,
+  stateExpr: string,
+  ctx: PyCompileContext,
+  cycleDefs: Map<string, string>,
+  compilingKeys: Set<string>,
+  skipCycleWrapper = false,
+): string | null {
   if (!containsEntityType(t)) return null;
-  if (t.kind === 'refined_alias') return compilePyLivenessExpr(valExpr, t.base, stateExpr, ctx);
+  const cKey = !skipCycleWrapper ? cyclicPyTypeKey(t) : null;
+  if (cKey !== null && canReachPyType(t, t)) {
+    if (cycleDefs.has(cKey) || compilingKeys.has(cKey)) {
+      return `_fns[${JSON.stringify(cKey)}](${valExpr})`;
+    }
+    compilingKeys.add(cKey);
+    const argVar = nextPyTmp(ctx, '_lv_c');
+    const body = compilePyLivenessExprInner(argVar, t, stateExpr, ctx, cycleDefs, compilingKeys, true);
+    compilingKeys.delete(cKey);
+    if (body === null) return null;
+    cycleDefs.set(cKey, `lambda ${argVar}: ${body}`);
+    return `_fns[${JSON.stringify(cKey)}](${valExpr})`;
+  }
+  const recur = (expr: string, sub: SemType) => compilePyLivenessExprInner(expr, sub, stateExpr, ctx, cycleDefs, compilingKeys);
+  if (t.kind === 'refined_alias') return recur(valExpr, t.base);
   if (t.kind === 'entity') {
     const pool =
       t.area !== ctx.area.areaName
@@ -138,39 +161,42 @@ function compilePyLivenessExpr(valExpr: string, t: SemType, stateExpr: string, c
   }
   if (t.kind === 'option') {
     const boxed = needsBoxedOption(t.elem);
-    const sub = compilePyLivenessExpr(boxed ? `${valExpr}.value` : valExpr, t.elem, stateExpr, ctx);
+    const sub = recur(boxed ? `${valExpr}.value` : valExpr, t.elem);
     return sub === null ? null : boxed ? `(isinstance(${valExpr}, CanonNone) or ${sub})` : `(${valExpr} is None or ${sub})`;
   }
   if (t.kind === 'result') {
-    const [okS, errS] = [
-      compilePyLivenessExpr(`${valExpr}.value`, t.ok, stateExpr, ctx),
-      compilePyLivenessExpr(`${valExpr}.value`, t.err, stateExpr, ctx),
-    ];
+    const [okS, errS] = [recur(`${valExpr}.value`, t.ok), recur(`${valExpr}.value`, t.err)];
     return okS === null && errS === null ? null : `(${okS ?? 'True'} if ${valExpr}.ok else ${errS ?? 'True'})`;
   }
   if (t.kind === 'list' || t.kind === 'set') {
     const ev = nextPyTmp(ctx, '_lv');
-    const sub = compilePyLivenessExpr(ev, t.elem, stateExpr, ctx);
+    const sub = recur(ev, t.elem);
     return sub !== null ? `all(${sub} for ${ev} in ${valExpr})` : null;
   }
   if (t.kind === 'map') {
     const [kv, vv] = [nextPyTmp(ctx, '_lk'), nextPyTmp(ctx, '_lv')];
-    const cond = joinAnd([compilePyLivenessExpr(kv, t.key, stateExpr, ctx), compilePyLivenessExpr(vv, t.value, stateExpr, ctx)]);
+    const cond = joinAnd([recur(kv, t.key), recur(vv, t.value)]);
     return cond !== null ? `all(${cond} for ${kv}, ${vv} in ${valExpr})` : null;
   }
   if (t.kind === 'record')
-    return joinAnd(
-      [...t.fields.entries()].map(([fn, ft]) => compilePyLivenessExpr(`${valExpr}.${pyFieldForType(fn, t)}`, ft, stateExpr, ctx)),
-    );
-  if (t.kind === 'tuple') return joinAnd(t.elems.map((et, i) => compilePyLivenessExpr(`${valExpr}[${i}]`, et, stateExpr, ctx)));
+    return joinAnd([...t.fields.entries()].map(([fn, ft]) => recur(`${valExpr}.${pyFieldForType(fn, t)}`, ft)));
+  if (t.kind === 'tuple') return joinAnd(t.elems.map((et, i) => recur(`${valExpr}[${i}]`, et)));
   if (t.kind === 'union')
     return joinAnd(
       [...t.variants.entries()].map(([vn, ats]) => {
-        const ac = joinAnd(ats.map((at, i) => compilePyLivenessExpr(`${valExpr}.args[${i}]`, at, stateExpr, ctx)));
+        const ac = joinAnd(ats.map((at, i) => recur(`${valExpr}.args[${i}]`, at)));
         return ac !== null ? `(${ac} if ${valExpr}.kind == ${JSON.stringify(vn)} else True)` : null;
       }),
     );
   return null;
+}
+
+function compilePyLivenessExpr(valExpr: string, t: SemType, stateExpr: string, ctx: PyCompileContext): string | null {
+  if (!containsEntityType(t)) return null;
+  const cycleDefs = new Map<string, string>();
+  const compilingKeys = new Set<string>();
+  const root = compilePyLivenessExprInner(valExpr, t, stateExpr, ctx, cycleDefs, compilingKeys);
+  return root === null ? null : wrapPyCyclicFns(root, cycleDefs);
 }
 
 function canonValToPyLit(val: CanonValue, t: SemType): string | null {

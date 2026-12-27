@@ -120,7 +120,7 @@ type U = | t(${tType}) | p(${pType}) codec with { union_style: "untagged_exclusi
 }
 
 export function liveDecimalE312(dec: string, peerIsString: boolean): boolean {
-  const dMode = dec === 'dec_wire_number' ? 'number' : 'string';
+  const dMode = dec === 'wpk_number' ? 'number' : 'string';
   const pType = peerIsString ? 'String' : 'Int';
   const src = `canon 0.9
 area p

@@ -58,13 +58,13 @@ pub grid area_origin_collision_policy(existing_origin: AreaOrigin, incoming_orig
 pub grid merge_diamond_area_origin(existing_origin: AreaOrigin, incoming_origin: AreaOrigin) -> AreaOrigin
   because "Diamond deduplication joins AreaOrigin values with lattice order area_transitive_dep < area_direct_dep < area_local."
 {
-  | existing_origin     | incoming_origin     | => merged              |
+  | existing_origin                      | incoming_origin     | => merged              |
   | area_local                           | _                   | => area_local          |
   | area_direct_dep, area_transitive_dep | area_local          | => area_local          |
-  | area_direct_dep     | area_direct_dep     | => area_direct_dep     |
-  | area_direct_dep     | area_transitive_dep | => area_direct_dep     |
-  | area_transitive_dep | area_direct_dep     | => area_direct_dep     |
-  | area_transitive_dep | area_transitive_dep | => area_transitive_dep |
+  | area_direct_dep                      | area_direct_dep     | => area_direct_dep     |
+  | area_direct_dep                      | area_transitive_dep | => area_direct_dep     |
+  | area_transitive_dep                  | area_direct_dep     | => area_direct_dep     |
+  | area_transitive_dep                  | area_transitive_dep | => area_transitive_dep |
 }
 
 pub record ExternalAreaObligations {
@@ -96,20 +96,6 @@ law merge_diamond_area_origin_algebraic [pure]
 {
   for any a: AreaOrigin, b: AreaOrigin:
     merge_diamond_area_origin(a, b) == merge_diamond_area_origin(b, a) and merge_diamond_area_origin(a, a) == a
-}
-
-law cross_package_read_only_enforced [pure]
-  because "Any cross-package reads clause, transitive-only import, private symbol, or stateful surface is rejected."
-{
-  for any s: DepSymbolSurface:
-    cross_package_import_policy(area_local, area_direct_dep, false, true, s) == dep_reject_reads_clause and cross_package_import_policy(area_local, area_transitive_dep, false, false, s) == dep_reject_transitive_not_direct and cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_private) == dep_reject_private_symbol and cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_stateful_type) == dep_reject_stateful_surface and cross_package_import_policy(area_local, area_direct_dep, false, false, dep_sym_stateful_callable) == dep_reject_stateful_surface
-}
-
-law external_areas_skip_all_consumer_obligations [pure]
-  because "External dependency areas have all six consumer-side obligations disabled while local areas have all six enabled."
-{
-  for any o: AreaOrigin:
-    (area_obligations_for_origin(o).emit_codegen == (o == area_local)) and (area_obligations_for_origin(o).check_binds == (o == area_local)) and (area_obligations_for_origin(o).check_unused_pub == (o == area_local)) and (area_obligations_for_origin(o).check_hygiene == (o == area_local)) and (area_obligations_for_origin(o).run_tests_and_examples == (o == area_local)) and (area_obligations_for_origin(o).format_files == (o == area_local))
 }
 
 law live_validate_dep_manifest_entry_matches [pure]

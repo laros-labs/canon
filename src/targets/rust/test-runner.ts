@@ -328,7 +328,7 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
   }
 
   const obligationOutcomes: ObligationOutcome[] = coverage.map(c => {
-    const matched = extractedObligations.find(o => o.id === c.id || o.law === c.law);
+    const matched = extractedObligations.find(o => o.id === c.id) ?? extractedObligations.find(o => o.law === c.law);
     return {
       obligationId: matched?.id ?? c.id,
       area: area.areaName,

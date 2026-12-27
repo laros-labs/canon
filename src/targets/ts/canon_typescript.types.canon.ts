@@ -84,11 +84,6 @@ export const MEMBER_ARRAY_VERDICT_MEMBERS: readonly ["array_replace_suggested", 
 export function decodeMemberArrayVerdict(raw: unknown): DecodeResult<MemberArrayVerdict> { return _runDecoder(_dec_MemberArrayVerdict, raw); }
 export function assertMemberArrayVerdict(raw: unknown): MemberArrayVerdict { return _runAsserter("MemberArrayVerdict", decodeMemberArrayVerdict, raw); }
 
-export type ContractCloneMode = "clone_mode_off" | "clone_mode_warn" | "clone_mode_error";
-export const CONTRACT_CLONE_MODE_MEMBERS: readonly ["clone_mode_off", "clone_mode_warn", "clone_mode_error"] = /* @__PURE__ */ Object.freeze(["clone_mode_off", "clone_mode_warn", "clone_mode_error"] as const);
-export function decodeContractCloneMode(raw: unknown): DecodeResult<ContractCloneMode> { return _runDecoder(_dec_ContractCloneMode, raw); }
-export function assertContractCloneMode(raw: unknown): ContractCloneMode { return _runAsserter("ContractCloneMode", decodeContractCloneMode, raw); }
-
 export type ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
 export const CONTRACT_CLONE_SEVERITY_MEMBERS: readonly ["sev_skip", "sev_warn", "sev_error"] = /* @__PURE__ */ Object.freeze(["sev_skip", "sev_warn", "sev_error"] as const);
 export function decodeContractCloneSeverity(raw: unknown): DecodeResult<ContractCloneSeverity> { return _runDecoder(_dec_ContractCloneSeverity, raw); }
@@ -139,11 +134,6 @@ export const TS_READONLY_PLACEMENT_MEMBERS: readonly ["ts_ro_emit", "ts_ro_omit"
 export function decodeTsReadonlyPlacement(raw: unknown): DecodeResult<TsReadonlyPlacement> { return _runDecoder(_dec_TsReadonlyPlacement, raw); }
 export function assertTsReadonlyPlacement(raw: unknown): TsReadonlyPlacement { return _runAsserter("TsReadonlyPlacement", decodeTsReadonlyPlacement, raw); }
 
-export type ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
-export const ZOD_OPTION_MODE_MEMBERS: readonly ["zod_opt_null", "zod_opt_omit", "zod_opt_undefined", "zod_opt_nullish"] = /* @__PURE__ */ Object.freeze(["zod_opt_null", "zod_opt_omit", "zod_opt_undefined", "zod_opt_nullish"] as const);
-export function decodeZodOptionMode(raw: unknown): DecodeResult<ZodOptionMode> { return _runDecoder(_dec_ZodOptionMode, raw); }
-export function assertZodOptionMode(raw: unknown): ZodOptionMode { return _runAsserter("ZodOptionMode", decodeZodOptionMode, raw); }
-
 export type ZodOptionCombinator = "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish";
 export const ZOD_OPTION_COMBINATOR_MEMBERS: readonly ["zod_nullable", "zod_exact_optional", "zod_optional", "zod_nullish"] = /* @__PURE__ */ Object.freeze(["zod_nullable", "zod_exact_optional", "zod_optional", "zod_nullish"] as const);
 export function decodeZodOptionCombinator(raw: unknown): DecodeResult<ZodOptionCombinator> { return _runDecoder(_dec_ZodOptionCombinator, raw); }
@@ -171,7 +161,6 @@ type _O_InternalExportAction = "export_internal" | "keep_private" | "prune_inter
 type _O_GridLoweringMode = "grid_decision_tree" | "grid_flat_if";
 type _O_ArrayOrderMatch = "arr_exact_ordered" | "arr_exact_reordered" | "arr_has_duplicates" | "arr_partial_or_superset" | "arr_no_match";
 type _O_MemberArrayVerdict = "array_replace_suggested" | "array_advisory" | "array_allowlisted" | "array_ignored";
-type _O_ContractCloneMode = "clone_mode_off" | "clone_mode_warn" | "clone_mode_error";
 type _O_ContractCloneSeverity = "sev_skip" | "sev_warn" | "sev_error";
 type _O_ContractMatchKind = "match_none" | "match_proper_subset" | "match_exact_set" | "match_exact_ordered";
 type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" | "candidate_ignored";
@@ -182,7 +171,6 @@ export type _O_ZodUnionCombinator = "zod_never" | "zod_single" | "zod_xor" | "zo
 type _O_WhereMetaShape = "meta_none" | "meta_set_unique_items" | "meta_dependent_required" | "meta_mutual_exclusion" | "meta_at_least_one_of" | "meta_forbidden_literal" | "meta_if_then";
 type _O_RecordRestVerdict = "rest_ok" | "rest_reject_multiple" | "rest_reject_non_string_key" | "rest_reject_fixed_collision";
 type _O_TsReadonlyPlacement = "ts_ro_emit" | "ts_ro_omit";
-type _O_ZodOptionMode = "zod_opt_null" | "zod_opt_omit" | "zod_opt_undefined" | "zod_opt_nullish";
 type _O_ZodOptionCombinator = "zod_nullable" | "zod_exact_optional" | "zod_optional" | "zod_nullish";
 type _O_RefinementLowerMode = "lower_structural" | "lower_custom_check";
 const _mapTo_EnumLikeKind: Readonly<Record<string, _O_EnumLikeKind>> = { enum_like_enum: "enum_like_enum", enum_like_subset: "enum_like_subset", enum_like_lattice: "enum_like_lattice" };
@@ -216,8 +204,6 @@ const _mapTo_ArrayOrderMatch: Readonly<Record<string, _O_ArrayOrderMatch>> = { a
 function _dec_ArrayOrderMatch(raw: unknown, path: string, errs: DecodeError[]): ArrayOrderMatch { return _dEnum(raw, path, errs, _mapTo_ArrayOrderMatch, ARRAY_ORDER_MATCH_MEMBERS, "ArrayOrderMatch") as ArrayOrderMatch; }
 const _mapTo_MemberArrayVerdict: Readonly<Record<string, _O_MemberArrayVerdict>> = { array_replace_suggested: "array_replace_suggested", array_advisory: "array_advisory", array_allowlisted: "array_allowlisted", array_ignored: "array_ignored" };
 function _dec_MemberArrayVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberArrayVerdict { return _dEnum(raw, path, errs, _mapTo_MemberArrayVerdict, MEMBER_ARRAY_VERDICT_MEMBERS, "MemberArrayVerdict") as MemberArrayVerdict; }
-const _mapTo_ContractCloneMode: Readonly<Record<string, _O_ContractCloneMode>> = { clone_mode_off: "clone_mode_off", clone_mode_warn: "clone_mode_warn", clone_mode_error: "clone_mode_error" };
-function _dec_ContractCloneMode(raw: unknown, path: string, errs: DecodeError[]): ContractCloneMode { return _dEnum(raw, path, errs, _mapTo_ContractCloneMode, CONTRACT_CLONE_MODE_MEMBERS, "ContractCloneMode") as ContractCloneMode; }
 const _mapTo_ContractCloneSeverity: Readonly<Record<string, _O_ContractCloneSeverity>> = { sev_skip: "sev_skip", sev_warn: "sev_warn", sev_error: "sev_error" };
 function _dec_ContractCloneSeverity(raw: unknown, path: string, errs: DecodeError[]): ContractCloneSeverity { return _dEnum(raw, path, errs, _mapTo_ContractCloneSeverity, CONTRACT_CLONE_SEVERITY_MEMBERS, "ContractCloneSeverity") as ContractCloneSeverity; }
 const _mapTo_ContractMatchKind: Readonly<Record<string, _O_ContractMatchKind>> = { match_none: "match_none", match_proper_subset: "match_proper_subset", match_exact_set: "match_exact_set", match_exact_ordered: "match_exact_ordered" };
@@ -238,8 +224,6 @@ const _mapTo_RecordRestVerdict: Readonly<Record<string, _O_RecordRestVerdict>> =
 function _dec_RecordRestVerdict(raw: unknown, path: string, errs: DecodeError[]): RecordRestVerdict { return _dEnum(raw, path, errs, _mapTo_RecordRestVerdict, RECORD_REST_VERDICT_MEMBERS, "RecordRestVerdict") as RecordRestVerdict; }
 const _mapTo_TsReadonlyPlacement: Readonly<Record<string, _O_TsReadonlyPlacement>> = { ts_ro_emit: "ts_ro_emit", ts_ro_omit: "ts_ro_omit" };
 function _dec_TsReadonlyPlacement(raw: unknown, path: string, errs: DecodeError[]): TsReadonlyPlacement { return _dEnum(raw, path, errs, _mapTo_TsReadonlyPlacement, TS_READONLY_PLACEMENT_MEMBERS, "TsReadonlyPlacement") as TsReadonlyPlacement; }
-const _mapTo_ZodOptionMode: Readonly<Record<string, _O_ZodOptionMode>> = { zod_opt_null: "zod_opt_null", zod_opt_omit: "zod_opt_omit", zod_opt_undefined: "zod_opt_undefined", zod_opt_nullish: "zod_opt_nullish" };
-function _dec_ZodOptionMode(raw: unknown, path: string, errs: DecodeError[]): ZodOptionMode { return _dEnum(raw, path, errs, _mapTo_ZodOptionMode, ZOD_OPTION_MODE_MEMBERS, "ZodOptionMode") as ZodOptionMode; }
 const _mapTo_ZodOptionCombinator: Readonly<Record<string, _O_ZodOptionCombinator>> = { zod_nullable: "zod_nullable", zod_exact_optional: "zod_exact_optional", zod_optional: "zod_optional", zod_nullish: "zod_nullish" };
 function _dec_ZodOptionCombinator(raw: unknown, path: string, errs: DecodeError[]): ZodOptionCombinator { return _dEnum(raw, path, errs, _mapTo_ZodOptionCombinator, ZOD_OPTION_COMBINATOR_MEMBERS, "ZodOptionCombinator") as ZodOptionCombinator; }
 const _mapTo_RefinementLowerMode: Readonly<Record<string, _O_RefinementLowerMode>> = { lower_structural: "lower_structural", lower_custom_check: "lower_custom_check" };

@@ -12,7 +12,7 @@ import { wireKeyRequired } from '../../../core/canon_core.rules.canon.ts';
 import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import type { CanonValue } from '../../../core/eval/values.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
-import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
+import { typeKey, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import type { ClosedDefaultEntry } from '../../../core/ir/plan-types.ts';
 import { findClosedDefault } from '../../../core/ir/wire-plan/defaults.ts';
 import { toWireOptionMode } from '../../../core/ir/wire-plan/shape.ts';
@@ -21,15 +21,22 @@ import { rsCatchallRestPolicy } from '../canon_rust.rules.canon.ts';
 import { collectRustMaxDepthByKey, emitRustDepthGuardFn } from './app-codec-depth.ts';
 import { emitDecodeExpr, emitEncodeExpr } from './app-codec-expr.ts';
 import { emitRustUnionWireCodec } from './app-codec-union.ts';
-import { escapeRustIdent, rsCodecStem, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
+import { escapeRustIdent, rsCodecStem, rsPascalName, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
 import { typeHasRustWfValidator } from './refinements.ts';
-import { resolveRsIntType, rsType, rsVariantName } from './types-state.ts';
+import { resolveRsIntType, needsBoxForEdge, rsType, rsVariantName } from './types-state.ts';
 
 export { emitDecodeExpr, emitEncodeExpr };
 
-function renderCanonValueExpr(v: CanonValue, t: SemType, ctx: RsCompileContext, opts: CodecOptions): string | undefined {
+function renderCanonValueExpr(
+  v: CanonValue,
+  t: SemType,
+  ctx: RsCompileContext,
+  opts: CodecOptions,
+  ownerKey?: string,
+): string | undefined {
   const intTy = resolveRsIntType(opts);
   const u = unwrapType(t);
+  const wrapBox = (inner: string): string => (needsBoxForEdge(ctx, ownerKey, t) ? `Box::new(${inner})` : inner);
   switch (v.kind) {
     case 'bool': return v.value ? 'true' : 'false';
     case 'int': return `${v.value.toString()}${intTy}`;
@@ -44,35 +51,119 @@ function renderCanonValueExpr(v: CanonValue, t: SemType, ctx: RsCompileContext, 
     case 'duration':
       useRuntime(ctx, 'CanonDuration');
       return `CanonDuration { total_millis: ${v.ticks.toString()}i128 }`;
+    case 'interval':
+      if (u.kind === 'interval') {
+        useRuntime(ctx, 'CanonInterval');
+        const lo = renderCanonValueExpr(v.start, u.elem, ctx, opts, ownerKey);
+        const hi = renderCanonValueExpr(v.end, u.elem, ctx, opts, ownerKey);
+        return lo !== undefined && hi !== undefined ? `CanonInterval::new(${lo}, ${hi})?` : undefined;
+      }
+      return undefined;
     case 'enum':
     case 'lattice':
       if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
-        const rsEnum = ctx.rsNameByKey.get(`${u.area}::${u.name}`) ?? u.name;
+        const area = u.kind === 'subset' ? u.parentEnum.area : u.area;
+        const name = u.kind === 'subset' ? u.parentEnum.name : u.name;
+        const rsEnum = ctx.rsNameByKey.get(`${area}::${name}`) ?? name;
         return `${rsEnum}::${rsVariantName(v.member, new Set<string>())}`;
       }
       return undefined;
     case 'option':
       if (v.value === null) return 'None';
       if (u.kind === 'option') {
-        const inner = renderCanonValueExpr(v.value, u.elem, ctx, opts);
+        const inner = renderCanonValueExpr(v.value, u.elem, ctx, opts, ownerKey);
         return inner !== undefined ? `Some(${inner})` : undefined;
+      }
+      return undefined;
+    case 'result':
+      if (u.kind === 'result') {
+        const inner = renderCanonValueExpr(v.value, v.ok ? u.ok : u.err, ctx, opts, ownerKey);
+        return inner !== undefined ? (v.ok ? `Ok(${inner})` : `Err(${inner})`) : undefined;
+      }
+      return undefined;
+    case 'tuple':
+      if (u.kind === 'tuple' && v.elements.length === u.elems.length) {
+        const els = v.elements.map((el, i) => renderCanonValueExpr(el, u.elems[i]!, ctx, opts, ownerKey));
+        if (els.some(e => e === undefined)) return undefined;
+        return els.length === 1 ? `(${els[0]!},)` : `(${els.join(', ')})`;
       }
       return undefined;
     case 'list':
       if (u.kind === 'list') {
-        const els = v.elements.map(el => renderCanonValueExpr(el, u.elem, ctx, opts));
+        const els = v.elements.map(el => renderCanonValueExpr(el, u.elem, ctx, opts, ownerKey));
         return els.every(e => e !== undefined) ? `vec![${els.join(', ')}]` : undefined;
       }
       return undefined;
     case 'set':
       if (u.kind === 'set') {
         if (v.elements.length === 0) return 'BTreeSet::new()';
-        const els = v.elements.map(el => renderCanonValueExpr(el, u.elem, ctx, opts));
+        const els = v.elements.map(el => renderCanonValueExpr(el, u.elem, ctx, opts, ownerKey));
         return els.every(e => e !== undefined) ? `BTreeSet::from([${els.join(', ')}])` : undefined;
       }
       return undefined;
     case 'map':
-      return v.entries.length === 0 ? 'BTreeMap::new()' : undefined;
+      if (v.entries.length === 0) return 'BTreeMap::new()';
+      if (u.kind === 'map') {
+        const pairs = v.entries.map(({ key, value }) => {
+          const k = renderCanonValueExpr(key, u.key, ctx, opts, ownerKey);
+          const val = renderCanonValueExpr(value, u.value, ctx, opts, ownerKey);
+          return k !== undefined && val !== undefined ? `(${k}, ${val})` : undefined;
+        });
+        return pairs.every(p => p !== undefined) ? `BTreeMap::from([${pairs.join(', ')}])` : undefined;
+      }
+      return undefined;
+    case 'record':
+      if (u.kind === 'record' && u.name !== undefined) {
+        const rKey = typeKey(u.area ?? ctx.areaName, u.name);
+        const rsRec = ctx.rsNameByKey.get(rKey) ?? rsPascalName(u.name);
+        const inits: string[] = [];
+        const valByName = new Map(v.fields.map(f => [f.name, f.value]));
+        for (const [fn, ft] of u.fields) {
+          if (u.restField !== undefined && fn === u.restField.name) {
+            const rv = valByName.get(fn);
+            const restExpr = rv !== undefined ? renderCanonValueExpr(rv, ft, ctx, opts, rKey) : 'BTreeMap::new()';
+            if (restExpr === undefined) return undefined;
+            inits.push(`${rsSnakeName(fn)}: ${restExpr}`);
+            continue;
+          }
+          const fv = valByName.get(fn);
+          if (fv === undefined) return undefined;
+          const fe = renderCanonValueExpr(fv, ft, ctx, opts, rKey);
+          if (fe === undefined) return undefined;
+          inits.push(`${rsSnakeName(fn)}: ${fe}`);
+        }
+        return wrapBox(`${rsRec} { ${inits.join(', ')} }`);
+      }
+      return undefined;
+    case 'union':
+      if (u.kind === 'union') {
+        const uKey = typeKey(u.area, u.name);
+        const rsUnion = ctx.rsNameByKey.get(uKey) ?? rsPascalName(u.name);
+        const usedVars = new Set<string>();
+        let rv: string | undefined;
+        for (const vn of u.variants.keys()) {
+          const cand = rsVariantName(vn, usedVars);
+          if (vn === v.variant) { rv = cand; break; }
+        }
+        if (rv === undefined) return undefined;
+        const named = u.namedVariants?.get(v.variant);
+        if (named !== undefined && named.length > 0) {
+          if (v.args.length !== named.length) return undefined;
+          const inits = named.map((nf, i) => {
+            const fe = renderCanonValueExpr(v.args[i]!, nf.type, ctx, opts, uKey);
+            return fe !== undefined ? `${rsSnakeName(nf.name)}: ${fe}` : undefined;
+          });
+          if (inits.some(x => x === undefined)) return undefined;
+          return wrapBox(`${rsUnion}::${rv} { ${inits.join(', ')} }`);
+        }
+        const pos = u.variants.get(v.variant);
+        if (pos === undefined || v.args.length !== pos.length) return undefined;
+        if (pos.length === 0) return wrapBox(`${rsUnion}::${rv}`);
+        const argExprs = pos.map((pt, i) => renderCanonValueExpr(v.args[i]!, pt, ctx, opts, uKey));
+        if (argExprs.some(x => x === undefined)) return undefined;
+        return wrapBox(`${rsUnion}::${rv}(${argExprs.join(', ')})`);
+      }
+      return undefined;
     default:
       return undefined;
   }
@@ -109,7 +200,7 @@ export function emitRustWireCodecs(
       const hasWf = typeHasRustWfValidator(td);
       lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
       lines.push(`    let _val = ${emitDecodeExpr(td.semType.base, 'w', 'path', ctx, opts, td.key)};`);
-      if (hasWf) lines.push(`    wf_${stem}(&_val)?;`);
+      if (hasWf) lines.push(`    wf_${stem}_at(&_val, path)?;`);
       lines.push('    Ok(_val)', '}');
       lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { ${emitEncodeExpr(td.semType.base, 'v', ctx, opts)} }`, '');
       continue;
@@ -123,7 +214,24 @@ export function emitRustWireCodecs(
       continue;
     }
 
-    if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+    if (u.kind === 'subset') {
+      const parentRsName = ctx.rsNameByKey.get(typeKey(u.parentEnum.area, u.parentEnum.name)) ?? rsPascalName(u.parentEnum.name);
+      const upper = rsCodecStem(ctx, td.areaName, td.origName).toUpperCase();
+      if (u.intValues !== undefined) {
+        lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+        lines.push(`    match w { WireValue::Int(n) => ${ctx.intType}::try_from(*n).ok().and_then(${parentRsName}::try_from_int).filter(|_v| ${upper}_MEMBERS.contains(_v)).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("value {n} is not in subset ${td.origName}"))), _ => Err(DecodeError::new(path, "expected_int", "expected strict integer for enum subset")) }`);
+        lines.push('}');
+        lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Int(v.value_of() as i128) }`, '');
+      } else {
+        lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+        lines.push(`    match w { WireValue::Str(s) => ${parentRsName}::from_wire_str(s).filter(|_v| ${upper}_MEMBERS.contains(_v)).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("variant {s} is not in subset ${td.origName}"))), _ => Err(DecodeError::new(path, "expected_string", "expected string for enum subset")) }`);
+        lines.push('}');
+        lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.as_wire_str().to_string()) }`, '');
+      }
+      continue;
+    }
+
+    if (u.kind === 'enum' || u.kind === 'lattice') {
       if (u.kind === 'enum' && u.intValues !== undefined) {
         lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
         lines.push(`    match w { WireValue::Int(n) => ${ctx.intType}::try_from(*n).ok().and_then(${rsName}::try_from_int).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("unknown int enum value {n}"))), _ => Err(DecodeError::new(path, "expected_int", "expected strict integer for int enum")) }`);
@@ -218,14 +326,24 @@ export function emitRustWireCodecs(
       }
       lines.push('    };');
       if (typeHasRustWfValidator(td)) {
-        lines.push(`    wf_${stem}(&_rec)?;`);
+        lines.push(`    wf_${stem}_at(&_rec, path)?;`);
       }
       lines.push('    Ok(_rec)', '}');
       lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue {`);
       lines.push('    let mut _entries: Vec<(String, WireValue)> = Vec::new();');
       for (const [fname, ftype] of fields) {
         const rustF = rsSnakeName(fname);
-        lines.push(`    _entries.push((${rsStrLit(resolveWireFieldName(fname, opts))}.to_string(), ${emitEncodeExpr(ftype, `&v.${rustF}`, ctx, opts)}));`);
+        const wk = resolveWireFieldName(fname, opts);
+        const uf = unwrapType(ftype);
+        const isOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
+        const optMode = isOpt ? resolveFieldOptionMode(fname, wk, opts) : (opts.option ?? 'null');
+        if (isOpt && (optMode === 'omit' || optMode === 'undefined')) {
+          const encInner = emitEncodeExpr(uf.elem, '_inner', ctx, { ...opts, option: optMode });
+          lines.push(`    if let Some(_inner) = &v.${rustF} { _entries.push((${rsStrLit(wk)}.to_string(), ${encInner})); }`);
+        } else {
+          const fOpts = isOpt ? { ...opts, option: optMode } : opts;
+          lines.push(`    _entries.push((${rsStrLit(wk)}.to_string(), ${emitEncodeExpr(ftype, `&v.${rustF}`, ctx, fOpts)}));`);
+        }
       }
       if (u.restField !== undefined) {
         const rawRest = rsSnakeName(u.restField.name);
@@ -247,7 +365,7 @@ export function emitRustWireCodecs(
       const hasWf = typeHasRustWfValidator(td);
       lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
       lines.push(`    let _val = ${emitDecodeExpr(td.semType, 'w', 'path', ctx, opts, td.key)};`);
-      if (hasWf) lines.push(`    wf_${stem}(&_val)?;`);
+      if (hasWf) lines.push(`    wf_${stem}_at(&_val, path)?;`);
       lines.push('    Ok(_val)', '}');
       lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { ${emitEncodeExpr(td.semType, 'v', ctx, opts)} }`, '');
     }

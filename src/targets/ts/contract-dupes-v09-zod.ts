@@ -4,7 +4,7 @@
 
 import ts from 'typescript';
 import type { Diagnostic } from '../../core/diagnostics.ts';
-import type { ContractCloneMode } from './canon_typescript.types.canon.ts';
+import type { UnusedPubMode } from './canon_typescript.types.canon.ts';
 import type { V09ContractMetaIndex } from './contract-dupes-v09-index.ts';
 import { contractNameAffinity, DEFAULT_CONTRACT_MIN_MEMBERS, membershipKey, type GeneratedFiniteContract } from './contract-index.ts';
 
@@ -51,7 +51,7 @@ export interface ZodDupeCheckCallbacks {
     targetKey: string,
     area: string,
     message: string,
-    mode: ContractCloneMode,
+    mode: UnusedPubMode,
     isAdvisory: boolean,
   ) => void;
 }
@@ -91,11 +91,11 @@ function scanObjectInlineZodEnums(
   sf: ts.SourceFile,
   v09: V09ContractMetaIndex,
   allow: ReadonlySet<string>,
-  memberMode: ContractCloneMode,
+  memberMode: UnusedPubMode,
   diags: Diagnostic[],
   cb: ZodDupeCheckCallbacks,
 ): void {
-  if (memberMode === 'clone_mode_off') return;
+  if (memberMode === 'unused_pub_off') return;
   for (const prop of obj.properties) {
     if (!ts.isPropertyAssignment(prop)) continue;
     const propName = cb.isPropertyNameText(prop.name);
@@ -172,14 +172,14 @@ export function checkZodInitializer(
   sf: ts.SourceFile,
   v09: V09ContractMetaIndex,
   allow: ReadonlySet<string>,
-  typeMode: ContractCloneMode,
-  memberMode: ContractCloneMode,
+  typeMode: UnusedPubMode,
+  memberMode: UnusedPubMode,
   diags: Diagnostic[],
   cb: ZodDupeCheckCallbacks,
 ): boolean {
   const zObj = cb.isZodCall(init, 'object');
   if (zObj !== null && zObj.arguments[0] !== undefined && ts.isObjectLiteralExpression(zObj.arguments[0])) {
-    if (typeMode !== 'clone_mode_off') {
+    if (typeMode !== 'unused_pub_off') {
       const keys = zObj.arguments[0].properties
         .filter(ts.isPropertyAssignment)
         .map(p => cb.isPropertyNameText(p.name))
@@ -207,7 +207,7 @@ export function checkZodInitializer(
   }
   const zEnum = cb.isZodCall(init, 'enum');
   if (zEnum !== null && zEnum.arguments[0] !== undefined && ts.isArrayLiteralExpression(zEnum.arguments[0])) {
-    if (typeMode !== 'clone_mode_off') {
+    if (typeMode !== 'unused_pub_off') {
       const vals = extractStrictStringLiterals(zEnum.arguments[0], cb.getStringLiteralText);
       if (vals !== null) {
         const matches = v09.finiteByMembership.get(membershipKey(vals)) ?? [];
@@ -236,7 +236,7 @@ export function checkZodInitializer(
   }
   const zDisc = cb.isZodCall(init, 'discriminatedUnion');
   if (zDisc !== null && zDisc.arguments.length >= 2) {
-    if (typeMode !== 'clone_mode_off') {
+    if (typeMode !== 'unused_pub_off') {
       const tagField = cb.getStringLiteralText(zDisc.arguments[0]!);
       const arr = zDisc.arguments[1]!;
       if (tagField !== null && ts.isArrayLiteralExpression(arr)) {

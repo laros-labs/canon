@@ -5,7 +5,7 @@
  */
 
 import { validateDepManifestEntry } from './canon_core.rules.canon.ts';
-import type { DepManifestEntryKind } from './canon_core.types.canon.ts';
+import type { DepManifestEntryKind, DepManifestEntryVerdict } from './canon_core.types.canon.ts';
 import { asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
 
@@ -44,13 +44,11 @@ function normalizeSpecsDir(specsDir: string): string {
   return norm.length === 0 ? '.' : norm;
 }
 
-function assertVerdict(
+function unwrapDepEntryVerdict(
   key: string,
-  kind: DepManifestEntryKind,
-  keyNonEmpty: boolean,
+  verdict: DepManifestEntryVerdict,
   detail?: string,
 ): 'dep_entry_ok_package' | 'dep_entry_ok_path' {
-  const verdict = validateDepManifestEntry(kind, keyNonEmpty);
   switch (verdict) {
     case 'dep_entry_ok_package':
     case 'dep_entry_ok_path':
@@ -69,6 +67,15 @@ function assertVerdict(
           `Invalid "dependencies.${key}.specs_dir": expected a safe relative path without leading slash, Windows drive, or ".." traversal.`,
       );
   }
+}
+
+function assertVerdict(
+  key: string,
+  kind: DepManifestEntryKind,
+  keyNonEmpty: boolean,
+  detail?: string,
+): 'dep_entry_ok_package' | 'dep_entry_ok_path' {
+  return unwrapDepEntryVerdict(key, validateDepManifestEntry(kind, keyNonEmpty), detail);
 }
 
 /** Parses and validates `[dependencies]` from a `canon.toml` manifest document. */

@@ -6,7 +6,7 @@ import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext, TargetReuseContext } from '../../core/target.ts';
 import { boundaryRuleApplies, tsContractCloneSeverity, tsMemberArrayVerdict } from './canon_typescript.rules.canon.ts';
-import type { ArrayOrderMatch, ContractCloneMode } from './canon_typescript.types.canon.ts';
+import type { ArrayOrderMatch, UnusedPubMode } from './canon_typescript.types.canon.ts';
 import { extractFileContractCandidates, type ExtractedLiteralType, type ExtractedMemberArray } from './contract-dupes-extract.ts';
 import { buildV09ContractMetaIndex, checkFileV09ContractDuplicates, isGeneratedV09Suffix } from './contract-dupes-v09.ts';
 import { buildTsContractAllowlist, buildTsGeneratedContractIndex, suggestContractImport } from './contract-index-ts.ts';
@@ -41,10 +41,10 @@ const POLICY_WORDS = new Set([
   'supported',
 ]);
 
-function toSpecCloneMode(mode: HygieneCloneMode | undefined): ContractCloneMode {
-  if (mode === 'off') return 'clone_mode_off';
-  if (mode === 'error') return 'clone_mode_error';
-  return 'clone_mode_warn';
+function toSpecCloneMode(mode: HygieneCloneMode | undefined): UnusedPubMode {
+  if (mode === 'off') return 'unused_pub_off';
+  if (mode === 'error') return 'unused_pub_error';
+  return 'unused_pub_warn';
 }
 
 function isPolicyShapedName(name: string): boolean {
@@ -214,7 +214,7 @@ function checkTypeCandidate(
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
   barrelRuleDirs: readonly BarrelRuleDirs[],
-  typeMode: ContractCloneMode,
+  typeMode: UnusedPubMode,
   diags: Diagnostic[],
 ): void {
   const lookup = lookupContractsByMembers(index, decl.members, false, decl.name);
@@ -245,7 +245,7 @@ function checkArrayCandidate(
   ownedFolders: OwnedFoldersInfo,
   ctx: TargetAnalysisContext,
   barrelRuleDirs: readonly BarrelRuleDirs[],
-  memberMode: ContractCloneMode,
+  memberMode: UnusedPubMode,
   diags: Diagnostic[],
 ): void {
   const hasDup = new Set(arr.elements).size !== arr.elements.length;
@@ -304,7 +304,7 @@ export function analyzeTsContractDuplicates(
   if (tsAppCfg === undefined && !tsCfg?.features?.includes('zod')) return;
   const typeMode = toSpecCloneMode(ctx.config.hygiene.generated_type_clones);
   const memberMode = toSpecCloneMode(ctx.config.hygiene.generated_member_clones);
-  if (typeMode === 'clone_mode_off' && memberMode === 'clone_mode_off') return;
+  if (typeMode === 'unused_pub_off' && memberMode === 'unused_pub_off') return;
 
   const index = buildTsGeneratedContractIndex(ctx.program, ctx.config);
   const v09Index = buildV09ContractMetaIndex(ctx.program, ctx.config, index);
@@ -354,12 +354,12 @@ export function analyzeTsContractDuplicates(
     const sf = sourceCache.get(normPath, file.content);
     if (tsAppCfg !== undefined) {
       const extracted = extractFileContractCandidates(sf, contractTypeNames);
-      if (typeMode !== 'clone_mode_off') {
+      if (typeMode !== 'unused_pub_off') {
         for (const decl of extracted.types) {
           checkTypeCandidate(decl, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelRuleDirs, typeMode, diags);
         }
       }
-      if (memberMode !== 'clone_mode_off') {
+      if (memberMode !== 'unused_pub_off') {
         for (const arr of extracted.arrays) {
           checkArrayCandidate(arr, file.path, normPath, sf, index, allow, tsAppCfg, ownedFolders, ctx, barrelRuleDirs, memberMode, diags);
         }

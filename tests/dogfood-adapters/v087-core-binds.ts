@@ -255,7 +255,7 @@ export const liveHookPresentation = memoTuple((decisionCode: string, specLockMod
 });
 
 /** Live parity probe for `[hook]` TOML configuration parsing and validation. */
-export const liveHookConfigParse = memoTuple((c: string): string => {
+export const liveHookConfigParse = memoTuple((c: string): string | null => {
   const raw =
     c === 'hook_omitted'
       ? ''
@@ -268,9 +268,9 @@ export const liveHookConfigParse = memoTuple((c: string): string => {
             : '[hook]\nextra = true\n';
   try {
     const cfg = parseCanonConfig(raw);
-    return cfg.hook.spec_lock_mode === 'ask' ? 'hook_cfg_ask' : 'hook_cfg_deny';
+    return cfg.hook.spec_lock_mode === 'ask' ? 'ask' : 'deny';
   } catch (err) {
-    if (err instanceof CanonConfigError) return 'hook_cfg_error';
+    if (err instanceof CanonConfigError) return null;
     throw err;
   }
 });

@@ -93,20 +93,6 @@ law witness_cache_sensitive_to_input_drift [pure]
     not cache_key_matches(spec, inputs_a, spec, inputs_b) and witness_cache_verdict(true, spec == spec, inputs_a == inputs_b) == cache_stale_inputs
 }
 
-law witness_cache_reflexive_on_matching_keys [pure]
-  because "Identical spec and input keys with valid JSON always yield cache_fresh."
-{
-  for any spec, inputs: String:
-    cache_key_matches(spec, inputs, spec, inputs) and witness_cache_verdict(true, spec == spec, inputs == inputs) == cache_fresh
-}
-
-law witness_cache_invalid_json_dominates_keys [pure]
-  because "Malformed JSON always yields cache_invalid regardless of whether spec or input keys match."
-{
-  for any spec_a, spec_b, inputs_a, inputs_b: String:
-    witness_cache_verdict(false, spec_a == spec_b, inputs_a == inputs_b) == cache_invalid
-}
-
 example "wave 5 decimal subtyping, ownership specificity, and cache key sensitivity"
   because "Verify concrete witnesses for Decimal subtyping, nested area ownership, and cache key drift."
 {

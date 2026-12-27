@@ -2,8 +2,6 @@ canon 0.9
 
 fragment area canon_python
 
-pub enum PyOptionMode = py_opt_null | py_opt_omit | py_opt_undefined | py_opt_nullish
-
 pub grid py_pydantic_extra_forbid(is_untagged_exclusive: Bool, extra_keys_strict: Bool) -> Bool
   because "Pydantic v2 models for untagged exclusive unions and strict records set extra='forbid' so overlapping keys are rejected."
 {
@@ -13,12 +11,12 @@ pub grid py_pydantic_extra_forbid(is_untagged_exclusive: Bool, extra_keys_strict
   | false                 | false             | => false  |
 }
 
-pub grid py_pydantic_rejects_explicit_none(opt_mode: PyOptionMode) -> Bool
+pub grid py_pydantic_rejects_explicit_none(opt_mode: WireOptionMode) -> Bool
   because "Under omit or undefined wire option encoding, Pydantic v2 before-validators reject explicit JSON null values."
 {
-  | opt_mode                      | => rejects |
-  | py_opt_null, py_opt_nullish   | => false   |
-  | py_opt_omit, py_opt_undefined | => true    |
+  | opt_mode                | => rejects |
+  | opt_null, opt_nullish   | => false   |
+  | opt_omit, opt_undefined | => true    |
 }
 
 example "py-pydantic extra forbid and option null rejection"
@@ -27,10 +25,10 @@ example "py-pydantic extra forbid and option null rejection"
   expect py_pydantic_extra_forbid(true, false)
   expect py_pydantic_extra_forbid(false, true)
   expect not py_pydantic_extra_forbid(false, false)
-  expect not py_pydantic_rejects_explicit_none(py_opt_null)
-  expect py_pydantic_rejects_explicit_none(py_opt_omit)
-  expect py_pydantic_rejects_explicit_none(py_opt_undefined)
-  expect not py_pydantic_rejects_explicit_none(py_opt_nullish)
+  expect not py_pydantic_rejects_explicit_none(opt_null)
+  expect py_pydantic_rejects_explicit_none(opt_omit)
+  expect py_pydantic_rejects_explicit_none(opt_undefined)
+  expect not py_pydantic_rejects_explicit_none(opt_nullish)
 }
 
 enum PyDurationVector = pdur_pt2h | pdur_pt1h2m3_5s | pdur_neg_pt5s | pdur_p1dt2h | pdur_pt0s | pdur_empty | pdur_bare_p | pdur_bare_pt | pdur_p1dt | pdur_p1y | pdur_plus_pt1s | pdur_pt1_0000s | pdur_pt1_0001s | pdur_abc
@@ -63,24 +61,22 @@ grid py_expected_union_discriminator(s: PyTaggedUnionShape) -> String
   | pshape_mixed_named_positional, pshape_all_named | => "tag"  |
 }
 
-enum PyDefaultCase = pdvc_int_add | pdvc_dec_neg | pdvc_dec_scaled | pdvc_bool_not | pdvc_enum_member | pdvc_opt_none
-
-grid py_default_expected(d: PyDefaultCase) -> String
+grid py_default_expected(d: CoreDefaultExprKind) -> String
   because "Python targets preserve exact evaluated values and Decimal scale for named union variant defaults."
 {
-  | d                | => expected |
-  | pdvc_int_add     | => "3"      |
-  | pdvc_dec_neg     | => "-1.50"  |
-  | pdvc_dec_scaled  | => "1.50"   |
-  | pdvc_bool_not    | => "true"   |
-  | pdvc_enum_member | => "active" |
-  | pdvc_opt_none    | => "null"   |
+  | d                    | => expected |
+  | core_def_int_add     | => "3"      |
+  | core_def_dec_neg     | => "-1.50"  |
+  | core_def_dec_scaled  | => "1.50"   |
+  | core_def_bool_not    | => "true"   |
+  | core_def_enum_member | => "active" |
+  | core_def_opt_none    | => "null"   |
 }
 
 law live_py_option_none_runtime [pure]
   because "Live Pydantic v2 models reject explicit JSON null iff py_pydantic_rejects_explicit_none holds."
 {
-  for any m: PyOptionMode:
+  for any m: WireOptionMode:
     live_py_rejects_explicit_none(m) == py_pydantic_rejects_explicit_none(m)
 }
 
@@ -115,13 +111,13 @@ law live_py_discriminator_consistency [pure]
 law live_py_default_equivalence [pure]
   because "Gate #7 (Python): live py-app and Pydantic v2 match canonical evaluated defaults including negative and scaled Decimal."
 {
-  for any d: PyDefaultCase:
+  for any d: CoreDefaultExprKind:
     live_py_default_value(d, true) == py_default_expected(d) and live_py_default_value(d, false) == py_default_expected(d)
 }
 
 record PyModelBase {
   extra_forbid: Bool
-  opt_mode: PyOptionMode
+  opt_mode: WireOptionMode
 }
 
 record PyPydanticModelPlan {
@@ -131,7 +127,7 @@ record PyPydanticModelPlan {
 
 type PyEmitPlan = py_model_plan { ...PyModelBase, model_name: String } | py_union_plan { ...PyModelBase, discriminator: String }
 
-rule build_py_model_plan(is_untagged_exclusive: Bool, extra_keys_strict: Bool, opt_mode: PyOptionMode) -> PyPydanticModelPlan
+rule build_py_model_plan(is_untagged_exclusive: Bool, extra_keys_strict: Bool, opt_mode: WireOptionMode) -> PyPydanticModelPlan
   because "Composes PyPydanticModelPlan from shared PyModelBase fields and option null-rejection policy."
   = PyPydanticModelPlan { extra_forbid: py_pydantic_extra_forbid(is_untagged_exclusive, extra_keys_strict), opt_mode: opt_mode, rejects_null: py_pydantic_rejects_explicit_none(opt_mode) }
 
@@ -145,15 +141,15 @@ rule py_emit_plan_strict(plan: PyEmitPlan) -> Bool
 law py_mixin_plan_consistent [pure]
   because "PyPydanticModelPlan and PyEmitPlan share PyModelBase semantics for extra_forbid and explicit-null rejection."
 {
-  for any ex: Bool, strict: Bool, m: PyOptionMode:
+  for any ex: Bool, strict: Bool, m: WireOptionMode:
     build_py_model_plan(ex, strict, m).extra_forbid == py_pydantic_extra_forbid(ex, strict) and build_py_model_plan(ex, strict, m).rejects_null == py_pydantic_rejects_explicit_none(m) and py_emit_plan_strict(py_model_plan { extra_forbid: py_pydantic_extra_forbid(ex, strict), opt_mode: m, model_name: "Order" }) == py_pydantic_extra_forbid(ex, strict)
 }
 
 example "py-pydantic structural mixins share model and union emission options"
   because "Exercises ...PyModelBase across record and named-field union variants."
 {
-  let p = build_py_model_plan(true, false, py_opt_omit)
+  let p = build_py_model_plan(true, false, opt_omit)
   expect p.extra_forbid and p.rejects_null
-  expect py_emit_plan_strict(py_union_plan { extra_forbid: true, opt_mode: py_opt_null, discriminator: "tag" })
-  expect not py_emit_plan_strict(py_model_plan { extra_forbid: false, opt_mode: py_opt_nullish, model_name: "Note" })
+  expect py_emit_plan_strict(py_union_plan { extra_forbid: true, opt_mode: opt_null, discriminator: "tag" })
+  expect not py_emit_plan_strict(py_model_plan { extra_forbid: false, opt_mode: opt_nullish, model_name: "Note" })
 }

@@ -3,11 +3,13 @@ import {
   extractRawCodecOpts,
   mergeCodecOptions,
   parseAstCodecOpts,
+  resolveUnionVariantWireTag,
   resolveWireMemberName,
   type CodecOptions,
 } from './config-codec.ts';
 import { computeStrippedEnumVariants, type TsFamilyCodegenConfig } from './config-codegen.ts';
 import { isExternalArea, type AreaEnv, type ProgramEnv } from './env.ts';
+import { typeKey } from './ir/name-tables.ts';
 import { clauseMatchesTarget } from './target.ts';
 import { unwrapType, type SemType } from './types.ts';
 
@@ -212,4 +214,80 @@ export function disambiguateAppContractTypeNames<
   }
   const remapped = orderedTypes.map(td => ({ ...td, tsName: nameByKey.get(`${td.areaName}::${td.origName}`) ?? td.tsName }));
   return { orderedTypes: remapped, nameByKey };
+}
+
+/** Collects `rec ... depth N` limits by type key (`area::Name`) across `[area, ...program.areaOrder]`. */
+export function collectRecMaxDepthByKey(area: AreaEnv, program: ProgramEnv): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  for (const a of [area, ...program.areaOrder]) {
+    for (const d of a.spec.decls) {
+      if ((d.kind === 'TypeDecl' || d.kind === 'RecordDecl') && d.maxDepth !== undefined) {
+        out.set(typeKey(a.areaName, d.name.name), d.maxDepth.value);
+      }
+    }
+  }
+  return out;
+}
+
+/** Returns `true` when `t` reaches `targetKey` (`area::Name`) through any composite or named `SemType` descendant. */
+export function semTypeContainsTarget(t: SemType, targetKey: string, seen: Set<string> = new Set()): boolean {
+  if (t.kind === 'refined_alias') return typeKey(t.area, t.name) === targetKey || semTypeContainsTarget(t.base, targetKey, seen);
+  const u = unwrapType(t);
+  if ('area' in u && 'name' in u && typeof u.area === 'string' && typeof u.name === 'string') {
+    const k = typeKey(u.area, u.name);
+    if (k === targetKey) return true;
+    if (seen.has(k)) return false;
+    seen.add(k);
+  }
+  switch (u.kind) {
+    case 'option':
+    case 'list':
+    case 'set':
+      return semTypeContainsTarget(u.elem, targetKey, seen);
+    case 'result':
+      return semTypeContainsTarget(u.ok, targetKey, seen) || semTypeContainsTarget(u.err, targetKey, seen);
+    case 'tuple':
+      return u.elems.some(e => semTypeContainsTarget(e, targetKey, seen));
+    case 'map':
+      return semTypeContainsTarget(u.key, targetKey, seen) || semTypeContainsTarget(u.value, targetKey, seen);
+    case 'record':
+      return [...u.fields.values()].some(ft => semTypeContainsTarget(ft, targetKey, seen));
+    case 'union':
+      return [...u.variants.entries()].some(([vn, ats]) =>
+        (u.namedVariants?.get(vn)?.map(f => f.type) ?? ats).some(a => semTypeContainsTarget(a, targetKey, seen)),
+      );
+    default:
+      return false;
+  }
+}
+
+/** Computes union wire tag field and literal tag using legacy defaults when no named variants or tag options are set. */
+export function resolveUnionTagMeta(
+  vn: string,
+  unionHasNamed: boolean,
+  opts: CodecOptions,
+): { readonly tagField: string; readonly wireTag: string | boolean } {
+  const vCfg = opts.variants?.[vn];
+  const useNewTag = vCfg !== undefined || unionHasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
+  return {
+    tagField: (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind'),
+    wireTag: vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, opts) : vn),
+  };
+}
+
+/** Creates a memoized per-area lookup over `program.areas` for external dependency export tables. */
+export function createDepAreaExportLookup<T>(
+  program: ProgramEnv,
+  compute: (depArea: AreaEnv, program: ProgramEnv) => T,
+): (areaName: string) => T | undefined {
+  const cache = new Map<string, T>();
+  return areaName => {
+    const existing = cache.get(areaName);
+    if (existing !== undefined) return existing;
+    const depArea = program.areas.get(areaName);
+    if (depArea === undefined) return undefined;
+    const computed = compute(depArea, program);
+    cache.set(areaName, computed);
+    return computed;
+  };
 }

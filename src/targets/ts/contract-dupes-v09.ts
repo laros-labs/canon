@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { tsContractCloneSeverity } from './canon_typescript.rules.canon.ts';
-import type { ContractCloneMode } from './canon_typescript.types.canon.ts';
+import type { UnusedPubMode } from './canon_typescript.types.canon.ts';
 import { sanitizeIdent } from './codegen/names.ts';
 import {
   buildV09ContractMetaIndex,
@@ -243,7 +243,7 @@ function emitDiag(
   targetKey: string,
   area: string,
   message: string,
-  mode: ContractCloneMode,
+  mode: UnusedPubMode,
   isAdvisory: boolean,
 ): void {
   const sev = tsContractCloneSeverity(mode, isAdvisory);
@@ -299,7 +299,7 @@ function checkTypeDecls(
   sf: ts.SourceFile,
   v09: V09ContractMetaIndex,
   allow: ReadonlySet<string>,
-  typeMode: ContractCloneMode,
+  typeMode: UnusedPubMode,
   diags: Diagnostic[],
 ): void {
   if (ts.isInterfaceDeclaration(stmt) && (stmt.typeParameters?.length ?? 0) === 0) {
@@ -383,8 +383,8 @@ export function checkFileV09ContractDuplicates(
   _finiteIndex: GeneratedContractIndex,
   v09: V09ContractMetaIndex,
   allow: ReadonlySet<string>,
-  typeMode: ContractCloneMode,
-  memberMode: ContractCloneMode,
+  typeMode: UnusedPubMode,
+  memberMode: UnusedPubMode,
   diags: Diagnostic[],
   fileSuffix: string = DEFAULT_TS_APP_FILE_SUFFIX,
   zodFileSuffix?: string,
@@ -394,7 +394,7 @@ export function checkFileV09ContractDuplicates(
   const imported = info.symbols;
 
   for (const stmt of sf.statements) {
-    if (typeMode !== 'clone_mode_off') {
+    if (typeMode !== 'unused_pub_off') {
       checkTypeDecls(stmt, filePath, normPath, sf, v09, allow, typeMode, diags);
     }
 
@@ -403,7 +403,7 @@ export function checkFileV09ContractDuplicates(
         if (!ts.isIdentifier(decl.name) || decl.initializer === undefined) continue;
         const declName = decl.name.text;
         if (
-          (typeMode !== 'clone_mode_off' || memberMode !== 'clone_mode_off') &&
+          (typeMode !== 'unused_pub_off' || memberMode !== 'unused_pub_off') &&
           checkZodInitializer(
             declName,
             decl.name,
@@ -422,7 +422,7 @@ export function checkFileV09ContractDuplicates(
         ) {
           continue;
         }
-        if (memberMode === 'clone_mode_off') continue;
+        if (memberMode === 'unused_pub_off') continue;
         if (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer)) {
           const latOp = matchLatticeHelperFn(declName, decl, sf, v09);
           if (latOp !== undefined && !hasCompanionImport(latOp, info) && !isExempt(allow, normPath, declName, latOp.typeKey, v09)) {
@@ -505,7 +505,7 @@ export function checkFileV09ContractDuplicates(
       }
     }
 
-    if (memberMode !== 'clone_mode_off' && ts.isFunctionDeclaration(stmt) && stmt.name !== undefined && stmt.body !== undefined) {
+    if (memberMode !== 'unused_pub_off' && ts.isFunctionDeclaration(stmt) && stmt.name !== undefined && stmt.body !== undefined) {
       const fnName = stmt.name.text;
       const latOp = matchLatticeHelperFn(fnName, stmt, sf, v09);
       if (latOp !== undefined && !hasCompanionImport(latOp, info) && !isExempt(allow, normPath, fnName, latOp.typeKey, v09)) {

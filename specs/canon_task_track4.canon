@@ -8,8 +8,6 @@ enum WitnessReproVerdict = repro_ready | repro_rejected
 
 enum TaskReproSyntaxCase = example_only_valid | law_and_witness_valid | law_only_rejected | witness_only_rejected | mixed_example_and_law_rejected
 
-enum TaskReproSyntaxVerdict = repro_syntax_ok | repro_syntax_e703 | repro_syntax_other
-
 grid witness_repro_validity_policy(c: WitnessDomainCase) -> WitnessReproVerdict
   because "Release Gate #6: law-witness repro accepts only domain-valid witnesses matching the target law that fail on base and pass on HEAD."
 {
@@ -18,12 +16,12 @@ grid witness_repro_validity_policy(c: WitnessDomainCase) -> WitnessReproVerdict
   | invalid_email_empty, out_of_range_refined_int, wrong_area_or_law | => repro_rejected |
 }
 
-grid task_repro_syntax_policy(c: TaskReproSyntaxCase) -> TaskReproSyntaxVerdict
+grid task_repro_syntax_policy(c: TaskReproSyntaxCase) -> TaskParseVerdict
   because "Task repro entries accept either an authored example or a law paired with a witness file, rejecting half-specified or mixed forms with E703."
 {
-  | c                                                                        | => verdict           |
-  | example_only_valid, law_and_witness_valid                                | => repro_syntax_ok   |
-  | law_only_rejected, witness_only_rejected, mixed_example_and_law_rejected | => repro_syntax_e703 |
+  | c                                                                        | => verdict         |
+  | example_only_valid, law_and_witness_valid                                | => task_parse_ok   |
+  | law_only_rejected, witness_only_rejected, mixed_example_and_law_rejected | => task_parse_e703 |
 }
 
 law live_law_witness_repro_gate6 [pure]
@@ -47,11 +45,11 @@ example "task track4 witness validity and repro exclusivity"
   expect witness_repro_validity_policy(invalid_email_empty) == repro_rejected
   expect witness_repro_validity_policy(out_of_range_refined_int) == repro_rejected
   expect witness_repro_validity_policy(wrong_area_or_law) == repro_rejected
-  expect task_repro_syntax_policy(example_only_valid) == repro_syntax_ok
-  expect task_repro_syntax_policy(law_and_witness_valid) == repro_syntax_ok
-  expect task_repro_syntax_policy(law_only_rejected) == repro_syntax_e703
-  expect task_repro_syntax_policy(witness_only_rejected) == repro_syntax_e703
-  expect task_repro_syntax_policy(mixed_example_and_law_rejected) == repro_syntax_e703
+  expect task_repro_syntax_policy(example_only_valid) == task_parse_ok
+  expect task_repro_syntax_policy(law_and_witness_valid) == task_parse_ok
+  expect task_repro_syntax_policy(law_only_rejected) == task_parse_e703
+  expect task_repro_syntax_policy(witness_only_rejected) == task_parse_e703
+  expect task_repro_syntax_policy(mixed_example_and_law_rejected) == task_parse_e703
 }
 
 pub enum ReproGuardOutcome = repro_guard_verified_red_to_green | repro_guard_lost | repro_guard_base_not_red | repro_guard_head_still_red | repro_guard_invalid_witness

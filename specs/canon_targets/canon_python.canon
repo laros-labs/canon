@@ -5,12 +5,12 @@ area canon_python
   imports only canon_core, canon_targets, canon_task
   binds fn live_py_wire_decode(c: PyWireCase) -> PyWireVerdict = "../../tests/dogfood-adapters/targets-binds.ts"::livePyWireDecode
   binds fn live_py_app_collision(c: PyAppCollisionCase) -> PyAppCollisionVerdict = "../../tests/dogfood-adapters/v087-app-edge-binds.ts"::livePyAppCollision
-  binds fn live_py_rejects_explicit_none(m: PyOptionMode) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyRejectsExplicitNone
+  binds fn live_py_rejects_explicit_none(m: WireOptionMode) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyRejectsExplicitNone
   binds fn live_py_extra_key_rejected(is_untagged_exclusive: Bool, extra_keys_strict: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyExtraKeyRejected
   binds fn live_py_duration_ok(d: PyDurationVector, use_pydantic: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyDurationOk
   binds fn live_py_interval_ok(c: PyDurationIntervalCase) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyIntervalOk
   binds fn live_py_union_discriminator(s: PyTaggedUnionShape, use_pydantic: Bool) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyUnionDiscriminator
-  binds fn live_py_default_value(d: PyDefaultCase, use_pydantic: Bool) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyDefaultValue
+  binds fn live_py_default_value(d: CoreDefaultExprKind, use_pydantic: Bool) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::livePyDefaultValue
   binds fn live_py_store_config_ok(has_reads: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreConfigOk
   binds fn live_py_store_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::livePyStoreGhostWitness
   binds fn live_py_adapter_contract_ok(is_keyed: Bool, has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::livePyAdapterContractOk
@@ -21,13 +21,13 @@ area canon_python
   binds fn live_py_f07_enum_set_algebra(op: canon_core::SetAlgebraOp, shape: SetOperandShape) -> Bool = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::livePyF07EnumSetAlgebra
   binds fn live_py_f08_choose_store(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> canon_core::ChooseOutcome = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::livePyF08ChooseStore
   binds fn live_py_f09_enum_set_order(via_to_set: Bool, has_duplicates: Bool, is_reversed: Bool, is_subset_or_alias: Bool) -> canon_core::EnumSetOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::livePyF09EnumSetOrder
-  binds fn live_f04_py_decimal_bound(v: PyDecimalBoundCase) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04PyDecimalBound
-  binds fn live_t4_py_f14_map_dup_ok(k: PyMapKeyCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4PyF14MapDupOk
-  binds fn live_t4_py_f15_default_ok(c: PyDefaultMatCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4PyF15DefaultOk
+  binds fn live_f04_py_decimal_bound(v: DecimalBoundVector) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04PyDecimalBound
+  binds fn live_t4_py_f14_map_dup_ok(k: CoreMapKeyCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4PyF14MapDupOk
+  binds fn live_t4_py_f15_default_ok(c: CoreDefaultCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4PyF15DefaultOk
   binds fn live_t4_py_f16_interval_ok(c: PyIntervalCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4PyF16IntervalOk
   binds fn live_audit_bug_repro(c: AuditBugCase) -> Bool = "../../tests/dogfood-adapters/audit-bugs-01-12-binds.ts"::liveAuditBugRepro
 
-use canon_core::{ DecimalBoundOutcome }
+use canon_core::{ CoreDefaultCase, CoreDefaultExprKind, CoreMapKeyCase, DecimalBoundOutcome, DecimalBoundVector, WireOptionMode }
 
 enum PyWireCase = int_exact | int_fraction | int_whole_float | int_string | int_bool | bool_exact | bool_int | bool_str | str_exact | str_int | unit_none | unit_int | union_ok | union_extra_arg | union_missing_arg | union_omitted_args | union_nullary_ok | union_nullary_extra
 

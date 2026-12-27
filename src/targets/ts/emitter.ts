@@ -49,6 +49,7 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     ruleFnByKey,
     isReaderByKey,
     tmpCounter: { value: 0 },
+    refinementHelpers: new Map(),
   };
 
   const headerLines: string[] = [
@@ -93,7 +94,12 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     name: q.fnName,
     lines: compileQueryLines(q, baseCtx),
   }));
-  const allItems: TreeShakableItem[] = [...typeItems, ...ruleItems, ...queryItems];
+  const refHelperItems: TreeShakableItem[] = [...(baseCtx.refinementHelpers?.values() ?? [])].map(h => ({
+    exported: false,
+    name: h.name,
+    lines: h.lines,
+  }));
+  const allItems: TreeShakableItem[] = [...typeItems, ...refHelperItems, ...ruleItems, ...queryItems];
   const kept = new Array<boolean>(allItems.length).fill(false);
   const usedIdents = collectReferencedIdents([...compareLines, ...stateTypeLines, ...initLines, ...tailLines].join('\n'));
   for (let i = 0; i < allItems.length; i++) {

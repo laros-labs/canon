@@ -231,6 +231,7 @@ export function evalIrExpr(
     case 'if': {
       const cond = ev(expr.cond);
       if (cond.kind !== 'bool') throw new EvalAbortError('if condition must be Bool.');
+      stateReader?.onTraceHit?.(`if:${expr.span.start.line}:${expr.span.start.col}:${cond.value ? 'T' : 'F'}`);
       return cond.value ? ev(expr.thenExpr, env, expectedHint) : ev(expr.elseExpr, env, expectedHint);
     }
     case 'let': {
@@ -254,9 +255,11 @@ export function evalIrExpr(
     }
     case 'match': {
       const scrVal = ev(expr.scrutinee);
-      for (const arm of expr.arms) {
+      for (let armIdx = 0; armIdx < expr.arms.length; armIdx++) {
+        const arm = expr.arms[armIdx]!;
         const matched = matchIrPattern(arm.pattern, scrVal);
         if (matched !== null) {
+          stateReader?.onTraceHit?.(`match:${expr.span.start.line}:${expr.span.start.col}:${armIdx}`);
           const nextEnv = new Map(env);
           for (const [k, v] of matched) nextEnv.set(k, v);
           return ev(arm.expr, nextEnv, expectedHint);
@@ -332,7 +335,8 @@ export function evalIrRule(
     const skipped = evalIrExpr(sk.condition, callEnv, irArea, area, program, undefined, depth, stateReader);
     if (skipped.kind === 'bool' && skipped.value) throw new EvalAbortError(`${label} "${rule.name}" hit a skipped input.`);
   }
-  for (const branch of rule.body.branches) {
+  for (let brIdx = 0; brIdx < rule.body.branches.length; brIdx++) {
+    const branch = rule.body.branches[brIdx]!;
     let branchEnv = callEnv;
     if (branch.patterns !== undefined) {
       let matched = true;
@@ -355,9 +359,11 @@ export function evalIrRule(
       const cond = evalIrExpr(branch.condition, branchEnv, irArea, area, program, undefined, depth, stateReader);
       if (cond.kind !== 'bool' || !cond.value) continue;
     }
+    stateReader?.onTraceHit?.(`rule:${rule.area}::${rule.name}:b${brIdx}`);
     return evalIrOutcome(branch.outcome, branchEnv, irArea, area, program, depth, stateReader, rule.returnType);
   }
   if (rule.body.otherwise !== undefined) {
+    stateReader?.onTraceHit?.(`rule:${rule.area}::${rule.name}:otherwise`);
     return evalIrOutcome(rule.body.otherwise, callEnv, irArea, area, program, depth, stateReader, rule.returnType);
   }
   throw new EvalAbortError(

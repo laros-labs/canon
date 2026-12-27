@@ -1,6 +1,6 @@
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
-import type { ProgramEnv } from '../../core/env.ts';
+import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { typeKey } from '../../core/ir/name-tables.ts';
 import { matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
 import { getSpanFile } from '../../core/span-files.ts';
@@ -11,6 +11,7 @@ import { resolveEnumWireMembers } from './codegen/app-enum-companions.ts';
 import { resolveInlineAreaSurface, resolveInlineEmittedAreas } from './codegen/app-inline-surface.ts';
 import { resolveCrossAreaImport } from './codegen/app-modular-imports.ts';
 import { isModularLocalEmittedType, resolveTsAppCatalog } from './codegen/app-modular.ts';
+import { buildAllExternalDepTypeExports, hasImportMappingForArea } from './codegen/dep-external.ts';
 import { sanitizeIdent } from './codegen/names.ts';
 import {
   buildContractAllowlist,
@@ -142,21 +143,41 @@ export function buildTsGeneratedContractIndex(program: ProgramEnv, config: Canon
     }
   }
 
+  const suffix = tsAppCfg.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
+  const extDepTypes = buildAllExternalDepTypeExports(program, suffix, tsAppCfg.exports === 'pub_only');
   const ownerMetaCache = new Map<string, AppCodecMeta>();
   for (const area of program.areaOrder) {
+    const isExt = isExternalArea(area);
     for (const td of area.types.values()) {
       if (td.isAlias === true) continue;
       const u = unwrapType(td.semType);
       if (u.kind !== 'enum' && u.kind !== 'subset' && u.kind !== 'lattice') continue;
       const key = typeKey(td.area, td.name);
-      if (accMap.has(key)) continue;
+      if (!isExt && accMap.has(key)) continue;
       let ownerMeta = ownerMetaCache.get(area.areaName);
       if (ownerMeta === undefined) {
         ownerMeta = resolveAreaAppCodec(area, config.codec, 'typescript', program, tsAppCfg);
         ownerMetaCache.set(area.areaName, ownerMeta);
       }
       const members = resolveEnumWireMembers({ areaName: td.area, origName: td.name, semType: td.semType }, ownerMeta);
-      ensureAcc({ areaName: td.area, origName: td.name, semType: td.semType }, members, true);
+      const extExp = isExt ? extDepTypes.get(key) : undefined;
+      const acc = ensureAcc({ areaName: td.area, origName: td.name, tsName: extExp?.wireTsName, semType: td.semType }, members, true);
+      if (isExt && acc !== undefined && extExp !== undefined && !acc.emissions.some(e => e.isOwner)) {
+        const alias = hasImportMappingForArea(tsAppCfg.imports, area.areaName)
+          ? tsAppCfg.imports![area.areaName]!.replace(/\/+$/, '')
+          : '';
+        const fileName = tsAppCfg.runtime === 'inline' ? `${area.areaName}.contract${suffix}` : extExp.depFile;
+        const outDir = alias.length > 0 ? alias : (tsAppCfg.areas?.[area.areaName] ?? fallbackOutDir);
+        acc.emissions.push({
+          file: joinDirFile(outDir, fileName),
+          typeExport: extExp.wireTsName,
+          ...(extExp.companions !== undefined ? { membersExport: extExp.companions.members, companions: extExp.companions } : {}),
+          isOwner: true,
+          outDir,
+          areaOfFile: area.areaName,
+          fileName,
+        });
+      }
     }
   }
 

@@ -31,7 +31,7 @@ area canon_rust
   binds fn live_rs_gate5_decoder_closure(dom: RsDecoderClosureDomain, is_valid_payload: Bool) -> Bool = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsGate5DecoderClosure
   binds fn live_rs_f14_map_access(key_kind: RsSemanticKeyKind, values_equal: Bool) -> MapKeyInsertVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF14MapAccess
   binds fn live_rs_f15_field_default(presence: DefaultPresence, has_default: Bool, is_closed: Bool, is_optional: Bool, opt_mode: WireOptionMode, wire_require_defaults: Bool) -> DefaultResolution = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF15FieldDefault
-  binds fn live_rs_gate7_default_eval(expr_kind: RsDefaultValueKind, via_serde: Bool) -> String = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsGate7DefaultEval
+  binds fn live_rs_gate7_default_eval(expr_kind: CoreDefaultExprKind, via_serde: Bool) -> String = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsGate7DefaultEval
   binds fn live_rs_union_decode(style: RsUnionWireStyle, matching_branches: Int, has_extra_key: Bool, extra_strict: Bool) -> RsWireDecodeVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsUnionDecode
   binds fn live_rs_union_discriminator(has_named_variant: Bool, via_serde: Bool) -> TaggedDiscriminator = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsUnionDiscriminator
   binds fn live_rs_f12_positional_variant(has_named_fields: Bool, collides_disc: Bool) -> PositionalVariantVerdict = "../../tests/dogfood-adapters/rust-serde-binds.ts"::liveRsF12PositionalVariant
@@ -47,7 +47,7 @@ area canon_rust
   binds fn live_rs_f01_ghost_erasure(ctx: ErasedContextKind, eff: EffectKind) -> GhostEffectVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF01GhostErasure
   binds fn live_rs_gate3_tx_commit(requires_ok: Bool, refuses: Bool, has_dup_effect_write: Bool) -> RsTxCommitVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate3TxCommit
   binds fn live_rs_gate3_same_key_create_destroy(pre: RsPreKeyState, create_then_destroy: Bool) -> RsPostKeyState = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate3SameKeyCreateDestroy
-  binds fn live_rs_gate4_subset_auth(role: RsAuthPrincipal, subset_only: Bool) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate4SubsetAuth
+  binds fn live_rs_gate4_subset_auth(role: AuthRole, subset_only: Bool) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate4SubsetAuth
   binds fn live_rs_gate4_exact_set_match(has_read: Bool, has_write: Bool, pattern: RsSetPatternKind) -> Bool = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsGate4ExactSetMatch
   binds fn live_rs_index_dispatch(has_covering_index: Bool, kind: IndexKind, has_eq_prefix: Bool, has_in_only: Bool, scan_all_opt_in: Bool) -> RsIndexDispatchPlan = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsIndexDispatch
   binds fn live_rs_f06_union_query(layout: UnionVariantLayout, is_alt_variant: Bool, is_nested: Bool) -> VariantFieldAccessMode = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsF06UnionQuery
@@ -66,7 +66,7 @@ area canon_rust
   binds fn live_rs_w406_concurrency_pool(pool: ConcurrencyPoolState) -> ConcurrencyPoolVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsW406ConcurrencyPool
   binds fn live_rs_task_repro_outcome(base_passes: Bool, head_passes: Bool) -> RsTaskReproVerdict = "../../tests/dogfood-adapters/rust-store-binds.ts"::liveRsTaskReproOutcome
 
-use canon_core::{ AcyclicCheckVerdict, BranchErasureAction, ChooseOrderBasis, ChooseOutcome, DecimalBoundOutcome, DefaultPresence, DefaultResolution, EffectKind, EnumSetOrderBasis, ErasedContextKind, EvidenceContext, FoldAccRecheckVerdict, FoldClosureVerdict, GhostEffectVerdict, IndexKind, IntervalBoundRelation, IntervalBoundVerdict, IntervalCompareStrategy, IntervalOrderKind, MapKeyInsertVerdict, ObligationStatus, PositionalPayloadMode, PositionalVariantVerdict, SetAlgebraOp, StepCheckVerdict, TaggedDiscriminator, UnionVariantLayout, VariantFieldAccessMode, WireOptionMode, WitnessCacheStatus, acyclic_max_hops_valid, adapter_step_error_precedence, choose_order_basis, choose_semantics_outcome, decimal_div_result_fits, decimal_fold_closed, decimal_from_int_fits, decimal_params_valid, decimal_unscaled_fits, evidence_contexts_disjoint, fold_acc_recheck_policy, ghost_branch_erasure_policy, ghost_effect_policy, interval_bound_verdict, map_key_insert_decision, obligation_counts_as_covered, obligation_status_from_run, positional_payload_mode, resolve_positional_variant, resolve_wire_default, set_element_order_basis, store_index_rank, store_prefer_candidate, tagged_union_default_discriminator, variant_field_access_mode, wire_interval_compare_strategy, witness_cache_verdict }
+use canon_core::{ AcyclicCheckVerdict, AuthRole, BranchErasureAction, ChooseOrderBasis, ChooseOutcome, CoreDefaultExprKind, DecimalBoundOutcome, DefaultPresence, DefaultResolution, EffectKind, EnumSetOrderBasis, ErasedContextKind, EvidenceContext, FoldAccRecheckVerdict, FoldClosureVerdict, GhostEffectVerdict, IndexKind, IntervalBoundRelation, IntervalBoundVerdict, IntervalCompareStrategy, IntervalOrderKind, MapKeyInsertVerdict, ObligationStatus, PositionalPayloadMode, PositionalVariantVerdict, SetAlgebraOp, StepCheckVerdict, TaggedDiscriminator, UnionVariantLayout, VariantFieldAccessMode, WireOptionMode, WitnessCacheStatus, acyclic_max_hops_valid, adapter_step_error_precedence, choose_order_basis, choose_semantics_outcome, decimal_div_result_fits, decimal_fold_closed, decimal_from_int_fits, decimal_params_valid, decimal_unscaled_fits, evidence_contexts_disjoint, fold_acc_recheck_policy, ghost_branch_erasure_policy, ghost_effect_policy, interval_bound_verdict, map_key_insert_decision, obligation_counts_as_covered, obligation_status_from_run, positional_payload_mode, resolve_positional_variant, resolve_wire_default, set_element_order_basis, store_index_rank, store_prefer_candidate, tagged_union_default_discriminator, variant_field_access_mode, wire_interval_compare_strategy, witness_cache_verdict }
 use canon_targets::{ AdapterCapVerdict, BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, ImporterScope, SchemaCheckResult, StructuralBoundaryVerdict, adapter_capability_verdict, banned_call_policy, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict, schema_binding_verdict }
 use canon_task::{ DuplicatePromotionVerdict, ReproGuardOutcome, TaskReproDomainStatus, duplicate_promotion_verdict, evaluate_guard_repro_verdict, task_repro_witness_domain_status }
 
@@ -238,7 +238,7 @@ law live_rs_extended_boundaries_and_clones [pure]
 }
 
 example "Rust Edition 2024 guardrails and static analyzer boundary policies"
-  because "Pin Edition 2024 exclusivity, #![forbid(unsafe_code)], E505 match wildcards, #[cfg(test)] cycle exemption, barrels, hygiene, and E518."
+  because "Pin Edition 2024 exclusivity, #![forbid(unsafe_code)], E505 match wildcards, #[cfg(test)] cycle exemption, and barrels."
 {
   expect rs_edition_and_safety_policy(edition_2024, true) == rs_edition_ok
   expect rs_edition_and_safety_policy(edition_2024, false) == rs_reject_unsafe_allowed
@@ -251,6 +251,11 @@ example "Rust Edition 2024 guardrails and static analyzer boundary policies"
   expect rs_barrel_entry_policy(cross_area_src, false, true) == error_e517
   expect rs_hygiene_exempt_policy(true, false, false)
   expect not rs_hygiene_exempt_policy(false, false, false)
+}
+
+example "Rust unused_pub, extended boundaries, and clone hygiene policies"
+  because "Pin E518, E519/E521/E522 folder rules, and W514/W515/E709 hygiene policies."
+{
   expect rs_unused_pub_policy(rs_unused_error, rs_pub_rule, false, false) == rs_pub_err_e518
   expect rs_unused_pub_policy(rs_unused_error, rs_pub_companion, false, false) == rs_pub_ok
   expect rs_extended_boundary_policy(true, true, false, false) == rs_ext_unowned_e519

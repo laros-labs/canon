@@ -32,7 +32,7 @@ export type MType =
     }
   | { readonly kind: 'set_bits'; readonly elemValues: readonly CanonValue[]; readonly labels: readonly string[] }
   | { readonly kind: 'tuple'; readonly elems: readonly MType[] }
-  | { readonly kind: 'discrete'; readonly values: readonly CanonValue[] };
+  | { readonly kind: 'discrete'; readonly values: readonly CanonValue[]; readonly isOpaqueLeaf?: true };
 
 export type MPat =
   | { readonly kind: 'wild' }
@@ -42,6 +42,29 @@ export type MPat =
 export interface MCtorSpec {
   readonly tag: string;
   readonly argTypes: readonly MType[];
+}
+
+function opaqueLeaf(t: SemType): MType {
+  return { kind: 'discrete', isOpaqueLeaf: true, values: [{ kind: 'opaque', typeLabel: formatSemType(t) }] };
+}
+
+export function isOpaqueLeaf(mt: MType): boolean {
+  return mt.kind === 'discrete' && (mt.isOpaqueLeaf === true || (mt.values.length === 1 && mt.values[0]!.kind === 'opaque'));
+}
+
+function isUnconditionalCatchAll(pat: Pattern): boolean {
+  switch (pat.kind) {
+    case 'wildcard':
+      return true;
+    case 'binder':
+      return pat.subset === undefined;
+    case 'paren':
+      return isUnconditionalCatchAll(pat.inner);
+    case 'any_of':
+      return pat.items.some(isUnconditionalCatchAll);
+    default:
+      return false;
+  }
 }
 
 export function compileMType(
@@ -88,12 +111,12 @@ export function compileMType(
     }
     case 'set': {
       const elems = enumerateFiniteValues(t.elem, area, program, { allowOpaqueLeaf: false, maxSize: maxSetElem, maxSetElem });
-      if (elems === null || elems.length > maxSetElem) return null;
+      if (elems === null || elems.length > maxSetElem) return options.allowOpaqueLeaf ? opaqueLeaf(t) : null;
       const labels = elems.map(el => (el.kind === 'enum' || el.kind === 'lattice' ? el.member : ''));
       return { kind: 'set_bits', elemValues: elems, labels };
     }
     case 'record': {
-      if (t.isRec) return null;
+      if (t.isRec && !options.allowOpaqueLeaf) return null;
       const whereClauses = getRecordWhereClauses(t);
       if (t.where !== undefined || (whereClauses !== undefined && whereClauses.length > 0)) {
         const vals = enumerateFiniteValues(t, area, program, {
@@ -102,10 +125,11 @@ export function compileMType(
           maxSetElem,
         });
         if (vals !== null) return { kind: 'discrete', values: vals };
+        return options.allowOpaqueLeaf ? opaqueLeaf(t) : null;
       }
       const key = t.name !== undefined ? `rec:${t.area ?? ''}::${t.name}` : undefined;
       if (key !== undefined) {
-        if (visited.has(key)) return null;
+        if (visited.has(key)) return options.allowOpaqueLeaf ? opaqueLeaf(t) : null;
         visited.add(key);
       }
       const fieldNames: string[] = [];
@@ -132,9 +156,9 @@ export function compileMType(
       return { kind: 'tuple', elems };
     }
     case 'union': {
-      if (t.isRec) return null;
+      if (t.isRec && !options.allowOpaqueLeaf) return null;
       const key = `union:${t.area}::${t.name}`;
-      if (visited.has(key)) return null;
+      if (visited.has(key)) return options.allowOpaqueLeaf ? opaqueLeaf(t) : null;
       visited.add(key);
       const variants: { readonly name: string; readonly ordinal: number; readonly args: readonly MType[] }[] = [];
       const byName = new Map<string, { readonly name: string; readonly ordinal: number; readonly args: readonly MType[] }>();
@@ -163,10 +187,10 @@ export function compileMType(
         maxSize: GRID_MAX_CARDINALITY,
         maxSetElem,
       });
-      return vals === null ? null : { kind: 'discrete', values: vals };
+      return vals === null ? (options.allowOpaqueLeaf ? opaqueLeaf(t) : null) : { kind: 'discrete', values: vals };
     }
     default:
-      return options.allowOpaqueLeaf ? { kind: 'discrete', values: [{ kind: 'opaque', typeLabel: formatSemType(t) }] } : null;
+      return options.allowOpaqueLeaf ? opaqueLeaf(t) : null;
   }
 }
 
@@ -250,7 +274,19 @@ function subsetMembersForRef(ref: TypeRef, area: AreaEnv, program: ProgramEnv): 
   return null;
 }
 
-export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: AreaEnv, program: ProgramEnv): MPat {
+export function compileMPat(
+  pat: Pattern,
+  mt: MType,
+  semType: SemType,
+  area: AreaEnv,
+  program: ProgramEnv,
+  onOpaqueDestructure?: () => void,
+): MPat {
+  if (isOpaqueLeaf(mt)) {
+    if (isUnconditionalCatchAll(pat)) return { kind: 'wild' };
+    onOpaqueDestructure?.();
+    return { kind: 'or', items: [] };
+  }
   if (mt.kind === 'discrete') {
     const matchedIndices: MPat[] = [];
     for (let i = 0; i < mt.values.length; i++) {
@@ -262,13 +298,13 @@ export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: Are
     return matchedIndices.length === 1 ? matchedIndices[0]! : { kind: 'or', items: matchedIndices };
   }
   if (pat.kind === 'any_of') {
-    return { kind: 'or', items: pat.items.map(item => compileMPat(item, mt, semType, area, program)) };
+    return { kind: 'or', items: pat.items.map(item => compileMPat(item, mt, semType, area, program, onOpaqueDestructure)) };
   }
   switch (pat.kind) {
     case 'wildcard':
       return { kind: 'wild' };
     case 'paren':
-      return compileMPat(pat.inner, mt, semType, area, program);
+      return compileMPat(pat.inner, mt, semType, area, program, onOpaqueDestructure);
     case 'binder': {
       if (pat.subset === undefined) return { kind: 'wild' };
       const members = subsetMembersForRef(pat.subset, area, program);
@@ -292,19 +328,19 @@ export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: Are
       if (mt.kind !== 'option') return { kind: 'or', items: [] };
       const u = unwrapType(semType);
       const elemSem = u.kind === 'option' ? u.elem : semType;
-      return { kind: 'ctor', tag: 'some', args: [compileMPat(pat.inner, mt.elem, elemSem, area, program)] };
+      return { kind: 'ctor', tag: 'some', args: [compileMPat(pat.inner, mt.elem, elemSem, area, program, onOpaqueDestructure)] };
     }
     case 'ok': {
       if (mt.kind !== 'result') return { kind: 'or', items: [] };
       const u = unwrapType(semType);
       const okSem = u.kind === 'result' ? u.ok : semType;
-      return { kind: 'ctor', tag: 'ok', args: [compileMPat(pat.inner, mt.ok, okSem, area, program)] };
+      return { kind: 'ctor', tag: 'ok', args: [compileMPat(pat.inner, mt.ok, okSem, area, program, onOpaqueDestructure)] };
     }
     case 'err': {
       if (mt.kind !== 'result') return { kind: 'or', items: [] };
       const u = unwrapType(semType);
       const errSem = u.kind === 'result' ? u.err : semType;
-      return { kind: 'ctor', tag: 'err', args: [compileMPat(pat.inner, mt.err, errSem, area, program)] };
+      return { kind: 'ctor', tag: 'err', args: [compileMPat(pat.inner, mt.err, errSem, area, program, onOpaqueDestructure)] };
     }
     case 'set': {
       if (mt.kind !== 'set_bits') return { kind: 'or', items: [] };
@@ -318,7 +354,9 @@ export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: Are
       if (mt.kind !== 'tuple' || pat.elements.length !== mt.elems.length) return { kind: 'or', items: [] };
       const u = unwrapType(semType);
       const elemSems = u.kind === 'tuple' ? u.elems : [];
-      const args = pat.elements.map((el, idx) => compileMPat(el, mt.elems[idx]!, elemSems[idx] ?? semType, area, program));
+      const args = pat.elements.map((el, idx) =>
+        compileMPat(el, mt.elems[idx]!, elemSems[idx] ?? semType, area, program, onOpaqueDestructure),
+      );
       return { kind: 'ctor', tag: 'tuple', args };
     }
     case 'record': {
@@ -329,7 +367,7 @@ export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: Are
         const subPat = patMap.get(fn);
         if (subPat === undefined) return { kind: 'wild' } as const;
         const fSem = u.kind === 'record' ? (u.fields.get(fn) ?? semType) : semType;
-        return compileMPat(subPat, mt.fields[idx]!, fSem, area, program);
+        return compileMPat(subPat, mt.fields[idx]!, fSem, area, program, onOpaqueDestructure);
       });
       return { kind: 'ctor', tag: 'record', args };
     }
@@ -353,13 +391,13 @@ export function compileMPat(pat: Pattern, mt: MType, semType: SemType, area: Are
           const args = namedSchema.map((nf, idx) => {
             const subPat = patMap.get(nf.name);
             if (subPat === undefined) return { kind: 'wild' } as const;
-            return compileMPat(subPat, vSpec.args[idx]!, nf.type, area, program);
+            return compileMPat(subPat, vSpec.args[idx]!, nf.type, area, program, onOpaqueDestructure);
           });
           return { kind: 'ctor', tag: vSpec.name, args };
         }
         if (vSpec.args.length !== pat.args.length) return { kind: 'or', items: [] };
         const semArgs = u.kind === 'union' ? (u.variants.get(target) ?? []) : [];
-        const args = pat.args.map((a, idx) => compileMPat(a, vSpec.args[idx]!, semArgs[idx] ?? semType, area, program));
+        const args = pat.args.map((a, idx) => compileMPat(a, vSpec.args[idx]!, semArgs[idx] ?? semType, area, program, onOpaqueDestructure));
         return { kind: 'ctor', tag: vSpec.name, args };
       }
       return { kind: 'or', items: [] };

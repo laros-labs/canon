@@ -8,6 +8,8 @@ export type CanonResult<T, E> =
 
 export const ok = <T, E = never>(value: T): CanonResult<T, E> => Object.defineProperty({ ok: true as const, value }, CANON_RESULT_BRAND, { value: true });
 
+export const err = <E, T = never>(value: E): CanonResult<T, E> => Object.defineProperty({ ok: false as const, value }, CANON_RESULT_BRAND, { value: true });
+
 export interface DecodeError { readonly path: string; readonly message: string; }
 
 export type DecodeResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] };

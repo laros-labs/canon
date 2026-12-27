@@ -54,8 +54,8 @@ grid ts_app_enum_companion_case_policy(c: TsAppEnumCompanionCase) -> Bool
   | _ | => true |
 }
 
-example "ts-app enum companion policies hold"
-  because "Every branch of companion set selection, name collision choice, lattice op strategy, and unused-pub subject filtering satisfies the contract."
+example "ts-app enum companion set and naming policies hold"
+  because "Companion set selection and name collision choice satisfy the contract."
 {
   let e = ts_app_enum_companion_set(enum_like_enum)
   expect e.members and not e.ordinal and not e.bounds and not e.ops
@@ -67,6 +67,11 @@ example "ts-app enum companion policies hold"
   expect ts_app_companion_name_choice(true, false) == companion_screaming
   expect ts_app_companion_name_choice(false, true) == companion_verbatim
   expect ts_app_companion_name_choice(false, false) == companion_suffixed
+}
+
+example "ts-app lattice op strategy and unused-pub subject policies hold"
+  because "Lattice op strategy and unused-pub subject filtering satisfy the contract."
+{
   expect ts_app_lattice_op_strategy(true, false) == lattice_op_table
   expect ts_app_lattice_op_strategy(true, true) == lattice_op_table
   expect ts_app_lattice_op_strategy(false, false) == lattice_op_ordinal

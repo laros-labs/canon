@@ -122,8 +122,8 @@ law live_rs_f10_remap_matches [pure]
     live_rs_f10_remap_value(ch, role, db_text) == rs_value_remap_policy(ch, role, db_text)
 }
 
-example "Rust SpecAdapterHooks conditional GhostWitnesses, F02 collisions, F10 remapping, and E506/E509/E510"
-  because "Pin GhostWitnesses omission without ghost state, E506 over E509 precedence, E510 missing hydrate, F02 dual-order collision rejection, and F10 plain String preservation."
+example "Rust SpecAdapterHooks GhostWitnesses and E506/E509/E510 precedence"
+  because "Pin GhostWitnesses omission without ghost state, E506 over E509 precedence, and E510 missing hydrate."
 {
   expect not rs_adapter_requires_ghost_witness(false, false)
   expect rs_adapter_requires_ghost_witness(true, false)
@@ -136,6 +136,11 @@ example "Rust SpecAdapterHooks conditional GhostWitnesses, F02 collisions, F10 r
   expect rs_adapter_step_verdict(true, false, true, true, false) == rs_step_projection_e506
   expect rs_adapter_step_verdict(true, false, true, true, true) == rs_step_ok
   expect adapter_capability_verdict(false, true, true, false) == missing_capability_e510
+}
+
+example "Rust SpecAdapterHooks F02 collisions and F10 remapping"
+  because "Pin F02 dual-order collision rejection and F10 plain String preservation."
+{
   expect rs_classify_projection_key(true, true, false) == rs_pkey_ambiguous
   expect rs_check_projection_pair(true, rs_pkey_db_id, rs_pkey_handle, true) == rs_proj_err_dup_canonical
   expect rs_check_projection_pair(true, rs_pkey_handle, rs_pkey_db_id, true) == rs_proj_err_dup_canonical

@@ -45,6 +45,51 @@ export const HOOK_WIRE_VERDICT_MEMBERS: readonly ["emit_allow", "emit_agy_force_
 export function decodeHookWireVerdict(raw: unknown): DecodeResult<HookWireVerdict> { return _runDecoder(_dec_HookWireVerdict, raw); }
 export function assertHookWireVerdict(raw: unknown): HookWireVerdict { return _runAsserter("HookWireVerdict", decodeHookWireVerdict, raw); }
 
+export type SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
+export const SPEC_STRICTNESS_PROFILE_MEMBERS: readonly ["strictness_standard", "strictness_warn", "strictness_strict"] = /* @__PURE__ */ Object.freeze(["strictness_standard", "strictness_warn", "strictness_strict"] as const);
+export function decodeSpecStrictnessProfile(raw: unknown): DecodeResult<SpecStrictnessProfile> { return _runDecoder(_dec_SpecStrictnessProfile, raw); }
+export function assertSpecStrictnessProfile(raw: unknown): SpecStrictnessProfile { return _runAsserter("SpecStrictnessProfile", decodeSpecStrictnessProfile, raw); }
+
+export type SpecHygieneMode = "hygiene_off" | "hygiene_warn" | "hygiene_error";
+export const SPEC_HYGIENE_MODE_MEMBERS: readonly ["hygiene_off", "hygiene_warn", "hygiene_error"] = /* @__PURE__ */ Object.freeze(["hygiene_off", "hygiene_warn", "hygiene_error"] as const);
+export function decodeSpecHygieneMode(raw: unknown): DecodeResult<SpecHygieneMode> { return _runDecoder(_dec_SpecHygieneMode, raw); }
+export function assertSpecHygieneMode(raw: unknown): SpecHygieneMode { return _runAsserter("SpecHygieneMode", decodeSpecHygieneMode, raw); }
+
+export type SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy";
+export const SPEC_HYGIENE_CHECK_KIND_MEMBERS: readonly ["chk_law_recitation", "chk_spec_islands", "chk_domain_opacity", "chk_unfactored_laws", "chk_example_bloat", "chk_witness_redundancy"] = /* @__PURE__ */ Object.freeze(["chk_law_recitation", "chk_spec_islands", "chk_domain_opacity", "chk_unfactored_laws", "chk_example_bloat", "chk_witness_redundancy"] as const);
+export function decodeSpecHygieneCheckKind(raw: unknown): DecodeResult<SpecHygieneCheckKind> { return _runDecoder(_dec_SpecHygieneCheckKind, raw); }
+export function assertSpecHygieneCheckKind(raw: unknown): SpecHygieneCheckKind { return _runAsserter("SpecHygieneCheckKind", decodeSpecHygieneCheckKind, raw); }
+
+export type LawRecitationVerdict = "law_hygiene_ok" | "law_fake_parity_w528" | "law_err_unchanged_tautology_w528" | "law_pure_recitation_w528" | "law_refuse_recitation_w528" | "law_ckv_vacuous_antecedent_w528";
+export const LAW_RECITATION_VERDICT_MEMBERS: readonly ["law_hygiene_ok", "law_fake_parity_w528", "law_err_unchanged_tautology_w528", "law_pure_recitation_w528", "law_refuse_recitation_w528", "law_ckv_vacuous_antecedent_w528"] = /* @__PURE__ */ Object.freeze(["law_hygiene_ok", "law_fake_parity_w528", "law_err_unchanged_tautology_w528", "law_pure_recitation_w528", "law_refuse_recitation_w528", "law_ckv_vacuous_antecedent_w528"] as const);
+export function decodeLawRecitationVerdict(raw: unknown): DecodeResult<LawRecitationVerdict> { return _runDecoder(_dec_LawRecitationVerdict, raw); }
+export function assertLawRecitationVerdict(raw: unknown): LawRecitationVerdict { return _runAsserter("LawRecitationVerdict", decodeLawRecitationVerdict, raw); }
+
+export type SpecLivenessVerdict = "decl_live_ok" | "decl_spec_island_w529" | "decl_shadow_twin_w529";
+export const SPEC_LIVENESS_VERDICT_MEMBERS: readonly ["decl_live_ok", "decl_spec_island_w529", "decl_shadow_twin_w529"] = /* @__PURE__ */ Object.freeze(["decl_live_ok", "decl_spec_island_w529", "decl_shadow_twin_w529"] as const);
+export function decodeSpecLivenessVerdict(raw: unknown): DecodeResult<SpecLivenessVerdict> { return _runDecoder(_dec_SpecLivenessVerdict, raw); }
+export function assertSpecLivenessVerdict(raw: unknown): SpecLivenessVerdict { return _runAsserter("SpecLivenessVerdict", decodeSpecLivenessVerdict, raw); }
+
+export type DomainOpacityVerdict = "domain_opacity_ok" | "foreign_ctor_branch_w530" | "foreign_footprint_gravity_w530";
+export const DOMAIN_OPACITY_VERDICT_MEMBERS: readonly ["domain_opacity_ok", "foreign_ctor_branch_w530", "foreign_footprint_gravity_w530"] = /* @__PURE__ */ Object.freeze(["domain_opacity_ok", "foreign_ctor_branch_w530", "foreign_footprint_gravity_w530"] as const);
+export function decodeDomainOpacityVerdict(raw: unknown): DecodeResult<DomainOpacityVerdict> { return _runDecoder(_dec_DomainOpacityVerdict, raw); }
+export function assertDomainOpacityVerdict(raw: unknown): DomainOpacityVerdict { return _runAsserter("DomainOpacityVerdict", decodeDomainOpacityVerdict, raw); }
+
+export type LggVariationKind = "lgg_none" | "lgg_finite_enum_full" | "lgg_finite_enum_partial" | "lgg_sibling_subsets" | "lgg_step_action_names" | "lgg_repeated_refuse_guard";
+export const LGG_VARIATION_KIND_MEMBERS: readonly ["lgg_none", "lgg_finite_enum_full", "lgg_finite_enum_partial", "lgg_sibling_subsets", "lgg_step_action_names", "lgg_repeated_refuse_guard"] = /* @__PURE__ */ Object.freeze(["lgg_none", "lgg_finite_enum_full", "lgg_finite_enum_partial", "lgg_sibling_subsets", "lgg_step_action_names", "lgg_repeated_refuse_guard"] as const);
+export function decodeLggVariationKind(raw: unknown): DecodeResult<LggVariationKind> { return _runDecoder(_dec_LggVariationKind, raw); }
+export function assertLggVariationKind(raw: unknown): LggVariationKind { return _runAsserter("LggVariationKind", decodeLggVariationKind, raw); }
+
+export type LggCompressionVerdict = "lgg_ok" | "lgg_unrolled_quantifier_w531" | "lgg_subset_sliced_w531" | "lgg_use_on_tag_w531" | "lgg_extract_guard_rule_w531";
+export const LGG_COMPRESSION_VERDICT_MEMBERS: readonly ["lgg_ok", "lgg_unrolled_quantifier_w531", "lgg_subset_sliced_w531", "lgg_use_on_tag_w531", "lgg_extract_guard_rule_w531"] = /* @__PURE__ */ Object.freeze(["lgg_ok", "lgg_unrolled_quantifier_w531", "lgg_subset_sliced_w531", "lgg_use_on_tag_w531", "lgg_extract_guard_rule_w531"] as const);
+export function decodeLggCompressionVerdict(raw: unknown): DecodeResult<LggCompressionVerdict> { return _runDecoder(_dec_LggCompressionVerdict, raw); }
+export function assertLggCompressionVerdict(raw: unknown): LggCompressionVerdict { return _runAsserter("LggCompressionVerdict", decodeLggCompressionVerdict, raw); }
+
+export type ExampleHygieneVerdict = "example_hygiene_ok" | "example_over_lines_w532" | "example_over_steps_w532" | "example_pure_dump_w532" | "example_zero_marginal_witness_w533";
+export const EXAMPLE_HYGIENE_VERDICT_MEMBERS: readonly ["example_hygiene_ok", "example_over_lines_w532", "example_over_steps_w532", "example_pure_dump_w532", "example_zero_marginal_witness_w533"] = /* @__PURE__ */ Object.freeze(["example_hygiene_ok", "example_over_lines_w532", "example_over_steps_w532", "example_pure_dump_w532", "example_zero_marginal_witness_w533"] as const);
+export function decodeExampleHygieneVerdict(raw: unknown): DecodeResult<ExampleHygieneVerdict> { return _runDecoder(_dec_ExampleHygieneVerdict, raw); }
+export function assertExampleHygieneVerdict(raw: unknown): ExampleHygieneVerdict { return _runAsserter("ExampleHygieneVerdict", decodeExampleHygieneVerdict, raw); }
+
 
 
 type _O_SecretScanOutcome = "secret_scan_skipped" | "secret_scan_clean" | "secret_scan_e527";
@@ -55,6 +100,15 @@ type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new
 type _O_HookSpecLockMode = "deny" | "ask";
 type _O_HookHostFormat = "antigravity" | "claude";
 type _O_HookWireVerdict = "emit_allow" | "emit_agy_force_ask" | "emit_agy_deny" | "emit_claude_ask" | "emit_claude_deny";
+type _O_SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
+type _O_SpecHygieneMode = "hygiene_off" | "hygiene_warn" | "hygiene_error";
+type _O_SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy";
+type _O_LawRecitationVerdict = "law_hygiene_ok" | "law_fake_parity_w528" | "law_err_unchanged_tautology_w528" | "law_pure_recitation_w528" | "law_refuse_recitation_w528" | "law_ckv_vacuous_antecedent_w528";
+type _O_SpecLivenessVerdict = "decl_live_ok" | "decl_spec_island_w529" | "decl_shadow_twin_w529";
+type _O_DomainOpacityVerdict = "domain_opacity_ok" | "foreign_ctor_branch_w530" | "foreign_footprint_gravity_w530";
+type _O_LggVariationKind = "lgg_none" | "lgg_finite_enum_full" | "lgg_finite_enum_partial" | "lgg_sibling_subsets" | "lgg_step_action_names" | "lgg_repeated_refuse_guard";
+type _O_LggCompressionVerdict = "lgg_ok" | "lgg_unrolled_quantifier_w531" | "lgg_subset_sliced_w531" | "lgg_use_on_tag_w531" | "lgg_extract_guard_rule_w531";
+type _O_ExampleHygieneVerdict = "example_hygiene_ok" | "example_over_lines_w532" | "example_over_steps_w532" | "example_pure_dump_w532" | "example_zero_marginal_witness_w533";
 const _mapTo_SecretScanOutcome: Readonly<Record<string, _O_SecretScanOutcome>> = { secret_scan_skipped: "secret_scan_skipped", secret_scan_clean: "secret_scan_clean", secret_scan_e527: "secret_scan_e527" };
 function _dec_SecretScanOutcome(raw: unknown, path: string, errs: DecodeError[]): SecretScanOutcome { return _dEnum(raw, path, errs, _mapTo_SecretScanOutcome, SECRET_SCAN_OUTCOME_MEMBERS, "SecretScanOutcome") as SecretScanOutcome; }
 const _mapTo_RatchetBaselineState: Readonly<Record<string, _O_RatchetBaselineState>> = { baseline_absent: "baseline_absent", baseline_present: "baseline_present" };
@@ -71,3 +125,21 @@ const _mapTo_HookHostFormat: Readonly<Record<string, _O_HookHostFormat>> = { ant
 function _dec_HookHostFormat(raw: unknown, path: string, errs: DecodeError[]): HookHostFormat { return _dEnum(raw, path, errs, _mapTo_HookHostFormat, HOOK_HOST_FORMAT_MEMBERS, "HookHostFormat") as HookHostFormat; }
 const _mapTo_HookWireVerdict: Readonly<Record<string, _O_HookWireVerdict>> = { emit_allow: "emit_allow", emit_agy_force_ask: "emit_agy_force_ask", emit_agy_deny: "emit_agy_deny", emit_claude_ask: "emit_claude_ask", emit_claude_deny: "emit_claude_deny" };
 function _dec_HookWireVerdict(raw: unknown, path: string, errs: DecodeError[]): HookWireVerdict { return _dEnum(raw, path, errs, _mapTo_HookWireVerdict, HOOK_WIRE_VERDICT_MEMBERS, "HookWireVerdict") as HookWireVerdict; }
+const _mapTo_SpecStrictnessProfile: Readonly<Record<string, _O_SpecStrictnessProfile>> = { strictness_standard: "strictness_standard", strictness_warn: "strictness_warn", strictness_strict: "strictness_strict" };
+function _dec_SpecStrictnessProfile(raw: unknown, path: string, errs: DecodeError[]): SpecStrictnessProfile { return _dEnum(raw, path, errs, _mapTo_SpecStrictnessProfile, SPEC_STRICTNESS_PROFILE_MEMBERS, "SpecStrictnessProfile") as SpecStrictnessProfile; }
+const _mapTo_SpecHygieneMode: Readonly<Record<string, _O_SpecHygieneMode>> = { hygiene_off: "hygiene_off", hygiene_warn: "hygiene_warn", hygiene_error: "hygiene_error" };
+function _dec_SpecHygieneMode(raw: unknown, path: string, errs: DecodeError[]): SpecHygieneMode { return _dEnum(raw, path, errs, _mapTo_SpecHygieneMode, SPEC_HYGIENE_MODE_MEMBERS, "SpecHygieneMode") as SpecHygieneMode; }
+const _mapTo_SpecHygieneCheckKind: Readonly<Record<string, _O_SpecHygieneCheckKind>> = { chk_law_recitation: "chk_law_recitation", chk_spec_islands: "chk_spec_islands", chk_domain_opacity: "chk_domain_opacity", chk_unfactored_laws: "chk_unfactored_laws", chk_example_bloat: "chk_example_bloat", chk_witness_redundancy: "chk_witness_redundancy" };
+function _dec_SpecHygieneCheckKind(raw: unknown, path: string, errs: DecodeError[]): SpecHygieneCheckKind { return _dEnum(raw, path, errs, _mapTo_SpecHygieneCheckKind, SPEC_HYGIENE_CHECK_KIND_MEMBERS, "SpecHygieneCheckKind") as SpecHygieneCheckKind; }
+const _mapTo_LawRecitationVerdict: Readonly<Record<string, _O_LawRecitationVerdict>> = { law_hygiene_ok: "law_hygiene_ok", law_fake_parity_w528: "law_fake_parity_w528", law_err_unchanged_tautology_w528: "law_err_unchanged_tautology_w528", law_pure_recitation_w528: "law_pure_recitation_w528", law_refuse_recitation_w528: "law_refuse_recitation_w528", law_ckv_vacuous_antecedent_w528: "law_ckv_vacuous_antecedent_w528" };
+function _dec_LawRecitationVerdict(raw: unknown, path: string, errs: DecodeError[]): LawRecitationVerdict { return _dEnum(raw, path, errs, _mapTo_LawRecitationVerdict, LAW_RECITATION_VERDICT_MEMBERS, "LawRecitationVerdict") as LawRecitationVerdict; }
+const _mapTo_SpecLivenessVerdict: Readonly<Record<string, _O_SpecLivenessVerdict>> = { decl_live_ok: "decl_live_ok", decl_spec_island_w529: "decl_spec_island_w529", decl_shadow_twin_w529: "decl_shadow_twin_w529" };
+function _dec_SpecLivenessVerdict(raw: unknown, path: string, errs: DecodeError[]): SpecLivenessVerdict { return _dEnum(raw, path, errs, _mapTo_SpecLivenessVerdict, SPEC_LIVENESS_VERDICT_MEMBERS, "SpecLivenessVerdict") as SpecLivenessVerdict; }
+const _mapTo_DomainOpacityVerdict: Readonly<Record<string, _O_DomainOpacityVerdict>> = { domain_opacity_ok: "domain_opacity_ok", foreign_ctor_branch_w530: "foreign_ctor_branch_w530", foreign_footprint_gravity_w530: "foreign_footprint_gravity_w530" };
+function _dec_DomainOpacityVerdict(raw: unknown, path: string, errs: DecodeError[]): DomainOpacityVerdict { return _dEnum(raw, path, errs, _mapTo_DomainOpacityVerdict, DOMAIN_OPACITY_VERDICT_MEMBERS, "DomainOpacityVerdict") as DomainOpacityVerdict; }
+const _mapTo_LggVariationKind: Readonly<Record<string, _O_LggVariationKind>> = { lgg_none: "lgg_none", lgg_finite_enum_full: "lgg_finite_enum_full", lgg_finite_enum_partial: "lgg_finite_enum_partial", lgg_sibling_subsets: "lgg_sibling_subsets", lgg_step_action_names: "lgg_step_action_names", lgg_repeated_refuse_guard: "lgg_repeated_refuse_guard" };
+function _dec_LggVariationKind(raw: unknown, path: string, errs: DecodeError[]): LggVariationKind { return _dEnum(raw, path, errs, _mapTo_LggVariationKind, LGG_VARIATION_KIND_MEMBERS, "LggVariationKind") as LggVariationKind; }
+const _mapTo_LggCompressionVerdict: Readonly<Record<string, _O_LggCompressionVerdict>> = { lgg_ok: "lgg_ok", lgg_unrolled_quantifier_w531: "lgg_unrolled_quantifier_w531", lgg_subset_sliced_w531: "lgg_subset_sliced_w531", lgg_use_on_tag_w531: "lgg_use_on_tag_w531", lgg_extract_guard_rule_w531: "lgg_extract_guard_rule_w531" };
+function _dec_LggCompressionVerdict(raw: unknown, path: string, errs: DecodeError[]): LggCompressionVerdict { return _dEnum(raw, path, errs, _mapTo_LggCompressionVerdict, LGG_COMPRESSION_VERDICT_MEMBERS, "LggCompressionVerdict") as LggCompressionVerdict; }
+const _mapTo_ExampleHygieneVerdict: Readonly<Record<string, _O_ExampleHygieneVerdict>> = { example_hygiene_ok: "example_hygiene_ok", example_over_lines_w532: "example_over_lines_w532", example_over_steps_w532: "example_over_steps_w532", example_pure_dump_w532: "example_pure_dump_w532", example_zero_marginal_witness_w533: "example_zero_marginal_witness_w533" };
+function _dec_ExampleHygieneVerdict(raw: unknown, path: string, errs: DecodeError[]): ExampleHygieneVerdict { return _dEnum(raw, path, errs, _mapTo_ExampleHygieneVerdict, EXAMPLE_HYGIENE_VERDICT_MEMBERS, "ExampleHygieneVerdict") as ExampleHygieneVerdict; }

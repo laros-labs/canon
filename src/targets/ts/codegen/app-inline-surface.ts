@@ -80,7 +80,7 @@ export function resolveInlineAreaSurface(
     stripGhost: true,
   };
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
-  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };
+  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey, refinementHelpers: new Map() };
   const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
   const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
 

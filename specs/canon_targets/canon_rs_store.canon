@@ -39,15 +39,13 @@ grid rs_same_key_create_destroy_policy(pre: RsPreKeyState, create_then_destroy: 
   | rs_key_unread_existing, rs_key_read_existing | false               | => rs_post_present        |
 }
 
-enum RsAuthPrincipal = rs_auth_owner | rs_auth_staff | rs_auth_guest
-
-grid rs_subset_auth_allowed(role: RsAuthPrincipal, subset_only: Bool) -> Bool
+grid rs_subset_auth_allowed(role: AuthRole, subset_only: Bool) -> Bool
   because "Gate #4: Rust can authorization over enum subset Admin = owner | staff denies guest consistently while full-role predicates admit all members."
 {
-  | role                         | subset_only | => allowed |
-  | rs_auth_owner, rs_auth_staff | _           | => true    |
-  | rs_auth_guest                | true        | => false   |
-  | rs_auth_guest                | false       | => true    |
+  | role                   | subset_only | => allowed |
+  | auth_owner, auth_staff | _           | => true    |
+  | auth_guest             | true        | => false   |
+  | auth_guest             | false       | => true    |
 }
 
 enum RsSetPatternKind = rs_pat_empty | rs_pat_read_only | rs_pat_write_only | rs_pat_read_write
@@ -186,13 +184,6 @@ law rs_rollback_preserves_committed_rows [reachable on @rs_rollback_op]
     next(state.rs_seq_committed) == state.rs_seq_committed and next(size(instances(RsCommittedRow))) == size(instances(RsCommittedRow)) and is_empty(next(instances(RsStagedCreate)))
 }
 
-law rs_reads_never_grants_write_batch [pure]
-  because "Declared reads dependencies receive read-only &dyn AreaReadStore access, unauthorized foreign areas receive rs_trait_no_access, and only owning areas receive write batches."
-{
-  for any is_reads: Bool:
-    rs_store_trait_access_mode(true, is_reads) == rs_trait_read_write_batch and rs_store_trait_access_mode(false, true) == rs_trait_read_only_ref and rs_store_trait_access_mode(false, false) == rs_trait_no_access
-}
-
 law rs_exact_set_pattern_unique_winner [pure]
   because "Gate #4: Every 2-element capability set matches exactly one of the four exact set patterns."
 {
@@ -217,7 +208,7 @@ law live_rs_gate3_tx_and_same_key_equiv [pure]
 law live_rs_gate4_auth_and_index_dispatch_equiv [pure]
   because "Gate #4: Live Rust StorePort matches subset enum auth, exact set patterns, and key > unique > index > scan_all dispatch."
 {
-  for any role: RsAuthPrincipal, sub: Bool, r: Bool, w: Bool, pat: RsSetPatternKind:
+  for any role: AuthRole, sub: Bool, r: Bool, w: Bool, pat: RsSetPatternKind:
     live_rs_gate4_subset_auth(role, sub) == rs_subset_auth_allowed(role, sub) and live_rs_gate4_exact_set_match(r, w, pat) == rs_exact_set_pattern_matches(r, w, pat)
 }
 
@@ -262,7 +253,7 @@ example "Rust StorePort transaction rollback, same-key create+destroy, auth, and
   expect rs_same_key_create_destroy_policy(rs_key_absent, true) == rs_post_absent
   expect rs_same_key_create_destroy_policy(rs_key_unread_existing, true) == rs_post_reject_dup_key
   expect rs_same_key_create_destroy_policy(rs_key_read_existing, false) == rs_post_present
-  expect not rs_subset_auth_allowed(rs_auth_guest, true)
+  expect not rs_subset_auth_allowed(auth_guest, true)
   expect rs_exact_set_pattern_matches(true, false, rs_pat_read_only)
   expect not rs_exact_set_pattern_matches(true, true, rs_pat_read_only)
   expect rs_store_index_dispatch(false, idx_secondary, false, false, false) == rs_dispatch_reject_e426

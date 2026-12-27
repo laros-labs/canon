@@ -379,8 +379,13 @@ export function checkMatchWithMaranget(
 } | null {
   const mt = compileMType(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSetElem });
   if (mt === null) return null;
+  let opaqueDestructured = false;
+  const onOpaqueDestructure = (): void => {
+    opaqueDestructured = true;
+  };
   const colTypes = [mt] as const;
-  const matrix: MPat[][] = patterns.map(p => [compileMPat(p, mt, scrutineeType, area, program)]);
+  const matrix: MPat[][] = patterns.map(p => [compileMPat(p, mt, scrutineeType, area, program, onOpaqueDestructure)]);
+  if (opaqueDestructured) return null;
 
   const uncoveredVals = collectUncoveredWitnesses(matrix, colTypes, MAX_WITNESS_SAMPLES + 1);
   const shown = uncoveredVals.slice(0, MAX_WITNESS_SAMPLES).map(w => formatCanonValue(w[0]!));

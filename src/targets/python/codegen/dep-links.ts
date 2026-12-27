@@ -7,7 +7,7 @@
  * - `dep_link_inline_standalone`: external dep unmapped -> inline transitively inside consumer module
  */
 
-import { disambiguateAppContractTypeNames, pascalAreaName } from '../../../core/app-codec.ts';
+import { createDepAreaExportLookup, disambiguateAppContractTypeNames, pascalAreaName } from '../../../core/app-codec.ts';
 import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
 import type { AreaOrigin, DepCodegenLinkMode } from '../../../core/canon_core.types.canon.ts';
 import { DEFAULT_PY_PYDANTIC_FILE_SUFFIX } from '../../../core/config-codegen.ts';
@@ -173,16 +173,7 @@ export function buildPyMappedAppDepPlan(
     return { externalTypeKeys, externalRuleKeys, externalQueryKeys, importLines: [] };
   }
 
-  const depExportsCache = new Map<string, PyDepAppExportNames>();
-  const getDepExports = (areaName: string): PyDepAppExportNames | undefined => {
-    const cached = depExportsCache.get(areaName);
-    if (cached !== undefined) return cached;
-    const depArea = program.areas.get(areaName);
-    if (depArea === undefined) return undefined;
-    const computed = computeDepAppExportNames(depArea, program);
-    depExportsCache.set(areaName, computed);
-    return computed;
-  };
+  const getDepExports = createDepAreaExportLookup(program, computeDepAppExportNames);
 
   const importsByMod = new Map<string, { orig: string; alias: string }[]>();
   const addImport = (modPath: string, orig: string, alias: string): void => {

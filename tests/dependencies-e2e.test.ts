@@ -475,4 +475,29 @@ fn main() {
       },
     );
   });
+
+  test('dependency-owned pub enum AnswerLimit populates contract emissions for W526 with and without imports mapping', () => {
+    for (const mapped of [true, false]) {
+      const importsBlock = mapped ? `\n[codegen.ts.imports]\nprotocol_ui = "@laros/protocol/ui"\n` : '';
+      withTemp(
+        `dep-w526-${mapped ? 'mapped' : 'unmapped'}`,
+        {
+          'protocol/specs/protocol_ui.canon': `canon 0.9\narea protocol_ui\npub enum AnswerLimit = fast | balanced | deep | exhaustive\n`,
+          'consumer/canon.toml': `[project]\nspecs_dir = "specs"\n[dependencies]\nprotocol = { path = "../protocol" }\n[hygiene]\ngenerated_member_clones = "warn"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app"]${importsBlock}`,
+          'consumer/specs/app.canon': `canon 0.9\narea app\nuse protocol_ui::{ AnswerLimit }\npub record Req { limit: AnswerLimit }\n`,
+          'consumer/src/home-answers.ts': `import type { AnswerLimit } from '@laros/protocol/ui';\nexport const LIMITS: Record<AnswerLimit, number> = { fast: 1, balanced: 2, deep: 3, exhaustive: 4 };\n`,
+          'consumer/src/stream/index.ts': `import type { AnswerLimit } from '@laros/protocol/ui';\nexport function cap(x: AnswerLimit): number {\n  switch (x) {\n    case 'fast': return 1;\n    case 'balanced': return 2;\n    case 'deep': return 3;\n    case 'exhaustive': return 4;\n  }\n}\n`,
+          'consumer/src/raw-dupe.ts': `export const RAW: Record<'fast' | 'balanced' | 'deep' | 'exhaustive', number> = { fast: 1, balanced: 2, deep: 3, exhaustive: 4 };\n`,
+        },
+        dir => {
+          const chk = runCanon(['check', '--json'], join(dir, 'consumer'));
+          expect(chk.status, chk.stdout + chk.stderr).toBe(0);
+          const diags = JSON.parse(chk.stdout) as { code: string; file?: string; message: string }[];
+          const w526 = diags.filter(d => d.code === 'W526');
+          expect(w526.filter(d => d.file?.endsWith('home-answers.ts') || d.file?.endsWith('stream/index.ts'))).toEqual([]);
+          expect(w526.some(d => d.file?.endsWith('raw-dupe.ts'))).toBe(true);
+        },
+      );
+    }
+  });
 });

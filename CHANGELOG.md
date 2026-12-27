@@ -4,6 +4,18 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1-next3] - 2026-12-27
+
+### Added
+
+- **Semantic Spec Hygiene Engine (`W528`–`W533` + E-Graph `W515`)**: Added `spec_strictness` (`standard` | `warn` | `strict`), per-check overrides, `deny`, downward-only `--ratchet` / `--ratchet-update` (monotonic `W515`/`W531`/`W530` shrinkage), `[boundaries].shared_areas` and `enum_branch_allow.areas`, e-graph/beta-inlining normalization (binder/traversal canonicalization, full 14-kind pattern keys, capture-avoiding alpha-renaming, `unrollBudget = 64`, cross-scale decimal normalization, `subsetTypeKey`, cross-area `>= 6`-node domain-rule `W515`), `W528` (pure recitation, isolated non-interference slice exemption vs. multi-slice recitation, ground tautologies, conjoined recitations, forwarder aliases, CKV vacuity), `W529` (Mainland + Law Verification-Bridge islands, `test_patterns` scoping, shared-mixin subtraction, Jaccard `>= 0.7` and containment `>= 0.85` twins), `W530` (foreign constructor and wrapper branching, footprint gravity), `W531` (LGG anti-unification with `where` guards, nested-match binder offsets, `> 256` subset cap), `W532` (line/step/`> 15`-expect pure-dump caps), `W533` (`onTraceHit` dynamic branch/arm/loop witness redundancy), and cleanup of Canon's 57 self-specs (`0` strict findings).
+- **Full Rust Edition 2024 stateful app machine**: Implemented §6.1 `step_<area>_action` / `run_<area>_query` / `fn_query_<q>` with pre-state `_state` reads, `next(...)`, frozen `_created_snap_*` snapshots, entity `bound N`, post-state `key`/multi-field `unique`/dangling-handle and duplicate-write checks, `can_run` parameter refinements, `next_seq`, and `decode_action_input` / `decode_query_input` envelope and `option`-mode validation (including flat params named `args`/`input`).
+
+### Fixed
+
+- **Rust Edition 2024 parity & codegen fixes**: Completed Gate 7 `renderRustCanonValue`, `subset` parent-enum aliases and `@` binder-subset patterns, `Set<Enum>` and `Box<T>` unbox patterns, enum/subset/lattice oracle generators and law-name obligation attribution, tag-aware union depth guard, `option: "omit"` round-trip, `MAX_JSON_DEPTH = 256`, threaded refinement paths, `features = ["app", "store"]` runtime shake, `ItemRow`/variant-name disambiguation, `#[allow(unused_mut)]` for zero-law oracles, `iter().cloned()` loop reuse, and cross-area `pub` visibility.
+- **Upstream TS / Python / Core fixes**: Added cycle-safe and hoisted top-level `_chk_rf_<Type>` runtime refinement predicates (fixing `RangeError` and single-line DAG bloat), fixed Maranget `opaqueLeaf` exhaustiveness for imported unions (`E306`), and populated external `[dependencies]` `c.emissions` in `buildTsGeneratedContractIndex` to eliminate false `W526` hits on imported dependency types (e.g. `@laros/protocol/ui`).
+
 ## [0.9.1-next1] - 2026-12-26
 
 ### Added

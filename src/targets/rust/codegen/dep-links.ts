@@ -7,7 +7,7 @@
  * - `dep_link_inline_standalone`: external dep unmapped -> inline transitively with collision-safe stems
  */
 
-import { disambiguateAppContractTypeNames, pascalAreaName } from '../../../core/app-codec.ts';
+import { createDepAreaExportLookup, disambiguateAppContractTypeNames, pascalAreaName } from '../../../core/app-codec.ts';
 import { resolveDepCodegenLinkMode } from '../../../core/canon_core.rules.canon.ts';
 import type { AreaOrigin, DepCodegenLinkMode } from '../../../core/canon_core.types.canon.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
@@ -148,16 +148,7 @@ export function buildRsMappedDepPlan(
     return { externalTypeKeys, externalRuleKeys, externalQueryKeys, useLines: [], serdeUseLines: [] };
   }
 
-  const depCache = new Map<string, RsDepExportNames>();
-  const getDep = (areaName: string): RsDepExportNames | undefined => {
-    const cached = depCache.get(areaName);
-    if (cached !== undefined) return cached;
-    const depArea = program.areas.get(areaName);
-    if (depArea === undefined) return undefined;
-    const computed = computeDepRsExportNames(depArea, program);
-    depCache.set(areaName, computed);
-    return computed;
-  };
+  const getDep = createDepAreaExportLookup(program, computeDepRsExportNames);
 
   const useLines: string[] = [];
   const serdeUseLines: string[] = [];

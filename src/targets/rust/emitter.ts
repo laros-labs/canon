@@ -18,7 +18,7 @@ import { analyzeLawAntecedent } from '../../core/law-coverage.ts';
 import { extractAreaLawObligations } from '../../core/law-obligations.ts';
 import type { RsCompileContext } from './codegen/context.ts';
 import { emitRustOracleDiagnose } from './codegen/laws-diagnose.ts';
-import { compileLawOracleBlock } from './codegen/laws-generators.ts';
+import { compileLawOracleBlock, emitOracleEnumDecls } from './codegen/laws-generators.ts';
 import { emitRustOracleStrategies } from './codegen/laws-strategies.ts';
 import { emitRustOracleWorlds } from './codegen/laws-worlds.ts';
 import { readRsCodegenOpts, rsAreaFilePath, rsModName } from './codegen/store-context.ts';
@@ -76,20 +76,6 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
   lines.push(...emitRustOracleWorlds());
   lines.push(...emitRustOracleDiagnose());
 
-  // Compile each law into a real standalone Rust probe (never fakes `Ok(true)`).
-  // Supported pure expressions evaluate their actual antecedent guard & consequence;
-  // unsupported constructs honestly report `ObligationStatus::Unsupported`.
-  lines.push(
-    '/// Evaluates one law probe honestly with seeded `CanonRng` and panic containment.',
-    '#[must_use]',
-    'pub fn run_oracle_summary(seed: u64, runs: u64) -> WireValue {',
-    '    let mut records: Vec<WireValue> = Vec::new();',
-    '    #[allow(unused_mut)]',
-    '    let mut witnesses: Vec<WireValue> = Vec::new();',
-    '    #[allow(unused_mut)]',
-    '    let mut rng_idx: u64 = 0;',
-    '    let _ = rng_idx;',
-  );
   const nameTables = buildNameTables(area, program, irArea);
   const exprCtx: RsCompileContext = {
     program,
@@ -121,15 +107,16 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
     usedNames: new Set(),
   };
 
-  for (let i = 0; i < irArea.laws.length; i++) {
-    const law = irArea.laws[i]!;
-    const ob = obligations[i];
+  const oracleEnums = new Map<string, { readonly rsName: string; readonly members: readonly string[] }>();
+  const lawBlocks: string[] = [];
+  for (const law of irArea.laws) {
+    const ob = obligations.find(o => o.law === law.name);
     const obId = ob?.id ?? `${area.areaName}::${law.name}`;
-    const block = compileLawOracleBlock(law, area, irArea, obId, exprCtx, program);
+    const block = compileLawOracleBlock(law, area, irArea, obId, exprCtx, program, oracleEnums);
     if (block !== null) {
-      lines.push(...block);
+      lawBlocks.push(...block);
     } else {
-      lines.push(
+      lawBlocks.push(
         `    records.push(WireValue::Object(vec![`,
         `        (String::from("id"), WireValue::Str(String::from(${JSON.stringify(obId)}))),`,
         `        (String::from("law"), WireValue::Str(String::from(${JSON.stringify(law.name)}))),`,
@@ -139,6 +126,24 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
       );
     }
   }
+  lines.push(...emitOracleEnumDecls(oracleEnums));
+
+  // Compile each law into a real standalone Rust probe (never fakes `Ok(true)`).
+  // Supported pure expressions evaluate their actual antecedent guard & consequence;
+  // unsupported constructs honestly report `ObligationStatus::Unsupported`.
+  lines.push(
+    '/// Evaluates one law probe honestly with seeded `CanonRng` and panic containment.',
+    '#[must_use]',
+    'pub fn run_oracle_summary(seed: u64, runs: u64) -> WireValue {',
+    '    #[allow(unused_mut)]',
+    '    let mut records: Vec<WireValue> = Vec::new();',
+    '    #[allow(unused_mut)]',
+    '    let mut witnesses: Vec<WireValue> = Vec::new();',
+    '    #[allow(unused_mut)]',
+    '    let mut rng_idx: u64 = 0;',
+    '    let _ = rng_idx;',
+    ...lawBlocks,
+  );
   lines.push(
     '    WireValue::Object(vec![',
     '        (String::from("area"), WireValue::Str(String::from(AREA_NAME))),',

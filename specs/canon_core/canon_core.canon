@@ -19,7 +19,7 @@ area canon_core
   binds fn live_check_refined_int(sample: RefinedIntSample) -> RefinedCheckVerdict = "../../tests/dogfood-adapters/core-binds.ts"::liveCheckRefinedInt
   binds fn live_core_regression_case(c: CoreRegressionCase) -> Bool = "../../tests/dogfood-adapters/core-binds.ts"::liveCoreRegressionCase
   binds fn live_clause_matches_target(clause_target: ClauseTargetQualifier, active_target: ActiveTarget) -> Bool = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveClauseMatchesTarget
-  binds fn live_wire_codec_inheritance(type_override: TypeCodecOverride, parent_codec: ParentCodecContext, area_default: AreaDefaultCodec) -> ResolvedCodec = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveWireCodecInheritance
+  binds fn live_wire_codec_inheritance(type_override: TypeCodecOverride, parent_codec: TypeCodecOverride, area_default: AreaDefaultCodec) -> ResolvedCodec = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveWireCodecInheritance
   binds fn live_terminal_builtin(hops: ChainHops, has_cycle: Bool) -> TerminalOutcome = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveTerminalBuiltin
   binds fn live_join_over_builtin(shape: LatticeSetShape) -> LatticeLevel = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveJoinOverBuiltin
   binds fn live_entity_default_case(c: EntityDefaultCase) -> Bool = "../../tests/dogfood-adapters/entity-default-binds.ts"::liveEntityDefaultCase
@@ -29,7 +29,7 @@ area canon_core
   binds fn live_untagged_sym_verdict(opt: WireOptionMode, has_default: Bool, req_defaults: Bool, extra: ExtraKeysMode) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveUntaggedSymVerdict
   binds fn live_untagged_asym_verdict(extra: ExtraKeysMode, ov: VariantOverrideMode) -> UntaggedDisjointVerdict = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveUntaggedAsymVerdict
   binds fn live_temporal_e312(mode: TemporalWireMode, is_timestamp: Bool, peer_is_string: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveTemporalE312
-  binds fn live_decimal_e312(dec: DecimalWireMode, peer_is_string: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveDecimalE312
+  binds fn live_decimal_e312(dec: WirePrimitiveKind, peer_is_string: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveDecimalE312
   binds fn live_with_update_allowed(is_union: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveWithUpdateAllowed
   binds fn live_discriminator_collision_e315(has_explicit_tag_field: Bool, collides_canon: Bool, collides_wire: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveDiscriminatorCollisionE315
   binds fn live_core_default_value(d: CoreDefaultExprKind) -> String = "../../tests/dogfood-adapters/v09-track1-binds.ts"::liveCoreDefaultValue
@@ -76,19 +76,7 @@ area canon_core
   binds fn live_area_origin_collision(existing_origin: AreaOrigin, incoming_origin: AreaOrigin, same_canonical_package: Bool) -> AreaCollisionVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveAreaOriginCollision
   binds fn live_dep_codegen_link_mode(origin: AreaOrigin, has_target_import_mapping: Bool) -> DepCodegenLinkMode = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveDepCodegenLinkMode
 
-lattice DiagnosticSeverity = warning < error
-
 enum CheckOutcome = clean | warnings_only | errors_present
-
-enum IdentifierRole = type_name | local_name | host_export | contextual_field
-
-enum UseSymbolKind = value_type | stateful_type | pure_rule | state_reader | action_symbol | adapter_symbol
-
-enum PartitionError = incomplete_e206 | overlap_e207 | unknown_member_e222
-
-enum DecisionError = gap_e302 | overlap_e303 | dead_clause_e304 | hole_e305
-
-enum ActionDisposition = disabled_by_requires | refused | disabled_by_capacity | applied
 
 enum CoreTypeKind = unit_t | bool_t | int_t | string_t | enum_t | option_t | result_t | list_t | set_t | map_t | record_t | union_t | atom_t | entity_t
   partition OptionBoxing {
@@ -97,10 +85,6 @@ enum CoreTypeKind = unit_t | bool_t | int_t | string_t | enum_t | option_t | res
   }
 
 enum OptionRepr = boxed_option | nullable_option
-
-enum ExampleAbortKind = no_abort | unresolved_hole_abort | unbound_external_fn_abort | runtime_eval_abort
-
-enum ExampleStepVerdict = example_step_ok | skip_draft_hole_w414 | skip_external_fn_w411 | fail_example_e401
 
 enum ActionLivenessVerdict = action_live | dead_action_w412
 
@@ -117,8 +101,6 @@ enum ClauseTargetQualifier = unqualified | for_typescript | for_python | for_rus
 enum ActiveTarget = typescript | python | rust
 
 enum TypeCodecOverride = type_none | type_custom
-
-enum ParentCodecContext = parent_none | parent_custom
 
 enum AreaDefaultCodec = area_default_a | area_default_b
 
@@ -141,62 +123,6 @@ pub rule supported_header(keyword: String, major: String, minor: String) -> Bool
   because "The version header accepts canon 0.9 and 0.8 alongside legacy 0.5-0.7 raw integer spellings."
   = keyword == "canon" and major == "0" and (minor == "9" or minor == "8" or minor == "7" or minor == "6" or minor == "5")
 
-rule identifier_case_ok(role: IdentifierRole, pascal_case: Bool, snake_case: Bool) -> Bool
-  because "Types use PascalCase, Canon names use snake_case, and host exports and contextual fields have their own lexical rules."
-  = match role {
-    | type_name => pascal_case
-    | local_name, contextual_field => snake_case
-    | host_export => true
-  }
-
-rule partition_errors(members: Set<String>, groups: List<Set<String>>) -> Set<PartitionError>
-  because "A partition covers every enum member exactly once and only names members of its own enum."
-  = (if exists(m in members: all(g in groups: m not in g)) then {incomplete_e206} else {}) union (if exists(m in members: len([g for g in groups where m in g]) > 1) then {overlap_e207} else {}) union (if exists(g in groups: not (g <= members)) then {unknown_member_e222} else {})
-
-rule cross_area_use_ok(kind: UseSymbolKind) -> Bool
-  because "A use declaration can import value types and pure callables. Stateful types, rules, actions, and adapters belong to their owning area."
-  = match kind {
-    | value_type, pure_rule => true
-    | stateful_type, state_reader, action_symbol, adapter_symbol => false
-  }
-
-rule decision_slot_errors(skipped: Bool, matching_clauses: Int, by_priority: Bool) -> Set<DecisionError> by priority
-  because "Each unskipped finite input needs a winner, and unordered matches must be disjoint."
-{
-  when skipped => {}
-  when matching_clauses == 0 => {gap_e302}
-  when matching_clauses > 1 and not by_priority => {overlap_e303}
-  otherwise => {}
-}
-
-rule decision_clause_errors(selected_inputs: Int) -> Set<DecisionError>
-  because "An unreachable decision clause is reported after checking its finite domain."
-  = if selected_inputs == 0 then {dead_clause_e304} else {}
-
-rule decision_hole_errors(has_hole: Bool, draft: Bool) -> Set<DecisionError>
-  because "An unresolved question hole is a separate error outside draft mode."
-  = if has_hole and not draft then {hole_e305} else {}
-
-grid example_abort_verdict(abort: ExampleAbortKind, draft_mode: Bool, has_external_runner: Bool) -> ExampleStepVerdict
-  because "Under --draft, hitting an open expression or statement question hole emits W414 instead of E401; external binds fn calls skip with W411 statically and execute when a host runner is loaded in canon test."
-{
-  | abort                     | draft_mode | has_external_runner | => verdict               |
-  | no_abort                  | _          | _                   | => example_step_ok       |
-  | unresolved_hole_abort     | true       | _                   | => skip_draft_hole_w414  |
-  | unresolved_hole_abort     | false      | _                   | => fail_example_e401     |
-  | unbound_external_fn_abort | _          | false               | => skip_external_fn_w411 |
-  | unbound_external_fn_abort | _          | true                | => example_step_ok       |
-  | runtime_eval_abort        | _          | _                   | => fail_example_e401     |
-}
-
-rule example_verdict_severity(v: ExampleStepVerdict) -> DiagnosticSeverity?
-  because "W414 draft hole stops and W411 static external-fn skips are warnings, while E401 aborts are errors."
-  = match v {
-    | example_step_ok => none
-    | skip_draft_hole_w414, skip_external_fn_w411 => some(warning)
-    | fail_example_e401 => some(error)
-  }
-
 pub grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> ActionLivenessVerdict
   because "An action is live if executed in any passing example trace or reached within the bounded BFS horizon; otherwise W412 warns."
 {
@@ -213,24 +139,6 @@ pub rule owns_specificity_score(literal_len: Int, kind: OwnsPatternKind) -> Int
     | glob_pat => 1
     | dir_prefix_pat => 0
   })
-
-rule grid_domain_ok(each_param_is_finite: Bool, largest_param: Int, tuple_count: Int) -> Bool
-  because "A grid requires finite parameter domains of at most 16384 values each and a Cartesian product of at most 65536 tuples."
-  = each_param_is_finite and largest_param <= 16_384 and tuple_count <= 65_536
-
-grid action_disposition(requires_met: Bool, refuses: Bool, capacity_available: Bool) -> ActionDisposition
-  because "Preconditions disable the action first. The first refusal discards tentative allocations before the capacity guard can disable a successful step."
-{
-  | requires_met | refuses | capacity_available | => disposition          |
-  | false        | _       | _                  | => disabled_by_requires |
-  | true         | true    | _                  | => refused              |
-  | true         | false   | false              | => disabled_by_capacity |
-  | true         | false   | true               | => applied              |
-}
-
-rule canonical_strings(first_str: String, second_str: String) -> List<String>
-  because "Canon-constructed string sets use Unicode scalar value order in both the interpreter and generated oracle."
-  = [value for value in {first_str, second_str}]
 
 pub rule refinement_sampling_diagnostic(int_base: Bool, direct_linear_bounds: Bool) -> String?
   because "A where refinement uses direct sampling for recognized linear Int bounds. Other where predicates use filtering and warn with W309."
@@ -275,14 +183,14 @@ pub grid clause_matches_target_policy(clause_target: ClauseTargetQualifier, acti
   | for_rust       | typescript, python | => false  |
 }
 
-grid wire_codec_inheritance_policy(type_override: TypeCodecOverride, parent_codec: ParentCodecContext, area_default: AreaDefaultCodec) -> ResolvedCodec
+grid wire_codec_inheritance_policy(type_override: TypeCodecOverride, parent_codec: TypeCodecOverride, area_default: AreaDefaultCodec) -> ResolvedCodec
   because "Codec resolution follows innermost precedence: type/schema override > enclosing record field context > area default."
 {
-  | type_override | parent_codec  | area_default   | => resolved               |
-  | type_custom   | _             | _              | => resolved_type_custom   |
-  | type_none     | parent_custom | _              | => resolved_parent_custom |
-  | type_none     | parent_none   | area_default_a | => resolved_area_a        |
-  | type_none     | parent_none   | area_default_b | => resolved_area_b        |
+  | type_override | parent_codec | area_default   | => resolved               |
+  | type_custom   | _            | _              | => resolved_type_custom   |
+  | type_none     | type_custom  | _              | => resolved_parent_custom |
+  | type_none     | type_none    | area_default_a | => resolved_area_a        |
+  | type_none     | type_none    | area_default_b | => resolved_area_b        |
 }
 
 grid terminal_builtin_policy(hops: ChainHops, has_cycle: Bool) -> TerminalOutcome
@@ -366,7 +274,7 @@ law live_clause_matches_target_parity [pure]
 law live_wire_codec_inheritance_parity [pure]
   because "Live app-codec inheritance resolution agrees with wire_codec_inheritance_policy across all precedence combinations."
 {
-  for any ov: TypeCodecOverride, p: ParentCodecContext, a: AreaDefaultCodec:
+  for any ov: TypeCodecOverride, p: TypeCodecOverride, a: AreaDefaultCodec:
     live_wire_codec_inheritance(ov, p, a) == wire_codec_inheritance_policy(ov, p, a)
 }
 

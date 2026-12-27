@@ -70,19 +70,6 @@ grid seed_stability_verdict(c: SeedStabilityCase) -> SeedStabilityVerdict
   | action_decl_reordered, query_decl_reordered, atom_and_entity_reordered, example_prefix_reordered, multi_file_fragment_split | => stable_seed_ok |
 }
 
-law fragments_preserve_single_writer [pure]
-  because "Fragments share one area boundary with their primary without opening cross-area writes."
-{
-  for any in_frag: Bool:
-    cross_area_action_import_verdict(in_frag, true) == reject_e220
-}
-
-law fragment_provenance_exact [pure]
-  because "Fragment spans always report diagnostics on their declaring file while non-member spans fall back to primary."
-{
-  diagnostic_file_provenance(span_in_fragment) == declaring_fragment and diagnostic_file_provenance(span_outside_area) == primary_file
-}
-
 law live_fragment_specs_match [pure]
   because "Live compiler parser, resolver, and provenance checks match every declarative fragment rule."
 {

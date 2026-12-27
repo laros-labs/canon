@@ -1,6 +1,8 @@
 import { buildTokenShingles, type CloneCandidateSkeleton } from '../clone-groups.ts';
 import type { Span } from '../diagnostics.ts';
-import type { IrAction, IrArea, IrEffect, IrExpr, IrOutcome, IrPat, IrPreEffect, IrQuery, IrRule } from './types.ts';
+import { subsetTypeKey } from './egraph-alpha.ts';
+import { canonicalizeIrExpr, normKey, normalizeCrossAreaDomainNode, type CanonNormNode } from './egraph-canon.ts';
+import type { IrAction, IrArea, IrEffect, IrExpr, IrLaw, IrOutcome, IrPat, IrPreEffect, IrQuery, IrRule } from './types.ts';
 
 export interface AlphaResult {
   readonly key: string;
@@ -10,8 +12,58 @@ export interface AlphaResult {
 
 export interface CanonDeclSkeleton extends CloneCandidateSkeleton {
   readonly area: string;
-  readonly kind: 'rule' | 'grid' | 'action' | 'query';
+  readonly kind: 'rule' | 'grid' | 'action' | 'query' | 'law';
   readonly paramCount: number;
+  readonly crossAreaRuleKey?: string;
+}
+
+function isPureCrossAreaForwarder(rule: IrRule): boolean {
+  if (rule.body.kind !== 'expr') return false;
+  let e = rule.body.expr;
+  while (e.kind === 'paren' || e.kind === 'labeled') e = e.kind === 'paren' ? e.inner : e.expr;
+  if (e.kind !== 'call' || e.target.area === undefined || e.target.area === rule.area) return false;
+  if (e.args.length !== rule.params.length) return false;
+  return e.args.every((a, i) => {
+    let u = a;
+    while (u.kind === 'paren' || u.kind === 'labeled') u = u.kind === 'paren' ? u.inner : u.expr;
+    return u.kind === 'local' && u.name === rule.params[i]!.name;
+  });
+}
+
+function collectCanonTokens(node: CanonNormNode, tokens: string[]): void {
+  switch (node.kind) {
+    case 'leaf':
+      tokens.push(node.tag);
+      return;
+    case 'un':
+      tokens.push(`un:${node.op}`);
+      collectCanonTokens(node.operand, tokens);
+      return;
+    case 'assoc':
+      tokens.push(`assoc:${node.op}`);
+      for (const it of node.items) collectCanonTokens(it, tokens);
+      return;
+    case 'bin':
+      tokens.push(`bin:${node.op}`);
+      collectCanonTokens(node.left, tokens);
+      collectCanonTokens(node.right, tokens);
+      return;
+    case 'member_set':
+      tokens.push(`mem:${node.members.length}`);
+      collectCanonTokens(node.target, tokens);
+      for (const m of node.members) collectCanonTokens(m, tokens);
+      return;
+    case 'if':
+      tokens.push('if');
+      collectCanonTokens(node.cond, tokens);
+      collectCanonTokens(node.thenNode, tokens);
+      collectCanonTokens(node.elseNode, tokens);
+      return;
+    case 'node':
+      tokens.push(node.tag);
+      for (const a of node.args) collectCanonTokens(a, tokens);
+      return;
+  }
 }
 
 function normPat(pat: IrPat, binderMap: Map<string, string>, counter: { n: number }, tokens: string[]): string {
@@ -26,14 +78,14 @@ function normPat(pat: IrPat, binderMap: Map<string, string>, counter: { n: numbe
       tokens.push('pat:none');
       return 'none';
     case 'in_subset': {
-      const k = pat.subset.kind === 'subset' ? `${pat.subset.area}::${pat.subset.name}` : pat.subset.kind;
+      const k = subsetTypeKey(pat.subset);
       tokens.push(`pat:in:${k}`);
       return `in(${k})`;
     }
     case 'binder': {
       const alias = `$b${counter.n++}`;
       binderMap.set(pat.name, alias);
-      const subTag = pat.subset !== undefined ? `:${pat.subset}` : '';
+      const subTag = pat.subset !== undefined ? `:${subsetTypeKey(pat.subset)}` : '';
       tokens.push(`pat:bind:${alias}${subTag}`);
       return `bind(${alias}${subTag})`;
     }
@@ -278,8 +330,9 @@ export function alphaNormalizeIrRule(rule: IrRule): AlphaResult {
   const counter = { n: 0 };
   const tokens: string[] = [];
   if (rule.body.kind === 'expr') {
-    const res = normExpr(rule.body.expr, env, counter, tokens);
-    return { ...res, tokens };
+    const canon = canonicalizeIrExpr(rule.body.expr, env);
+    collectCanonTokens(canon.node, tokens);
+    return { key: canon.key, nodes: canon.size, tokens };
   }
   let nodes = 1;
   tokens.push(`cases:${rule.byPriority}`);
@@ -423,12 +476,49 @@ export function alphaNormalizeIrActionOrQuery(decl: IrAction | IrQuery, kind: 'a
   };
 }
 
-/** Extracts alpha-normalized skeletons + 4-gram shingles for all rules, grids, actions, and queries in `irArea`. */
+/** Alpha-normalizes a lowered Core IR `law` declaration and emits structural tokens. */
+export function alphaNormalizeIrLaw(law: IrLaw): AlphaResult {
+  const env = new Map<string, string>();
+  const qParts: string[] = [];
+  let qIdx = 0;
+  const tokens: string[] = [`law:${law.mode}`];
+  for (const q of law.quantifiers) {
+    if (q.kind === 'vars') {
+      for (const n of q.names) env.set(n, `$q${qIdx++}`);
+      qParts.push(`v:${q.domainKind}:${q.names.length}`);
+      tokens.push(`q:${q.domainKind}`);
+    } else {
+      if (q.resultVar !== undefined) env.set(q.resultVar, `$res${qIdx++}`);
+      qParts.push(`step:${q.actionArea ?? ''}:${q.actionName ?? ''}`);
+      tokens.push(`step:${q.actionName ?? ''}`);
+    }
+  }
+  const whereCanon = law.where !== undefined ? canonicalizeIrExpr(law.where, env) : null;
+  if (whereCanon !== null) {
+    tokens.push('where');
+    collectCanonTokens(whereCanon.node, tokens);
+  }
+  const bodyCanon = canonicalizeIrExpr(law.body, env);
+  collectCanonTokens(bodyCanon.node, tokens);
+  return {
+    key: `law(${law.mode};tags:[${law.tagTargets.join(',')}];q:[${qParts.join(',')}];w:${whereCanon?.key ?? ''};b:${bodyCanon.key})`,
+    nodes: (whereCanon?.size ?? 0) + bodyCanon.size + qParts.length,
+    tokens,
+  };
+}
+
+/** Extracts alpha-normalized skeletons + 4-gram shingles for all rules, grids, actions, queries, and laws in `irArea`. */
 export function extractAreaIrSkeletons(resolveFile: string | ((span: Span) => string), irArea: IrArea): CanonDeclSkeleton[] {
   const fileFor = typeof resolveFile === 'string' ? () => resolveFile : resolveFile;
   const out: CanonDeclSkeleton[] = [];
   for (const r of irArea.rules) {
     const alpha = alphaNormalizeIrRule(r);
+    let crossAreaRuleKey: string | undefined;
+    if (r.sourceKind === 'rule' && r.body.kind === 'expr' && !isPureCrossAreaForwarder(r)) {
+      const env = new Map(r.params.map((pm, i) => [pm.name, `$p${i}`]));
+      const canon = canonicalizeIrExpr(r.body.expr, env);
+      crossAreaRuleKey = `rule(${r.params.length}:${normKey(normalizeCrossAreaDomainNode(canon.node))})`;
+    }
     out.push({
       area: irArea.areaName,
       kind: r.sourceKind,
@@ -440,6 +530,7 @@ export function extractAreaIrSkeletons(resolveFile: string | ((span: Span) => st
       nodeCount: alpha.tokens.length,
       exactKey: alpha.key,
       shingles: buildTokenShingles(alpha.tokens),
+      ...(crossAreaRuleKey !== undefined ? { crossAreaRuleKey } : {}),
     });
   }
   for (const q of irArea.queries) {
@@ -467,6 +558,21 @@ export function extractAreaIrSkeletons(resolveFile: string | ((span: Span) => st
       line: a.span.start.line,
       endLine: a.span.end.line,
       paramCount: a.params.length,
+      nodeCount: alpha.tokens.length,
+      exactKey: alpha.key,
+      shingles: buildTokenShingles(alpha.tokens),
+    });
+  }
+  for (const law of irArea.laws) {
+    const alpha = alphaNormalizeIrLaw(law);
+    out.push({
+      area: irArea.areaName,
+      kind: 'law',
+      file: fileFor(law.span),
+      name: law.name,
+      line: law.span.start.line,
+      endLine: law.span.end.line,
+      paramCount: law.quantifiers.length,
       nodeCount: alpha.tokens.length,
       exactKey: alpha.key,
       shingles: buildTokenShingles(alpha.tokens),

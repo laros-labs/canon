@@ -40,6 +40,7 @@ export function emitRustRuleBody(
       const patParts: string[] = [];
       const guards: string[] = [];
       const bindings: string[] = [];
+      const unboxBindings: { readonly tmp: string; readonly name: string }[] = [];
       const rawBindingPairs: Array<{ readonly raw: string; readonly escaped: string; readonly type?: ParamInfo['type'] }> = [];
       let allWildcard = true;
 
@@ -54,6 +55,7 @@ export function emitRustRuleBody(
         scrutParts.push(pName);
         patParts.push(compiled.pattern);
         if (compiled.guard) guards.push(compiled.guard);
+        if (compiled.unboxBindings) unboxBindings.push(...compiled.unboxBindings);
         for (const b of compiled.bindings) {
           bindings.push(b);
           rawBindingPairs.push({ raw: b, escaped: escapeRustIdent(b), type: p.type });
@@ -87,6 +89,9 @@ export function emitRustRuleBody(
       const guardSuffix = guards.length > 0 ? ` if ${guards.join(' && ')}` : '';
       lines.push(`    if let ${pat} = ${scrut} {`);
       const innerPad = '        ';
+      for (const ub of unboxBindings) {
+        lines.push(`${innerPad}let ${ub.name} = (*${ub.tmp}).clone();`);
+      }
       if (guardSuffix.length > 0 && br.condition !== undefined) {
         lines.push(`${innerPad}if (${guards.join(' && ')}) && (${emitRustExpr(br.condition, ctx)}) {`);
         pushOutcome(lines, br.outcome, ctx, '            ', ir.name);

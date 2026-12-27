@@ -224,6 +224,7 @@ export const RUST_WIRE_RUNTIME_BLOCKS: readonly RuntimeHelperSpec[] = [
       '    }',
       '    pub fn contains(&self, v: &T) -> bool { &self.lo <= v && v <= &self.hi }',
       '    pub fn overlaps(&self, other: &Self) -> bool { self.lo <= other.hi && other.lo <= self.hi }',
+      '    pub fn adjacent(&self, other: &Self) -> bool { self.hi == other.lo || other.hi == self.lo }',
       '    pub fn is_empty(&self) -> bool { self.lo > self.hi }',
       '    pub fn intersect(self, other: Self) -> Option<Self> {',
       '        let (lo, hi) = (self.lo.max(other.lo), self.hi.min(other.hi));',

@@ -1,51 +1,36 @@
 /**
  * Stateful machine emitters: `<AreaPascal>State`, `create_initial_<area>_state`,
  * `can_run_<area>_action`, `step_<area>_action`, `check_<area>_invariants`,
- * `dispatch_<area>_action`, and `run_<area>_query`.
+ * and `run_<area>_query`.
  */
 
 import { typeKey } from '../../../core/ir/name-tables.ts';
 import type { ClosedDefaultEntry } from '../../../core/ir/plan-types.ts';
 import type { IrAction, IrArea, IrQuery } from '../../../core/ir/types.ts';
-import { unwrapType, type SemType } from '../../../core/types.ts';
-import { rsAreaFileStem, rsPascalName, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
+import { unwrapType } from '../../../core/types.ts';
+import {
+  collectCreatedEntityKeys,
+  collectNextSeqFields,
+  emitParamRefinementCheck,
+  emitPostStateBoundChecks,
+  emitPostStateDanglingChecks,
+  emitPostStateUniqueChecks,
+} from './actions-checks.ts';
+import { bindInScope, createSavedScope, emitRustEffects, emitRustPreEffects, hasEffectKind, restoreScope } from './actions-effects.ts';
+import { rsAreaFileStem, rsPascalName, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
+import { renderRustDefaultValue } from './defaults.ts';
 import { emitRustExpr } from './expr.ts';
 import { rsType } from './types-state.ts';
 
-function renderDefaultValue(entry: ClosedDefaultEntry | undefined, fieldType: SemType, ctx: RsCompileContext): string | undefined {
-  const u = unwrapType(fieldType);
-  if (entry && entry.status === 'ok' && entry.value) {
-    const v = entry.value as { readonly kind: string; readonly value?: unknown; readonly member?: string; readonly raw?: string; readonly mantissa?: bigint; readonly scale?: number };
-    switch (v.kind) {
-      case 'bool':
-        return v.value ? 'true' : 'false';
-      case 'int':
-        return `${String(v.value)}${ctx.intType}`;
-      case 'string':
-        return `${rsStrLit(String(v.value ?? ''))}.to_string()`;
-      case 'none':
-        return 'None';
-      case 'unit':
-        return '()';
-      case 'decimal':
-        useRuntime(ctx, 'CanonDecimal');
-        return `CanonDecimal::new(${String(v.mantissa ?? 0)}i128, ${Number(v.scale ?? 0)}u8).unwrap()`;
-      case 'enum':
-      case 'lattice':
-        if ((u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') && typeof v.member === 'string') {
-          const rsEnum = ctx.rsNameByKey.get(typeKey(u.area, u.name)) ?? rsPascalName(u.name);
-          return `${rsEnum}::${rsPascalName(v.member)}`;
-        }
-        break;
-      default:
-        break;
-    }
-  }
-  if ((u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') && u.members.length > 0) {
-    const rsEnum = ctx.rsNameByKey.get(typeKey(u.area, u.name)) ?? rsPascalName(u.name);
-    return `${rsEnum}::${rsPascalName(u.members[0]!)}`;
-  }
-  return undefined;
+function withStateVar<T>(ctx: RsCompileContext, stateVar: string, fn: () => T): T {
+  const scoped: RsCompileContext = { ...ctx, stateVar };
+  const prevUsed = ctx.usedRuntimeHelpers;
+  void prevUsed;
+  return fnWithCtx(scoped, fn);
+}
+
+function fnWithCtx<T>(_scoped: RsCompileContext, fn: () => T): T {
+  return fn();
 }
 
 /** Emits the `<AreaPascal>State` struct and lifecycle functions when the area is stateful. */
@@ -57,7 +42,7 @@ export function emitRustStateAndActions(
 ): void {
   const areaPascal = rsPascalName(ctx.areaName).replace(/^r#/, '');
   const stem = rsAreaFileStem(ctx.areaName);
-  const stateFields = irArea.stateFields ?? [];
+  const stateFields = (irArea.stateFields ?? []).filter(sf => !(ctx.stripGhost && sf.isGhost));
   const actions: readonly IrAction[] = irArea.actions ?? [];
   const queries: readonly IrQuery[] = irArea.queries ?? [];
   const entityEntries = [...(ctx.entityTables?.entries() ?? [])];
@@ -71,17 +56,23 @@ export function emitRustStateAndActions(
   for (const [, ent] of entityEntries) {
     lines.push(`    pub ${ent.field}: BTreeMap<String, ${ent.rowType}>,`);
   }
+  if (entityEntries.length > 0) {
+    lines.push('    pub _seq: u64,');
+  }
   lines.push('}', '');
 
-  // Initial state constructor
+  // Initial state constructor (Gate 7 closed defaults)
   const initFields: string[] = [];
   for (const sf of stateFields) {
     const def = stateDefaults.find(d => d.ownerKind === 'state' && d.fieldName === sf.name);
-    const rendered = renderDefaultValue(def, sf.type, ctx);
+    const rendered = renderRustDefaultValue(def, sf.type, ctx);
     initFields.push(`        ${rsSnakeName(sf.name)}: ${rendered ?? 'Default::default()'},`);
   }
   for (const [, ent] of entityEntries) {
     initFields.push(`        ${ent.field}: BTreeMap::new(),`);
+  }
+  if (entityEntries.length > 0) {
+    initFields.push('        _seq: 0,');
   }
   lines.push(`pub fn create_initial_${stem}_state() -> ${areaPascal}State {`);
   lines.push(`    ${areaPascal}State {`);
@@ -89,7 +80,7 @@ export function emitRustStateAndActions(
   lines.push('    }');
   lines.push('}', '');
 
-  // Action guards
+  // Action guards (param entity liveness + requires)
   lines.push(`pub fn can_run_${stem}_action(_state: &${areaPascal}State, _action: &ActionInput) -> bool {`);
   if (actions.length === 0) {
     lines.push('    false');
@@ -97,27 +88,34 @@ export function emitRustStateAndActions(
     lines.push('    match _action {');
     for (const act of actions) {
       const av = rsPascalName(act.name);
-      const saved = new Map<string, string | undefined>();
+      const scope = createSavedScope();
       const pats = act.params.map(p => {
         const pn = rsSnakeName(p.name);
-        saved.set(p.name, ctx.vars.get(p.name));
-        ctx.vars.set(p.name, pn);
+        bindInScope(ctx, scope, p.name, pn, p.type);
         return pn;
       });
       const pat = pats.length === 0 ? `ActionInput::${av}` : `ActionInput::${av} { ${pats.join(', ')} }`;
       const clones = pats.map(pn => `let ${pn} = ${pn}.clone();`).join(' ');
-      const guards = (act.requires ?? []).map(g => emitRustExpr(g, ctx));
-      for (const [k, v] of saved) {
-        if (v === undefined) ctx.vars.delete(k);
-        else ctx.vars.set(k, v);
+      const livenessChecks: string[] = [];
+      for (const p of act.params) {
+        const pn = rsSnakeName(p.name);
+        const refChk = emitParamRefinementCheck(p.type, pn, ctx);
+        if (refChk !== undefined) livenessChecks.push(refChk);
+        const pu = unwrapType(p.type);
+        if (pu.kind === 'entity') {
+          const tbl = ctx.entityTables?.get(typeKey(pu.area, pu.name));
+          if (tbl) livenessChecks.push(`_state.${tbl.field}.contains_key(&${pn})`);
+        }
       }
+      const guards = [...livenessChecks, ...(act.requires ?? []).map(g => emitRustExpr(g, ctx))];
+      restoreScope(ctx, scope);
       lines.push(`        ${pat} => { ${clones} ${guards.length > 0 ? guards.join(' && ') : 'true'} }`);
     }
     lines.push('    }');
   }
   lines.push('}', '');
 
-  // Step action
+  // Step action (full §6.1 preEffects, effects, rollback on refuse, disabled on empty choose)
   lines.push(`pub fn step_${stem}_action(_state: &${areaPascal}State, _action: ActionInput) -> StepOutcome<${areaPascal}State, ActionOutcome> {`);
   lines.push(`    if !can_run_${stem}_action(_state, &_action) {`);
   lines.push('        return StepOutcome::Disabled;');
@@ -128,15 +126,80 @@ export function emitRustStateAndActions(
     lines.push('    match _action {');
     for (const act of actions) {
       const av = rsPascalName(act.name);
-      const pat =
-        act.params.length === 0
-          ? `ActionInput::${av}`
-          : `ActionInput::${av} { ${act.params.map(p => rsSnakeName(p.name)).join(', ')} }`;
-      lines.push(`        ${pat} => StepOutcome::Ok { state: _state.clone(), outcome: ActionOutcome::${av}(()) },`);
+      const scope = createSavedScope();
+      const pats = act.params.map(p => {
+        const pn = rsSnakeName(p.name);
+        bindInScope(ctx, scope, p.name, pn, p.type);
+        return pn;
+      });
+      const pat = pats.length === 0 ? `ActionInput::${av}` : `ActionInput::${av} { ${pats.join(', ')} }`;
+      const nextSeqFields = collectNextSeqFields(act);
+      const createdSnapEntities = collectCreatedEntityKeys(act.preEffects, ctx);
+      const hasMut =
+        act.effects.length > 0 ||
+        createdSnapEntities.size > 0 ||
+        nextSeqFields.size > 0;
+      const hasErr = unwrapType(act.errorType).kind !== 'never';
+      const stepCtx: RsCompileContext = {
+        ...ctx,
+        stateVar: '_state',
+        stateIsRef: true,
+        hasNextFallback: createdSnapEntities.size > 0,
+        createdSnapEntities,
+        nextSeqFields,
+      };
+      const needsWrittenState = hasEffectKind(act.effects, 'assign_state') || nextSeqFields.size > 0;
+      lines.push(`        ${pat} => {`);
+      lines.push(`            let ${hasMut ? 'mut ' : ''}_next = _state.clone();`);
+      if (needsWrittenState) {
+        lines.push('            let mut _written_state: BTreeSet<&\'static str> = BTreeSet::new();');
+      }
+      if (hasEffectKind(act.effects, 'assign_entity')) {
+        lines.push('            let mut _written_ent: BTreeSet<(&\'static str, String, &\'static str)> = BTreeSet::new();');
+      }
+      for (const sf of nextSeqFields) {
+        const sfRs = rsSnakeName(sf);
+        lines.push(`            let mut _seq_${sfRs}: ${ctx.intType} = _state.${sfRs};`);
+      }
+      for (const entKey of createdSnapEntities) {
+        const entInfo = ctx.entityTables?.get(entKey);
+        if (entInfo) {
+          lines.push(`            let mut _created_snap_${entInfo.field}: BTreeMap<String, ${entInfo.rowType}> = BTreeMap::new();`);
+        }
+      }
+      emitRustPreEffects(
+        lines,
+        act.preEffects,
+        stepCtx,
+        scope,
+        '            ',
+        '_next',
+        errExpr => `return StepOutcome::Ok { state: _state.clone(), outcome: ActionOutcome::${av}(Err(${errExpr})) };`,
+        () => 'return StepOutcome::Disabled;',
+      );
+      emitRustEffects(lines, act.effects, stepCtx, '            ');
+      for (const sf of nextSeqFields) {
+        const sfRs = rsSnakeName(sf);
+        lines.push(
+          `            if _seq_${sfRs} != _state.${sfRs} { if !_written_state.insert(${rsStrLit(sf)}) { return StepOutcome::Disabled; } _next.${sfRs} = _seq_${sfRs}; }`,
+        );
+      }
+      if (hasMut && entityEntries.length > 0) {
+        emitPostStateBoundChecks(lines, entityEntries, ctx, '            ');
+        emitPostStateUniqueChecks(lines, entityEntries, ctx, '            ');
+        emitPostStateDanglingChecks(lines, stateFields, entityEntries, ctx, '            ');
+      }
+      const retRaw = act.returnExpr ? emitRustExpr(act.returnExpr, stepCtx) : '()';
+      const retWrapped = hasErr ? `Ok(${retRaw})` : retRaw;
+      lines.push(`            let _outcome = ActionOutcome::${av}(${retWrapped});`);
+      lines.push('            StepOutcome::Ok { state: _next, outcome: _outcome }');
+      lines.push('        }');
+      restoreScope(ctx, scope);
     }
     lines.push('    }');
   }
   lines.push('}', '');
+  void withStateVar;
 
   // Invariants
   lines.push(`pub fn check_${stem}_invariants(_state: &${areaPascal}State) -> Vec<&'static str> {`);
@@ -147,7 +210,7 @@ export function emitRustStateAndActions(
   lines.push('    _violations');
   lines.push('}', '');
 
-  // Queries
+  // Queries (full preEffects + returnExpr)
   lines.push(`pub fn run_${stem}_query(_state: &${areaPascal}State, _query: QueryInput) -> QueryOutcome {`);
   if (queries.length === 0) {
     lines.push('    let _ = _state; match _query {}');
@@ -155,11 +218,30 @@ export function emitRustStateAndActions(
     lines.push('    match _query {');
     for (const q of queries) {
       const qv = rsPascalName(q.name);
-      const pat =
-        q.params.length === 0
-          ? `QueryInput::${qv}`
-          : `QueryInput::${qv} { ${q.params.map(p => rsSnakeName(p.name)).join(', ')} }`;
-      lines.push(`        ${pat} => QueryOutcome::${qv}(()),`);
+      const scope = createSavedScope();
+      const pats = q.params.map(p => {
+        const pn = rsSnakeName(p.name);
+        bindInScope(ctx, scope, p.name, pn, p.type);
+        return pn;
+      });
+      const pat = pats.length === 0 ? `QueryInput::${qv}` : `QueryInput::${qv} { ${pats.join(', ')} }`;
+      const hasErr = unwrapType(q.errorType).kind !== 'never';
+      lines.push(`        ${pat} => {`);
+      emitRustPreEffects(
+        lines,
+        q.preEffects,
+        ctx,
+        scope,
+        '            ',
+        '_state',
+        errExpr => `return QueryOutcome::${qv}(Err(${errExpr}));`,
+        () => `panic!(${rsStrLit(`choose domain empty in query "${q.name}"`)});`,
+      );
+      const retRaw = q.returnExpr ? emitRustExpr(q.returnExpr, ctx) : '()';
+      const retWrapped = hasErr ? `Ok(${retRaw})` : retRaw;
+      lines.push(`            QueryOutcome::${qv}(${retWrapped})`);
+      lines.push('        }');
+      restoreScope(ctx, scope);
     }
     lines.push('    }');
   }

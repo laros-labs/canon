@@ -9,8 +9,9 @@ import type { StoreAreaPlan, StoreEntityPlan } from './store-context.ts';
 import { toPascal, toSnake } from './store-context.ts';
 
 function entityStructDef(ent: StoreEntityPlan): string[] {
+  const hasWire = ent.fields.some(f => f.rsType.includes('WireValue'));
   const lines = [
-    '#[derive(Debug, Clone, PartialEq, Eq)]',
+    hasWire ? '#[derive(Debug, Clone, PartialEq)]' : '#[derive(Debug, Clone, PartialEq, Eq)]',
     `pub struct ${ent.pascal}Row {`,
     '    pub handle: String,',
   ];
@@ -287,7 +288,11 @@ export function emitStoreTraitsAndTypes(plan: StoreAreaPlan): string[] {
   lines.push(...emitAuthAndSetHelpers(plan));
 
   // Ghost-erased state struct (F01: zero ghost fields)
-  lines.push('#[derive(Debug, Clone, PartialEq, Eq, Default)]', `pub struct ${plan.pascal}State {`);
+  const stateHasWire = plan.stateFields.some(f => f.rsType.includes('WireValue'));
+  lines.push(
+    stateHasWire ? '#[derive(Debug, Clone, PartialEq, Default)]' : '#[derive(Debug, Clone, PartialEq, Eq, Default)]',
+    `pub struct ${plan.pascal}State {`,
+  );
   for (const sf of plan.stateFields) {
     lines.push(`    pub ${sf.rsName}: ${sf.rsType},`);
   }

@@ -162,13 +162,16 @@ function buildPendingRulesFile(
     entry.allowedPublicRules,
   );
   const localBlocks: NamedHelperBlock[] = [];
+  const ruleRefHelpers = new Map<string, { readonly name: string; readonly lines: readonly string[] }>();
+  const rulesOracleCtx = { ...entry.oracleCtx, refinementHelpers: ruleRefHelpers };
   for (const r of entry.tables.rulesToEmit) {
     const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.irRule.area !== entry.areaName || r.exportedName === null) continue;
-    const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName}` }, entry.oracleCtx);
+    const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName}` }, rulesOracleCtx);
     const cleaned = raw.filter(l => !l.startsWith('export function _o_pure_')).map(l => rewriteOracleLinesSafe([l])[0]!);
     localBlocks.push({ name: r.fnName, lines: cleaned });
   }
+  for (const h of ruleRefHelpers.values()) localBlocks.push(h);
   return { entry, path, pubLines, localBlocks, inlineBlocks: collectInlineRuleBlocksForMissingRules(entry, catalog) };
 }
 
@@ -179,13 +182,15 @@ function emitAreaMachineFile(
   splitHasTypes: boolean,
 ): string {
   const reserved = buildReservedPublicNames(entry.areaName, entry.tables);
+  const machineRefHelpers = new Map<string, { readonly name: string; readonly lines: readonly string[] }>();
+  const machineOracleCtx = { ...entry.oracleCtx, refinementHelpers: machineRefHelpers };
   const rtOut = buildTsAppRuntime(
     entry.area,
     entry.program,
     entry.irArea,
     entry.tables,
     entry.wireCtx,
-    entry.oracleCtx,
+    machineOracleCtx,
     entry.localAtoms,
     entry.localEntities,
     entry.meta,
@@ -193,9 +198,9 @@ function emitAreaMachineFile(
   );
   const stateSplit = splitOracleStatefulBlocksSafe(rtOut.statefulInternalLines);
   const publicMachineLines: string[] = [];
-  emitPublicStatefulApi(publicMachineLines, entry.area, entry.irArea, entry.tables, entry.wireCtx, entry.oracleCtx, entry.meta, true);
+  emitPublicStatefulApi(publicMachineLines, entry.area, entry.irArea, entry.tables, entry.wireCtx, machineOracleCtx, entry.meta, true);
   // Include internal queries, state_reader rules, and pure rules whose owning area has no `.rules.gen.ts`
-  const localBlocks: NamedHelperBlock[] = [];
+  const localBlocks: NamedHelperBlock[] = [...machineRefHelpers.values()];
   for (const blk of rtOut.internalFnBlocks) {
     if (blk.name.startsWith('wf_') && splitHasTypes) continue;
     const isQuery = entry.tables.queriesToEmit.some(q => q.fnName === blk.name);

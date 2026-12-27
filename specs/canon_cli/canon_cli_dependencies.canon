@@ -46,13 +46,6 @@ law inherited_dep_member_precedence [pure]
     ((resolve_inherited_dep_entry(ext, r, m) == dep_win_member) == m) and ((resolve_inherited_dep_entry(ext, r, m) == dep_win_root) == (ext and r and not m))
 }
 
-law dep_invalidation_selective [pure]
-  because "Unrelated files inside a dependency package never invalidate consumer caches or canon.lock.json."
-{
-  for any u: Bool:
-    dep_mutation_invalidates_consumer(false, false, u) == false
-}
-
 law live_resolve_dep_package_dir_matches [pure]
   because "Live dependency package directory resolution matches resolve_dep_package_dir."
 {

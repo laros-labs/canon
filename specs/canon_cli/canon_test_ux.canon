@@ -28,15 +28,6 @@ pub grid test_emits_diagnostic(is_hygiene_warn: Bool, quiet_warnings: Bool, is_e
   | false           | false          | false    | => true  |
 }
 
-grid test_emits_progress(is_json: Bool, slow_or_due: Bool) -> Bool
-  because "Adapter streaming progress emits on stderr when output is not --json and run duration or interval meets threshold."
-{
-  | is_json | slow_or_due | => emit  |
-  | true    | _           | => false |
-  | false   | false       | => false |
-  | false   | true        | => true  |
-}
-
 law live_fc_runs_precedence_matches [pure]
   because "Live resolveEffectiveFcRuns matches resolve_fc_runs_precedence across all override combinations."
 {
@@ -55,8 +46,6 @@ example "canon test UX precedence, hygiene filtering, and progress gating"
   expect not test_emits_hygiene_code(true, true)
   expect test_emits_hygiene_code(true, false)
   expect test_emits_hygiene_code(false, true)
-  expect not test_emits_progress(true, true)
-  expect test_emits_progress(false, true)
 }
 
 example "canon test diagnostic emission with --quiet-warnings"

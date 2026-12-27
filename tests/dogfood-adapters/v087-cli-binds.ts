@@ -56,7 +56,7 @@ export const liveWorkspaceTargetSelection = memoTuple((manifestTargets: string, 
   const resolved = resolveWorkspaceTargets(cfg, parsed ?? []).map(t => canonicalTargetId(t));
   const hasTs = resolved.includes('typescript');
   const hasPy = resolved.includes('python');
-  if (hasTs && hasPy) return 'resolved_both';
-  if (hasTs) return 'resolved_ts';
-  return 'resolved_py';
+  if (hasTs && hasPy) return 'cli_both';
+  if (hasTs) return 'cli_ts';
+  return 'cli_py';
 });

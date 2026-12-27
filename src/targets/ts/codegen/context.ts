@@ -38,6 +38,7 @@ export interface CompileContext {
   readonly tmpCounter: { value: number };
   readonly decimalRuntime?: 'builtin' | 'metior';
   readonly stripGhost?: boolean;
+  readonly refinementHelpers?: Map<string, { readonly name: string; readonly lines: readonly string[] }>;
 }
 
 /** Formats the `ctx` parameter declaration for a `StateReader` rule or query in `ownerAreaName`. */
@@ -83,6 +84,7 @@ export function cloneCompileCtx(
     tmpCounter: ctx.tmpCounter,
     decimalRuntime: overrides !== undefined && 'decimalRuntime' in overrides ? overrides.decimalRuntime : ctx.decimalRuntime,
     stripGhost: overrides !== undefined && 'stripGhost' in overrides ? overrides.stripGhost : ctx.stripGhost,
+    refinementHelpers: ctx.refinementHelpers,
   };
 }
 

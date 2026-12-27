@@ -3,43 +3,12 @@
  * (split from `zod-codec.ts` to keep files <= 400 lines).
  */
 
-import { codecForTypeEntry, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { codecForTypeEntry, semTypeContainsTarget, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveVariantCodecOptions, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { resolveUnionTagMeta, wireVariantTagLiteral } from './app-codec-wire.ts';
 import { typeKey } from './names.ts';
-
-function typeContainsTarget(t: SemType, targetKey: string, seen: Set<string> = new Set()): boolean {
-  if (t.kind === 'refined_alias') return typeKey(t.area, t.name) === targetKey || typeContainsTarget(t.base, targetKey, seen);
-  const u = unwrapType(t);
-  if ('area' in u && 'name' in u && typeof u.area === 'string' && typeof u.name === 'string') {
-    const k = typeKey(u.area, u.name);
-    if (k === targetKey) return true;
-    if (seen.has(k)) return false;
-    seen.add(k);
-  }
-  switch (u.kind) {
-    case 'option':
-    case 'list':
-    case 'set':
-      return typeContainsTarget(u.elem, targetKey, seen);
-    case 'result':
-      return typeContainsTarget(u.ok, targetKey, seen) || typeContainsTarget(u.err, targetKey, seen);
-    case 'tuple':
-      return u.elems.some(e => typeContainsTarget(e, targetKey, seen));
-    case 'map':
-      return typeContainsTarget(u.key, targetKey, seen) || typeContainsTarget(u.value, targetKey, seen);
-    case 'record':
-      return [...u.fields.values()].some(ft => typeContainsTarget(ft, targetKey, seen));
-    case 'union':
-      return [...u.variants.entries()].some(([vn, ats]) =>
-        (u.namedVariants?.get(vn)?.map(f => f.type) ?? ats).some(a => typeContainsTarget(a, targetKey, seen)),
-      );
-    default:
-      return false;
-  }
-}
 
 function dedupeMaxExpr(parts: readonly string[]): string | null {
   const unique = [...new Set(parts)];
@@ -76,7 +45,7 @@ function emitDepthChildExpr(
   meta: AppCodecMeta,
   seen: ReadonlySet<string> = new Set(),
 ): string | null {
-  if (!typeContainsTarget(t, targetKey)) return null;
+  if (!semTypeContainsTarget(t, targetKey)) return null;
   if (t.kind === 'refined_alias')
     return typeKey(t.area, t.name) === targetKey
       ? `${depthFn}(${valExpr}, cur + 1)`

@@ -255,17 +255,17 @@ export function liveT4TsF13NestedOk(nt: string): boolean {
 
 function runMapDupTs(k: string): boolean {
   return cached(`ts_f14:${k}`, () => {
-    const isDec = k === 'tmk_dup_decimal_scale';
-    const isTs = k === 'tmk_dup_timestamp_offset';
+    const isDec = k === 'tmk_dup_decimal_scale' || k === 'cmk_dup_decimal_scale';
+    const isTs = k === 'tmk_dup_timestamp_offset' || k === 'cmk_dup_timestamp_offset';
     const kType = isDec ? 'Decimal(10, 2)' : isTs ? 'Timestamp' : 'String';
     const codec = isDec ? '\n  codec with { decimal: "number" }' : isTs ? '\n  codec with { temporal: "iso_string" }' : '';
     const entries = isDec
       ? '[[1.5, 1], [1.50, 2]]'
       : isTs
         ? '[["2025-01-01T00:00:00Z", 1], ["2025-01-01T01:00:00+01:00", 2]]'
-        : k === 'tmk_distinct'
+        : k === 'tmk_distinct' || k === 'cmk_distinct'
           ? '[["a", 1], ["b", 2]]'
-          : k === 'tmk_dup_same_val'
+          : k === 'tmk_dup_same_val' || k === 'cmk_dup_same_val'
             ? '[["a", 1], ["a", 1]]'
             : '[["a", 1], ["a", 2]]';
     const { area, program } = compileInline(`canon 0.9\narea f14_ts\npub record H { m: Map<${kType}, Int> }${codec}`, `f14_${k}.canon`);
@@ -303,7 +303,8 @@ export function liveT4TsF14MapDupOk(k: string): boolean {
 
 export function liveT4TsF15DefaultOk(c: string): boolean {
   return cached(`ts_f15:${c}`, () => {
-    if (c === 'tdm_non_closed_diag') {
+    const norm = c === 'cdc_non_closed_ref' ? 'tdm_non_closed_diag' : c.startsWith('cdc_') ? `tdm_${c.slice(4)}` : c;
+    if (norm === 'tdm_non_closed_diag') {
       const res = checkInlineSpec(`canon 0.9\narea f15_ts\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, 'f15_nc.canon');
       return res.errors.some(d => d.code === 'E212');
     }
@@ -314,7 +315,7 @@ export function liveT4TsF15DefaultOk(c: string): boolean {
       tdm_neg_decimal: { decl: 'v: Decimal(10, 2) = -1.50', input: '{ tag: "item" }', check: 'v === "-1.50"' },
       tdm_explicit_null_vs_absent: { decl: 'v: Option<Int> = some(7)', input: '{ tag: "item", v: null }', check: 'v === null' },
     };
-    const d = defs[c];
+    const d = defs[norm];
     if (d === undefined) throw new Error(`Unknown TsDefaultMatCase: ${c}`);
     const { area, program } = compileInline(`canon 0.9\narea f15_ts\npub type U = | item { ${d.decl} }`, `f15_${c}.canon`);
     const zCode = generateTsZodCode({ area, program });
@@ -393,17 +394,17 @@ export function liveT4TsF16IntervalOk(c: string): boolean {
 
 export function liveT4PyF14MapDupOk(k: string): boolean {
   return cached(`py_f14:${k}`, () => {
-    const isDec = k === 'pmk_dup_decimal_scale';
-    const isTs = k === 'pmk_dup_timestamp_offset';
+    const isDec = k === 'cmk_dup_decimal_scale';
+    const isTs = k === 'cmk_dup_timestamp_offset';
     const kType = isDec ? 'Decimal(10, 2)' : isTs ? 'Timestamp' : 'String';
     const codec = isDec ? '\n  codec with { decimal: "number" }' : isTs ? '\n  codec with { temporal: "iso_string" }' : '';
     const entries = isDec
       ? '[[1.5, 1], [1.50, 2]]'
       : isTs
         ? '[["2025-01-01T00:00:00Z", 1], ["2025-01-01T01:00:00+01:00", 2]]'
-        : k === 'pmk_distinct'
+        : k === 'cmk_distinct'
           ? '[["a", 1], ["b", 2]]'
-          : k === 'pmk_dup_same_val'
+          : k === 'cmk_dup_same_val'
             ? '[["a", 1], ["a", 1]]'
             : '[["a", 1], ["a", 2]]';
     const { area, program } = compileInline(`canon 0.9\narea f14_py\npub record H { m: Map<${kType}, Int> }${codec}`, `f14_${k}.canon`);
@@ -433,7 +434,7 @@ export function liveT4PyF14MapDupOk(k: string): boolean {
 
 export function liveT4PyF15DefaultOk(c: string): boolean {
   return cached(`py_f15:${c}`, () => {
-    if (c === 'pdm_non_closed_diag') {
+    if (c === 'cdc_non_closed_ref') {
       const res = checkInlineSpec(
         `canon 0.9\narea f15_py\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`,
         'f15_pnc.canon',
@@ -441,14 +442,14 @@ export function liveT4PyF15DefaultOk(c: string): boolean {
       return res.errors.some(d => d.code === 'E212');
     }
     const defs: Record<string, { decl: string; payload: string; check: string }> = {
-      pdm_len_str: { decl: 'v: Int = len("abc")', payload: '{"tag": "item"}', check: 'm.v == 3' },
-      pdm_arith: { decl: 'v: Int = (2 + 3) * 4', payload: '{"tag": "item"}', check: 'm.v == 20' },
-      pdm_bool_short_circuit: { decl: 'v: Bool = false and (1 div 0 == 0)', payload: '{"tag": "item"}', check: 'm.v is False' },
-      pdm_neg_decimal: { decl: 'v: Decimal(10, 2) = -1.50', payload: '{"tag": "item"}', check: 'str(m.v) == "-1.50"' },
-      pdm_explicit_null_vs_absent: { decl: 'v: Option<Int> = some(7)', payload: '{"tag": "item", "v": None}', check: 'm.v is None' },
+      cdc_len_str: { decl: 'v: Int = len("abc")', payload: '{"tag": "item"}', check: 'm.v == 3' },
+      cdc_arith: { decl: 'v: Int = (2 + 3) * 4', payload: '{"tag": "item"}', check: 'm.v == 20' },
+      cdc_bool_short_circuit: { decl: 'v: Bool = false and (1 div 0 == 0)', payload: '{"tag": "item"}', check: 'm.v is False' },
+      cdc_neg_decimal: { decl: 'v: Decimal(10, 2) = -1.50', payload: '{"tag": "item"}', check: 'str(m.v) == "-1.50"' },
+      cdc_explicit_null_vs_absent: { decl: 'v: Option<Int> = some(7)', payload: '{"tag": "item", "v": None}', check: 'm.v is None' },
     };
     const d = defs[c];
-    if (d === undefined) throw new Error(`Unknown PyDefaultMatCase: ${c}`);
+    if (d === undefined) throw new Error(`Unknown CoreDefaultCase: ${c}`);
     const { area, program } = compileInline(`canon 0.9\narea f15_py\npub type U = | item { ${d.decl} }`, `f15_${c}.canon`);
     const pCode = generatePythonPydanticCode({ area, program });
     const aCode = generatePythonAppCode({ area, program });
@@ -459,7 +460,7 @@ export function liveT4PyF15DefaultOk(c: string): boolean {
     );
     const ar = runPyGeneratedModule(
       { 'f15_app.py': aCode },
-      `import json\nfrom f15_app import decode_u\nr = decode_u(${d.payload})\nprint(json.dumps({"ok": r.ok and (r.value["v"] == ${c === 'pdm_len_str' ? '3' : c === 'pdm_arith' ? '20' : c === 'pdm_bool_short_circuit' ? 'False' : c === 'pdm_neg_decimal' ? '"-1.50"' : 'None'})}))`,
+      `import json\nfrom f15_app import decode_u\nr = decode_u(${d.payload})\nprint(json.dumps({"ok": r.ok and (r.value["v"] == ${c === 'cdc_len_str' ? '3' : c === 'cdc_arith' ? '20' : c === 'cdc_bool_short_circuit' ? 'False' : c === 'cdc_neg_decimal' ? '"-1.50"' : 'None'})}))`,
     );
     return (
       pr.compileOk &&

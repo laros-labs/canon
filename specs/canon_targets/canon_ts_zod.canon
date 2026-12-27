@@ -2,20 +2,18 @@ canon 0.9
 
 fragment area canon_typescript
 
-pub enum ZodOptionMode = zod_opt_null | zod_opt_omit | zod_opt_undefined | zod_opt_nullish
-
 pub enum ZodOptionCombinator = zod_nullable | zod_exact_optional | zod_optional | zod_nullish
 
 pub enum RefinementLowerMode = lower_structural | lower_custom_check
 
-pub grid zod_option_combinator(opt_mode: ZodOptionMode) -> ZodOptionCombinator
+pub grid zod_option_combinator(opt_mode: canon_core::WireOptionMode) -> ZodOptionCombinator
   because "Maps each Canon wire option encoding to its exact Zod 4 combinator so JSON Schema export and runtime checks match."
 {
-  | opt_mode          | => combinator         |
-  | zod_opt_null      | => zod_nullable       |
-  | zod_opt_omit      | => zod_exact_optional |
-  | zod_opt_undefined | => zod_optional       |
-  | zod_opt_nullish   | => zod_nullish        |
+  | opt_mode      | => combinator         |
+  | opt_null      | => zod_nullable       |
+  | opt_omit      | => zod_exact_optional |
+  | opt_undefined | => zod_optional       |
+  | opt_nullish   | => zod_nullish        |
 }
 
 pub grid ts_zod_wire_schema_pure(has_transform: Bool) -> Bool
@@ -37,10 +35,10 @@ pub grid zod_refinement_lower_mode(is_structural: Bool) -> RefinementLowerMode
 example "ts-zod option combinator and wire purity rules"
   because "Verify Zod 4 option combinators, transform-free wire schema rule, and refinement lowering modes."
 {
-  expect zod_option_combinator(zod_opt_null) == zod_nullable
-  expect zod_option_combinator(zod_opt_omit) == zod_exact_optional
-  expect zod_option_combinator(zod_opt_undefined) == zod_optional
-  expect zod_option_combinator(zod_opt_nullish) == zod_nullish
+  expect zod_option_combinator(opt_null) == zod_nullable
+  expect zod_option_combinator(opt_omit) == zod_exact_optional
+  expect zod_option_combinator(opt_undefined) == zod_optional
+  expect zod_option_combinator(opt_nullish) == zod_nullish
   expect ts_zod_wire_schema_pure(false)
   expect not ts_zod_wire_schema_pure(true)
   expect zod_refinement_lower_mode(true) == lower_structural
@@ -67,22 +65,19 @@ grid duration_interval_expected_valid(c: DurationIntervalCase) -> Bool
   | iv_numeric_10h_2h_reject                            | => false |
 }
 
-enum Gate5WireTarget = wt_ts_app | wt_ts_zod | wt_py_app | wt_py_pydantic
+enum Gate5Target = wt_core | wt_ts_app | wt_ts_zod | wt_py_app | wt_py_pydantic
+  subset Gate5WireTarget = wt_ts_app | wt_ts_zod | wt_py_app | wt_py_pydantic
 
-enum Gate7DefaultTarget = dt_core | dt_ts_app | dt_ts_zod | dt_py_app | dt_py_pydantic
-
-enum Gate7DefaultCase = dvc_int_add | dvc_dec_neg | dvc_dec_scaled | dvc_bool_not | dvc_enum_member | dvc_opt_none
-
-grid gate7_default_expected(d: Gate7DefaultCase) -> String
+grid gate7_default_expected(d: canon_core::CoreDefaultExprKind) -> String
   because "Closed constant default expressions on named union variants evaluate identically across Core, ts-app, ts-zod, py-app, and py-pydantic."
 {
-  | d               | => expected |
-  | dvc_int_add     | => "3"      |
-  | dvc_dec_neg     | => "-1.50"  |
-  | dvc_dec_scaled  | => "1.50"   |
-  | dvc_bool_not    | => "true"   |
-  | dvc_enum_member | => "active" |
-  | dvc_opt_none    | => "null"   |
+  | d                    | => expected |
+  | core_def_int_add     | => "3"      |
+  | core_def_dec_neg     | => "-1.50"  |
+  | core_def_dec_scaled  | => "1.50"   |
+  | core_def_bool_not    | => "true"   |
+  | core_def_enum_member | => "active" |
+  | core_def_opt_none    | => "null"   |
 }
 
 enum RecursiveCodecCase = rec_result_set_int | rec_map_str_set_int
@@ -100,7 +95,7 @@ grid expected_union_discriminator(s: TaggedUnionShape) -> String
 law live_zod_option_and_wire_purity [pure]
   because "Live Zod 4 schemas match zod_option_combinator at runtime and keep *WireSchema transform-free and z.toJSONSchema-compatible."
 {
-  for any m: ZodOptionMode:
+  for any m: canon_core::WireOptionMode:
     live_zod_option_runtime_ok(m)
 }
 
@@ -141,7 +136,7 @@ law live_gate5_untagged_decimal_strict_tsc [pure]
 law live_gate7_default_equivalence [pure]
   because "Gate #7: Named union variant defaults with closed constant expressions agree across Core, ts-app, ts-zod, py-app, and py-pydantic."
 {
-  for any d: Gate7DefaultCase, t: Gate7DefaultTarget:
+  for any d: canon_core::CoreDefaultExprKind, t: Gate5Target:
     live_gate7_default_value(d, t) == gate7_default_expected(d)
 }
 
@@ -158,7 +153,7 @@ record TaggedMeta<T> {
 record TsZodEmitConfig {
   ...SchemaEmitBase
   ...TaggedMeta<String>
-  opt_mode: ZodOptionMode
+  opt_mode: canon_core::WireOptionMode
 } where len(self.schema_tag) > 0
 
 record EmitSummary {
@@ -182,16 +177,16 @@ rule schema_emit_is_pure(o: SchemaEmitOutcome) -> Bool
 law zod_mixin_emit_outcome_sound [pure]
   because "TsZodEmitConfig flattens SchemaEmitBase and TaggedMeta<String>, and plan_zod_emit_outcome preserves wire purity across both union variants."
 {
-  for any m: ZodOptionMode, strict: Bool, pure_wire: Bool:
+  for any m: canon_core::WireOptionMode, strict: Bool, pure_wire: Bool:
     schema_emit_is_pure(plan_zod_emit_outcome(TsZodEmitConfig { strict_extra: strict, transform_free: pure_wire, max_depth: 4, schema_tag: "OrderWire", opt_mode: m })) == pure_wire
 }
 
 example "ts-zod structural mixins flatten record and union variant fields"
   because "Exercises ...SchemaEmitBase, generic ...TaggedMeta<String>, and ...EmitSummary inside named union variants."
 {
-  let cfg = TsZodEmitConfig { strict_extra: true, transform_free: true, max_depth: 8, schema_tag: "UserWire", opt_mode: zod_opt_omit }
+  let cfg = TsZodEmitConfig { strict_extra: true, transform_free: true, max_depth: 8, schema_tag: "UserWire", opt_mode: opt_omit }
   expect plan_zod_emit_outcome(cfg) == zod_emitted { schema_name: "UserWire", is_pure_wire: true, combinator: zod_exact_optional }
   expect schema_emit_is_pure(plan_zod_emit_outcome(cfg))
-  let impure = TsZodEmitConfig { strict_extra: true, transform_free: false, max_depth: 2, schema_tag: "BadWire", opt_mode: zod_opt_null }
+  let impure = TsZodEmitConfig { strict_extra: true, transform_free: false, max_depth: 2, schema_tag: "BadWire", opt_mode: opt_null }
   expect not schema_emit_is_pure(plan_zod_emit_outcome(impure))
 }

@@ -227,6 +227,7 @@ export interface RsCompileContext {
   readonly usedRuntimeHelpers: Set<string>;
   readonly escapedIdents: Map<string, string>;
   readonly rsNameByKey: ReadonlyMap<string, string>;
+  readonly variantNameByKey?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly codecStemByKey?: ReadonlyMap<string, string>;
   readonly ruleFnByKey: ReadonlyMap<string, string>;
   readonly isReaderByKey: ReadonlyMap<string, boolean>;
@@ -236,11 +237,17 @@ export interface RsCompileContext {
   readonly varTypes: Map<string, SemType>;
   readonly tmpCounter: { value: number };
   readonly stripGhost: boolean;
+  readonly stateVar?: string;
+  readonly stateIsRef?: boolean;
+  readonly hasNextFallback?: boolean;
+  readonly createdSnapEntities?: ReadonlySet<string>;
+  readonly nextSeqFields?: ReadonlySet<string>;
   readonly areaPrefix: string;
   readonly intType: 'i64' | 'i128';
   readonly usedNames: Set<string>;
   readonly anonRecords?: ReadonlyMap<string, { readonly key: string; readonly name: string; readonly fields: readonly { readonly name: string; readonly type: SemType }[] }>;
   readonly entityTables?: ReadonlyMap<string, { readonly field: string; readonly rowType: string }>;
+  readonly entityTypes?: ReadonlyMap<string, SemType>;
 }
 
 /** Allocates a fresh unique local temporary identifier. */
@@ -262,4 +269,41 @@ export function rsCodecStem(ctx: RsCompileContext, areaName: string, origName: s
 export function rsVis(ctx: RsCompileContext, isPub: boolean): string {
   if (!ctx.pubOnlyActive) return 'pub ';
   return isPub ? 'pub ' : 'pub(crate) ';
+}
+
+/** Builds a collision-free member/variant -> Rust identifier map preserving declaration (or int-enum) order. */
+export function rsBuildVariantMap(
+  members: readonly string[],
+  intValues?: ReadonlyMap<string, number>,
+): ReadonlyMap<string, string> {
+  const ordered =
+    intValues !== undefined
+      ? [...members].sort((a, b) => (intValues.get(a) ?? 0) - (intValues.get(b) ?? 0))
+      : [...members];
+  const used = new Set<string>();
+  const map = new Map<string, string>();
+  for (const m of ordered) {
+    const base = rsPascalName(m);
+    if (!used.has(base)) {
+      used.add(base);
+      map.set(m, base);
+      continue;
+    }
+    let i = 1;
+    while (used.has(`${base}_${i}`)) i++;
+    const next = `${base}_${i}`;
+    used.add(next);
+    map.set(m, next);
+  }
+  return map;
+}
+
+/** Looks up the disambiguated Rust variant/member name for an enum, subset, lattice, or union. */
+export function rsLookupVariantName(
+  ctx: RsCompileContext,
+  areaName: string,
+  typeName: string,
+  memberOrVariant: string,
+): string {
+  return ctx.variantNameByKey?.get(typeKey(areaName, typeName))?.get(memberOrVariant) ?? rsPascalName(memberOrVariant);
 }

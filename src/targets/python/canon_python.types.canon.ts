@@ -5,11 +5,6 @@ import { _dEnum, _runAsserter, _runDecoder } from "../_runtime.canon.ts";
 
 export type { DecodeError, DecodeResult };
 
-export type PyOptionMode = "py_opt_null" | "py_opt_omit" | "py_opt_undefined" | "py_opt_nullish";
-export const PY_OPTION_MODE_MEMBERS: readonly ["py_opt_null", "py_opt_omit", "py_opt_undefined", "py_opt_nullish"] = /* @__PURE__ */ Object.freeze(["py_opt_null", "py_opt_omit", "py_opt_undefined", "py_opt_nullish"] as const);
-export function decodePyOptionMode(raw: unknown): DecodeResult<PyOptionMode> { return _runDecoder(_dec_PyOptionMode, raw); }
-export function assertPyOptionMode(raw: unknown): PyOptionMode { return _runAsserter("PyOptionMode", decodePyOptionMode, raw); }
-
 export type PyDefaultEmitMode = "py_def_literal" | "py_def_factory" | "py_def_diag_non_closed";
 export const PY_DEFAULT_EMIT_MODE_MEMBERS: readonly ["py_def_literal", "py_def_factory", "py_def_diag_non_closed"] = /* @__PURE__ */ Object.freeze(["py_def_literal", "py_def_factory", "py_def_diag_non_closed"] as const);
 export function decodePyDefaultEmitMode(raw: unknown): DecodeResult<PyDefaultEmitMode> { return _runDecoder(_dec_PyDefaultEmitMode, raw); }
@@ -17,9 +12,6 @@ export function assertPyDefaultEmitMode(raw: unknown): PyDefaultEmitMode { retur
 
 
 
-type _O_PyOptionMode = "py_opt_null" | "py_opt_omit" | "py_opt_undefined" | "py_opt_nullish";
 type _O_PyDefaultEmitMode = "py_def_literal" | "py_def_factory" | "py_def_diag_non_closed";
-const _mapTo_PyOptionMode: Readonly<Record<string, _O_PyOptionMode>> = { py_opt_null: "py_opt_null", py_opt_omit: "py_opt_omit", py_opt_undefined: "py_opt_undefined", py_opt_nullish: "py_opt_nullish" };
-function _dec_PyOptionMode(raw: unknown, path: string, errs: DecodeError[]): PyOptionMode { return _dEnum(raw, path, errs, _mapTo_PyOptionMode, PY_OPTION_MODE_MEMBERS, "PyOptionMode") as PyOptionMode; }
 const _mapTo_PyDefaultEmitMode: Readonly<Record<string, _O_PyDefaultEmitMode>> = { py_def_literal: "py_def_literal", py_def_factory: "py_def_factory", py_def_diag_non_closed: "py_def_diag_non_closed" };
 function _dec_PyDefaultEmitMode(raw: unknown, path: string, errs: DecodeError[]): PyDefaultEmitMode { return _dEnum(raw, path, errs, _mapTo_PyDefaultEmitMode, PY_DEFAULT_EMIT_MODE_MEMBERS, "PyDefaultEmitMode") as PyDefaultEmitMode; }

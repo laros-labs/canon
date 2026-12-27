@@ -156,6 +156,7 @@ function collectHelperTypes(
   stateFields: readonly IrStateField[],
 ): StoreHelperType[] {
   const seen = new Map<string, StoreHelperType>();
+  const visitedSem = new Set<SemType>();
   const usedNames = new Set<string>();
   const register = (a: string, name: string, sem: SemType): boolean => {
     const k = entityKeyStr(a, name);
@@ -199,7 +200,11 @@ function collectHelperTypes(
       }
       return;
     }
-    if (u.kind === 'union') for (const ats of u.variants.values()) for (const at of ats) visit(at);
+    if (u.kind === 'union') {
+      if (visitedSem.has(u)) return;
+      visitedSem.add(u);
+      for (const ats of u.variants.values()) for (const at of ats) visit(at);
+    }
   };
   for (const e of [...localEntities, ...depEntities]) for (const f of e.fields.values()) visit(f.type);
   for (const sf of stateFields) visit(sf.type);
@@ -352,18 +357,24 @@ export function topoSortEntities(entities: readonly StoreEntityMeta[]): readonly
   const ordered: StoreEntityMeta[] = [],
     visited = new Set<string>(),
     visiting = new Set<string>();
-  const collectDeps = (t: SemType, out: Set<string>, ownerArea: string): void => {
+  const collectDeps = (t: SemType, out: Set<string>, ownerArea: string, seenSem: Set<SemType> = new Set()): void => {
+    if (seenSem.has(t)) return;
+    seenSem.add(t);
     const u = unwrapType(t);
+    if (u !== t) {
+      if (seenSem.has(u)) return;
+      seenSem.add(u);
+    }
     if (u.kind === 'entity' && u.area === ownerArea) {
       out.add(u.name);
       return;
     }
-    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') collectDeps(u.elem, out, ownerArea);
-    else if (u.kind === 'tuple') for (const el of u.elems) collectDeps(el, out, ownerArea);
-    else if (u.kind === 'record') for (const ft of u.fields.values()) collectDeps(ft, out, ownerArea);
+    if (u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'interval') collectDeps(u.elem, out, ownerArea, seenSem);
+    else if (u.kind === 'tuple') for (const el of u.elems) collectDeps(el, out, ownerArea, seenSem);
+    else if (u.kind === 'record') for (const ft of u.fields.values()) collectDeps(ft, out, ownerArea, seenSem);
     else if (u.kind === 'map') {
-      collectDeps(u.key, out, ownerArea);
-      collectDeps(u.value, out, ownerArea);
+      collectDeps(u.key, out, ownerArea, seenSem);
+      collectDeps(u.value, out, ownerArea, seenSem);
     }
   };
   const dfs = (ent: StoreEntityMeta): void => {

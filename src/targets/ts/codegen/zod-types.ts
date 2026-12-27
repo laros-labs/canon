@@ -4,7 +4,8 @@ import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
 import { tsZodWireSchemaPure, zodOptionCombinator } from '../canon_typescript.rules.canon.ts';
-import type { ZodOptionCombinator, ZodOptionMode } from '../canon_typescript.types.canon.ts';
+import type { WireOptionMode } from '../../../core/canon_core.types.canon.ts';
+import type { ZodOptionCombinator } from '../canon_typescript.types.canon.ts';
 import { isNoneDefaultExpr } from './app-codec-wire.ts';
 import { compileTsClosedDefaultExpr } from './default-value.ts';
 import { tsObjPropKey } from './app-rewrite.ts';
@@ -48,11 +49,11 @@ export interface ZodEmitState {
   usesMapDupCheck?: boolean;
 }
 
-export function toZodOptionMode(mode: CodecFieldOptionMode): ZodOptionMode {
-  if (mode === 'omit') return 'zod_opt_omit';
-  if (mode === 'undefined') return 'zod_opt_undefined';
-  if (mode === 'nullish') return 'zod_opt_nullish';
-  return 'zod_opt_null';
+export function toZodOptionMode(mode: CodecFieldOptionMode): WireOptionMode {
+  if (mode === 'omit') return 'opt_omit';
+  if (mode === 'undefined') return 'opt_undefined';
+  if (mode === 'nullish') return 'opt_nullish';
+  return 'opt_null';
 }
 
 /** Applies the dogfooded Zod 4 option combinator (`zod_option_combinator`). */

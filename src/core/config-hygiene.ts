@@ -2,10 +2,14 @@
  * Pure `[hygiene]` and `[hygiene.secrets]` manifest parsing and validation helpers.
  */
 
+import { resolveSpecHygieneMode } from './canon_guardrails.rules.canon.ts';
+import type { SpecHygieneCheckKind, SpecHygieneMode, SpecStrictnessProfile } from './canon_guardrails.types.canon.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
+import type { DiagnosticCode } from './diagnostics.ts';
 import { CanonConfigError, type TomlValue } from './toml.ts';
 
 export type HygieneCloneMode = 'off' | 'warn' | 'error';
+export type SpecStrictnessMode = 'standard' | 'warn' | 'strict';
 
 export interface HygieneSecretsConfig {
   readonly ignore_paths: readonly string[];
@@ -30,6 +34,17 @@ export interface HygieneConfig {
   readonly generated_type_clones?: HygieneCloneMode;
   readonly generated_member_clones?: HygieneCloneMode;
   readonly ratchet_file?: string;
+  readonly spec_strictness?: SpecStrictnessMode;
+  readonly law_recitation?: HygieneCloneMode;
+  readonly spec_islands?: HygieneCloneMode;
+  readonly domain_opacity?: HygieneCloneMode;
+  readonly unfactored_laws?: HygieneCloneMode;
+  readonly example_bloat?: HygieneCloneMode;
+  readonly witness_redundancy?: HygieneCloneMode;
+  readonly max_example_lines?: number;
+  readonly max_example_steps?: number;
+  readonly deny?: readonly string[];
+  readonly spec_hygiene_allowlist?: readonly string[];
 }
 
 export const DEFAULT_HYGIENE_CONFIG: HygieneConfig = {
@@ -39,9 +54,13 @@ export const DEFAULT_HYGIENE_CONFIG: HygieneConfig = {
   contract_allowlist: [],
   generated_type_clones: 'warn',
   generated_member_clones: 'warn',
+  spec_strictness: 'standard',
+  deny: [],
+  spec_hygiene_allowlist: [],
 };
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const DIAG_CODE_RE = /^[WE]\d{3}$/;
 
 const ALLOWED_HYGIENE_KEYS = new Set([
   'max_code_lines',
@@ -59,6 +78,17 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'generated_type_clones',
   'generated_member_clones',
   'ratchet_file',
+  'spec_strictness',
+  'law_recitation',
+  'spec_islands',
+  'domain_opacity',
+  'unfactored_laws',
+  'example_bloat',
+  'witness_redundancy',
+  'max_example_lines',
+  'max_example_steps',
+  'deny',
+  'spec_hygiene_allowlist',
 ]);
 
 const ALLOWED_HYGIENE_SECRETS_KEYS = new Set(['ignore_paths', 'enabled_rules', 'disabled_rules', 'allowlist_fingerprints']);
@@ -73,6 +103,76 @@ function readCloneMode(val: TomlValue | undefined, key: string): HygieneCloneMod
   if (raw === undefined) return 'warn';
   if (raw === 'off' || raw === 'warn' || raw === 'error') return raw;
   throw new CanonConfigError(`Expected "${key}" to be "off", "warn", or "error".`);
+}
+
+function readOptionalCloneMode(val: TomlValue | undefined, key: string): HygieneCloneMode | undefined {
+  const raw = readTomlScalar(val, key, 'opt_string');
+  if (raw === undefined) return undefined;
+  if (raw === 'off' || raw === 'warn' || raw === 'error') return raw;
+  throw new CanonConfigError(`Expected "${key}" to be "off", "warn", or "error".`);
+}
+
+function readSpecStrictness(val: TomlValue | undefined): SpecStrictnessMode {
+  const raw = readTomlScalar(val, 'hygiene.spec_strictness', 'opt_string');
+  if (raw === undefined) return 'standard';
+  if (raw === 'standard' || raw === 'warn' || raw === 'strict') return raw;
+  throw new CanonConfigError('Expected "hygiene.spec_strictness" to be "standard", "warn", or "strict".');
+}
+
+function toSpecStrictnessProfile(mode: SpecStrictnessMode | undefined): SpecStrictnessProfile {
+  switch (mode ?? 'standard') {
+    case 'standard':
+      return 'strictness_standard';
+    case 'warn':
+      return 'strictness_warn';
+    case 'strict':
+      return 'strictness_strict';
+  }
+}
+
+function toSpecHygieneMode(mode: HygieneCloneMode | undefined): SpecHygieneMode {
+  switch (mode) {
+    case 'error':
+      return 'hygiene_error';
+    case 'warn':
+      return 'hygiene_warn';
+    case 'off':
+    case undefined:
+      return 'hygiene_off';
+  }
+}
+
+function overrideForSpecHygieneCheck(hygiene: HygieneConfig, kind: SpecHygieneCheckKind): HygieneCloneMode | undefined {
+  switch (kind) {
+    case 'chk_law_recitation':
+      return hygiene.law_recitation;
+    case 'chk_spec_islands':
+      return hygiene.spec_islands;
+    case 'chk_domain_opacity':
+      return hygiene.domain_opacity;
+    case 'chk_unfactored_laws':
+      return hygiene.unfactored_laws;
+    case 'chk_example_bloat':
+      return hygiene.example_bloat;
+    case 'chk_witness_redundancy':
+      return hygiene.witness_redundancy;
+  }
+}
+
+/** Resolves effective mode for a semantic spec hygiene check via the spec-defined `resolve_spec_hygiene_mode` grid. */
+export function effectiveSpecHygieneMode(
+  hygiene: HygieneConfig,
+  kind: SpecHygieneCheckKind,
+  code: DiagnosticCode,
+): SpecHygieneMode {
+  const override = overrideForSpecHygieneCheck(hygiene, kind);
+  const inDeny = hygiene.deny?.includes(code) === true;
+  return resolveSpecHygieneMode(
+    toSpecStrictnessProfile(hygiene.spec_strictness),
+    override !== undefined,
+    toSpecHygieneMode(override),
+    inDeny,
+  );
 }
 
 function parseHygieneSecretsConfig(rawVal: TomlValue | undefined): HygieneSecretsConfig | undefined {
@@ -114,6 +214,23 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
   }
   const scanSecrets = readTomlScalar(hygT.scan_secrets, 'hygiene.scan_secrets', 'boolean', false);
   const secrets = parseHygieneSecretsConfig(hygT.secrets);
+  const specStrictness = readSpecStrictness(hygT.spec_strictness);
+  const lawRecitation = readOptionalCloneMode(hygT.law_recitation, 'hygiene.law_recitation');
+  const specIslands = readOptionalCloneMode(hygT.spec_islands, 'hygiene.spec_islands');
+  const domainOpacity = readOptionalCloneMode(hygT.domain_opacity, 'hygiene.domain_opacity');
+  const unfactoredLaws = readOptionalCloneMode(hygT.unfactored_laws, 'hygiene.unfactored_laws');
+  const exampleBloat = readOptionalCloneMode(hygT.example_bloat, 'hygiene.example_bloat');
+  const witnessRedundancy = readOptionalCloneMode(hygT.witness_redundancy, 'hygiene.witness_redundancy');
+  const maxExampleLines = readTomlScalar(hygT.max_example_lines, 'hygiene.max_example_lines', 'opt_pos_int');
+  const maxExampleSteps = readTomlScalar(hygT.max_example_steps, 'hygiene.max_example_steps', 'opt_pos_int');
+  const deny = asStringArray(hygT.deny, 'hygiene.deny', []);
+  for (let i = 0; i < deny.length; i++) {
+    const entry = deny[i]!;
+    if (!DIAG_CODE_RE.test(entry)) {
+      throw new CanonConfigError(`Invalid "hygiene.deny[${i}] = ${JSON.stringify(entry)}": expected diagnostic code matching /^[WE]\\d{3}$/.`);
+    }
+  }
+  const specHygieneAllowlist = asStringArray(hygT.spec_hygiene_allowlist, 'hygiene.spec_hygiene_allowlist', []);
   return {
     ...(maxCodeLines !== undefined ? { max_code_lines: maxCodeLines } : {}),
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
@@ -130,5 +247,16 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     generated_type_clones: readCloneMode(hygT.generated_type_clones, 'hygiene.generated_type_clones'),
     generated_member_clones: readCloneMode(hygT.generated_member_clones, 'hygiene.generated_member_clones'),
     ...(ratchetFile !== undefined ? { ratchet_file: ratchetFile } : {}),
+    spec_strictness: specStrictness,
+    ...(lawRecitation !== undefined ? { law_recitation: lawRecitation } : {}),
+    ...(specIslands !== undefined ? { spec_islands: specIslands } : {}),
+    ...(domainOpacity !== undefined ? { domain_opacity: domainOpacity } : {}),
+    ...(unfactoredLaws !== undefined ? { unfactored_laws: unfactoredLaws } : {}),
+    ...(exampleBloat !== undefined ? { example_bloat: exampleBloat } : {}),
+    ...(witnessRedundancy !== undefined ? { witness_redundancy: witnessRedundancy } : {}),
+    ...(maxExampleLines !== undefined ? { max_example_lines: maxExampleLines } : {}),
+    ...(maxExampleSteps !== undefined ? { max_example_steps: maxExampleSteps } : {}),
+    deny,
+    spec_hygiene_allowlist: specHygieneAllowlist,
   };
 }

@@ -2,19 +2,11 @@ canon 0.9
 
 fragment area canon_typescript
 
-type SplitEmissionSet = { emit_types: Bool, emit_rules: Bool, emit_transitions: Bool, emit_machine: Bool, emit_action_stubs: Bool, emit_query_stubs: Bool }
-
 enum ImportPathMode = alias_prefix | same_root_relative | cross_root_relative
 
 enum OutRootMode = cli_out_dir | workspace_routed | project_gen_dir
 
-enum RuntimeDirMode = configured_runtime_root | area_out_dir
-
-enum TsAppIntRepr = ts_number | ts_bigint
-
-enum EnumWirePolicy = explicit_variant_map | explicit_prefix_strip | auto_prefix_strip | preserve_member
-
-enum UnusedPubMode = unused_pub_off | unused_pub_warn | unused_pub_error
+pub enum UnusedPubMode = unused_pub_off | unused_pub_warn | unused_pub_error
 
 enum UnusedPubVerdict = unused_pub_ok | unused_pub_w518 | unused_pub_e518
 
@@ -46,27 +38,6 @@ pub grid ts_app_lock_hygiene_exempt(in_project_gen_dir: Bool, lock_hash_matches:
   | false              | false             | => false  |
 }
 
-grid ts_app_int_repr_policy(type_in_bigint_types: Bool, area_in_bigint_areas: Bool, global_bigint: Bool) -> TsAppIntRepr
-  because "ts-app uses native bigint when the type, its area, or global [codegen.ts_app]/[codec] opts into bigint, otherwise safe-integer number."
-{
-  | type_in_bigint_types | area_in_bigint_areas | global_bigint | => repr      |
-  | true                 | _                    | _             | => ts_bigint |
-  | false                | true                 | _             | => ts_bigint |
-  | false                | false                | true          | => ts_bigint |
-  | false                | false                | false         | => ts_number |
-}
-
-grid ts_app_enum_wire_policy(has_explicit_variant: Bool, has_explicit_prefix: Bool, auto_strip_enabled: Bool, has_unique_common_prefix: Bool) -> EnumWirePolicy
-  because "Explicit variant aliases take priority over configured enum prefix stripping, which precedes unambiguous auto-stripping."
-{
-  | has_explicit_variant | has_explicit_prefix | auto_strip_enabled | has_unique_common_prefix | => mode                  |
-  | true                 | _                   | _                  | _                        | => explicit_variant_map  |
-  | false                | true                | _                  | _                        | => explicit_prefix_strip |
-  | false                | false               | true               | true                     | => auto_prefix_strip     |
-  | false                | false               | true               | false                    | => preserve_member       |
-  | false                | false               | false              | _                        | => preserve_member       |
-}
-
 pub grid ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses_choose: Bool, uses_state_reader: Bool, hops_foreign_entity: Bool) -> Bool
   because "Actions whose preconditions and effects only touch parameter or freshly created local entities qualify for pure row-level DB transitions."
 {
@@ -78,10 +49,6 @@ pub grid ts_app_row_eligible(uses_state_field: Bool, uses_table_scan: Bool, uses
   | false            | false           | false       | true              | _                   | => false    |
   | false            | false           | false       | false             | true                | => false    |
 }
-
-rule ts_app_split_policy(has_actions: Bool, has_queries: Bool, has_rules: Bool, is_stateful: Bool, has_row_actions: Bool) -> SplitEmissionSet
-  because "Stateless leaf areas omit empty ActionInput/QueryInput/Handlers/dispatch stubs and emit only the split modules needed for their declarations."
-  = { emit_types: true, emit_rules: has_rules, emit_transitions: has_row_actions, emit_machine: is_stateful, emit_action_stubs: has_actions, emit_query_stubs: has_queries }
 
 pub grid ts_app_import_path_policy(has_alias: Bool, same_root: Bool) -> ImportPathMode
   because "Imports sharing a runtime/output root always use relative paths; cross-root imports use [codegen.ts_app.imports] aliases when configured, otherwise relative POSIX paths."
@@ -108,14 +75,6 @@ pub grid ts_app_out_root_mode(explicit_out_dir: Bool, has_ts_app_config: Bool) -
   | true             | _                 | => cli_out_dir      |
   | false            | true              | => workspace_routed |
   | false            | false             | => project_gen_dir  |
-}
-
-grid ts_app_runtime_dir_policy(matches_runtime_root: Bool) -> RuntimeDirMode
-  because "Areas under a configured [codegen.ts_app].runtime_roots prefix share that root's _runtime module via relative imports; otherwise _runtime is emitted beside the area."
-{
-  | matches_runtime_root | => mode                    |
-  | true                 | => configured_runtime_root |
-  | false                | => area_out_dir            |
 }
 
 pub grid ts_app_export_filter_active(exports_pub_only: Bool, area_has_pub: Bool) -> Bool
@@ -199,15 +158,9 @@ pub grid ts_app_grid_lowering_policy(is_grid: Bool, has_skips: Bool, has_otherwi
   | true    | false     | false         | false                  | => grid_flat_if       |
 }
 
-example "modular ts-app split, row eligibility, import routing, check exit, and hygiene exemptions hold"
-  because "Stateless leaf areas emit only types (and rules if present) without empty action/query stubs, while generated dirs and *.gen.ts files are hygiene-exempt."
+example "modular ts-app row eligibility and hygiene exemptions hold"
+  because "Row-level eligibility excludes state/scan/choose/reader/foreign hops, while generated dirs and *.gen.ts files are hygiene-exempt."
 {
-  let leaf = ts_app_split_policy(false, false, true, false, false)
-  expect leaf.emit_types and leaf.emit_rules and not leaf.emit_machine and not leaf.emit_transitions
-  expect not leaf.emit_action_stubs and not leaf.emit_query_stubs
-  let stateful = ts_app_split_policy(true, true, true, true, true)
-  expect stateful.emit_types and stateful.emit_rules and stateful.emit_transitions and stateful.emit_machine
-  expect stateful.emit_action_stubs and stateful.emit_query_stubs
   expect ts_app_row_eligible(false, false, false, false, false)
   expect not ts_app_row_eligible(true, false, false, false, false)
   expect not ts_app_row_eligible(false, true, false, false, false)
@@ -217,6 +170,14 @@ example "modular ts-app split, row eligibility, import routing, check exit, and 
   expect ts_app_hygiene_exempt(true, false)
   expect ts_app_hygiene_exempt(false, true)
   expect not ts_app_hygiene_exempt(false, false)
+  expect ts_app_lock_hygiene_exempt(true, false)
+  expect ts_app_lock_hygiene_exempt(false, true)
+  expect not ts_app_lock_hygiene_exempt(false, false)
+}
+
+example "modular ts-app import routing, check exit, and out-root modes hold"
+  because "Import paths prefer same-root relative paths, codegen --check exits 1 on missing/stale files, and explicit out-dir overrides routing."
+{
   expect ts_app_import_path_policy(true, true) == same_root_relative
   expect ts_app_import_path_policy(true, false) == alias_prefix
   expect ts_app_import_path_policy(false, true) == same_root_relative
@@ -227,20 +188,11 @@ example "modular ts-app split, row eligibility, import routing, check exit, and 
   expect ts_app_out_root_mode(true, true) == cli_out_dir
   expect ts_app_out_root_mode(false, true) == workspace_routed
   expect ts_app_out_root_mode(false, false) == project_gen_dir
-  expect ts_app_runtime_dir_policy(true) == configured_runtime_root
-  expect ts_app_runtime_dir_policy(false) == area_out_dir
-  expect ts_app_lock_hygiene_exempt(true, false)
-  expect ts_app_lock_hygiene_exempt(false, true)
-  expect not ts_app_lock_hygiene_exempt(false, false)
-  expect ts_app_int_repr_policy(true, false, false) == ts_bigint
-  expect ts_app_int_repr_policy(false, true, false) == ts_bigint
-  expect ts_app_int_repr_policy(false, false, true) == ts_bigint
-  expect ts_app_int_repr_policy(false, false, false) == ts_number
-  expect ts_app_enum_wire_policy(true, true, true, true) == explicit_variant_map
-  expect ts_app_enum_wire_policy(false, true, true, false) == explicit_prefix_strip
-  expect ts_app_enum_wire_policy(false, false, true, true) == auto_prefix_strip
-  expect ts_app_enum_wire_policy(false, false, true, false) == preserve_member
-  expect ts_app_enum_wire_policy(false, false, false, true) == preserve_member
+}
+
+example "ts-app export filter and unused-pub policies hold"
+  because "pub_only or any pub decl activates export filtering, and unused_pub honors off/ignore/caller exemptions."
+{
   expect ts_app_export_filter_active(true, false)
   expect ts_app_export_filter_active(false, true)
   expect not ts_app_export_filter_active(false, false)
@@ -251,8 +203,8 @@ example "modular ts-app split, row eligibility, import routing, check exit, and 
   expect ts_app_unused_pub_policy(unused_pub_error, false, false) == unused_pub_e518
 }
 
-example "ts-app quality policy rules hold"
-  because "Generated ts-app quality gates cover identity elision, primitive equality, runtime tree-shaking, internal export visibility, and pass-through inlining."
+example "ts-app codec elision and equality policies hold"
+  because "Identity elision blocks branded handles and sorting on decode, and strict equality excludes boxed Option wrappers."
 {
   expect ts_app_identity_codec_policy(codec_to, false, false, true)
   expect not ts_app_identity_codec_policy(codec_to, true, false, true)
@@ -262,6 +214,11 @@ example "ts-app quality policy rules hold"
   expect ts_app_equality_strategy(true, true, false) == eq_strict
   expect ts_app_equality_strategy(true, false, false) == eq_canon
   expect ts_app_equality_strategy(true, true, true) == eq_canon
+}
+
+example "ts-app runtime shaking, internal exports, and pass-through inlining hold"
+  because "Full runs shake runtime per root, internal helpers export only when imported cross-file, and pass-throughs inline only when unshared."
+{
   expect ts_app_runtime_shake_policy(true) == emit_full_runtime
   expect ts_app_runtime_shake_policy(false) == shake_per_root
   expect ts_app_internal_export_policy(true, false) == export_internal

@@ -57,8 +57,8 @@ grid ts_contract_affinity_expected(c: ContractAffinityCase) -> Bool
   | aff_unrelated_short, aff_different_noun                                                                      | => false   |
 }
 
-example "ts contract index verdict, allowlist validity, and visibility grids hold"
-  because "Every row of candidate verdict, allowlist validation, and contract visibility behaves as specified."
+example "ts contract index candidate verdict grid holds"
+  because "Every row of candidate verdict behaves as specified."
 {
   expect ts_contract_candidate_verdict(match_none, true, true, false) == candidate_ignored
   expect ts_contract_candidate_verdict(match_proper_subset, true, true, false) == candidate_ignored
@@ -70,6 +70,11 @@ example "ts contract index verdict, allowlist validity, and visibility grids hol
   expect ts_contract_candidate_verdict(match_exact_ordered, true, false, false) == candidate_report
   expect ts_contract_candidate_verdict(match_exact_ordered, false, true, false) == candidate_report
   expect ts_contract_candidate_verdict(match_exact_ordered, false, false, false) == candidate_ignored
+}
+
+example "ts contract index allowlist validity and visibility grids hold"
+  because "Allowlist entries require all four coordinates and visibility tracks emission."
+{
   expect ts_contract_allowlist_entry_valid(true, true, true, true)
   expect not ts_contract_allowlist_entry_valid(false, true, true, true)
   expect not ts_contract_allowlist_entry_valid(true, false, true, true)

@@ -97,6 +97,7 @@ export function makeStateReaderHooks(
   tentative?: ReadonlyMap<string, Map<number, Map<string, CanonValue>>>,
   callExternalFn?: StateReaderHooks['callExternalFn'],
   nextSeq?: StateReaderHooks['nextSeq'],
+  onTraceHit?: StateReaderHooks['onTraceHit'],
 ): StateReaderHooks {
   const resolveTargetState = (areaName?: string): RuntimeState => {
     if (areaName === undefined || areaName === area.areaName) return state;
@@ -112,6 +113,7 @@ export function makeStateReaderHooks(
     return imp !== undefined ? imp.area : area.areaName;
   };
   return {
+    ...(onTraceHit !== undefined ? { onTraceHit } : {}),
     readStateField: (fieldName, areaName) => {
       const targetState = resolveTargetState(areaName);
       const v = targetState.state.get(fieldName);

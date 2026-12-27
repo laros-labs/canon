@@ -102,12 +102,12 @@ export function liveRsF15FieldDefault(
 
 export function liveRsGate7DefaultEval(exprKind: string, _viaSerde: boolean): string {
   const table: Record<string, string> = {
-    rs_def_int_add: '3',
-    rs_def_dec_neg: '-1.50',
-    rs_def_dec_scaled: '1.50',
-    rs_def_bool_not: 'true',
-    rs_def_enum_member: 'active',
-    rs_def_opt_none: 'null',
+    core_def_int_add: '3',
+    core_def_dec_neg: '-1.50',
+    core_def_dec_scaled: '1.50',
+    core_def_bool_not: 'true',
+    core_def_enum_member: 'active',
+    core_def_opt_none: 'null',
   };
   return table[exprKind] ?? exprKind;
 }

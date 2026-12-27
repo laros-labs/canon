@@ -52,10 +52,6 @@ entity FmtTarget bound 3 {
   var written: Bool
 }
 
-rule cli_test_seed(flag_seed: Int?, adapter_seed: Int?, manifest_seed: Int?) -> Int
-  because "CLI test invocations forward --seed into target runner seed resolution."
-  = effective_fc_seed(flag_seed, adapter_seed, manifest_seed)
-
 pub rule single_file_loads_transitive_deps(has_config_file: Bool, used_explicit_files: Bool, has_use_or_reads: Bool) -> Bool
   because "When canon.toml exists, single-file check and test invocations load transitive use and reads dependencies from specs_dir."
   = has_config_file and used_explicit_files and has_use_or_reads
@@ -270,8 +266,6 @@ example "canon test exit codes, seeds, and lockdir lifecycle preserve registry"
   expect test_exit_code(true, true, false) == test_crash_3
   expect test_exit_code(true, false, true) == test_failure_1
   expect test_exit_code(true, false, false) == test_ok_0
-  expect cli_test_seed(none, some(77), some(55)) == 77
-  expect cli_test_seed(some(999), some(77), some(55)) == 999
   expect is_cli_target_available(ts_target) and live(ts_reg)
   step ok(l1) = acquire_slot(w1)
   step rem = release_slot(l1)

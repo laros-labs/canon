@@ -17,7 +17,9 @@ import {
 } from '../canon_rust.rules.canon.ts';
 import {
   escapeRustIdent,
+  rsBuildVariantMap,
   rsCodecStem,
+  rsLookupVariantName,
   rsPascalName,
   rsSnakeName,
   rsStrLit,
@@ -179,18 +181,34 @@ export function emitRustTypeDecls(
     }
 
     if (u.kind === 'entity') {
+      if (ctx.stripGhost && (u as { readonly isGhost?: boolean }).isGhost === true) continue;
       lines.push(`${vis}type ${rsName} = String;`);
-      const canOrd = [...u.fields.values()].every(f => typeSupportsOrd(f.type));
+      const visibleFields = [...u.fields.entries()].filter(([, finfo]) => !(ctx.stripGhost && finfo.isGhost));
+      const canOrd = visibleFields.every(([, f]) => typeSupportsOrd(f.type));
       lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
-      lines.push(`${vis}struct ${rsName}Row {`);
-      for (const [fname, finfo] of u.fields) {
+      const rowType = ctx.entityTables?.get(td.key)?.rowType ?? `${rsName}Row`;
+      lines.push(`${vis}struct ${rowType} {`);
+      for (const [fname, finfo] of visibleFields) {
         lines.push(`    pub ${rsSnakeName(fname)}: ${rsType(finfo.type, ctx, td.key, typeCodec)},`);
       }
       lines.push('}', '');
       continue;
     }
 
-    if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+    if (u.kind === 'subset') {
+      const parentKey = typeKey(u.parentEnum.area, u.parentEnum.name);
+      const parentRsName = ctx.rsNameByKey.get(parentKey) ?? rsPascalName(u.parentEnum.name);
+      const parentOrderDesc = enumOrders.get(parentKey);
+      const pMembers = parentOrderDesc ? [...parentOrderDesc.members] : u.parentMembers ? [...u.parentMembers] : [...u.members];
+      const varMap = rsBuildVariantMap(pMembers, u.intValues);
+      const subMembers = [...u.members];
+      const upper = rsCodecStem(ctx, td.areaName, td.origName).toUpperCase();
+      lines.push(`${vis}type ${rsName} = ${parentRsName};`);
+      lines.push(`${vis}const ${upper}_MEMBERS: &'static [${parentRsName}] = &[${subMembers.map(m => `${parentRsName}::${ctx.variantNameByKey?.get(parentKey)?.get(m) ?? varMap.get(m) ?? rsLookupVariantName(ctx, u.parentEnum.area, u.parentEnum.name, m)}`).join(', ')}];`, '');
+      continue;
+    }
+
+    if (u.kind === 'enum' || u.kind === 'lattice') {
       const orderDesc = enumOrders.get(td.key);
       const members = orderDesc ? [...orderDesc.members] : [...u.members];
       const isIntEnum = u.kind === 'enum' && u.intValues !== undefined;

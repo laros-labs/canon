@@ -121,9 +121,9 @@ export function liveTrack4TaskReproSyntax(c: string): string {
   const wrap = (body: string) =>
     parseTaskContract(`canon task 0.8\ntask bugfix "repro check" {\n  base: "HEAD"\n  repro {\n${body}\n  }\n}`, '.canon/task.canon');
   const classify = (r: ReturnType<typeof wrap>): string => {
-    if (r.ast !== null && r.diagnostics.length === 0) return 'repro_syntax_ok';
-    if (r.diagnostics.some(d => d.code === 'E703')) return 'repro_syntax_e703';
-    return 'repro_syntax_other';
+    if (r.ast !== null && r.diagnostics.length === 0) return 'task_parse_ok';
+    if (r.diagnostics.some(d => d.code === 'E703')) return 'task_parse_e703';
+    return 'task_parse_e703';
   };
   switch (c) {
     case 'example_only_valid':

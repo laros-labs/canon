@@ -2,25 +2,25 @@ canon 0.9
 
 fragment area canon_cli
 
-pub enum TargetNameResolution = res_ts | res_python | res_rust | res_rejected_legacy | res_unknown
+pub enum TargetNameError = res_rejected_legacy | res_unknown
 
 pub enum LegacyTargetName = leg_ts_app | leg_ts_zod | leg_ts_store | leg_python_app | leg_py_app | leg_py_pydantic | leg_py_store
 
-pub grid resolve_target_name(is_ts: Bool, is_python: Bool, is_rust: Bool, is_legacy: Bool) -> TargetNameResolution
+pub grid resolve_target_name(is_ts: Bool, is_python: Bool, is_rust: Bool, is_legacy: Bool) -> Result<canon_core::TargetFamily, TargetNameError>
   because "Option A CLI target resolution accepts only canonical ts, python, and rust names, rejects legacy aliases without silent fallback, and treats conflicting or unmatched flags as unknown."
 {
-  | is_ts | is_python | is_rust | is_legacy | => resolution          |
-  | true  | false     | false   | false     | => res_ts              |
-  | false | true      | false   | false     | => res_python          |
-  | false | false     | true    | false     | => res_rust            |
-  | false | false     | false   | true      | => res_rejected_legacy |
-  | false | false     | false   | false     | => res_unknown         |
-  | true  | true      | _       | _         | => res_unknown         |
-  | true  | false     | true    | _         | => res_unknown         |
-  | true  | false     | false   | true      | => res_unknown         |
-  | false | true      | true    | _         | => res_unknown         |
-  | false | true      | false   | true      | => res_unknown         |
-  | false | false     | true    | true      | => res_unknown         |
+  | is_ts | is_python | is_rust | is_legacy | => resolution                 |
+  | true  | false     | false   | false     | => ok(canon_core::fam_ts)     |
+  | false | true      | false   | false     | => ok(canon_core::fam_python) |
+  | false | false     | true    | false     | => ok(canon_core::fam_rust)   |
+  | false | false     | false   | true      | => err(res_rejected_legacy)   |
+  | false | false     | false   | false     | => err(res_unknown)           |
+  | true  | true      | _       | _         | => err(res_unknown)           |
+  | true  | false     | true    | _         | => err(res_unknown)           |
+  | true  | false     | false   | true      | => err(res_unknown)           |
+  | false | true      | true    | _         | => err(res_unknown)           |
+  | false | true      | false   | true      | => err(res_unknown)           |
+  | false | false     | true    | true      | => err(res_unknown)           |
 }
 
 pub rule feature_selection_valid(family: canon_core::TargetFamily, feat: canon_core::TargetFeature) -> Bool
@@ -30,17 +30,10 @@ pub rule feature_selection_valid(family: canon_core::TargetFamily, feat: canon_c
 enum CliTargetProbe = probe_ts_full | probe_py_full | probe_rust_full | probe_ts_app_only | probe_py_app_only | probe_rust_app_only | probe_ts_reject_pydantic | probe_ts_reject_serde | probe_py_reject_zod | probe_py_reject_serde | probe_rust_reject_zod | probe_rust_reject_pydantic
 
 law target_name_resolution_exclusive [pure]
-  because "resolve_target_name yields res_ts, res_python, res_rust, or res_rejected_legacy strictly when exactly that single flag is true, and res_unknown for all empty or conflicting combinations."
+  because "resolve_target_name yields ok(fam_ts), ok(fam_python), ok(fam_rust), or err(res_rejected_legacy) strictly when exactly that single flag is true, and err(res_unknown) for all empty or conflicting combinations."
 {
   for any is_ts: Bool, is_python: Bool, is_rust: Bool, is_legacy: Bool:
-    ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == res_ts) == (is_ts and not is_python and not is_rust and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == res_python) == (not is_ts and is_python and not is_rust and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == res_rust) == (not is_ts and not is_python and is_rust and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == res_rejected_legacy) == (not is_ts and not is_python and not is_rust and is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == res_unknown) == ((not is_ts and not is_python and not is_rust and not is_legacy) or (is_ts and is_python) or (is_ts and is_rust) or (is_ts and is_legacy) or (is_python and is_rust) or (is_python and is_legacy) or (is_rust and is_legacy)))
-}
-
-law feature_selection_matches_core_matrix [pure]
-  because "CLI feature_selection_valid agrees with Core target_feature_allowed for every target family and feature combination."
-{
-  for any family: canon_core::TargetFamily, feat: canon_core::TargetFeature:
-    feature_selection_valid(family, feat) == canon_core::target_feature_allowed(family, feat)
+    ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == ok(canon_core::fam_ts)) == (is_ts and not is_python and not is_rust and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == ok(canon_core::fam_python)) == (not is_ts and is_python and not is_rust and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == ok(canon_core::fam_rust)) == (not is_ts and not is_python and is_rust and not is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == err(res_rejected_legacy)) == (not is_ts and not is_python and not is_rust and is_legacy)) and ((resolve_target_name(is_ts, is_python, is_rust, is_legacy) == err(res_unknown)) == ((not is_ts and not is_python and not is_rust and not is_legacy) or (is_ts and is_python) or (is_ts and is_rust) or (is_ts and is_legacy) or (is_python and is_rust) or (is_python and is_legacy) or (is_rust and is_legacy)))
 }
 
 law live_cli_target_resolution_holds [pure]
@@ -60,16 +53,16 @@ law live_cli_rejects_all_legacy_targets [pure]
 example "Option A CLI target resolution rejects legacy and ambiguous flags"
   because "Verify exact mutually exclusive resolution across canonical, legacy, empty, and conflicting target flags."
 {
-  expect resolve_target_name(true, false, false, false) == res_ts
-  expect resolve_target_name(false, true, false, false) == res_python
-  expect resolve_target_name(false, false, true, false) == res_rust
-  expect resolve_target_name(false, false, false, true) == res_rejected_legacy
-  expect resolve_target_name(false, false, false, false) == res_unknown
-  expect resolve_target_name(true, true, false, false) == res_unknown
-  expect resolve_target_name(true, false, true, false) == res_unknown
-  expect resolve_target_name(true, false, false, true) == res_unknown
-  expect resolve_target_name(false, true, true, false) == res_unknown
-  expect resolve_target_name(false, true, false, true) == res_unknown
-  expect resolve_target_name(false, false, true, true) == res_unknown
-  expect resolve_target_name(true, true, true, true) == res_unknown
+  expect resolve_target_name(true, false, false, false) == ok(canon_core::fam_ts)
+  expect resolve_target_name(false, true, false, false) == ok(canon_core::fam_python)
+  expect resolve_target_name(false, false, true, false) == ok(canon_core::fam_rust)
+  expect resolve_target_name(false, false, false, true) == err(res_rejected_legacy)
+  expect resolve_target_name(false, false, false, false) == err(res_unknown)
+  expect resolve_target_name(true, true, false, false) == err(res_unknown)
+  expect resolve_target_name(true, false, true, false) == err(res_unknown)
+  expect resolve_target_name(true, false, false, true) == err(res_unknown)
+  expect resolve_target_name(false, true, true, false) == err(res_unknown)
+  expect resolve_target_name(false, true, false, true) == err(res_unknown)
+  expect resolve_target_name(false, false, true, true) == err(res_unknown)
+  expect resolve_target_name(true, true, true, true) == err(res_unknown)
 }

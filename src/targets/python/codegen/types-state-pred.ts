@@ -10,8 +10,91 @@ export function pyTuple(elems: readonly string[]): string {
   return elems.length === 1 ? `(${elems[0]!},)` : `(${elems.join(', ')})`;
 }
 
-function compilePyRefinementPred(vExpr: string, t: SemType, ctx: PyCompileContext): string | null {
+export function cyclicPyTypeKey(t: SemType): string | null {
+  if (t.kind === 'refined_alias') return `alias:${t.area}::${t.name}`;
+  if (t.kind === 'record' && t.name !== undefined) return `rec:${t.area ?? ''}::${t.name}`;
+  if (t.kind === 'union') return `union:${t.area}::${t.name}`;
+  return null;
+}
+
+export function canReachPyType(start: SemType, target: SemType): boolean {
+  const tk = cyclicPyTypeKey(target);
+  const seen = new Set<SemType>();
+  const stack: SemType[] = [];
+  const pushChildren = (node: SemType): void => {
+    switch (node.kind) {
+      case 'refined_alias':
+        stack.push(node.base);
+        return;
+      case 'option':
+      case 'list':
+      case 'set':
+      case 'interval':
+        stack.push(node.elem);
+        return;
+      case 'result':
+        stack.push(node.ok, node.err);
+        return;
+      case 'tuple':
+        for (const el of node.elems) stack.push(el);
+        return;
+      case 'map':
+        stack.push(node.key, node.value);
+        return;
+      case 'record':
+        for (const ft of node.fields.values()) stack.push(ft);
+        if (node.restField !== undefined) stack.push(node.restField.keyType, node.restField.valueType);
+        return;
+      case 'union':
+        for (const [vn, ats] of node.variants) {
+          const nf = node.namedVariants?.get(vn);
+          if (nf !== undefined) for (const f of nf) stack.push(f.type);
+          else for (const a of ats) stack.push(a);
+        }
+        return;
+    }
+  };
+  pushChildren(start);
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur === target) return true;
+    if (tk !== null && cyclicPyTypeKey(cur) === tk) return true;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    pushChildren(cur);
+  }
+  return false;
+}
+
+export function wrapPyCyclicFns(rootExpr: string, cycleDefs: ReadonlyMap<string, string>): string {
+  if (cycleDefs.size === 0) return rootExpr;
+  const entries = [...cycleDefs.entries()].map(([k, fn]) => `${JSON.stringify(k)}: ${fn}`).join(', ');
+  return `(lambda _fns: (_fns.update({${entries}}), ${rootExpr})[1])({})`;
+}
+
+function compilePyRefinementPred(
+  vExpr: string,
+  t: SemType,
+  ctx: PyCompileContext,
+  cycleDefs: Map<string, string>,
+  compilingKeys: Set<string>,
+  skipCycleWrapper = false,
+): string | null {
   if (!hasRefinement(t)) return null;
+  const cKey = !skipCycleWrapper ? cyclicPyTypeKey(t) : null;
+  if (cKey !== null && canReachPyType(t, t)) {
+    if (cycleDefs.has(cKey) || compilingKeys.has(cKey)) {
+      return `_fns[${JSON.stringify(cKey)}](${vExpr})`;
+    }
+    compilingKeys.add(cKey);
+    const argVar = nextPyTmp(ctx, '_cv');
+    const body = compilePyRefinementPred(argVar, t, ctx, cycleDefs, compilingKeys, true);
+    compilingKeys.delete(cKey);
+    if (body === null) return null;
+    cycleDefs.set(cKey, `lambda ${argVar}: ${body}`);
+    return `_fns[${JSON.stringify(cKey)}](${vExpr})`;
+  }
+  const recur = (expr: string, sub: SemType) => compilePyRefinementPred(expr, sub, ctx, cycleDefs, compilingKeys);
   if (t.kind === 'refined') {
     if (t.base === 'int') return `(${t.min} <= ${vExpr} <= ${t.max})`;
     const checks: string[] = [];
@@ -26,45 +109,45 @@ function compilePyRefinementPred(vExpr: string, t: SemType, ctx: PyCompileContex
     return checks.length > 0 ? `(${checks.join(' and ')})` : null;
   }
   if (t.kind === 'refined_alias') {
-    const sub = compilePyRefinementPred(vExpr, t.base, ctx);
+    const sub = recur(vExpr, t.base);
     const own = `wf_${ctx.pyNameByKey.get(pyTypeKey(t.area, t.name)) ?? pyIdent(t.name)}(${vExpr})`;
     return sub !== null ? `(${sub} and ${own})` : own;
   }
   if (t.kind === 'option') {
     const boxed = needsBoxedOption(t.elem);
-    const inner = compilePyRefinementPred(boxed ? `${vExpr}.value` : vExpr, t.elem, ctx);
+    const inner = recur(boxed ? `${vExpr}.value` : vExpr, t.elem);
     if (inner === null) return null;
     return boxed ? `(isinstance(${vExpr}, CanonNone) or ${inner})` : `(${vExpr} is None or ${inner})`;
   }
   if (t.kind === 'result') {
-    const okP = compilePyRefinementPred(`${vExpr}.value`, t.ok, ctx);
-    const errP = compilePyRefinementPred(`${vExpr}.value`, t.err, ctx);
+    const okP = recur(`${vExpr}.value`, t.ok);
+    const errP = recur(`${vExpr}.value`, t.err);
     return okP === null && errP === null ? null : `(${okP ?? 'True'} if ${vExpr}.ok else ${errP ?? 'True'})`;
   }
   if (t.kind === 'list' || t.kind === 'set') {
     const parts: string[] = [];
     if (t.kind === 'list' && t.lenBounds !== undefined) parts.push(`(${t.lenBounds.min} <= len(${vExpr}) <= ${t.lenBounds.max})`);
     const elVar = nextPyTmp(ctx, '_rv');
-    const elPred = compilePyRefinementPred(elVar, t.elem, ctx);
+    const elPred = recur(elVar, t.elem);
     if (elPred !== null) parts.push(`all(${elPred} for ${elVar} in ${vExpr})`);
     return parts.length > 0 ? `(${parts.join(' and ')})` : null;
   }
   if (t.kind === 'map') {
     const kVar = nextPyTmp(ctx, '_rk'),
       vVar = nextPyTmp(ctx, '_rv');
-    const kP = compilePyRefinementPred(kVar, t.key, ctx),
-      vP = compilePyRefinementPred(vVar, t.value, ctx);
+    const kP = recur(kVar, t.key),
+      vP = recur(vVar, t.value);
     if (kP === null && vP === null) return null;
     return `all(${kP !== null && vP !== null ? `(${kP} and ${vP})` : (kP ?? vP!)} for ${kVar}, ${vVar} in ${vExpr})`;
   }
   if (t.kind === 'record') {
     const checks = [...t.fields.entries()]
-      .map(([fn, ft]) => compilePyRefinementPred(`${vExpr}.${pyFieldForType(fn, t)}`, ft, ctx))
+      .map(([fn, ft]) => recur(`${vExpr}.${pyFieldForType(fn, t)}`, ft))
       .filter((c): c is string => c !== null);
     return checks.length > 0 ? `(${checks.join(' and ')})` : null;
   }
   if (t.kind === 'tuple') {
-    const checks = t.elems.map((el, i) => compilePyRefinementPred(`${vExpr}[${i}]`, el, ctx)).filter((c): c is string => c !== null);
+    const checks = t.elems.map((el, i) => recur(`${vExpr}[${i}]`, el)).filter((c): c is string => c !== null);
     return checks.length > 0 ? `(${checks.join(' and ')})` : null;
   }
   if (t.kind === 'union') {
@@ -72,7 +155,7 @@ function compilePyRefinementPred(vExpr: string, t: SemType, ctx: PyCompileContex
       refinedKinds: string[] = [];
     for (const [vn, argTs] of t.variants) {
       const argChecks = argTs
-        .map((at, i) => compilePyRefinementPred(`${vExpr}.args[${i}]`, at, ctx))
+        .map((at, i) => recur(`${vExpr}.args[${i}]`, at))
         .filter((c): c is string => c !== null);
       if (argChecks.length > 0) {
         refinedKinds.push(JSON.stringify(vn));
@@ -91,8 +174,11 @@ function compilePyRefinementPred(vExpr: string, t: SemType, ctx: PyCompileContex
 export function compilePyRefinementExpr(valExpr: string, t: SemType, label: string, ctx: PyCompileContext): string | null {
   if (!hasRefinement(t)) return null;
   const rv = nextPyTmp(ctx, '_rv');
-  const pred = compilePyRefinementPred(rv, t, ctx);
-  return pred === null ? null : `check_refinement(${valExpr}, lambda ${rv}: ${pred}, ${JSON.stringify(`Refinement failed on ${label}`)})`;
+  const cycleDefs = new Map<string, string>();
+  const compilingKeys = new Set<string>();
+  const pred = compilePyRefinementPred(rv, t, ctx, cycleDefs, compilingKeys);
+  if (pred === null) return null;
+  return `check_refinement(${valExpr}, lambda ${rv}: ${wrapPyCyclicFns(pred, cycleDefs)}, ${JSON.stringify(`Refinement failed on ${label}`)})`;
 }
 
 export function getTransitiveDepsInOrder(baseCtx: PyCompileContext): readonly AreaEnv[] {
@@ -112,7 +198,16 @@ export function getTransitiveDepsInOrder(baseCtx: PyCompileContext): readonly Ar
   return ordered;
 }
 
-export function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idxExpr: string, atomsDict: string): string {
+export function compilePyAtomDefaultField(
+  t: SemType,
+  ctx: PyCompileContext,
+  idxExpr: string,
+  atomsDict: string,
+  visited: Set<SemType> = new Set(),
+): string {
+  if (visited.has(t)) return 'None';
+  const nextVisited = new Set(visited);
+  nextVisited.add(t);
   if (t.kind === 'refined') {
     if (t.base === 'int') return `(${t.min} + (${idxExpr}) % ${Math.min(16, Math.max(1, t.max - t.min + 1))})`;
     const pool = resolveStringSamplePool(t);
@@ -125,7 +220,7 @@ export function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idx
       const { min, max } = extractLinearIntBounds(t.where, ctx.area, ctx.program);
       if (min <= max) return `(${min} + (${idxExpr}) % ${Number(max - min + 1n > 16n ? 16n : max - min + 1n)})`;
     }
-    return compilePyAtomDefaultField(t.base, ctx, idxExpr, atomsDict);
+    return compilePyAtomDefaultField(t.base, ctx, idxExpr, atomsDict, nextVisited);
   }
   const u = unwrapType(t);
   switch (u.kind) {
@@ -140,7 +235,7 @@ export function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idx
     case 'decimal':
       return `_canon_decimal_from_int(0, ${u.scale})`;
     case 'interval': {
-      const ev = compilePyAtomDefaultField(u.elem, ctx, idxExpr, atomsDict);
+      const ev = compilePyAtomDefaultField(u.elem, ctx, idxExpr, atomsDict, nextVisited);
       return `interval_of(${ev}, ${ev})`;
     }
     case 'string':
@@ -148,7 +243,7 @@ export function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idx
     case 'opaque':
       return JSON.stringify(`${u.name}#0`);
     case 'tuple':
-      return pyTuple(u.elems.map(e => compilePyAtomDefaultField(e, ctx, idxExpr, atomsDict)));
+      return pyTuple(u.elems.map(e => compilePyAtomDefaultField(e, ctx, idxExpr, atomsDict, nextVisited)));
     case 'enum':
     case 'lattice':
     case 'subset': {
@@ -167,16 +262,16 @@ export function compilePyAtomDefaultField(t: SemType, ctx: PyCompileContext, idx
       const entries = [...u.fields.entries()];
       if (u.name !== undefined) {
         const pyName = ctx.pyNameByKey.get(pyTypeKey(u.area ?? ctx.area.areaName, u.name)) ?? pyIdent(u.name);
-        return `${pyName}(${entries.map(([k, ft]) => `${pyFieldForType(k, u)}=${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict)}`).join(', ')})`;
+        return `${pyName}(${entries.map(([k, ft]) => `${pyFieldForType(k, u)}=${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict, nextVisited)}`).join(', ')})`;
       }
-      return `canon_record_make({${entries.map(([k, ft]) => `${JSON.stringify(pyFieldForType(k, u))}: ${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict)}`).join(', ')}})`;
+      return `canon_record_make({${entries.map(([k, ft]) => `${JSON.stringify(pyFieldForType(k, u))}: ${compilePyAtomDefaultField(ft, ctx, idxExpr, atomsDict, nextVisited)}`).join(', ')}})`;
     }
     case 'union': {
       const entries = [...u.variants.entries()];
       const leaf = entries.find(([, ats]) => ats.length === 0) ?? entries[0]!;
       return leaf[1].length === 0
         ? `CanonVariant(${JSON.stringify(leaf[0])})`
-        : `CanonVariant(${JSON.stringify(leaf[0])}, ${pyTuple(leaf[1].map(at => compilePyAtomDefaultField(at, ctx, idxExpr, atomsDict)))})`;
+        : `CanonVariant(${JSON.stringify(leaf[0])}, ${pyTuple(leaf[1].map(at => compilePyAtomDefaultField(at, ctx, idxExpr, atomsDict, nextVisited)))})`;
     }
     default:
       return 'None';

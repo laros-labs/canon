@@ -9,6 +9,7 @@ tsconfig = "tsconfig.cli.json"
 test_runner = "bun"
 
 [boundaries]
+shared_areas = ["canon_core", "canon_targets", "canon_task"]
 only_in = [
   { packages = ["typescript"], folders = ["src/targets/ts/"] },
   { packages = ["node:*"], folders = ["src/targets/", "src/cli/", "tests/"] },

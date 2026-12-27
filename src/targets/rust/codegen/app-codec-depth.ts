@@ -5,57 +5,20 @@
  * nesting where `cur > maxDepth` with `DecodeError("max_depth_exceeded")`).
  */
 
-import { codecForTypeEntry, type AppCodecMeta } from '../../../core/app-codec.ts';
+import {
+  codecForTypeEntry,
+  collectRecMaxDepthByKey,
+  resolveUnionTagMeta,
+  semTypeContainsTarget,
+  type AppCodecMeta,
+} from '../../../core/app-codec.ts';
 import { resolveVariantCodecOptions, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
-import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { typeKey } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { rsStrLit } from './context.ts';
 
-/** Collects `rec ... depth N` limits by type key (`area::Name`). */
-export function collectRustMaxDepthByKey(area: AreaEnv, program: ProgramEnv): ReadonlyMap<string, number> {
-  const out = new Map<string, number>();
-  for (const a of [area, ...program.areaOrder]) {
-    for (const d of a.spec.decls) {
-      if ((d.kind === 'TypeDecl' || d.kind === 'RecordDecl') && d.maxDepth !== undefined) {
-        out.set(typeKey(a.areaName, d.name.name), d.maxDepth.value);
-      }
-    }
-  }
-  return out;
-}
-
-function typeContainsTarget(t: SemType, targetKey: string, seen: Set<string> = new Set()): boolean {
-  if (t.kind === 'refined_alias') return typeKey(t.area, t.name) === targetKey || typeContainsTarget(t.base, targetKey, seen);
-  const u = unwrapType(t);
-  if ('area' in u && 'name' in u && typeof u.area === 'string' && typeof u.name === 'string') {
-    const k = typeKey(u.area, u.name);
-    if (k === targetKey) return true;
-    if (seen.has(k)) return false;
-    seen.add(k);
-  }
-  switch (u.kind) {
-    case 'option':
-    case 'list':
-    case 'set':
-      return typeContainsTarget(u.elem, targetKey, seen);
-    case 'result':
-      return typeContainsTarget(u.ok, targetKey, seen) || typeContainsTarget(u.err, targetKey, seen);
-    case 'tuple':
-      return u.elems.some(e => typeContainsTarget(e, targetKey, seen));
-    case 'map':
-      return typeContainsTarget(u.key, targetKey, seen) || typeContainsTarget(u.value, targetKey, seen);
-    case 'record':
-      return [...u.fields.values()].some(ft => typeContainsTarget(ft, targetKey, seen));
-    case 'union':
-      return [...u.variants.entries()].some(([vn, ats]) =>
-        (u.namedVariants?.get(vn)?.map(f => f.type) ?? ats).some(a => typeContainsTarget(a, targetKey, seen)),
-      );
-    default:
-      return false;
-  }
-}
+export { collectRecMaxDepthByKey as collectRustMaxDepthByKey };
 
 function emitDepthChildStmts(
   valExpr: string,
@@ -67,7 +30,7 @@ function emitDepthChildStmts(
   seen: ReadonlySet<string>,
   isRoot = false,
 ): string | null {
-  if (!isRoot && !typeContainsTarget(t, targetKey)) return null;
+  if (!isRoot && !semTypeContainsTarget(t, targetKey)) return null;
   if (!isRoot && t.kind === 'refined_alias') {
     return typeKey(t.area, t.name) === targetKey
       ? `${fnName}(${valExpr}, cur + 1, max, path)?;`
@@ -139,11 +102,11 @@ function emitDepthChildStmts(
       if (rest !== undefined) {
         const restInner = emitDepthChildStmts('_fv', rest.valueType, targetKey, fnName, rOpts, meta, seen);
         if (restInner !== null) {
-          const cond =
+          parts.push(
             fixedWireKeys.length === 0
-              ? ''
-              : `if !matches!(_fk.as_str(), ${fixedWireKeys.map(rsStrLit).join(' | ')}) `;
-          parts.push(`for (_fk, _fv) in _ro { ${cond}{ ${restInner} } }`);
+              ? `for (_fk, _fv) in _ro { ${restInner} }`
+              : `for (_fk, _fv) in _ro { if !matches!(_fk.as_str(), ${fixedWireKeys.map(rsStrLit).join(' | ')}) { ${restInner} } }`,
+          );
         }
       }
       return parts.length > 0 ? `if let WireValue::Object(_ro) = ${valExpr} { ${parts.join(' ')} }` : null;
@@ -153,7 +116,9 @@ function emitDepthChildStmts(
         u.area !== undefined && u.name !== undefined
           ? codecForTypeEntry(u.area, u.name, meta, meta.byAreaName?.get(u.area) ?? meta.areaCodec)
           : opts;
-      const isUntagged = uOpts.union_style === 'untagged_exclusive' || uOpts.union_style === 'untagged';
+      const style = uOpts.union_style ?? 'tagged';
+      const isUntagged = style === 'untagged_exclusive' || style === 'untagged';
+      const hasAnyNamed = u.namedVariants !== undefined && u.namedVariants.size > 0;
       const parts: string[] = [];
       for (const [vn, argTs] of u.variants) {
         const nf = u.namedVariants?.get(vn);
@@ -161,15 +126,33 @@ function emitDepthChildStmts(
           nf !== undefined
             ? resolveVariantCodecOptions(uOpts, vn, nf.map(f => f.name))
             : resolveVariantCodecOptions(uOpts, vn);
+        const tagMeta = resolveUnionTagMeta(vn, hasAnyNamed, uOpts);
+        const tagLit =
+          typeof tagMeta.wireTag === 'boolean'
+            ? `WireValue::Bool(${tagMeta.wireTag})`
+            : `WireValue::Str(_ts) if _ts == ${rsStrLit(tagMeta.wireTag)}`;
+        const extKey = typeof tagMeta.wireTag === 'string' ? tagMeta.wireTag : vn;
+        const innerParts: string[] = [];
         if (nf !== undefined) {
           for (const f of nf) {
             const inner = emitDepthChildStmts('_fv', f.type, targetKey, fnName, vOpts, meta, seen);
             if (inner !== null) {
               const wk = resolveWireFieldName(f.name, vOpts);
-              parts.push(`if let WireValue::Object(_uo) = ${valExpr} { if let Some((_, _fv)) = _uo.iter().find(|(k, _)| k == ${rsStrLit(wk)}) { ${inner} } }`);
+              innerParts.push(`if let Some((_, _fv)) = _uo.iter().find(|(k, _)| k == ${rsStrLit(wk)}) { ${inner} }`);
+            }
+          }
+          if (innerParts.length > 0) {
+            if (style === 'external') {
+              parts.push(`if let WireValue::Object(_ext) = ${valExpr} { if _ext.len() == 1 && _ext[0].0 == ${rsStrLit(extKey)} { if let WireValue::Object(_uo) = &_ext[0].1 { ${innerParts.join(' ')} } } }`);
+            } else if (isUntagged) {
+              parts.push(`if let WireValue::Object(_uo) = ${valExpr} { ${innerParts.join(' ')} }`);
+            } else {
+              parts.push(`if let WireValue::Object(_uo) = ${valExpr} { if _uo.iter().any(|(k, v)| k == ${rsStrLit(tagMeta.tagField)} && matches!(v, ${tagLit})) { ${innerParts.join(' ')} } }`);
             }
           }
         } else {
+          const vCfg = uOpts.variants?.[vn];
+          const renamed = vCfg?.fields !== undefined && vCfg.fields.length === argTs.length ? vCfg.fields : undefined;
           argTs.forEach((at, i) => {
             const inner = emitDepthChildStmts(
               isUntagged && argTs.length === 1 ? valExpr : '_av',
@@ -182,15 +165,41 @@ function emitDepthChildStmts(
             );
             if (inner !== null) {
               if (isUntagged && argTs.length === 1) {
-                parts.push(inner);
+                const atu = unwrapType(at);
+                const shapeGuard =
+                  atu.kind === 'list' || atu.kind === 'set' || atu.kind === 'map' || atu.kind === 'tuple'
+                    ? `if matches!(${valExpr}, WireValue::Array(_)) { ${inner} }`
+                    : atu.kind === 'record' || atu.kind === 'result' || atu.kind === 'interval'
+                      ? `if matches!(${valExpr}, WireValue::Object(_)) { ${inner} }`
+                      : atu.kind === 'union'
+                        ? `if matches!(${valExpr}, WireValue::Object(_) | WireValue::Array(_)) { ${inner} }`
+                        : inner;
+                innerParts.push(shapeGuard);
               } else if (isUntagged) {
-                parts.push(`if let WireValue::Array(_ua) = ${valExpr} { if let Some(_av) = _ua.get(${i}) { ${inner} } }`);
+                innerParts.push(`if let WireValue::Array(_ua) = ${valExpr} { if let Some(_av) = _ua.get(${i}) { ${inner} } }`);
+              } else if (style === 'external') {
+                innerParts.push(
+                  argTs.length === 1
+                    ? `let _av = &_ext[0].1; ${inner}`
+                    : `if let WireValue::Array(_ua) = &_ext[0].1 { if let Some(_av) = _ua.get(${i}) { ${inner} } }`,
+                );
+              } else if (renamed !== undefined) {
+                innerParts.push(`if let Some((_, _av)) = _uo.iter().find(|(k, _)| k == ${rsStrLit(renamed[i]!)}) { ${inner} }`);
               } else {
                 const cf = vOpts.content_field ?? 'args';
-                parts.push(`if let WireValue::Object(_uo) = ${valExpr} { if let Some((_, WireValue::Array(_ua))) = _uo.iter().find(|(k, _)| k == ${rsStrLit(cf)}) { if let Some(_av) = _ua.get(${i}) { ${inner} } } }`);
+                innerParts.push(`if let Some((_, WireValue::Array(_ua))) = _uo.iter().find(|(k, _)| k == ${rsStrLit(cf)}) { if let Some(_av) = _ua.get(${i}) { ${inner} } }`);
               }
             }
           });
+          if (innerParts.length > 0) {
+            if (isUntagged) {
+              parts.push(innerParts.join(' '));
+            } else if (style === 'external') {
+              parts.push(`if let WireValue::Object(_ext) = ${valExpr} { if _ext.len() == 1 && _ext[0].0 == ${rsStrLit(extKey)} { ${innerParts.join(' ')} } }`);
+            } else {
+              parts.push(`if let WireValue::Object(_uo) = ${valExpr} { if _uo.iter().any(|(k, v)| k == ${rsStrLit(tagMeta.tagField)} && matches!(v, ${tagLit})) { ${innerParts.join(' ')} } }`);
+            }
+          }
         }
       }
       return parts.length > 0 ? parts.join(' ') : null;

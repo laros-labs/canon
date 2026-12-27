@@ -52,19 +52,6 @@ type TsDecimalBoundCase =
   | 'ts_dec_div_max_fit_s38'
   | 'ts_dec_div_by_zero';
 
-type PyDecimalBoundCase =
-  | 'py_dec_from_int_zero_s38'
-  | 'py_dec_from_int_one_s38'
-  | 'py_dec_from_int_neg1_s38'
-  | 'py_dec_from_int_max_fit_s36'
-  | 'py_dec_from_int_over_fit_s36'
-  | 'py_dec_div_one_one_s38'
-  | 'py_dec_div_neg1_one_s38'
-  | 'py_dec_div_zero_one_s38'
-  | 'py_dec_div_rounding_carry_s38'
-  | 'py_dec_div_max_fit_s38'
-  | 'py_dec_div_by_zero';
-
 type FoldBodyShape =
   | 'fold_body_unbounded_add'
   | 'fold_body_unbounded_mul'
@@ -311,8 +298,9 @@ console.log(JSON.stringify({\n${calls}\n}));
   }
 }
 
-export function liveF04TsDecimalBound(v: TsDecimalBoundCase): DecimalBoundOutcome {
-  return getTsDecResults()[v] ?? 'dec_invalid_params';
+export function liveF04TsDecimalBound(v: DecimalBoundVector | TsDecimalBoundCase): DecimalBoundOutcome {
+  const key = v === 'dec_div_by_zero_vec' ? 'ts_dec_div_by_zero' : v.startsWith('ts_') ? v : `ts_${v}`;
+  return getTsDecResults()[key] ?? 'dec_invalid_params';
 }
 
 let cachedPyDecResults: Record<string, DecimalBoundOutcome> | null = null;
@@ -324,7 +312,7 @@ function getPyDecResults(): Record<string, DecimalBoundOutcome> {
   try {
     for (const f of emitted) writeFileSync(join(dir, f.path), f.content, 'utf8');
     const modName = emitted[0]!.path.replace(/\.py$/, '');
-    const entries = F04_CASES.map(([suffix, , pyFn]) => `    'py_dec_${suffix}': run(m.${pyFn})`).join(',\n');
+    const entries = F04_CASES.map(([suffix, , pyFn]) => `    '${suffix === 'div_by_zero' ? 'dec_div_by_zero_vec' : `dec_${suffix}`}': run(m.${pyFn})`).join(',\n');
     const driver = `import json, sys\nsys.path.insert(0, ${JSON.stringify(dir)})\nimport ${modName} as m\nfrom decimal import Decimal\ndef run(fn):\n    try:\n        d = Decimal(str(fn()))\n        digits = format(d, 'f').lstrip('-').replace('.', '')\n        return 'dec_fits' if int(digits) < 10 ** 38 else 'dec_overflow'\n    except ZeroDivisionError:\n        return 'dec_div_by_zero'\n    except ValueError as e:\n        s = str(e).lower()\n        return 'dec_overflow' if ('overflow' in s or 'exceeds precision' in s) else 'dec_invalid_params'\nprint(json.dumps({\n${entries}\n}))\n`;
     const res = spawnSync(resolvePythonBin(), ['-c', driver], { encoding: 'utf8', timeout: 15_000 });
     if (res.status !== 0) {
@@ -337,7 +325,7 @@ function getPyDecResults(): Record<string, DecimalBoundOutcome> {
   }
 }
 
-export function liveF04PyDecimalBound(v: PyDecimalBoundCase): DecimalBoundOutcome {
+export function liveF04PyDecimalBound(v: DecimalBoundVector): DecimalBoundOutcome {
   return getPyDecResults()[v] ?? 'dec_invalid_params';
 }
 

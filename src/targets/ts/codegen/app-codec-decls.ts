@@ -1,4 +1,3 @@
-import { emitExternalDepDecoderShim } from './dep-external.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
 import { codecForType, codecForTypeEntry, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
 import { resolveFieldOptionMode, resolveUnionVariantWireTag, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
@@ -24,6 +23,22 @@ import { tsHasOwnProp, tsObjPropKey, tsPropAccess, tsTypePropKey } from './app-r
 export interface AppCodecOutput {
   readonly publicLines: readonly string[];
   readonly internalCodecBlocks: readonly NamedHelperBlock[];
+}
+
+function emitExternalDepDecoderShim(wName: string, extDecodeAlias: string): NamedHelperBlock {
+  return {
+    name: `_dec_${wName}`,
+    lines: [
+      `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} {`,
+      `  const _r = ${extDecodeAlias}(raw);`,
+      '  if (!_r.ok) {',
+      '    for (const _e of _r.errors) errs.push({ path: _e.path ? (path ? (_e.path.startsWith("[") ? `${path}${_e.path}` : `${path}.${_e.path}`) : _e.path) : path, message: _e.message });',
+      `    return undefined as unknown as ${wName};`,
+      '  }',
+      '  return _r.value;',
+      '}',
+    ],
+  };
 }
 
 /** Emits wire types, `DecodeError`, `DecodeResult`, `decode<Type>`, `assert<Type>`, and internal converters. */

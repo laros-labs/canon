@@ -13,9 +13,15 @@ area canon_guardrails
   binds fn live_ratchet_hook_policy(action: RatchetHookAction, task_active: Bool, spec_unlock: Bool, task_unlock: Bool, has_decision: Bool) -> HookDecision = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveRatchetHookPolicy
   binds fn live_spec_hygiene(lines_over_limit: Bool, has_clone_rules: Bool) -> SpecHygieneVerdict = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveSpecHygiene
   binds fn live_hook_presentation(code: HookWireDecisionCode, mode: HookSpecLockMode, host: HookHostFormat) -> HookWireVerdict = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveHookPresentation
-  binds fn live_hook_config_parse(c: HookConfigInput) -> HookConfigOutcome = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveHookConfigParse
+  binds fn live_hook_config_parse(c: HookConfigInput) -> HookSpecLockMode? = "../../tests/dogfood-adapters/v087-core-binds.ts"::liveHookConfigParse
   binds fn live_secret_fingerprint_valid(raw: String) -> Bool = "../../tests/dogfood-adapters/core-secrets-binds.ts"::liveSecretFingerprintValid
   binds fn live_secret_scan_outcome(enabled: Bool, is_forbidden_name: Bool, is_allowlisted: Bool, has_match: Bool) -> SecretScanOutcome = "../../tests/dogfood-adapters/core-secrets-binds.ts"::liveSecretScanOutcome
+  binds fn live_resolve_spec_hygiene_mode(profile: SpecStrictnessProfile, has_override: Bool, override_mode: SpecHygieneMode, in_deny_list: Bool) -> SpecHygieneMode = "../../tests/dogfood-adapters/spec-hygiene-binds.ts"::liveResolveSpecHygieneMode
+  binds fn live_classify_law_recitation(has_external_bind: Bool, claims_parity_name: Bool, has_err_or_query_unchanged: Bool, reduces_to_pure_recitation: Bool, entails_single_refuse_branch: Bool, has_ckv_vacuous_conjunct: Bool) -> LawRecitationVerdict = "../../tests/dogfood-adapters/spec-hygiene-binds.ts"::liveClassifyLawRecitation
+  binds fn live_classify_spec_liveness(reachable_from_live_root: Bool, is_pub_surface: Bool, has_structural_shadow_twin: Bool) -> SpecLivenessVerdict = "../../tests/dogfood-adapters/spec-hygiene-binds.ts"::liveClassifySpecLiveness
+  binds fn live_classify_domain_opacity(branches_foreign_ctor: Bool, owner_open_or_allowed: Bool, is_pure_non_reader: Bool, touches_foreign_domain_type: Bool, touches_local_domain_type: Bool) -> DomainOpacityVerdict = "../../tests/dogfood-adapters/spec-hygiene-binds.ts"::liveClassifyDomainOpacity
+  binds fn live_classify_lgg_compression(variation: LggVariationKind, group_size_ge_2: Bool, group_size_ge_3: Bool) -> LggCompressionVerdict = "../../tests/dogfood-adapters/spec-hygiene-binds.ts"::liveClassifyLggCompression
+  binds fn live_classify_example_hygiene(over_line_cap: Bool, over_step_cap: Bool, area_is_stateful: Bool, has_zero_steps: Bool, over_pure_expect_cap: Bool, check_witness_enabled: Bool, has_zero_marginal_coverage: Bool) -> ExampleHygieneVerdict = "../../tests/dogfood-adapters/spec-hygiene-binds.ts"::liveClassifyExampleHygiene
 
 enum ImportTargetKind = self_area | duplicate_area | known_area | unknown_area
 
@@ -71,8 +77,6 @@ pub enum HookHostFormat = antigravity | claude
 pub enum HookWireVerdict = emit_allow | emit_agy_force_ask | emit_agy_deny | emit_claude_ask | emit_claude_deny
 
 enum HookConfigInput = hook_omitted | hook_mode_deny | hook_mode_ask | hook_mode_invalid | hook_unknown_key
-
-enum HookConfigOutcome = hook_cfg_deny | hook_cfg_ask | hook_cfg_error
 
 grid imports_only_policy(strict_mode: Bool, target: ImportTargetKind) -> ImportClauseVerdict
   because "Closed-world manifest checks reject unknown areas in imports only with E201 while standalone single-file checks remain permissive."
@@ -180,13 +184,13 @@ grid hook_presentation_policy(code: HookWireDecisionCode, mode: HookSpecLockMode
   | in WireHardBlock | _    | claude      | => emit_claude_deny   |
 }
 
-grid hook_config_policy(c: HookConfigInput) -> HookConfigOutcome
+grid hook_config_policy(c: HookConfigInput) -> HookSpecLockMode?
   because "[hook] TOML parsing defaults spec_lock_mode to deny, accepts deny or ask, and rejects invalid values or unknown keys."
 {
-  | c                                   | => outcome        |
-  | hook_omitted, hook_mode_deny        | => hook_cfg_deny  |
-  | hook_mode_ask                       | => hook_cfg_ask   |
-  | hook_mode_invalid, hook_unknown_key | => hook_cfg_error |
+  | c                                   | => outcome    |
+  | hook_omitted, hook_mode_deny        | => some(deny) |
+  | hook_mode_ask                       | => some(ask)  |
+  | hook_mode_invalid, hook_unknown_key | => none       |
 }
 
 law decision_id_valid_pure [pure]
@@ -270,13 +274,6 @@ law live_hook_config_parity [pure]
 {
   for any c: HookConfigInput:
     live_hook_config_parse(c) == hook_config_policy(c)
-}
-
-law secret_scan_disabled_always_skips [pure]
-  because "With hygiene.scan_secrets = false, secret scanning always skips with zero findings regardless of filename or content."
-{
-  for any fnm: Bool, alw: Bool, m: Bool:
-    secret_scan_verdict(false, fnm, alw, m) == secret_scan_skipped
 }
 
 law live_secret_scan_outcome_parity [pure]

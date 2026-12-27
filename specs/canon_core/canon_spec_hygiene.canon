@@ -1,0 +1,178 @@
+canon 0.9
+
+fragment area canon_guardrails
+
+pub enum SpecStrictnessProfile = strictness_standard | strictness_warn | strictness_strict
+
+pub enum SpecHygieneMode = hygiene_off | hygiene_warn | hygiene_error
+
+pub enum SpecHygieneCheckKind = chk_law_recitation | chk_spec_islands | chk_domain_opacity | chk_unfactored_laws | chk_example_bloat | chk_witness_redundancy
+
+pub grid resolve_spec_hygiene_mode(profile: SpecStrictnessProfile, has_override: Bool, override_mode: SpecHygieneMode, in_deny_list: Bool) -> SpecHygieneMode
+  because "Explicit check overrides take precedence over strictness profiles; deny-list membership promotes warn to error while leaving off disabled."
+{
+  | profile             | has_override | override_mode | in_deny_list | => mode          |
+  | _                   | true         | hygiene_off   | _            | => hygiene_off   |
+  | _                   | true         | hygiene_warn  | false        | => hygiene_warn  |
+  | _                   | true         | hygiene_warn  | true         | => hygiene_error |
+  | _                   | true         | hygiene_error | _            | => hygiene_error |
+  | strictness_standard | false        | _             | _            | => hygiene_off   |
+  | strictness_warn     | false        | _             | false        | => hygiene_warn  |
+  | strictness_warn     | false        | _             | true         | => hygiene_error |
+  | strictness_strict   | false        | _             | _            | => hygiene_error |
+}
+
+pub enum LawRecitationVerdict = law_hygiene_ok | law_fake_parity_w528 | law_err_unchanged_tautology_w528 | law_pure_recitation_w528 | law_refuse_recitation_w528 | law_ckv_vacuous_antecedent_w528
+
+pub grid classify_law_recitation(has_external_bind: Bool, claims_parity_name: Bool, has_err_or_query_unchanged: Bool, reduces_to_pure_recitation: Bool, entails_single_refuse_branch: Bool, has_ckv_vacuous_conjunct: Bool) -> LawRecitationVerdict
+  because "Precedence flags err-unchanged tautologies and CKV vacuous antecedents even on externally bound laws, while fake parity names, pure recitations, and single-refuse recitations apply only without external binds."
+{
+  | has_external_bind | claims_parity_name | has_err_or_query_unchanged | reduces_to_pure_recitation | entails_single_refuse_branch | has_ckv_vacuous_conjunct | => verdict                          |
+  | _                 | _                  | true                       | _                          | _                            | _                        | => law_err_unchanged_tautology_w528 |
+  | _                 | _                  | false                      | _                          | _                            | true                     | => law_ckv_vacuous_antecedent_w528  |
+  | true              | _                  | false                      | _                          | _                            | false                    | => law_hygiene_ok                   |
+  | false             | true               | false                      | _                          | _                            | false                    | => law_fake_parity_w528             |
+  | false             | false              | false                      | true                       | _                            | false                    | => law_pure_recitation_w528         |
+  | false             | false              | false                      | false                      | true                         | false                    | => law_refuse_recitation_w528       |
+  | false             | false              | false                      | false                      | false                        | false                    | => law_hygiene_ok                   |
+}
+
+pub enum SpecLivenessVerdict = decl_live_ok | decl_spec_island_w529 | decl_shadow_twin_w529
+
+pub grid classify_spec_liveness(reachable_from_live_root: Bool, is_pub_surface: Bool, has_structural_shadow_twin: Bool) -> SpecLivenessVerdict
+  because "Structural shadow twins are flagged even when live or pub; otherwise declarations unreachable from live roots that are not pub are spec islands."
+{
+  | reachable_from_live_root | is_pub_surface | has_structural_shadow_twin | => verdict               |
+  | _                        | _              | true                       | => decl_shadow_twin_w529 |
+  | false                    | false          | false                      | => decl_spec_island_w529 |
+  | true                     | _              | false                      | => decl_live_ok          |
+  | false                    | true           | false                      | => decl_live_ok          |
+}
+
+pub enum DomainOpacityVerdict = domain_opacity_ok | foreign_ctor_branch_w530 | foreign_footprint_gravity_w530
+
+pub grid classify_domain_opacity(branches_foreign_ctor: Bool, owner_open_or_allowed: Bool, is_pure_non_reader: Bool, touches_foreign_domain_type: Bool, touches_local_domain_type: Bool) -> DomainOpacityVerdict
+  because "Branching on a foreign constructor without owner permission is flagged first; otherwise pure non-reader callables touching only foreign domain types violate footprint gravity."
+{
+  | branches_foreign_ctor | owner_open_or_allowed | is_pure_non_reader | touches_foreign_domain_type | touches_local_domain_type | => verdict                        |
+  | true                  | false                 | _                  | _                           | _                         | => foreign_ctor_branch_w530       |
+  | false                 | _                     | true               | true                        | false                     | => foreign_footprint_gravity_w530 |
+  | true                  | true                  | true               | true                        | false                     | => foreign_footprint_gravity_w530 |
+  | false                 | _                     | false              | _                           | _                         | => domain_opacity_ok              |
+  | false                 | _                     | true               | false                       | _                         | => domain_opacity_ok              |
+  | false                 | _                     | true               | true                        | true                      | => domain_opacity_ok              |
+  | true                  | true                  | false              | _                           | _                         | => domain_opacity_ok              |
+  | true                  | true                  | true               | false                       | _                         | => domain_opacity_ok              |
+  | true                  | true                  | true               | true                        | true                      | => domain_opacity_ok              |
+}
+
+pub enum LggVariationKind = lgg_none | lgg_finite_enum_full | lgg_finite_enum_partial | lgg_sibling_subsets | lgg_step_action_names | lgg_repeated_refuse_guard
+
+pub enum LggCompressionVerdict = lgg_ok | lgg_unrolled_quantifier_w531 | lgg_subset_sliced_w531 | lgg_use_on_tag_w531 | lgg_extract_guard_rule_w531
+
+pub grid classify_lgg_compression(variation: LggVariationKind, group_size_ge_2: Bool, group_size_ge_3: Bool) -> LggCompressionVerdict
+  because "Finite enum unrollings and sibling subset slices compress at group size >= 2; step action names and repeated refuse guards compress at group size >= 3."
+{
+  skip when not group_size_ge_2 and group_size_ge_3
+  because "A group of size at least 3 always has size at least 2."
+  | variation                                     | group_size_ge_2 | group_size_ge_3 | => verdict                      |
+  | lgg_none                                      | _               | _               | => lgg_ok                       |
+  | lgg_finite_enum_full, lgg_finite_enum_partial | true            | _               | => lgg_unrolled_quantifier_w531 |
+  | lgg_finite_enum_full, lgg_finite_enum_partial | false           | false           | => lgg_ok                       |
+  | lgg_sibling_subsets                           | true            | _               | => lgg_subset_sliced_w531       |
+  | lgg_sibling_subsets                           | false           | false           | => lgg_ok                       |
+  | lgg_step_action_names                         | _               | true            | => lgg_use_on_tag_w531          |
+  | lgg_step_action_names                         | _               | false           | => lgg_ok                       |
+  | lgg_repeated_refuse_guard                     | _               | true            | => lgg_extract_guard_rule_w531  |
+  | lgg_repeated_refuse_guard                     | _               | false           | => lgg_ok                       |
+}
+
+pub enum ExampleHygieneVerdict = example_hygiene_ok | example_over_lines_w532 | example_over_steps_w532 | example_pure_dump_w532 | example_zero_marginal_witness_w533
+
+pub grid classify_example_hygiene(over_line_cap: Bool, over_step_cap: Bool, area_is_stateful: Bool, has_zero_steps: Bool, over_pure_expect_cap: Bool, check_witness_enabled: Bool, has_zero_marginal_coverage: Bool) -> ExampleHygieneVerdict
+  because "Example hygiene prioritizes line and step bloat caps, then pure-expect dumps inside stateful areas, then zero-marginal witness redundancy when enabled."
+{
+  | over_line_cap | over_step_cap | area_is_stateful | has_zero_steps | over_pure_expect_cap | check_witness_enabled | has_zero_marginal_coverage | => verdict                            |
+  | true          | _             | _                | _              | _                    | _                     | _                          | => example_over_lines_w532            |
+  | false         | true          | _                | _              | _                    | _                     | _                          | => example_over_steps_w532            |
+  | false         | false         | true             | true           | true                 | _                     | _                          | => example_pure_dump_w532             |
+  | false         | false         | false            | _              | _                    | true                  | true                       | => example_zero_marginal_witness_w533 |
+  | false         | false         | true             | false          | _                    | true                  | true                       | => example_zero_marginal_witness_w533 |
+  | false         | false         | true             | true           | false                | true                  | true                       | => example_zero_marginal_witness_w533 |
+  | false         | false         | false            | _              | _                    | false                 | _                          | => example_hygiene_ok                 |
+  | false         | false         | false            | _              | _                    | true                  | false                      | => example_hygiene_ok                 |
+  | false         | false         | true             | false          | _                    | false                 | _                          | => example_hygiene_ok                 |
+  | false         | false         | true             | false          | _                    | true                  | false                      | => example_hygiene_ok                 |
+  | false         | false         | true             | true           | false                | false                 | _                          | => example_hygiene_ok                 |
+  | false         | false         | true             | true           | false                | true                  | false                      | => example_hygiene_ok                 |
+}
+
+law resolve_spec_hygiene_mode_strict_and_deny [pure]
+  because "Strict profile without an override never warns, and deny-list membership promotes warn to error while leaving off disabled."
+{
+  for any p: SpecStrictnessProfile, h: Bool, o: SpecHygieneMode:
+    (resolve_spec_hygiene_mode(strictness_strict, false, o, false) == hygiene_error) and (resolve_spec_hygiene_mode(p, h, o, true) != hygiene_warn) and ((resolve_spec_hygiene_mode(p, h, o, false) == hygiene_off) implies (resolve_spec_hygiene_mode(p, h, o, true) == hygiene_off))
+}
+
+law law_recitation_external_bind_exempt [pure]
+  because "Externally bound laws are never misclassified as fake parity, pure recitation, or single-refuse recitation."
+{
+  for any cp: Bool, eu: Bool, pr: Bool, rr: Bool, cv: Bool:
+    (classify_law_recitation(true, cp, eu, pr, rr, cv) != law_fake_parity_w528) and (classify_law_recitation(true, cp, eu, pr, rr, cv) != law_pure_recitation_w528) and (classify_law_recitation(true, cp, eu, pr, rr, cv) != law_refuse_recitation_w528)
+}
+
+law domain_opacity_open_owner_safe [pure]
+  because "Permitted or open owners never trigger foreign constructor branching diagnostics."
+{
+  for any bf: Bool, pr: Bool, tf: Bool, tl: Bool:
+    classify_domain_opacity(bf, true, pr, tf, tl) != foreign_ctor_branch_w530
+}
+
+law example_hygiene_witness_gated [pure]
+  because "Witness redundancy diagnostics never fire when check_witness_enabled is false."
+{
+  for any ol: Bool, os: Bool, st: Bool, zs: Bool, op: Bool, zm: Bool:
+    classify_example_hygiene(ol, os, st, zs, op, false, zm) != example_zero_marginal_witness_w533
+}
+
+law live_resolve_spec_hygiene_mode_matches [pure]
+  because "Live spec hygiene mode resolver matches resolve_spec_hygiene_mode across all profile, override, and deny-list combinations."
+{
+  for any p: SpecStrictnessProfile, h: Bool, o: SpecHygieneMode, d: Bool:
+    live_resolve_spec_hygiene_mode(p, h, o, d) == resolve_spec_hygiene_mode(p, h, o, d)
+}
+
+law live_classify_law_recitation_matches [pure]
+  because "Live law recitation classifier matches classify_law_recitation across all flag combinations."
+{
+  for any eb: Bool, cp: Bool, eu: Bool, pr: Bool, rr: Bool, cv: Bool:
+    live_classify_law_recitation(eb, cp, eu, pr, rr, cv) == classify_law_recitation(eb, cp, eu, pr, rr, cv)
+}
+
+law live_classify_spec_liveness_matches [pure]
+  because "Live spec liveness classifier matches classify_spec_liveness across reachability, pub, and shadow-twin states."
+{
+  for any rl: Bool, pb: Bool, st: Bool:
+    live_classify_spec_liveness(rl, pb, st) == classify_spec_liveness(rl, pb, st)
+}
+
+law live_classify_domain_opacity_matches [pure]
+  because "Live domain opacity classifier matches classify_domain_opacity across all ownership and footprint flags."
+{
+  for any bf: Bool, ow: Bool, pr: Bool, tf: Bool, tl: Bool:
+    live_classify_domain_opacity(bf, ow, pr, tf, tl) == classify_domain_opacity(bf, ow, pr, tf, tl)
+}
+
+law live_classify_lgg_compression_matches [pure]
+  because "Live LGG compression classifier matches classify_lgg_compression across all feasible variation and group-size states."
+{
+  for any v: LggVariationKind, g2: Bool, g3: Bool:
+    (g2 or not g3) implies (live_classify_lgg_compression(v, g2, g3) == classify_lgg_compression(v, g2, g3))
+}
+
+law live_classify_example_hygiene_matches [pure]
+  because "Live example hygiene classifier matches classify_example_hygiene across all cap, dump, and witness states."
+{
+  for any ol: Bool, os: Bool, st: Bool, zs: Bool, op: Bool, cw: Bool, zm: Bool:
+    live_classify_example_hygiene(ol, os, st, zs, op, cw, zm) == classify_example_hygiene(ol, os, st, zs, op, cw, zm)
+}

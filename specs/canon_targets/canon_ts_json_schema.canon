@@ -58,13 +58,6 @@ law zod_union_combinator_total_and_precedence [pure]
     ((n <= 0) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_never) and ((n == 1) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_single) and ((n >= 2 and (is_untagged or one_of)) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_xor) and ((n >= 2 and not is_untagged and not one_of and single_tag) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_discriminated_union) and ((n >= 2 and not is_untagged and not one_of and not single_tag) implies zod_union_combinator(is_untagged, one_of, single_tag, n) == zod_union)
 }
 
-law where_meta_shapes_supported [pure]
-  because "Feature 4: Set<T> uniqueItems and all 5 decidable where shapes emit structural JSON Schema .meta(...), while meta_none emits none."
-{
-  for any shape: WhereMetaShape:
-    where_shape_emits_meta(shape) == (shape != meta_none)
-}
-
 law rest_key_collision_and_domain_sound [pure]
   because "Feature 5: Duplicate catchalls, non-string catchall keys, and keys colliding with fixed wire keys are always rejected."
 {

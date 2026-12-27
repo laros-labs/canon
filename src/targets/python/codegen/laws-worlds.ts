@@ -18,6 +18,7 @@ import {
 } from './context.ts';
 import { compilePyExpr } from './expr.ts';
 import { compilePyRefinementExpr } from './types-state.ts';
+import { canReachPyType } from './types-state-pred.ts';
 
 const pyTupleLit = (els: readonly string[]): string =>
   els.length === 0 ? '()' : els.length === 1 ? `(${els[0]!},)` : `(${els.join(', ')})`;
@@ -173,6 +174,10 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
       return `('str', ${Math.max(0, t.min)}, ${Math.max(0, t.min, t.max)}, ${JSON.stringify(t.alphabet ?? 'utf8')}, ())`;
     }
     case 'refined_alias': {
+      const aliasKey = `alias:${pyTypeKey(t.area, t.name)}`;
+      if (recKeys.has(aliasKey)) return `('rec', ${JSON.stringify(aliasKey)})`;
+      const isCyclicAlias = canReachPyType(t, t);
+      const nextRec = isCyclicAlias ? new Set([...recKeys, aliasKey]) : recKeys;
       const pyName = ctx.pyNameByKey.get(pyTypeKey(t.area, t.name)) ?? pyIdent(t.name),
         bu = unwrapType(t.base);
       if (bu.kind === 'decimal') {
@@ -214,7 +219,8 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
         const seedsPy = pyTupleLit(h.seeds.map(s => JSON.stringify(s)));
         return `('refined_alias', ('str', ${lo}, ${hi}, ${JSON.stringify(alpha)}, ${seedsPy}), ${predPy}, ${seedsPy})`;
       }
-      return `('refined_alias', ${typeToPyDesc(t.base, ctx, recKeys)}, wf_${pyName}, ())`;
+      const desc = `('refined_alias', ${typeToPyDesc(t.base, ctx, nextRec)}, wf_${pyName}, ())`;
+      return isCyclicAlias ? `('rec_def', ${JSON.stringify(aliasKey)}, 4, ${desc})` : desc;
     }
     case 'option':
       return `('option', ${typeToPyDesc(t.elem, ctx, recKeys)}, ${needsBoxedOption(t.elem) ? 'True' : 'False'})`;
@@ -230,8 +236,9 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
       return `('tuple', ${pyTupleLit(t.elems.map(e => typeToPyDesc(e, ctx, recKeys)))})`;
     case 'record': {
       const key = t.name !== undefined ? pyTypeKey(t.area ?? ctx.area.areaName, t.name) : undefined;
-      if (key !== undefined && t.isRec && recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
-      const nr = key !== undefined && t.isRec ? new Set([...recKeys, key]) : recKeys;
+      if (key !== undefined && recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
+      const isCyclic = t.isRec || (key !== undefined && canReachPyType(t, t));
+      const nr = key !== undefined && isCyclic ? new Set([...recKeys, key]) : recKeys;
       const ctor = t.name !== undefined ? (ctx.pyNameByKey.get(key!) ?? pyIdent(t.name)) : 'None';
       const fieldBounds = t.where !== undefined ? extractRecordFieldLinearIntBounds(t.where, ctx.area, ctx.program) : undefined;
       const d = `('record', ${ctor}, ${pyTupleLit(
@@ -246,14 +253,15 @@ export function typeToPyDesc(t: SemType, ctx: PyCompileContext, recKeys = new Se
           return `(${JSON.stringify(pyFieldForType(fn, t))}, ${desc})`;
         }),
       )})`;
-      return key !== undefined && t.isRec ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
+      return key !== undefined && isCyclic ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
     }
     case 'union': {
       const key = pyTypeKey(t.area, t.name);
-      if (t.isRec && recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
-      const nr = t.isRec ? new Set([...recKeys, key]) : recKeys;
+      if (recKeys.has(key)) return `('rec', ${JSON.stringify(key)})`;
+      const isCyclic = t.isRec || canReachPyType(t, t);
+      const nr = isCyclic ? new Set([...recKeys, key]) : recKeys;
       const d = `('union', ${pyTupleLit([...t.variants.entries()].map(([vn, ats]) => `(${JSON.stringify(vn)}, ${pyTupleLit(ats.map(a => typeToPyDesc(a, ctx, nr)))})`))})`;
-      return t.isRec ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
+      return isCyclic ? `('rec_def', ${JSON.stringify(key)}, ${t.maxDepth ?? 4}, ${d})` : d;
     }
     default:
       return "('unit',)";

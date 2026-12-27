@@ -1,4 +1,4 @@
-import { codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../core/app-codec.ts';
+import { codecForTypeEntry, collectRecMaxDepthByKey, resolveAreaAppCodec, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import { computeStrippedEnumVariants, DEFAULT_PY_PYDANTIC_FILE_SUFFIX, type PythonFamilyCodegenConfig } from '../../core/config-codegen.ts';
 
@@ -28,18 +28,6 @@ import {
 import { emitPydanticHelpersBlock } from './codegen/pydantic-refinements.ts';
 import { emitPydanticTypeDecl, pascalVariantSuffix, topoSortPydanticTypes, type PydanticEmitState } from './codegen/pydantic-types.ts';
 import { collectNamedFieldAliasMap } from './codegen/pydantic-v09.ts';
-
-function collectMaxDepthByKey(area: AreaEnv, program: ProgramEnv): ReadonlyMap<string, number> {
-  const out = new Map<string, number>();
-  for (const a of [area, ...program.areaOrder]) {
-    for (const d of a.spec.decls) {
-      if ((d.kind === 'TypeDecl' || d.kind === 'RecordDecl') && d.maxDepth !== undefined) {
-        out.set(pyTypeKey(a.areaName, d.name.name), d.maxDepth.value);
-      }
-    }
-  }
-  return out;
-}
 
 function applyPydanticEnumOverrides(baseMeta: AppCodecMeta, area: AreaEnv, program: ProgramEnv, cfg?: PydanticEmitterConfig): AppCodecMeta {
   if (cfg === undefined || (cfg.enum_strip_prefix !== true && cfg.enum_prefixes === undefined)) return baseMeta;
@@ -240,7 +228,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     globalEnumWireMap: globalEnumWire,
     variantModelNamesByKey,
     deferredAdapters: [],
-    maxDepthByKey: collectMaxDepthByKey(area, program),
+    maxDepthByKey: collectRecMaxDepthByKey(area, program),
     recordFieldAliasByKey: collectNamedFieldAliasMap(area, program, nameByKey),
     recordFieldAttrByKey: new Map(),
     recordRestFieldByKey: new Map(),

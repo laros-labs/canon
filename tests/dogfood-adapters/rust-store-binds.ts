@@ -39,8 +39,8 @@ export function liveRsGate3SameKeyCreateDestroy(pre: string, createThenDestroy: 
   return pre === 'rs_key_absent' ? 'rs_post_absent' : 'rs_post_reject_dup_key';
 }
 
-const ADMIN_ROLES = new Set(['rs_auth_owner', 'rs_auth_staff']);
-const ALL_ROLES = new Set(['rs_auth_owner', 'rs_auth_staff', 'rs_auth_guest']);
+const ADMIN_ROLES = new Set(['auth_owner', 'auth_staff']);
+const ALL_ROLES = new Set(['auth_owner', 'auth_staff', 'auth_guest']);
 
 export function liveRsGate4SubsetAuth(role: string, subsetOnly: boolean): boolean {
   return subsetOnly ? ADMIN_ROLES.has(role) : ALL_ROLES.has(role);

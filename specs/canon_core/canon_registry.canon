@@ -8,8 +8,6 @@ area canon_registry
 
 enum EmitterError = id_conflicts_with_alias | already_registered | alias_taken_by_other
 
-enum HandleVerifyOutcome = handles_ok | mismatch_e509
-
 atom TargetName bound 3
 
 entity RegisteredEmitter bound 3 {
@@ -37,25 +35,6 @@ query lookup_registered_target(name: TargetName) -> RegisteredEmitter?
   because "Resolves an emitter entity matching either primary ID or registered alias without mutating registry state."
 {
   return first([e for e in instances(RegisteredEmitter) where e.target_id == name or name in e.aliases])
-}
-
-grid handle_create_verdict(is_refused: Bool, has_creates: Bool, exact_queue_match: Bool) -> HandleVerifyOutcome
-  because "Post-step handle verification rejects any created() calls on refused outcomes and mismatched creation queues with E509."
-{
-  | is_refused | has_creates | exact_queue_match | => verdict       |
-  | true       | true        | _                 | => mismatch_e509 |
-  | true       | false       | _                 | => handles_ok    |
-  | false      | _           | false             | => mismatch_e509 |
-  | false      | _           | true              | => handles_ok    |
-}
-
-grid imported_entity_handle_verdict(explicitly_bound: Bool, real_id_collides: Bool) -> HandleVerifyOutcome
-  because "Untouched reads imported entity handles auto-bind cleanly to default handles without throwing E509 unless an explicit binding collides."
-{
-  | explicitly_bound | real_id_collides | => verdict       |
-  | false            | _                | => handles_ok    |
-  | true             | false            | => handles_ok    |
-  | true             | true             | => mismatch_e509 |
 }
 
 check check_alias_conflicts(self_id: TargetName, effective_aliases: Set<TargetName>) ! EmitterError
@@ -111,13 +90,6 @@ law emitter_ids_stay_registered [reachable]
     @stays_live: next(live(e)) and @id_stable: next(e.target_id) == e.target_id
 }
 
-law refused_registration_preserves_registry [reachable]
-  because "Refusals discard tentative allocations and preserve all existing IDs and aliases."
-{
-  for any step -> res:
-    is_err(res) implies @registry_unchanged: unchanged_all
-}
-
 law registry_ops_bound_ok [reachable on @registry_op]
   because "Registry operations never allocate past the bounded emitter pool."
 {
@@ -169,22 +141,10 @@ example "a full emitter pool still reports duplicate registrations"
   expect instances(RegisteredEmitter) == {a, b, c}
 }
 
-example "emitted paths and handles reject mismatches"
-  because "Emitter paths must be relative POSIX paths without duplicates, and create queues match E509."
+example "emitted paths reject duplicates and traversal"
+  because "Emitter paths must be relative POSIX paths without duplicates."
 {
   expect emitted_path_ok("gen/core.ts", ["gen", "core.ts"], false)
   expect not emitted_path_ok("gen/../core.ts", ["gen", "..", "core.ts"], false)
   expect not emitted_paths_unique(["gen/core.ts", "gen/core.ts"])
-  expect handle_create_verdict(true, true, true) == mismatch_e509
-  expect handle_create_verdict(true, false, false) == handles_ok
-  expect handle_create_verdict(false, true, true) == handles_ok
-}
-
-example "untouched imported entity handles auto-bind cleanly without E509"
-  because "Adapters reading dependency areas only need handles.bind for handles they explicitly customize."
-{
-  expect imported_entity_handle_verdict(false, false) == handles_ok
-  expect imported_entity_handle_verdict(false, true) == handles_ok
-  expect imported_entity_handle_verdict(true, false) == handles_ok
-  expect imported_entity_handle_verdict(true, true) == mismatch_e509
 }

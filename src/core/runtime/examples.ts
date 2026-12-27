@@ -20,6 +20,7 @@ export interface VerifyExampleOptions {
   readonly onlyExampleNames?: ReadonlySet<string>;
   readonly draft?: boolean;
   readonly seedCollection?: boolean;
+  readonly onTraceHit?: StateReaderHooks['onTraceHit'];
 }
 
 export interface ExecutedExampleStep {
@@ -179,7 +180,7 @@ export function verifySingleExample(
     }
   }
   for (const stmt of ex.stmts) {
-    const hooks = makeStateReaderHooks(curState, area, undefined, callExt);
+    const hooks = makeStateReaderHooks(curState, area, undefined, callExt, undefined, options?.onTraceHit);
     if (stmt.kind === 'let') {
       try {
         const val = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks, stmt.declaredType);
@@ -222,7 +223,7 @@ export function verifySingleExample(
       const res =
         callEntry.kind === 'query'
           ? stepRuntimeQuery(callEntry, argVals, curState, area, program, callExt)
-          : runRuntimeAction(callEntry, argVals, curState, area, program, undefined, callExt);
+          : runRuntimeAction(callEntry, argVals, curState, area, program, undefined, callExt, options?.onTraceHit);
       if (res.status === 'error') {
         if (res.code === 'external_fn') {
           warnSkippedExample(diags, area, ex);
@@ -254,6 +255,7 @@ export function verifySingleExample(
           executedSteps.push({ action: callEntry.name, argVals });
         }
         if (res.status === 'ok') {
+          options?.onTraceHit?.(`act:${area.areaName}::${callEntry.name}:ok`);
           validStates.push(res.nextState);
           if (!hasCustomSetup) reachableStates.push(res.nextState);
         }

@@ -54,7 +54,8 @@ export function runRuntimePreEffects(
   hooksWithTentative: StateReaderHooks,
   witnesses?: ReadonlyMap<string, CanonValue>,
 ): PreEffectRunOutcome {
-  for (const pe of preEffects) {
+  for (let peIdx = 0; peIdx < preEffects.length; peIdx++) {
+    const pe = preEffects[peIdx]!;
     switch (pe.kind) {
       case 'let_expr': {
         const val = evalIrExpr(pe.value, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, pe.declaredType);
@@ -69,6 +70,7 @@ export function runRuntimePreEffects(
         const cond = evalIrExpr(pe.condition, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, { kind: 'bool' });
         if (cond.kind !== 'bool') return { kind: 'error', code: 'eval_error', message: 'refuse when guard did not evaluate to Bool.' };
         if (cond.value) {
+          hooksWithTentative.onTraceHit?.(`act:${area.areaName}::${actionName}:refuse:${peIdx}`);
           const errVal = evalIrExpr(pe.errorExpr, stepEnv, irArea, area, program, undefined, 0, hooksWithTentative, errorType);
           const validErr = checkValueMatchesType(errVal, errorType, area, program, hooksWithTentative, preState);
           if (!validErr.ok) return { kind: 'error', code: 'E407', message: `refusal of "${actionName}": ${validErr.message}` };

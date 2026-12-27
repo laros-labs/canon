@@ -5,6 +5,7 @@ import { DEFAULT_CANON_CONFIG, parseCanonConfig, type CanonConfig, type CanonDep
 import { toPosixPath } from '../core/paths.ts';
 import { configSectionInherits } from './canon_cli_workspace.rules.canon.ts';
 import { resolveInheritedDepEntry } from './canon_cli.rules.canon.ts';
+import { stampDependenciesDeclaredInDir } from './dependencies.ts';
 import { bunGlobFilesSync } from './runtime-primitives.ts';
 import { findWorkspaceRootManifest, resolveMemberExtendsConfig } from './workspace-members.ts';
 import {
@@ -103,18 +104,6 @@ export function resolveCliWorkspaceConfig(args: readonly string[], cwd: string):
     targetPath = ancestorConfig;
   }
 
-function stampDeclaredInDir(
-  deps: Readonly<Record<string, CanonDependencyEntry>>,
-  manifestDir: string,
-): Record<string, CanonDependencyEntry> {
-  const out: Record<string, CanonDependencyEntry> = Object.create(null) as Record<string, CanonDependencyEntry>;
-  const absDir = resolve(manifestDir);
-  for (const [k, entry] of Object.entries(deps)) {
-    out[k] = entry.declaredInDir !== undefined ? entry : { ...entry, declaredInDir: absDir };
-  }
-  return out;
-}
-
 function resolveInheritedDependencies(
   manifestPath: string,
   config: CanonConfig,
@@ -122,7 +111,7 @@ function resolveInheritedDependencies(
 ): Readonly<Record<string, CanonDependencyEntry>> {
   const absManifest = resolve(manifestPath);
   const manifestDir = dirname(absManifest);
-  const localDeps = stampDeclaredInDir(config.dependencies ?? {}, manifestDir);
+  const localDeps = stampDependenciesDeclaredInDir(config.dependencies ?? {}, manifestDir);
   const ext = config.extends;
   if (ext === undefined || ext === false || !configSectionInherits('sec_dependencies')) {
     return localDeps;
@@ -174,7 +163,7 @@ function resolveInheritedDependencies(
     const parsedConfig = parseCanonConfig(rawText);
     const stampedParsed: CanonConfig = {
       ...parsedConfig,
-      dependencies: stampDeclaredInDir(parsedConfig.dependencies ?? {}, workspaceRoot),
+      dependencies: stampDependenciesDeclaredInDir(parsedConfig.dependencies ?? {}, workspaceRoot),
     };
     const extRes = resolveMemberExtendsConfig(targetPath, rawText, stampedParsed);
     if (!extRes.ok) return fail(extRes.error, true, workspaceRoot);

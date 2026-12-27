@@ -2,13 +2,15 @@
  * Rust builtin call emitters (`len`, `contains`, `abs`, `min`, `max`, string/set/map ops).
  */
 
+import { typeKey } from '../../../core/ir/name-tables.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
+import { rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
+import { entityTableExpr } from './expr-collections.ts';
 
 function roundingModeExpr(exprCode: string, ctx: RsCompileContext): string {
   useRuntime(ctx, 'CanonRoundingMode');
-  return `{ match ${exprCode}.ordinal() { 1 => CanonRoundingMode::HalfUp, 2 => CanonRoundingMode::HalfDown, 3 => CanonRoundingMode::Floor, 4 => CanonRoundingMode::Ceil, 5 => CanonRoundingMode::Trunc, _ => CanonRoundingMode::HalfEven } }`;
+  return `match ${exprCode}.ordinal() { 1 => CanonRoundingMode::HalfUp, 2 => CanonRoundingMode::HalfDown, 3 => CanonRoundingMode::Floor, 4 => CanonRoundingMode::Ceil, 5 => CanonRoundingMode::Trunc, _ => CanonRoundingMode::HalfEven }`;
 }
 
 /** Emits a Rust expression for a Core `builtin` call, or returns `undefined` if unhandled. */
@@ -50,14 +52,20 @@ export function emitRustBuiltinCall(
       return `format!("{}{}", ${a(0)}, ${a(1)})`;
     case 'to_string':
       return `format!("{}", ${a(0)})`;
-    case 'some':
-      return `Some(${a(0)})`;
+    case 'some': {
+      const v = a(0);
+      return `Some(${args[0]?.kind === 'local' ? `${v}.clone()` : v})`;
+    }
     case 'none':
       return 'None';
-    case 'ok':
-      return `Ok(${a(0)})`;
-    case 'err':
-      return `Err(${a(0)})`;
+    case 'ok': {
+      const v = a(0);
+      return `Ok(${args[0]?.kind === 'local' ? `${v}.clone()` : v})`;
+    }
+    case 'err': {
+      const v = a(0);
+      return `Err(${args[0]?.kind === 'local' ? `${v}.clone()` : v})`;
+    }
     case 'not':
       return `(!${a(0)})`;
     case 'get':
@@ -77,7 +85,98 @@ export function emitRustBuiltinCall(
     case 'snd':
       return `${a(0)}.1.clone()`;
     case 'interval':
+    case 'interval_of':
+      useRuntime(ctx, 'CanonInterval');
       return `CanonInterval::new(${a(0)}, ${a(1)}).expect(${rsStrLit('invalid interval')})`;
+    case 'interval_is_empty':
+      useRuntime(ctx, 'CanonInterval');
+      return `{ let _i = ${a(0)}; _i.lo == _i.hi }`;
+    case 'interval_overlaps':
+      useRuntime(ctx, 'CanonInterval');
+      return `{ let _a = ${a(0)}; let _b = ${a(1)}; _a.lo != _a.hi && _b.lo != _b.hi && _a.lo < _b.hi && _b.lo < _a.hi }`;
+    case 'interval_contains_elem':
+      useRuntime(ctx, 'CanonInterval');
+      return `{ let _i = ${a(0)}; let _x = ${a(1)}; _i.lo <= _x && _x < _i.hi }`;
+    case 'interval_contains':
+      useRuntime(ctx, 'CanonInterval');
+      return `{ let _o = ${a(0)}; let _i = ${a(1)}; _o.lo <= _i.lo && _i.hi <= _o.hi }`;
+    case 'interval_adjacent':
+      useRuntime(ctx, 'CanonInterval');
+      return `{ let _a = ${a(0)}; let _b = ${a(1)}; _a.adjacent(&_b) }`;
+    case 'interval_intersect':
+      useRuntime(ctx, 'CanonInterval');
+      return `{ let _a = ${a(0)}; let _b = ${a(1)}; let _lo = _a.lo.max(_b.lo); let _hi = _a.hi.min(_b.hi); if _lo < _hi { Some(CanonInterval::new(_lo, _hi).unwrap()) } else { None } }`;
+    case 'interval_span': {
+      useRuntime(ctx, 'CanonInterval');
+      const argU = unwrapType(args[0]!.type);
+      const elemU = argU.kind === 'interval' ? unwrapType(argU.elem) : undefined;
+      if (elemU?.kind === 'timestamp') {
+        useRuntime(ctx, 'CanonDuration');
+        return `{ let _i = ${a(0)}; CanonDuration { total_millis: (_i.hi.epoch_nanos - _i.lo.epoch_nanos).div_euclid(1_000_000) } }`;
+      }
+      if (elemU?.kind === 'decimal') {
+        useRuntime(ctx, 'CanonDecimal');
+        return `{ let _i = ${a(0)}; _i.hi.sub_dec(_i.lo, ${elemU.precision}u8, ${elemU.scale}u8).unwrap() }`;
+      }
+      return `{ let _i = ${a(0)}; _i.hi - _i.lo }`;
+    }
+    case 'interval_start':
+    case 'lo':
+      useRuntime(ctx, 'CanonInterval');
+      return `(${a(0)}).lo.clone()`;
+    case 'interval_end':
+    case 'hi':
+      useRuntime(ctx, 'CanonInterval');
+      return `(${a(0)}).hi.clone()`;
+    case 'timestamp_of':
+      useRuntime(ctx, 'CanonTimestamp');
+      return `CanonTimestamp::from_epoch_millis((${a(0)}) as i128)`;
+    case 'duration_of':
+      useRuntime(ctx, 'CanonDuration');
+      return `CanonDuration { total_millis: (${a(0)}) as i128 }`;
+    case 'next_seq': {
+      const arg0 = args[0];
+      if (arg0 && arg0.kind === 'state_field') {
+        const sVar = `_seq_${rsSnakeName(arg0.field)}`;
+        return `{ let _s = ${sVar}; ${sVar} += 1; _s }`;
+      }
+      return undefined;
+    }
+    case 'scan_all': {
+      const arg0 = args[0];
+      if (arg0 && arg0.kind === 'type_ref') {
+        const tbl = entityTableExpr(arg0.area, arg0.name, ctx);
+        if (tbl !== undefined) return `${tbl}.keys().cloned().collect::<BTreeSet<_>>()`;
+      }
+      return 'BTreeSet::new()';
+    }
+    case 'is_live': {
+      const arg0 = args[0];
+      const eu = arg0 ? unwrapType(arg0.type) : undefined;
+      if (eu?.kind === 'entity') {
+        const tbl = entityTableExpr(eu.area, eu.name, ctx);
+        if (tbl !== undefined) return `${tbl}.contains_key(&(${a(0)}))`;
+      }
+      return 'false';
+    }
+    case 'lookup_by_key':
+    case 'lookup_by_unique': {
+      const arg0 = args[0];
+      if (arg0 && arg0.kind === 'type_ref') {
+        const tbl = entityTableExpr(arg0.area, arg0.name, ctx);
+        if (tbl !== undefined) return `${tbl}.get(&(${a(1)})).map(|_| ${a(1)}.clone())`;
+      }
+      void typeKey;
+      return 'None';
+    }
+    case 'scan_by_index': {
+      const arg0 = args[0];
+      if (arg0 && arg0.kind === 'type_ref') {
+        const tbl = entityTableExpr(arg0.area, arg0.name, ctx);
+        if (tbl !== undefined) return `${tbl}.keys().cloned().collect::<Vec<_>>()`;
+      }
+      return 'Vec::new()';
+    }
     case 'sum': {
       const resU = resultType !== undefined ? unwrapType(resultType) : undefined;
       if (resU?.kind === 'decimal') {

@@ -4,11 +4,10 @@
  */
 
 import type { Expr } from '../../../core/ast-expr.ts';
-import { wireEnumMembers } from '../../../core/app-codec.ts';
+import { resolveUnionTagMeta, wireEnumMembers } from '../../../core/app-codec.ts';
 import { wireKeyRequired } from '../../../core/canon_core.rules.canon.ts';
 import {
   resolveFieldOptionMode,
-  resolveUnionVariantWireTag,
   resolveVariantCodecOptions,
   resolveWireFieldName,
   type CodecFieldOptionMode,
@@ -22,7 +21,7 @@ import { tsTypePropKey } from './app-rewrite.ts';
 import type { CompileContext } from './context.ts';
 import { sanitizeIdent, typeKey } from './names.ts';
 
-export { wireVariantTagLiteral };
+export { resolveUnionTagMeta, wireVariantTagLiteral };
 
 export function wireOptionSuffix(mode: string): string {
   if (mode === 'undefined' || mode === 'omit') return ' | undefined';
@@ -83,20 +82,6 @@ export function resolveNamedVariantKeys(
     const fOpts: CodecOptions = isOpt ? { ...vOpts, option: fMode } : vOpts;
     return { nf, wk, isOpt, fMode, fOpts };
   });
-}
-
-/** Computes union wire tag field and literal tag using legacy defaults when no named variants or tag options are set. */
-export function resolveUnionTagMeta(
-  vn: string,
-  unionHasNamed: boolean,
-  opts: CodecOptions,
-): { readonly tagField: string; readonly wireTag: string | boolean } {
-  const vCfg = opts.variants?.[vn];
-  const useNewTag = vCfg !== undefined || unionHasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
-  return {
-    tagField: (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind'),
-    wireTag: vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, opts) : vn),
-  };
 }
 
 /** Formats one named union variant field for wire TS types, respecting defaults and `wire_require_defaults`. */

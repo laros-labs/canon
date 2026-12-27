@@ -26,11 +26,12 @@ function withVar<T>(ctx: RsCompileContext, rawName: string, rustName: string, va
 
 /** Resolves the `_state.<table_field>` expression for a Canon entity type, if local. */
 export function entityTableExpr(area: string, name: string, ctx: RsCompileContext): string | undefined {
+  const stateVar = ctx.stateVar ?? '_state';
   const key = typeKey(area, name);
   const found = ctx.entityTables?.get(key);
-  if (found !== undefined) return `_state.${found.field}`;
+  if (found !== undefined) return `${stateVar}.${found.field}`;
   if (area === ctx.areaName) {
-    return `_state.${rsSnakeName(name)}`;
+    return `${stateVar}.${rsSnakeName(name)}`;
   }
   return undefined;
 }
@@ -48,6 +49,12 @@ export function emitRustFieldAccess(
   if (targetTy.kind === 'entity') {
     const tbl = entityTableExpr(targetTy.area, targetTy.name, ctx);
     if (tbl !== undefined) {
+      const entKey = typeKey(targetTy.area, targetTy.name);
+      if (ctx.hasNextFallback && ctx.createdSnapEntities?.has(entKey)) {
+        const found = ctx.entityTables?.get(entKey);
+        const entField = found?.field ?? rsSnakeName(targetTy.name);
+        return `${tbl}.get(&(${tgtExpr})).or_else(|| _created_snap_${entField}.get(&(${tgtExpr}))).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}.clone()`;
+      }
       return `${tbl}.get(&(${tgtExpr})).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}.clone()`;
     }
   }
@@ -216,6 +223,7 @@ export function emitRustExtendedBuiltin(
       return 'BTreeSet::new()';
     }
     case 'next':
+      return emit(args[0]!, { ...ctx, stateVar: '_next', stateIsRef: false, hasNextFallback: false });
     case 'unchanged':
       return a(0);
     case 'substr':

@@ -75,6 +75,96 @@ export interface ExternalDepExportTable {
   readonly rules: ReadonlyMap<string, ExternalDepRuleExport>;
 }
 
+function populateDepAreaExports(
+  depArea: AreaEnv,
+  program: ProgramEnv,
+  strippedIr: ReturnType<typeof lowerProgram>,
+  fileSuffix: string,
+  fnCase: 'snake' | 'camel',
+  pubOnly: boolean,
+  typesOut: Map<string, ExternalDepTypeExport>,
+  rulesOut?: Map<string, ExternalDepRuleExport>,
+): void {
+  const irArea = strippedIr.areas.get(depArea.areaName);
+  if (irArea === undefined) return;
+  const pub = collectAreaPubSurface(depArea);
+  const tables = buildNameTables(depArea, program, irArea);
+  const areaPascal = pascalAreaName(depArea.areaName);
+  const baseReserved = new Set<string>([
+    ...APP_CONTRACT_RESERVED_NAMES,
+    ...SHARED_RUNTIME_TYPES,
+    ...SHARED_RUNTIME_VALUES,
+    `${areaPascal}State`,
+    `${areaPascal}Handlers`,
+    `${areaPascal}StepOutcome`,
+  ]);
+  const wireRes = disambiguateAppContractTypeNames(tables.orderedTypes, baseReserved);
+  const depTypeReserved = new Set<string>([
+    ...baseReserved,
+    'decodeActionInput',
+    'decodeQueryInput',
+    `dispatch${areaPascal}Action`,
+    `createInitial${areaPascal}State`,
+    `canRun${areaPascal}Action`,
+    `step${areaPascal}Action`,
+    `run${areaPascal}Query`,
+    `check${areaPascal}Invariants`,
+    ...wireRes.orderedTypes.map(td => td.tsName),
+    ...wireRes.orderedTypes.filter(td => td.areaName === depArea.areaName).flatMap(td => [`decode${td.tsName}`, `assert${td.tsName}`]),
+  ]);
+  const { reserved: usedRuleNames, companions } = withEnumCompanionReservations(depTypeReserved, wireRes.orderedTypes);
+  const typesFile = `${depArea.areaName}.types${fileSuffix}`;
+  const rulesFile = `${depArea.areaName}.rules${fileSuffix}`;
+
+  for (const td of wireRes.orderedTypes) {
+    if (td.areaName !== depArea.areaName) continue;
+    if ((pub.areaHasPub || pubOnly) && !pub.pubTypes.has(td.origName)) continue;
+    const k = typeKey(td.areaName, td.origName);
+    const comp = companions.get(k);
+    typesOut.set(k, {
+      areaName: depArea.areaName,
+      depFile: typesFile,
+      wireTsName: td.tsName,
+      decodeFnName: `decode${td.tsName}`,
+      ...(comp !== undefined ? { companions: comp } : {}),
+    });
+  }
+
+  if (rulesOut === undefined) return;
+  for (const r of tables.rulesToEmit) {
+    const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
+    if (isReader || r.irRule.area !== depArea.areaName || r.exportedName === null) continue;
+    if ((pub.areaHasPub || pubOnly) && !pub.pubRules.has(r.irRule.name)) continue;
+    let pubName = fnCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
+    if (usedRuleNames.has(pubName)) {
+      pubName = `${pubName}_rule`;
+      while (usedRuleNames.has(pubName)) pubName += '_';
+    }
+    usedRuleNames.add(pubName);
+    rulesOut.set(callableKey(depArea.areaName, r.irRule.name), {
+      areaName: depArea.areaName,
+      depFile: rulesFile,
+      exportedRuleName: pubName,
+    });
+  }
+}
+
+/** Builds a lookup table of public type exports for all external dependency areas (mapped or unmapped). */
+export function buildAllExternalDepTypeExports(
+  program: ProgramEnv,
+  fileSuffix: string,
+  pubOnly = false,
+): ReadonlyMap<string, ExternalDepTypeExport> {
+  const types = new Map<string, ExternalDepTypeExport>();
+  const extDeps = program.areaOrder.filter(a => isExternalArea(a));
+  if (extDeps.length === 0) return types;
+  const strippedIr = stripGhostIr(lowerProgram(program));
+  for (const depArea of extDeps) {
+    populateDepAreaExports(depArea, program, strippedIr, fileSuffix, 'snake', pubOnly, types);
+  }
+  return types;
+}
+
 /** Builds a lookup table of the public exports emitted by mapped external dependency areas. */
 export function buildExternalDepExportTable(
   program: ProgramEnv,
@@ -93,67 +183,7 @@ export function buildExternalDepExportTable(
 
   const strippedIr = stripGhostIr(lowerProgram(program));
   for (const depArea of mappedDeps) {
-    const irArea = strippedIr.areas.get(depArea.areaName);
-    if (irArea === undefined) continue;
-    const pub = collectAreaPubSurface(depArea);
-    const tables = buildNameTables(depArea, program, irArea);
-    const areaPascal = pascalAreaName(depArea.areaName);
-    const baseReserved = new Set<string>([
-      ...APP_CONTRACT_RESERVED_NAMES,
-      ...SHARED_RUNTIME_TYPES,
-      ...SHARED_RUNTIME_VALUES,
-      `${areaPascal}State`,
-      `${areaPascal}Handlers`,
-      `${areaPascal}StepOutcome`,
-    ]);
-    const wireRes = disambiguateAppContractTypeNames(tables.orderedTypes, baseReserved);
-    const depTypeReserved = new Set<string>([
-      ...baseReserved,
-      'decodeActionInput',
-      'decodeQueryInput',
-      `dispatch${areaPascal}Action`,
-      `createInitial${areaPascal}State`,
-      `canRun${areaPascal}Action`,
-      `step${areaPascal}Action`,
-      `run${areaPascal}Query`,
-      `check${areaPascal}Invariants`,
-      ...wireRes.orderedTypes.map(td => td.tsName),
-      ...wireRes.orderedTypes.filter(td => td.areaName === depArea.areaName).flatMap(td => [`decode${td.tsName}`, `assert${td.tsName}`]),
-    ]);
-    const { reserved: usedRuleNames, companions } = withEnumCompanionReservations(depTypeReserved, wireRes.orderedTypes);
-    const typesFile = `${depArea.areaName}.types${fileSuffix}`;
-    const rulesFile = `${depArea.areaName}.rules${fileSuffix}`;
-
-    for (const td of wireRes.orderedTypes) {
-      if (td.areaName !== depArea.areaName) continue;
-      if (pub.areaHasPub && !pub.pubTypes.has(td.origName)) continue;
-      const k = typeKey(td.areaName, td.origName);
-      const comp = companions.get(k);
-      types.set(k, {
-        areaName: depArea.areaName,
-        depFile: typesFile,
-        wireTsName: td.tsName,
-        decodeFnName: `decode${td.tsName}`,
-        ...(comp !== undefined ? { companions: comp } : {}),
-      });
-    }
-
-    for (const r of tables.rulesToEmit) {
-      const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
-      if (isReader || r.irRule.area !== depArea.areaName || r.exportedName === null) continue;
-      if (pub.areaHasPub && !pub.pubRules.has(r.irRule.name)) continue;
-      let pubName = fnCase === 'camel' ? toCamelFunctionName(r.exportedName) : r.exportedName;
-      if (usedRuleNames.has(pubName)) {
-        pubName = `${pubName}_rule`;
-        while (usedRuleNames.has(pubName)) pubName += '_';
-      }
-      usedRuleNames.add(pubName);
-      rules.set(callableKey(depArea.areaName, r.irRule.name), {
-        areaName: depArea.areaName,
-        depFile: rulesFile,
-        exportedRuleName: pubName,
-      });
-    }
+    populateDepAreaExports(depArea, program, strippedIr, fileSuffix, fnCase, false, types, rules);
   }
   return { types, rules };
 }
@@ -174,23 +204,6 @@ export function isPrivateOfMappedExternalArea(
   extExports: ExternalDepExportTable | undefined,
 ): boolean {
   return isExternalImportArea(program, td.areaName, importsCfg) && !isMappedExternalType(td, extExports);
-}
-
-/** Emits a local `_dec_<wName>` shim delegating validation to an imported `decode<Type>` from a mapped dependency. */
-export function emitExternalDepDecoderShim(wName: string, extDecodeAlias: string): NamedHelperBlock {
-  return {
-    name: `_dec_${wName}`,
-    lines: [
-      `function _dec_${wName}(raw: unknown, path: string, errs: DecodeError[]): ${wName} {`,
-      `  const _r = ${extDecodeAlias}(raw);`,
-      '  if (!_r.ok) {',
-      '    for (const _e of _r.errors) errs.push({ path: _e.path ? (path ? (_e.path.startsWith("[") ? `${path}${_e.path}` : `${path}.${_e.path}`) : _e.path) : path, message: _e.message });',
-      `    return undefined as unknown as ${wName};`,
-      '  }',
-      '  return _r.value;',
-      '}',
-    ],
-  };
 }
 
 /** Emits a local `fn_<dep>__<rule>` shim delegating to an imported public rule honoring `function_case`. */

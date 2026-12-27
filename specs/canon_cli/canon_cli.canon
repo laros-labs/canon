@@ -24,9 +24,8 @@ area canon_cli
   binds fn live_resolve_inherited_dep_entry(extends_active: Bool, in_root: Bool, in_member: Bool) -> InheritedDepWinner = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveResolveInheritedDepEntry
   binds fn live_dep_mutation_invalidation(dep_spec_changed: Bool, dep_manifest_codec_changed: Bool, dep_unrelated_file_changed: Bool) -> Bool = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveDepMutationInvalidation
 
-use canon_core::{ CheckOutcome, DiagnosticSeverity, ExampleStepVerdict, example_verdict_severity }
-use canon_targets::{ HygieneVerdict, hygiene_severity }
-use canon_task::{ ReproOutcomeVerdict, TaskContractVerdict }
+use canon_core::CheckOutcome
+use canon_task::TaskContractVerdict
 
 pub enum CliExitCode = exit_ok | exit_spec_failure | exit_usage_or_block
 
@@ -38,13 +37,6 @@ enum GovernanceStatus = no_diagnostic | superseded | missing_ref | undecided | r
   }
 
 enum GovernanceDiag = gov_ok | warn_superseded_w702 | error_unapproved_e701
-
-enum DiffChangeKind = unchanged_sym | added_sym | modified_sym | removed_sym
-  partition DiffChangeClass {
-    UnchangedClass = unchanged_sym,
-    MutatedClass = added_sym | modified_sym,
-    RemovedClass = removed_sym,
-  }
 
 enum CliDiffCase = ownership_and_use_diff | large_grid_diff_8192_cells | symbols_flips_decisions_and_w307 | ambiguous_outcome_multicol_w307 | cross_area_w307_and_subdir_diff | cli_medium_fmt_no_toml_diff_and_hook
 
@@ -61,25 +53,11 @@ enum RatchetCliOutcome = exit_0_no_write | exit_0_wrote_baseline | exit_1_no_wri
 enum ManifestTargetConfig = manifest_ts_only | manifest_py_only | manifest_both
 
 enum CliTargetOverride = cli_none | cli_ts | cli_py | cli_both
-
-enum ResolvedTargetSet = resolved_ts | resolved_py | resolved_both
-
-rule selected_spec_files(explicit_files: List<String>, discovered_files: List<String>) -> List<String>
-  because "File-based commands use explicit spec paths when present and discovery otherwise."
-  = if len(explicit_files) > 0 then explicit_files else discovered_files
+  subset ResolvedTargetSet = cli_ts | cli_py | cli_both
 
 pub rule codegen_output_dir(explicit_dir: String?, configured_dir: String?) -> String
   because "Codegen prefers the output flag, then the manifest gen_dir resolved for the workspace, then the current directory."
   = unwrap_or(explicit_dir, unwrap_or(configured_dir, "."))
-
-grid manifest_strict_imports(has_config_file: Bool, used_explicit_files: Bool) -> Bool
-  because "Closed-world strict imports_only checking activates in manifest discovery mode when canon.toml exists without explicit file overrides."
-{
-  | has_config_file | used_explicit_files | => strict |
-  | true            | false               | => true   |
-  | true            | true                | => false  |
-  | false           | _                   | => false  |
-}
 
 pub grid should_run_target_analysis(has_config_file: Bool, has_host_clause: Bool) -> Bool
   because "Target plugin analysis runs whenever canon.toml is present or a spec declares owns code, owns enum, binds schema, binds fn, or binds adapter."
@@ -111,16 +89,6 @@ pub grid fmt_exit_code(inputs_valid: Bool, check_only: Bool, has_changes: Bool, 
   | true         | false      | _           | true             | => exit_ok             |
 }
 
-grid codegen_exit_code(invocation_ok: Bool, list_targets_only: Bool, can_emit: Bool) -> CliExitCode
-  because "Invalid command, target, or module inputs exit 2. Listing targets skips spec emission. Invalid specs or a rejected emission exit 1."
-{
-  | invocation_ok | list_targets_only | can_emit | => exit_code           |
-  | false         | _                 | _        | => exit_usage_or_block |
-  | true          | true              | _        | => exit_ok             |
-  | true          | false             | false    | => exit_spec_failure   |
-  | true          | false             | true     | => exit_ok             |
-}
-
 pub grid diff_exit_code(report_available: Bool, strict_mode: Bool, has_errors: Bool) -> CliExitCode
   because "Failure to prepare a diff exits 2. Once a report exists, only a strict diff treats its errors as exit 1."
 {
@@ -131,24 +99,6 @@ pub grid diff_exit_code(report_available: Bool, strict_mode: Bool, has_errors: B
   | true             | false       | _          | => exit_ok             |
 }
 
-rule symbol_change(base_symbol: String?, head_symbol: String?, cell_flip: Bool) -> DiffChangeKind by priority
-  because "A declaration is compared by normalized AST and any changed shared grid cell. Comments and formatting alone preserve the symbol."
-{
-  when base_symbol == none and head_symbol == none => unchanged_sym
-  when base_symbol == none => added_sym
-  when head_symbol == none => removed_sym
-  when base_symbol != head_symbol or cell_flip => modified_sym
-  otherwise => unchanged_sym
-}
-
-rule grid_cell_flipped(base_outcome: String?, head_outcome: String?) -> Bool
-  because "Only shared inputs with evaluated outcomes on both sides can produce grid flips."
-  = base_outcome != none and head_outcome != none and base_outcome != head_outcome
-
-rule wildcard_absorbed(added_variant: Bool, matched_catch_all: Bool) -> String?
-  because "A new variant falling through to a wildcard, catch-all pattern, or otherwise clause produces W307."
-  = if added_variant and matched_catch_all then some("W307") else none
-
 grid governance_entry_verdict(status: GovernanceStatus) -> GovernanceDiag
   because "An absent diagnostic is fine. A superseded response entry warns with W702 and every other response entry fails with E701."
 {
@@ -158,51 +108,9 @@ grid governance_entry_verdict(status: GovernanceStatus) -> GovernanceDiag
   | in RejectedStatus     | => error_unapproved_e701 |
 }
 
-grid strict_diff_decision_check(strict_flag: Bool, gov_enabled: Bool, require_decisions: Bool, change: DiffChangeKind, kind_has_rationale: Bool, has_decision_id: Bool) -> GovernanceDiag
-  because "Strict canon diff with governance.require_decisions requires decision citations on changed or removed spec symbols."
-{
-  | strict_flag | gov_enabled | require_decisions | change            | kind_has_rationale | has_decision_id | => diag                  |
-  | false       | _           | _                 | _                 | _                  | _               | => gov_ok                |
-  | true        | false       | _                 | _                 | _                  | _               | => gov_ok                |
-  | true        | true        | false             | _                 | _                  | _               | => gov_ok                |
-  | true        | true        | true              | in UnchangedClass | _                  | _               | => gov_ok                |
-  | true        | true        | true              | in RemovedClass   | _                  | _               | => error_unapproved_e701 |
-  | true        | true        | true              | in MutatedClass   | false              | _               | => gov_ok                |
-  | true        | true        | true              | in MutatedClass   | true               | false           | => error_unapproved_e701 |
-  | true        | true        | true              | in MutatedClass   | true               | true            | => gov_ok                |
-}
-
-rule governance_severity(g: GovernanceDiag) -> DiagnosticSeverity?
-  because "Superseded decision references warn (W702) while unapproved spec changes fail (E701)."
-  = match g {
-    | gov_ok => none
-    | warn_superseded_w702 => some(warning)
-    | error_unapproved_e701 => some(error)
-  }
-
-rule hygiene_blocks_check(v: HygieneVerdict) -> Bool
-  because "Hygiene line-limit findings emit W514 warnings and do not fail canon check."
-  = hygiene_severity(v) == some(error)
-
 pub rule governance_verifier_called(enabled: Bool, verify_command_present: Bool, is_diff: Bool, strict_mode: Bool) -> Bool
   because "Check and strict diff invoke a configured governance verifier only when governance is enabled."
   = enabled and verify_command_present and (not is_diff or strict_mode)
-
-grid task_verify_exit_code(invocation_ok: Bool, contract_verdict: TaskContractVerdict, repro_verdict: ReproOutcomeVerdict, check_outcome: CheckOutcome, tests_passed: Bool) -> CliExitCode
-  because "canon task verify exits 2 on invalid CLI usage, exits 1 when contract shape, red-to-green repro, static check errors, or runtime tests fail, and exits 0 when all gates pass."
-{
-  | invocation_ok | contract_verdict | repro_verdict                     | check_outcome        | tests_passed | => exit_code           |
-  | false         | _                | _                                 | _                    | _            | => exit_usage_or_block |
-  | true          | invalid_e703     | _                                 | _                    | _            | => exit_spec_failure   |
-  | true          | valid_contract   | base_passes_e707, head_fails_e708 | _                    | _            | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified                    | errors_present       | _            | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified                    | warnings_only, clean | false        | => exit_spec_failure   |
-  | true          | valid_contract   | repro_verified                    | warnings_only, clean | true         | => exit_ok             |
-}
-
-rule example_step_blocks_cli(verdict: ExampleStepVerdict) -> Bool
-  because "Only error-severity example verdicts fail CLI check or test; W414 draft holes and W411 skips remain non-blocking warnings."
-  = example_verdict_severity(verdict) == some(error)
 
 pub grid needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has_hygiene: Bool) -> Bool
   because "Target source discovery and AST scanning are deferred until a spec declares host ownership/bindings or canon.toml configures boundaries or hygiene."
@@ -212,22 +120,6 @@ pub grid needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has
   | true            | _              | _           | => true  |
   | false           | true           | _           | => true  |
   | false           | false          | true        | => true  |
-}
-
-grid baseline_read_verdict(base_read_ok: Bool) -> CliExitCode
-  because "Git baseline spec or target read failures propagate cleanly and exit 2 instead of silently treating existing symbols as newly added."
-{
-  | base_read_ok | => exit_code           |
-  | false        | => exit_usage_or_block |
-  | true         | => exit_ok             |
-}
-
-grid interpreter_startup_verdict(startup_ok: Bool) -> CliExitCode
-  because "Target interpreter startup failures exit 2 with clean CLI diagnostics instead of crashing JSON output with stack traces."
-{
-  | startup_ok | => exit_code           |
-  | false      | => exit_usage_or_block |
-  | true       | => exit_ok             |
 }
 
 grid ratchet_cli_policy(mode: RatchetCliMode, state_kind: RatchetWorkspaceState) -> RatchetCliOutcome
@@ -244,13 +136,13 @@ grid ratchet_cli_policy(mode: RatchetCliMode, state_kind: RatchetWorkspaceState)
 grid workspace_target_selection_policy(manifest_targets: ManifestTargetConfig, cli_override: CliTargetOverride) -> ResolvedTargetSet
   because "CLI --target overrides manifest project targets when supplied; otherwise manifest configuration determines active targets."
 {
-  | manifest_targets | cli_override | => resolved      |
-  | _                | cli_ts       | => resolved_ts   |
-  | _                | cli_py       | => resolved_py   |
-  | _                | cli_both     | => resolved_both |
-  | manifest_ts_only | cli_none     | => resolved_ts   |
-  | manifest_py_only | cli_none     | => resolved_py   |
-  | manifest_both    | cli_none     | => resolved_both |
+  | manifest_targets | cli_override | => resolved |
+  | _                | cli_ts       | => cli_ts   |
+  | _                | cli_py       | => cli_py   |
+  | _                | cli_both     | => cli_both |
+  | manifest_ts_only | cli_none     | => cli_ts   |
+  | manifest_py_only | cli_none     | => cli_py   |
+  | manifest_both    | cli_none     | => cli_both |
 }
 
 law live_cli_triggers_and_diff_parity [pure]
@@ -298,8 +190,6 @@ law live_cli_audit_cases_ok [pure]
 example "command and diff outcomes preserve verification and usage exits"
   because "Commands distinguish invalid requests, blocking verification, and successful reports."
 {
-  expect selected_spec_files(["one.canon"], ["two.canon"]) == ["one.canon"]
-  expect selected_spec_files([], ["two.canon"]) == ["two.canon"]
   expect codegen_output_dir(some("out"), some("tests/.canon-gen")) == "out"
   expect codegen_output_dir(none, some("tests/.canon-gen")) == "tests/.canon-gen"
   expect codegen_output_dir(none, none) == "."
@@ -309,32 +199,11 @@ example "command and diff outcomes preserve verification and usage exits"
   expect fmt_exit_code(true, true, true, false) == exit_spec_failure
   expect fmt_exit_code(true, false, true, true) == exit_ok
   expect fmt_exit_code(true, false, true, false) == exit_spec_failure
-  expect codegen_exit_code(true, true, false) == exit_ok
-  expect codegen_exit_code(true, false, false) == exit_spec_failure
   expect diff_exit_code(true, false, true) == exit_ok
   expect diff_exit_code(true, true, true) == exit_spec_failure
-  expect not grid_cell_flipped(none, some("true"))
-  expect grid_cell_flipped(some("false"), some("true"))
-  expect symbol_change(some("same ast"), some("same ast"), true) == modified_sym
-  expect wildcard_absorbed(true, true) == some("W307")
   expect not governance_verifier_called(true, true, true, false)
   expect governance_verifier_called(true, true, false, false)
   expect governance_entry_verdict(other_status) == error_unapproved_e701
-  expect task_verify_exit_code(false, valid_contract, repro_verified, clean, true) == exit_usage_or_block
-  expect task_verify_exit_code(true, invalid_e703, repro_verified, clean, true) == exit_spec_failure
-  expect task_verify_exit_code(true, valid_contract, base_passes_e707, clean, true) == exit_spec_failure
-  expect task_verify_exit_code(true, valid_contract, head_fails_e708, clean, true) == exit_spec_failure
-  expect task_verify_exit_code(true, valid_contract, repro_verified, warnings_only, true) == exit_ok
-  expect not example_step_blocks_cli(skip_draft_hole_w414)
-  expect not example_step_blocks_cli(skip_external_fn_w411)
-  expect example_step_blocks_cli(fail_example_e401)
-}
-
-example "deferred discovery, baseline error propagation, and interpreter failure exits"
-  because "Clean deferral skips unused scanners while missing baselines and broken interpreters fail with exit 2."
-{
   expect not needs_source_discovery(false, false, false)
   expect needs_source_discovery(true, false, false)
-  expect baseline_read_verdict(false) == exit_usage_or_block
-  expect interpreter_startup_verdict(false) == exit_usage_or_block
 }

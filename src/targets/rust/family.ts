@@ -273,9 +273,11 @@ export function compileRustFamily(
   }
 
   if (!isInlineRuntime && plan.emit_runtime) {
+    const skipShake =
+      resolved.skipRuntimeShake || plan.emit_store || plan.emit_serde || plan.emit_oracle || plan.emit_adapter;
     pushUnique({
       path: joinDir(resolved.outDir, '_runtime.canon.rs'),
-      content: generateRustRuntimeFile(allRuntimeHelpers, resolved.skipRuntimeShake),
+      content: generateRustRuntimeFile(allRuntimeHelpers, skipShake),
     });
   }
 

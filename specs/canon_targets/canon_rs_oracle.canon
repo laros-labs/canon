@@ -91,8 +91,8 @@ law live_rs_task_repro_red_to_green_matches [pure]
     live_rs_task_repro_outcome(bp, hp) == rs_task_repro_red_to_green_policy(bp, hp)
 }
 
-example "Rust oracle Gates G1/G2/G6, F03 guard-lost repro, F18 E703 domain validity, and W406 pool"
-  because "Pin positive guard-hit coverage, panic -> ob_failed, unhit -> ob_budget_exhausted, F03 repro_guard_lost, F18 E703, W406 vacuous pool, and seed resolution."
+example "Rust oracle Gates G1/G2 and witness cache policies"
+  because "Pin positive guard-hit coverage, panic -> ob_failed, unhit -> ob_budget_exhausted, and witness cache actions."
 {
   expect rs_verification_detects_failure(true, true, true)
   expect rs_verification_detects_failure(false, false, true)
@@ -107,6 +107,11 @@ example "Rust oracle Gates G1/G2/G6, F03 guard-lost repro, F18 E703 domain valid
   expect rs_cached_witness_action(cache_fresh, false, true, true, true, false) == rs_witness_rescan_fresh
   expect rs_cached_witness_action(cache_fresh, true, true, true, true, false) == rs_witness_fail_e506
   expect rs_cached_witness_action(cache_fresh, true, true, true, true, true) == rs_witness_credit_covered
+}
+
+example "Rust oracle F03 guard-lost repro, F18 E703 domain validity, and W406 pool"
+  because "Pin F03 repro_guard_lost, F18 E703, W406 vacuous pool, seed resolution, and red-to-green transitions."
+{
   expect evaluate_guard_repro_verdict(true, true, true, false, true) == repro_guard_lost
   expect rs_task_repro_domain_verdict(true, false, true, true) == task_repro_reject_e703
   expect rs_task_repro_domain_verdict(true, true, true, true) == task_repro_domain_ok

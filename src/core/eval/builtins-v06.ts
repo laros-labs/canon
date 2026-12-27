@@ -362,12 +362,37 @@ export function evalQuantifiedIrExpr(
     throw new EvalAbortError(`Quantifier iterable is not Set/List (${iterVal.kind}).`);
   }
   const isAll = expr.quantifier === 'all';
+  const trace = stateReader?.onTraceHit;
+  let hits = 0;
+  let result = isAll;
   for (const item of iterVal.elements) {
     const nextEnv = new Map(env);
     nextEnv.set(expr.item, item);
-    const b = evalExpr(expr.body, nextEnv, irArea, area, program, selfVal, depth, stateReader);
-    if (b.kind !== 'bool') throw new EvalAbortError('Quantifier body must be Bool.');
-    if (isAll ? !b.value : b.value) return { kind: 'bool', value: !isAll };
+    let b: CanonValue;
+    try {
+      b = evalExpr(expr.body, nextEnv, irArea, area, program, selfVal, depth, stateReader);
+    } catch (err) {
+      if (err instanceof EvalAbortError && !isAll && result) break;
+      throw err;
+    }
+    if (b.kind !== 'bool') {
+      if (!isAll && result) break;
+      throw new EvalAbortError('Quantifier body must be Bool.');
+    }
+    if (trace === undefined) {
+      if (isAll ? !b.value : b.value) return { kind: 'bool', value: !isAll };
+      continue;
+    }
+    if (b.value) hits++;
+    if (isAll ? !b.value : b.value) {
+      result = !isAll;
+      if (!isAll && hits >= 2) break;
+      if (isAll) break;
+    }
   }
-  return { kind: 'bool', value: isAll };
+  if (trace !== undefined) {
+    const mult = hits === 0 ? '0' : hits === 1 ? '1' : '2+';
+    trace(`q:${expr.span.start.line}:${expr.span.start.col}:${mult}`);
+  }
+  return { kind: 'bool', value: result };
 }

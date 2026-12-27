@@ -4,7 +4,6 @@
 
 import { codecForType, type AppCodecMeta } from '../../app-codec.ts';
 import {
-  decimalWireKind,
   intervalBoundVerdict,
   nestedOverrideEffectiveIsString,
   temporalWireKind,
@@ -15,7 +14,6 @@ import {
 } from '../../canon_core.rules.canon.ts';
 import {
   WIRE_SCALAR_DOMAIN_MEMBERS,
-  type DecimalWireMode,
   type IntervalBoundRelation,
   type IntervalBoundVerdict,
   type IntervalCompareStrategy,
@@ -67,8 +65,8 @@ export function toTemporalWireMode(mode: CodecOptions['temporal']): TemporalWire
   }
 }
 
-export function toDecimalWireMode(mode: CodecOptions['decimal']): DecimalWireMode {
-  return mode === 'number' ? 'dec_wire_number' : 'dec_wire_string';
+export function toDecimalWireMode(mode: CodecOptions['decimal']): WirePrimitiveKind {
+  return mode === 'number' ? 'wpk_number' : 'wpk_string';
 }
 
 /** Builds a regex source matching canonical fixed-scale `Decimal(P, S)` wire strings (exact precision). */
@@ -107,11 +105,11 @@ export function resolveScalarWireKind(
     case 'refined':
       return u.base === 'int' ? 'ws_int' : 'ws_string';
     case 'decimal': {
-      const ownerPrim: WirePrimitiveKind = decimalWireKind(toDecimalWireMode(ownerOpts.decimal));
+      const ownerPrim: WirePrimitiveKind = toDecimalWireMode(ownerOpts.decimal);
       const ownCodec = codecForType(u, meta, ownerOpts);
       const effectiveCodec = variantOpts ?? ownCodec;
       const hasOverride = effectiveCodec.decimal !== undefined && effectiveCodec.decimal !== ownerOpts.decimal;
-      const variantIsStr = decimalWireKind(toDecimalWireMode(effectiveCodec.decimal)) === 'wpk_string';
+      const variantIsStr = toDecimalWireMode(effectiveCodec.decimal) === 'wpk_string';
       return nestedOverrideEffectiveIsString(ownerPrim === 'wpk_string', hasOverride, variantIsStr) ? 'ws_decimal_str' : 'ws_decimal_num';
     }
     case 'timestamp':

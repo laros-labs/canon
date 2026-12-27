@@ -171,11 +171,6 @@ export const TEMPORAL_WIRE_MODE_MEMBERS: readonly ["temporal_omitted", "temporal
 export function decodeTemporalWireMode(raw: unknown): DecodeResult<TemporalWireMode> { return _runDecoder(_dec_TemporalWireMode, raw); }
 export function assertTemporalWireMode(raw: unknown): TemporalWireMode { return _runAsserter("TemporalWireMode", decodeTemporalWireMode, raw); }
 
-export type DecimalWireMode = "dec_wire_string" | "dec_wire_number";
-export const DECIMAL_WIRE_MODE_MEMBERS: readonly ["dec_wire_string", "dec_wire_number"] = /* @__PURE__ */ Object.freeze(["dec_wire_string", "dec_wire_number"] as const);
-export function decodeDecimalWireMode(raw: unknown): DecodeResult<DecimalWireMode> { return _runDecoder(_dec_DecimalWireMode, raw); }
-export function assertDecimalWireMode(raw: unknown): DecimalWireMode { return _runAsserter("DecimalWireMode", decodeDecimalWireMode, raw); }
-
 export type TaggedDiscriminator = "disc_tag" | "disc_kind";
 export const TAGGED_DISCRIMINATOR_MEMBERS: readonly ["disc_tag", "disc_kind"] = /* @__PURE__ */ Object.freeze(["disc_tag", "disc_kind"] as const);
 export function decodeTaggedDiscriminator(raw: unknown): DecodeResult<TaggedDiscriminator> { return _runDecoder(_dec_TaggedDiscriminator, raw); }
@@ -347,7 +342,6 @@ export type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
 type _O_WirePrimitiveKind = "wpk_string" | "wpk_number";
 type _O_TemporalWireMode = "temporal_omitted" | "temporal_iso_string" | "temporal_temporal_api" | "temporal_epoch_ms";
-type _O_DecimalWireMode = "dec_wire_string" | "dec_wire_number";
 type _O_TaggedDiscriminator = "disc_tag" | "disc_kind";
 export type _O_WireScalarKind = "ws_string" | "ws_int" | "ws_float" | "ws_bool" | "ws_bytes" | "ws_unit" | "ws_decimal_str" | "ws_decimal_num" | "ws_ts_iso" | "ws_ts_epoch" | "ws_dur_iso" | "ws_dur_ms";
 export type _O_WireScalarDomain = "wsd_string" | "wsd_number" | "wsd_bool" | "wsd_bytes" | "wsd_unit";
@@ -444,8 +438,6 @@ const _mapTo_WirePrimitiveKind: Readonly<Record<string, _O_WirePrimitiveKind>> =
 function _dec_WirePrimitiveKind(raw: unknown, path: string, errs: DecodeError[]): WirePrimitiveKind { return _dEnum(raw, path, errs, _mapTo_WirePrimitiveKind, WIRE_PRIMITIVE_KIND_MEMBERS, "WirePrimitiveKind") as WirePrimitiveKind; }
 const _mapTo_TemporalWireMode: Readonly<Record<string, _O_TemporalWireMode>> = { temporal_omitted: "temporal_omitted", temporal_iso_string: "temporal_iso_string", temporal_temporal_api: "temporal_temporal_api", temporal_epoch_ms: "temporal_epoch_ms" };
 function _dec_TemporalWireMode(raw: unknown, path: string, errs: DecodeError[]): TemporalWireMode { return _dEnum(raw, path, errs, _mapTo_TemporalWireMode, TEMPORAL_WIRE_MODE_MEMBERS, "TemporalWireMode") as TemporalWireMode; }
-const _mapTo_DecimalWireMode: Readonly<Record<string, _O_DecimalWireMode>> = { dec_wire_string: "dec_wire_string", dec_wire_number: "dec_wire_number" };
-function _dec_DecimalWireMode(raw: unknown, path: string, errs: DecodeError[]): DecimalWireMode { return _dEnum(raw, path, errs, _mapTo_DecimalWireMode, DECIMAL_WIRE_MODE_MEMBERS, "DecimalWireMode") as DecimalWireMode; }
 const _mapTo_TaggedDiscriminator: Readonly<Record<string, _O_TaggedDiscriminator>> = { disc_tag: "disc_tag", disc_kind: "disc_kind" };
 function _dec_TaggedDiscriminator(raw: unknown, path: string, errs: DecodeError[]): TaggedDiscriminator { return _dEnum(raw, path, errs, _mapTo_TaggedDiscriminator, TAGGED_DISCRIMINATOR_MEMBERS, "TaggedDiscriminator") as TaggedDiscriminator; }
 const _mapTo_WireScalarKind: Readonly<Record<string, _O_WireScalarKind>> = { ws_string: "ws_string", ws_int: "ws_int", ws_float: "ws_float", ws_bool: "ws_bool", ws_bytes: "ws_bytes", ws_unit: "ws_unit", ws_decimal_str: "ws_decimal_str", ws_decimal_num: "ws_decimal_num", ws_ts_iso: "ws_ts_iso", ws_ts_epoch: "ws_ts_epoch", ws_dur_iso: "ws_dur_iso", ws_dur_ms: "ws_dur_ms" };

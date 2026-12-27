@@ -257,10 +257,10 @@ const wirePure = ${JSON.stringify(wirePure)};
 let jsonSchemaOk = false;
 try { jsonSchemaOk = Boolean(z.toJSONSchema(zd.OptBoxWireSchema)); } catch {}
 const optionOk = {
-  zod_opt_null: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: null }).success && !zd.OptBoxWireSchema.safeParse({}).success,
-  zod_opt_omit: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: 1 }).success && !zd.OptBoxWireSchema.safeParse({ a_null: 1, b_omit: null }).success && !zd.OptBoxWireSchema.safeParse({ a_null: 1, b_omit: undefined }).success,
-  zod_opt_undefined: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: 1 }).success && !zd.OptBoxWireSchema.safeParse({ a_null: 1, c_undef: null }).success,
-  zod_opt_nullish: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: 1, d_nullish: null }).success && zd.OptBoxWireSchema.safeParse({ a_null: 1 }).success,
+  opt_null: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: null }).success && !zd.OptBoxWireSchema.safeParse({}).success,
+  opt_omit: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: 1 }).success && !zd.OptBoxWireSchema.safeParse({ a_null: 1, b_omit: null }).success && !zd.OptBoxWireSchema.safeParse({ a_null: 1, b_omit: undefined }).success,
+  opt_undefined: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: 1 }).success && !zd.OptBoxWireSchema.safeParse({ a_null: 1, c_undef: null }).success,
+  opt_nullish: wirePure && jsonSchemaOk && zd.OptBoxWireSchema.safeParse({ a_null: 1, d_nullish: null }).success && zd.OptBoxWireSchema.safeParse({ a_null: 1 }).success,
 };
 const tsAppDur = {}; const tsZodDur = {};
 for (const d of durs) {
@@ -397,10 +397,10 @@ def fmt(v):
     return str(v)
 
 opt_rejects = {
-    "py_opt_null": not ok(lambda: pyd.OptBox.model_validate({"a_null": None})),
-    "py_opt_omit": not ok(lambda: pyd.OptBox.model_validate({"a_null": 1, "b_omit": None})),
-    "py_opt_undefined": not ok(lambda: pyd.OptBox.model_validate({"a_null": 1, "c_undef": None})),
-    "py_opt_nullish": not ok(lambda: pyd.OptBox.model_validate({"a_null": 1, "d_nullish": None})),
+    "opt_null": not ok(lambda: pyd.OptBox.model_validate({"a_null": None})),
+    "opt_omit": not ok(lambda: pyd.OptBox.model_validate({"a_null": 1, "b_omit": None})),
+    "opt_undefined": not ok(lambda: pyd.OptBox.model_validate({"a_null": 1, "c_undef": None})),
+    "opt_nullish": not ok(lambda: pyd.OptBox.model_validate({"a_null": 1, "d_nullish": None})),
 }
 excl_ad = TypeAdapter(pyd.ExclUnion)
 extra_rejected = {
@@ -501,7 +501,7 @@ const ivKey = (iv: string): string | undefined => {
   const p = INTERVAL_KEY_MAP[stripPrefix(iv, ['iv_', 'piv_'])];
   return p === undefined ? undefined : `${p[0]}..${p[1]}`;
 };
-const defField = (d: string): string | undefined => DEFAULT_KEY_MAP[stripPrefix(d, ['dvc_', 'pdvc_'])];
+const defField = (d: string): string | undefined => DEFAULT_KEY_MAP[stripPrefix(d, ['dvc_', 'pdvc_', 'core_def_'])];
 
 export const liveZodOptionRuntimeOk = (m: string): boolean => getTsCache().ts?.optionOk[m] === true;
 export function liveGate5DurationOk(d: string, target: string): boolean {
@@ -531,11 +531,11 @@ export const liveGate5UntaggedDecimalTscOk = (): boolean => getTsCache().decExcl
 export function liveGate7DefaultValue(d: string, target: string): string {
   const f = defField(d);
   if (f === undefined) return '__unknown';
-  if (target === 'dt_core') return getCoreDefaults()[f] ?? '__missing';
-  if (target === 'dt_ts_app') return getTsCache().ts?.tsAppDefaults[f] ?? '__missing';
-  if (target === 'dt_ts_zod') return getTsCache().ts?.tsZodDefaults[f] ?? '__missing';
-  if (target === 'dt_py_app') return getPyCache()?.pyAppDefaults[f] ?? '__missing';
-  if (target === 'dt_py_pydantic') return getPyCache()?.pyPydDefaults[f] ?? '__missing';
+  if (target === 'dt_core' || target === 'wt_core') return getCoreDefaults()[f] ?? '__missing';
+  if (target === 'dt_ts_app' || target === 'wt_ts_app') return getTsCache().ts?.tsAppDefaults[f] ?? '__missing';
+  if (target === 'dt_ts_zod' || target === 'wt_ts_zod') return getTsCache().ts?.tsZodDefaults[f] ?? '__missing';
+  if (target === 'dt_py_app' || target === 'wt_py_app') return getPyCache()?.pyAppDefaults[f] ?? '__missing';
+  if (target === 'dt_py_pydantic' || target === 'wt_py_pydantic') return getPyCache()?.pyPydDefaults[f] ?? '__missing';
   return '__unknown';
 }
 export const livePyRejectsExplicitNone = (m: string): boolean => getPyCache()?.optionRejectsNone[m] === true;

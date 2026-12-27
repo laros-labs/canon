@@ -3,8 +3,8 @@ import { resolveFieldOptionMode, resolveWireFieldName, type CodecFieldOptionMode
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type NamedVariantField, type SemType } from '../../../core/types.ts';
+import type { WireOptionMode } from '../../../core/canon_core.types.canon.ts';
 import { pyPydanticExtraForbid, pyPydanticRejectsExplicitNone } from '../canon_python.rules.canon.ts';
-import type { PyOptionMode } from '../canon_python.types.canon.ts';
 import { allocateUniquePyIdents, pyFieldIdent, pyTypeKey } from './context.ts';
 import { compilePyClosedDefault } from './default-value.ts';
 import {
@@ -122,8 +122,8 @@ export function topoSortPydanticTypes(entries: readonly OrderedTypeEntry[]): rea
   return ordered;
 }
 
-function toPyOptionMode(mode: CodecFieldOptionMode): PyOptionMode {
-  return mode === 'null' ? 'py_opt_null' : mode === 'omit' ? 'py_opt_omit' : mode === 'undefined' ? 'py_opt_undefined' : 'py_opt_nullish';
+function toPyOptionMode(mode: CodecFieldOptionMode): WireOptionMode {
+  return mode === 'null' ? 'opt_null' : mode === 'omit' ? 'opt_omit' : mode === 'undefined' ? 'opt_undefined' : 'opt_nullish';
 }
 
 function modelExtraConfig(isUntaggedExclusive: boolean, opts: CodecOptions): 'forbid' | 'ignore' | 'allow' {

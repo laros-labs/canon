@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import {
   analyzeCanonSpecHygiene,
+  applyHygieneDenyList,
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
@@ -344,6 +345,12 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     );
   }
 
+  if ((cfgRes.config.hygiene.deny?.length ?? 0) > 0) {
+    const denied = applyHygieneDenyList(allDiags, cfgRes.config.hygiene.deny);
+    allDiags.length = 0;
+    allDiags.push(...denied);
+  }
+
   const ratchetExit = handleCheckRatchet({
     workspaceRoot,
     config: cfgRes.config,
@@ -356,6 +363,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     allDiags,
   });
   if (ratchetExit !== 0) return ratchetExit;
+  if (ratchetUpdate) return 0;
 
   return finalizeCheckOutput(targetFiles, contents, allDiags, json, govFailed);
 }

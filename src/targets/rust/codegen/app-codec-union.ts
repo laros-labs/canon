@@ -9,10 +9,10 @@
  * - Tagged positional variants use `content_field ?? "args"` array payload
  */
 
+import { resolveUnionTagMeta } from '../../../core/app-codec.ts';
 import { wireKeyRequired } from '../../../core/canon_core.rules.canon.ts';
 import {
   resolveFieldOptionMode,
-  resolveUnionVariantWireTag,
   resolveVariantCodecOptions,
   resolveWireFieldName,
   type CodecOptions,
@@ -42,19 +42,6 @@ function tagWireExpr(wireTag: string | boolean): string {
   return typeof wireTag === 'boolean'
     ? `WireValue::Bool(${wireTag})`
     : `WireValue::Str(${rsStrLit(wireTag)}.to_string())`;
-}
-
-function resolveTagMeta(
-  vn: string,
-  unionHasNamed: boolean,
-  opts: CodecOptions,
-): { readonly tagField: string; readonly wireTag: string | boolean } {
-  const vCfg = opts.variants?.[vn];
-  const useNewTag = vCfg !== undefined || unionHasNamed || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
-  return {
-    tagField: (vCfg?.tag_field ? vCfg.tag_field : undefined) ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind'),
-    wireTag: vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, opts) : vn),
-  };
 }
 
 function emitNamedStructDecodeExpr(
@@ -145,7 +132,7 @@ export function emitRustUnionWireCodec(
         : vCfg?.fields !== undefined && vCfg.fields.length > 0
           ? resolveVariantCodecOptions(opts, vn, vCfg.fields)
           : resolveVariantCodecOptions(opts, vn);
-    const tagMeta = resolveTagMeta(vn, hasAnyNamed, opts);
+    const tagMeta = resolveUnionTagMeta(vn, hasAnyNamed, opts);
     return {
       canon: vn,
       rv: rsVariantName(vn, usedVars),
@@ -243,16 +230,43 @@ export function emitRustUnionWireCodec(
     const extKey = typeof v.wireTag === 'string' ? v.wireTag : v.canon;
     if (v.named && v.named.length > 0) {
       const bindings = v.named.map(f => rsSnakeName(f.name)).join(', ');
-      const fEnc = v.named
-        .map(f => `(${rsStrLit(resolveWireFieldName(f.name, v.vOpts))}.to_string(), ${emitEncodeExpr(f.type, rsSnakeName(f.name), ctx, v.vOpts)})`)
-        .join(', ');
-      lines.push(
-        style === 'external'
-          ? `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![(${rsStrLit(extKey)}.to_string(), WireValue::Object(vec![${fEnc}]))]),`
-          : style === 'untagged' || style === 'untagged_exclusive'
-            ? `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![${fEnc}]),`
-            : `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![${tagPair}, ${fEnc}]),`,
-      );
+      const fieldMeta = v.named.map(f => {
+        const rustF = rsSnakeName(f.name);
+        const wk = resolveWireFieldName(f.name, v.vOpts);
+        const uf = unwrapType(f.type);
+        const isOpt = uf.kind === 'option' && !needsBoxedOption(uf.elem);
+        const optMode = isOpt ? resolveFieldOptionMode(f.name, wk, v.vOpts) : (v.vOpts.option ?? 'null');
+        return { f, rustF, wk, uf, isOpt, optMode, omit: isOpt && (optMode === 'omit' || optMode === 'undefined') };
+      });
+      if (fieldMeta.some(m => m.omit)) {
+        const stmts: string[] = ['let mut _entries: Vec<(String, WireValue)> = Vec::new();'];
+        if (style === 'tagged') stmts.push(`_entries.push(${tagPair});`);
+        for (const m of fieldMeta) {
+          if (m.omit && m.uf.kind === 'option') {
+            stmts.push(`if let Some(_inner) = ${m.rustF} { _entries.push((${rsStrLit(m.wk)}.to_string(), ${emitEncodeExpr(m.uf.elem, '_inner', ctx, { ...v.vOpts, option: m.optMode })})); }`);
+          } else {
+            const fOpts = m.isOpt ? { ...v.vOpts, option: m.optMode } : v.vOpts;
+            stmts.push(`_entries.push((${rsStrLit(m.wk)}.to_string(), ${emitEncodeExpr(m.f.type, m.rustF, ctx, fOpts)}));`);
+          }
+        }
+        const objExpr = `{ ${stmts.join(' ')} WireValue::Object(_entries) }`;
+        lines.push(
+          style === 'external'
+            ? `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![(${rsStrLit(extKey)}.to_string(), ${objExpr})]),`
+            : `        ${rsName}::${v.rv} { ${bindings} } => ${objExpr},`,
+        );
+      } else {
+        const fEnc = fieldMeta
+          .map(m => `(${rsStrLit(m.wk)}.to_string(), ${emitEncodeExpr(m.f.type, m.rustF, ctx, m.isOpt ? { ...v.vOpts, option: m.optMode } : v.vOpts)})`)
+          .join(', ');
+        lines.push(
+          style === 'external'
+            ? `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![(${rsStrLit(extKey)}.to_string(), WireValue::Object(vec![${fEnc}]))]),`
+            : style === 'untagged' || style === 'untagged_exclusive'
+              ? `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![${fEnc}]),`
+              : `        ${rsName}::${v.rv} { ${bindings} } => WireValue::Object(vec![${tagPair}, ${fEnc}]),`,
+        );
+      }
     } else if (v.args.length === 0) {
       lines.push(
         style === 'external' || style === 'untagged' || style === 'untagged_exclusive'

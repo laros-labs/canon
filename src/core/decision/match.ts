@@ -29,7 +29,8 @@ export function checkMatchDecision(
   if (hasPriorErrorInSpan(expr.span, exprFile, existingDiags)) return;
 
   const maxSetElem = GRID_SET_ELEM_MAX_CARDINALITY;
-  const domain = enumerateFiniteValues(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
+  const rawDomain = enumerateFiniteValues(scrutineeType, area, program, { allowOpaqueLeaf: true, maxSize: MAX_PRODUCT_DOMAIN, maxSetElem });
+  const domain = rawDomain !== null && rawDomain.length === 1 && rawDomain[0]!.kind === 'opaque' ? null : rawDomain;
   if (domain === null) {
     const sym = checkMatchWithMaranget(
       scrutineeType,

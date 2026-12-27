@@ -23,18 +23,16 @@ rule rs_map_access_insert_policy(key_kind: RsSemanticKeyKind, values_equal: Bool
   because "F14: Custom serde MapAccess (object/..rest maps) and SeqAccess ([K, V] 2-tuple standalone Map<K, V>) visitors convert raw wire keys into semantic Rust keys before checking duplicates, rejecting verbatim, Decimal-scale (1.5 vs 1.50), and Timestamp-offset collisions prior to BTreeMap::insert even when values match."
   = map_key_insert_decision(key_kind != rs_key_fresh, values_equal)
 
-enum RsDefaultValueKind = rs_def_int_add | rs_def_dec_neg | rs_def_dec_scaled | rs_def_bool_not | rs_def_enum_member | rs_def_opt_none
-
-grid rs_expected_closed_default(k: RsDefaultValueKind) -> String
+grid rs_expected_closed_default(k: CoreDefaultExprKind) -> String
   because "F15 (Gate #7): Rust app and serde emitters materialize Core ClosedDefaultEntry values identically, preserving negative and trailing-zero Decimal scale."
 {
-  | k                  | => expected |
-  | rs_def_int_add     | => "3"      |
-  | rs_def_dec_neg     | => "-1.50"  |
-  | rs_def_dec_scaled  | => "1.50"   |
-  | rs_def_bool_not    | => "true"   |
-  | rs_def_enum_member | => "active" |
-  | rs_def_opt_none    | => "null"   |
+  | k                    | => expected |
+  | core_def_int_add     | => "3"      |
+  | core_def_dec_neg     | => "-1.50"  |
+  | core_def_dec_scaled  | => "1.50"   |
+  | core_def_bool_not    | => "true"   |
+  | core_def_enum_member | => "active" |
+  | core_def_opt_none    | => "null"   |
 }
 
 enum RsUnionWireStyle = rs_union_tagged | rs_union_external | rs_union_untagged | rs_union_untagged_exclusive
@@ -207,7 +205,7 @@ law live_rs_f15_defaults_and_gate7_equiv [pure]
 law live_rs_gate7_values_and_unions_match [pure]
   because "Gate #5 & Gate #7 & F11 & F12: Live Rust app and serde agree on closed default values, union discriminators, and renamed positional variants."
 {
-  for any d: RsDefaultValueKind, vs: Bool, hn: Bool, col: Bool:
+  for any d: CoreDefaultExprKind, vs: Bool, hn: Bool, col: Bool:
     live_rs_gate7_default_eval(d, vs) == rs_expected_closed_default(d) and live_rs_union_discriminator(hn, vs) == tagged_union_default_discriminator(hn) and live_rs_f12_positional_variant(hn, col) == resolve_positional_variant(hn, col)
 }
 
@@ -253,8 +251,8 @@ law live_rs_catchall_rest_matches [pure]
     live_rs_catchall_rest_check(dup, str_k, col) == rs_catchall_rest_policy(dup, str_k, col)
 }
 
-example "Rust serde F11-F17 wire invariants, MapAccess duplicates, and Gate #5/#7 closure"
-  because "Pin i64/i128 visitor rules, F14 duplicates, F15 omit null rejection, F17 naive timestamp rejection, untagged_exclusive multi-match rejection, rec depth, and ISO durations."
+example "Rust serde F11-F17 wire invariants and MapAccess duplicates"
+  because "Pin i64/i128 visitor rules, F14 duplicates, untagged_exclusive multi-match rejection, and rec depth."
 {
   expect rs_strict_int_visitor_policy(rs_tok_u64_in_i64, rs_int_i64, true) == rs_wire_accept
   expect rs_strict_int_visitor_policy(rs_tok_u64_overflow, rs_int_i64, true) == rs_wire_reject
@@ -265,11 +263,16 @@ example "Rust serde F11-F17 wire invariants, MapAccess duplicates, and Gate #5/#
   expect rs_map_access_insert_policy(rs_key_fresh, false) == map_insert_ok
   expect rs_map_access_insert_policy(rs_key_dup_decimal_scale, true) == map_reject_duplicate
   expect rs_map_access_insert_policy(rs_key_dup_timestamp_offset, true) == map_reject_duplicate
-  expect rs_expected_closed_default(rs_def_dec_neg) == "-1.50"
+  expect rs_expected_closed_default(core_def_dec_neg) == "-1.50"
   expect rs_union_decode_policy(rs_union_untagged_exclusive, 2, false, true) == rs_wire_reject
   expect rs_union_decode_policy(rs_union_untagged, 2, false, false) == rs_wire_accept
   expect rs_rec_depth_policy(4, 4) == rs_wire_accept
   expect rs_rec_depth_policy(4, 5) == rs_wire_reject
+}
+
+example "Rust serde temporal, enum wire mode, and catchall invariants"
+  because "Pin ISO durations, F17 naive timestamp rejection, numeric enum E337, F15 omit null rejection, and catchall rest checks."
+{
   expect rs_iso_duration_valid(rdur_pt1h2m3_5s)
   expect not rs_iso_duration_valid(rdur_p1y)
   expect not rs_iso_duration_valid(rdur_pt1_0001s)

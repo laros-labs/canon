@@ -35,7 +35,7 @@ export const liveWireCodecInheritance = memoTuple((typeOverride: string, parentC
   const area = program.areas.get('codec_inherit')!;
   const itemType = area.types.get('Item')!.semType;
   const meta = resolveAreaAppCodec(area, DEFAULT_CANON_CONFIG.codec, 'typescript');
-  const fallback = parentCodec === 'parent_custom' ? { ...meta.areaCodec, wire: 'string' as const } : meta.areaCodec;
+  const fallback = parentCodec === 'type_custom' ? { ...meta.areaCodec, wire: 'string' as const } : meta.areaCodec;
   const effective = codecForType(itemType, meta, fallback);
   if (effective.wire === 'bytes') return 'resolved_type_custom';
   if (effective.wire === 'string') return 'resolved_parent_custom';

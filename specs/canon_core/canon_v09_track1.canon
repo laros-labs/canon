@@ -10,8 +10,6 @@ pub enum WirePrimitiveKind = wpk_string | wpk_number
 
 pub enum TemporalWireMode = temporal_omitted | temporal_iso_string | temporal_temporal_api | temporal_epoch_ms
 
-pub enum DecimalWireMode = dec_wire_string | dec_wire_number
-
 pub enum TaggedDiscriminator = disc_tag | disc_kind
 
 pub grid wire_key_required(is_optional: Bool, opt_mode: WireOptionMode, has_default: Bool, wire_require_defaults: Bool) -> Bool
@@ -62,14 +60,6 @@ pub grid temporal_wire_kind(is_timestamp: Bool, mode: TemporalWireMode, legacy_w
   | false        | temporal_omitted                           | _                  | => wpk_number |
 }
 
-pub grid decimal_wire_kind(mode: DecimalWireMode) -> WirePrimitiveKind
-  because "Decimal encodes as String under decimal: string and as Number under decimal: number."
-{
-  | mode            | => kind       |
-  | dec_wire_string | => wpk_string |
-  | dec_wire_number | => wpk_number |
-}
-
 pub grid tagged_union_default_discriminator(has_named_variant: Bool) -> TaggedDiscriminator
   because "A tagged union uses one union-wide default discriminator: tag when any variant is named, and kind when all variants are positional or unit."
 {
@@ -112,8 +102,6 @@ example "v0.9 track1 wire key requiredness, disjointness, discriminators, and sc
   expect temporal_wire_kind(false, temporal_epoch_ms, false) == wpk_number
   expect temporal_wire_kind(true, temporal_omitted, true) == wpk_string
   expect temporal_wire_kind(true, temporal_omitted, false) == wpk_number
-  expect decimal_wire_kind(dec_wire_string) == wpk_string
-  expect decimal_wire_kind(dec_wire_number) == wpk_number
   expect tagged_union_default_discriminator(true) == disc_tag
   expect tagged_union_default_discriminator(false) == disc_kind
   expect not discriminator_collides(false, false)
@@ -161,10 +149,10 @@ law live_temporal_disjointness [pure]
 }
 
 law live_decimal_disjointness [pure]
-  because "Live checkProgram classifies Decimal wire kind according to decimal_wire_kind and rejects D1 collisions with E312."
+  because "Live checkProgram classifies Decimal wire kind as string or number and rejects D1 collisions with E312."
 {
-  for any dec: DecimalWireMode, peer_is_string: Bool:
-    live_decimal_e312(dec, peer_is_string) == (decimal_wire_kind(dec) == (if peer_is_string then wpk_string else wpk_number))
+  for any dec: WirePrimitiveKind, peer_is_string: Bool:
+    live_decimal_e312(dec, peer_is_string) == (dec == (if peer_is_string then wpk_string else wpk_number))
 }
 
 law live_union_with_update_e311 [pure]

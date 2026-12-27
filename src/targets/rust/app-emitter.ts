@@ -15,6 +15,7 @@ import { lowerExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
+import type { SemType } from '../../core/types.ts';
 import { rsWireItemExported } from './canon_rust.rules.canon.ts';
 import { emitRustStateAndActions } from './codegen/actions.ts';
 import { emitRustWireCodecs } from './codegen/app-codec.ts';
@@ -25,6 +26,7 @@ import { buildRsCodecStemMap, buildRsMappedDepPlan, collectRsRuntimeHelpersFromT
 import {
   RUST_KEYWORDS,
   rsAreaFileStem,
+  rsBuildVariantMap,
   rsIntType,
   rsModuleName,
   type RsCompileContext,
@@ -67,6 +69,13 @@ const RUST_APP_RESERVED = [
   'QueryInput',
   'QueryOutcome',
   'StepOutcome',
+  'Vec',
+  'Box',
+  'BTreeMap',
+  'BTreeSet',
+  'Option',
+  'Result',
+  'String',
 ] as const;
 
 /** Generates the pure `app` Rust Edition 2024 source files (and collects used runtime helpers). */
@@ -121,13 +130,29 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
   };
 
   const entityTables = new Map<string, { readonly field: string; readonly rowType: string }>();
+  const entityTypes = new Map<string, SemType>();
+  const variantNameByKey = new Map<string, ReadonlyMap<string, string>>();
+  const reservedRowNames = new Set<string>([...RUST_APP_RESERVED, `${areaPascal}State`, ...rsNameByKey.values()]);
   for (const td of orderedTypes) {
     if (td.semType.kind === 'entity') {
+      if ((td.semType as { readonly isGhost?: boolean }).isGhost === true) continue;
       const rsName = rsNameByKey.get(td.key) ?? td.tsName;
+      let rowType = `${rsName}Row`;
+      let rowIdx = 1;
+      while (reservedRowNames.has(rowType)) rowType = `${rsName}Row_${rowIdx++}`;
+      reservedRowNames.add(rowType);
       entityTables.set(td.key, {
         field: rsName.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase(),
-        rowType: `${rsName}Row`,
+        rowType,
       });
+      entityTypes.set(td.key, td.semType);
+    } else if (td.semType.kind === 'enum' || td.semType.kind === 'lattice') {
+      const orderDesc = execPlan.enumOrders.get(td.key);
+      const members = orderDesc ? [...orderDesc.members] : [...td.semType.members];
+      const intValues = td.semType.kind === 'enum' ? td.semType.intValues : undefined;
+      variantNameByKey.set(td.key, rsBuildVariantMap(members, intValues));
+    } else if (td.semType.kind === 'union') {
+      variantNameByKey.set(td.key, rsBuildVariantMap([...td.semType.variants.keys()]));
     }
   }
   const anonRecords = collectAnonRecords(
@@ -153,6 +178,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     usedRuntimeHelpers: new Set(['CanonInt', 'DecodeError', 'DecodeResult', 'WireValue']),
     escapedIdents: new Map(),
     rsNameByKey,
+    variantNameByKey,
     codecStemByKey,
     ruleFnByKey: tables.ruleFnByKey,
     isReaderByKey: tables.isReaderByKey,
@@ -167,12 +193,21 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     usedNames: new Set(),
     anonRecords,
     entityTables,
+    entityTypes,
   };
 
   const areaHasPub = tables.orderedTypes.some(td => td.exported);
+  const areaEmitsAnyPub =
+    areaHasPub ||
+    tables.rulesToEmit.some(r => r.exportedName !== null) ||
+    tables.queriesToEmit.some(q => q.exportedName !== null);
   const wireOnly = cfg.wire_only === true;
   const visForEntry = (td: OrderedTypeEntry): string =>
-    rsWireItemExported(wireOnly, pubOnlyActive, areaHasPub, td.exported, true) ? 'pub ' : 'pub(crate) ';
+    td.areaName !== area.areaName && td.exported && areaEmitsAnyPub
+      ? 'pub '
+      : rsWireItemExported(wireOnly, pubOnlyActive, areaHasPub, td.exported, true)
+        ? 'pub '
+        : 'pub(crate) ';
 
   const typesLines: string[] = [];
   for (const td of orderedTypes) {

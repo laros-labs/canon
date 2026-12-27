@@ -186,7 +186,11 @@ fn main() {
     // 5. canon_cli rules (resolve_target_name, codegen_output_dir, check_exit_code, fmt_exit_code, diff_exit_code, feature_selection_valid, witness_cache_cli_mode)
     for m in 0..16u8 {
         let (a, b, c, d) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0);
-        lines.push(format!("rtn|{a}|{b}|{c}|{d}|{}", canon_cli::fn_resolve_target_name(a, b, c, d).as_wire_str()));
+        let rs = match canon_cli::fn_resolve_target_name(a, b, c, d) {
+            Ok(v) => format!("ok:{}", v.as_wire_str()),
+            Err(e) => format!("err:{}", e.as_wire_str()),
+        };
+        lines.push(format!("rtn|{a}|{b}|{c}|{d}|{rs}"));
     }
     for (id, ex, cfg) in [
         ("c1", Some("out"), Some("gen")),
@@ -344,7 +348,8 @@ fn main() {
       }
       for (let m = 0; m < 16; m++) {
         const [a, b, c, d] = [(m & 1) !== 0, (m & 2) !== 0, (m & 4) !== 0, (m & 8) !== 0];
-        expected.push(`rtn|${a}|${b}|${c}|${d}|${resolveTargetName(a, b, c, d)}`);
+        const r = resolveTargetName(a, b, c, d);
+        expected.push(`rtn|${a}|${b}|${c}|${d}|${r.ok ? `ok:${r.value}` : `err:${r.value}`}`);
       }
       for (const [id, ex, cfg] of [
         ['c1', 'out', 'gen'],
@@ -460,7 +465,8 @@ fn main() {
         '    lines.append(f"epu|{mid}|{b(canon_registry.emitted_paths_unique(ps))}")',
         'for m in range(16):',
         '    a, bb, c, d = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0)',
-        '    lines.append(f"rtn|{b(a)}|{b(bb)}|{b(c)}|{b(d)}|{canon_cli.resolve_target_name(a, bb, c, d)}")',
+        '    r = canon_cli.resolve_target_name(a, bb, c, d)',
+        '    lines.append(f"rtn|{b(a)}|{b(bb)}|{b(c)}|{b(d)}|ok:{r.value}" if r.ok else f"rtn|{b(a)}|{b(bb)}|{b(c)}|{b(d)}|err:{r.value}")',
         'for cid, ex, cfg in [("c1", "out", "gen"), ("c2", None, "gen"), ("c3", None, None)]:',
         '    lines.append(f"cod|{cid}|{canon_cli.codegen_output_dir(ex, cfg)}")',
         'for rv in [False, True]:',

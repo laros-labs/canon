@@ -41,6 +41,7 @@ export interface EnumBranchAllowRule {
   readonly enum: string;
   readonly area?: string;
   readonly folders: readonly string[];
+  readonly areas?: readonly string[];
   readonly except: readonly string[];
 }
 
@@ -124,7 +125,7 @@ const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders', 'except']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns', 'except']);
 const ALLOWED_REQUIRE_EXT_KEYS = new Set(['folders', 'extensions', 'except']);
 const ALLOWED_FORBID_IMPORTS_KEYS = new Set(['folders', 'targets', 'packages', 'except']);
-const ALLOWED_ENUM_BRANCH_KEYS = new Set(['enum', 'area', 'folders', 'except']);
+const ALLOWED_ENUM_BRANCH_KEYS = new Set(['enum', 'area', 'folders', 'areas', 'except']);
 const ALLOWED_ALLOW_IMPORTS_KEYS = new Set(['folders', 'local_only', 'allow_packages', 'allow_dynamic', 'except']);
 const ALLOWED_NO_CYCLES_KEYS = new Set(['folders', 'except']);
 const ALLOWED_BARREL_KEYS = new Set(['file', 'folders', 'except']);
@@ -237,11 +238,15 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
       const area = readTomlScalar(ruleT.area, `${p}.area`, 'opt_string');
       if (area !== undefined && area.trim() === '') throw new CanonConfigError(`${p}.area must not be empty`);
       const folders = asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []);
-      if (folders.length === 0) throw new CanonConfigError(`${p}.folders must not be empty`);
+      const areas = ruleT.areas !== undefined ? asNonEmptyStringArray(ruleT.areas, `${p}.areas`, []) : undefined;
+      if (folders.length === 0 && (areas === undefined || areas.length === 0)) {
+        throw new CanonConfigError(`${p} requires non-empty "folders" or "areas"`);
+      }
       return {
         enum: enumName,
         ...(area !== undefined ? { area } : {}),
         folders,
+        ...(areas !== undefined ? { areas } : {}),
         except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
       };
     }),

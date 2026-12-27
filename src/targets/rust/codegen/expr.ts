@@ -5,7 +5,7 @@
 import { callableKey, typeKey } from '../../../core/ir/name-tables.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
-import { escapeRustIdent, nextTmp, rsPascalName, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
+import { escapeRustIdent, nextTmp, rsLookupVariantName, rsPascalName, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
 import { emitRustBuiltinCall } from './expr-builtins.ts';
 import { emitRustCollectionExpr, emitRustExtendedBuiltin, emitRustFieldAccess } from './expr-collections.ts';
 import { emitRustV09Expr } from './expr-v09.ts';
@@ -28,6 +28,8 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
       return `${rsStrLit(expr.value)}.to_string()`;
     case 'none':
       return 'None';
+    case 'unit':
+      return '()';
     case 'local': {
       const bound = ctx.vars.get(expr.name);
       return bound ? bound : escapeRustIdent(expr.name);
@@ -35,38 +37,45 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
     case 'self':
       return 'self_';
     case 'state_field':
-      return `_state.${rsSnakeName(expr.field)}`;
+      return `${ctx.stateVar ?? '_state'}.${rsSnakeName(expr.field)}`;
     case 'paren':
       return `(${emitRustExpr(expr.inner, ctx)})`;
     case 'labeled':
       return emitRustExpr(expr.expr, ctx);
     case 'ctor_ref': {
       const ty = unwrapType(expr.type);
-      const area = ty.kind === 'enum' || ty.kind === 'subset' || ty.kind === 'lattice' || ty.kind === 'union' ? ty.area : ctx.areaName;
-      const tName = expr.typeName || (ty.kind === 'enum' || ty.kind === 'subset' || ty.kind === 'lattice' || ty.kind === 'union' ? ty.name : '');
+      const area = ty.kind === 'subset' ? ty.parentEnum.area : ty.kind === 'enum' || ty.kind === 'lattice' || ty.kind === 'union' ? ty.area : ctx.areaName;
+      const tName =
+        ty.kind === 'subset'
+          ? ty.parentEnum.name
+          : expr.typeName || (ty.kind === 'enum' || ty.kind === 'lattice' || ty.kind === 'union' ? ty.name : '');
       const rsEnum = ctx.rsNameByKey.get(typeKey(area, tName)) ?? rsPascalName(tName);
-      return `${rsEnum}::${rsPascalName(expr.memberOrVariant)}`;
+      return `${rsEnum}::${rsLookupVariantName(ctx, area, tName, expr.memberOrVariant)}`;
     }
     case 'tuple_lit': {
       if (expr.elements.length === 0) return '()';
-      const els = expr.elements.map(e => emitRustExpr(e, ctx));
+      const els = expr.elements.map(e => {
+        const val = emitRustExpr(e, ctx);
+        return e.kind === 'local' ? `${val}.clone()` : val;
+      });
       return expr.elements.length === 1 ? `(${els[0]},)` : `(${els.join(', ')})`;
     }
     case 'list_lit':
-      return `vec![${expr.elements.map(e => emitRustExpr(e, ctx)).join(', ')}]`;
+      return `vec![${expr.elements.map(e => { const val = emitRustExpr(e, ctx); return e.kind === 'local' ? `${val}.clone()` : val; }).join(', ')}]`;
     case 'set_lit': {
       if (expr.elements.length === 0) return 'BTreeSet::new()';
       const tmp = nextTmp(ctx, '_set');
-      const ins = expr.elements.map(e => `${tmp}.insert(${emitRustExpr(e, ctx)});`).join(' ');
+      const ins = expr.elements.map(e => { const val = emitRustExpr(e, ctx); return `${tmp}.insert(${e.kind === 'local' ? `${val}.clone()` : val});`; }).join(' ');
       return `{ let mut ${tmp} = BTreeSet::new(); ${ins} ${tmp} }`;
     }
     case 'map_of': {
       if (expr.entries.length === 0) return 'BTreeMap::new()';
-      const tmp = nextTmp(ctx, '_map');
-      const ins = expr.entries
-        .map(en => `${tmp}.insert(${emitRustExpr(en.key, ctx)}, ${emitRustExpr(en.value, ctx)});`)
-        .join(' ');
-      return `{ let mut ${tmp} = BTreeMap::new(); ${ins} ${tmp} }`;
+      const pairs = expr.entries.map(en => {
+        const k = emitRustExpr(en.key, ctx);
+        const v = emitRustExpr(en.value, ctx);
+        return `(${en.key.kind === 'local' ? `${k}.clone()` : k}, ${en.value.kind === 'local' ? `${v}.clone()` : v})`;
+      });
+      return `BTreeMap::from([${pairs.join(', ')}])`;
     }
     case 'field':
       return emitRustFieldAccess(expr.target, expr.field, emitRustExpr, ctx);
@@ -87,8 +96,12 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
       return `${rsRec} { ${fields.join(', ')} }`;
     }
     case 'record_update': {
-      const base = emitRustExpr(expr.target, ctx);
-      const fields = expr.fields.map(f => `${rsSnakeName(f.name)}: ${emitRustExpr(f.value, ctx)}`);
+      const rawBase = emitRustExpr(expr.target, ctx);
+      const base = expr.target.kind === 'local' ? `${rawBase}.clone()` : rawBase;
+      const fields = expr.fields.map(f => {
+        const val = emitRustExpr(f.value, ctx);
+        return `${rsSnakeName(f.name)}: ${f.value.kind === 'local' ? `${val}.clone()` : val}`;
+      });
       const ty = unwrapType(expr.type);
       const area = ty.kind === 'record' ? ty.area ?? ctx.areaName : ctx.areaName;
       const tName = ty.kind === 'record' ? ty.name ?? '' : '';
@@ -150,9 +163,12 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
           const rt = unwrapType(expr.right.type);
           if (expr.right.kind === 'type_ref' && rt.kind === 'subset') {
             const pEnum = ctx.rsNameByKey.get(typeKey(rt.parentEnum.area, rt.parentEnum.name)) ?? rsPascalName(rt.parentEnum.name);
-            const alts = rt.members.map(m => `${pEnum}::${rsPascalName(m)}`).join(' | ');
+            const alts = rt.members.map(m => `${pEnum}::${rsLookupVariantName(ctx, rt.parentEnum.area, rt.parentEnum.name, m)}`).join(' | ');
             const pred = alts.length > 0 ? `matches!(${l}, ${alts})` : 'false';
             return expr.op === 'in' ? pred : `(!${pred})`;
+          }
+          if (rt.kind === 'map') {
+            return expr.op === 'in' ? `${r}.contains_key(&${l})` : `(!${r}.contains_key(&${l}))`;
           }
           return expr.op === 'in' ? `${r}.contains(&${l})` : `(!${r}.contains(&${l}))`;
         }
@@ -170,7 +186,8 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
       return `if ${emitRustExpr(expr.cond, ctx)} { ${emitRustExpr(expr.thenExpr, ctx)} } else { ${emitRustExpr(expr.elseExpr, ctx)} }`;
     case 'let': {
       const name = escapeRustIdent(expr.name);
-      const val = emitRustExpr(expr.value, ctx);
+      const rawVal = emitRustExpr(expr.value, ctx);
+      const val = expr.value.kind === 'local' ? `${rawVal}.clone()` : rawVal;
       const prev = ctx.vars.get(expr.name);
       ctx.vars.set(expr.name, name);
       const body = emitRustExpr(expr.body, ctx);
@@ -192,8 +209,9 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
           if (prev === undefined) ctx.vars.delete(b);
           else ctx.vars.set(b, prev);
         }
+        const unboxStmts = (compiled.unboxBindings ?? []).map(u => `let ${u.name} = (*${u.tmp}).clone();`).join(' ');
         const guard = compiled.guard ? ` if ${compiled.guard}` : '';
-        return `${compiled.pattern}${guard} => ${body},`;
+        return `${compiled.pattern}${guard} => { ${unboxStmts} ${body} },`;
       });
       return `match ${scrut} { ${arms.join(' ')} }`;
     }
@@ -213,7 +231,7 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
         const uArea = target.area ?? ctx.areaName;
         const uName = target.typeName ?? '';
         const rsUnion = ctx.rsNameByKey.get(typeKey(uArea, uName)) ?? rsPascalName(uName);
-        const rv = rsPascalName(target.name);
+        const rv = rsLookupVariantName(ctx, uArea, uName, target.name);
         if (expr.args.length === 0) return `${rsUnion}::${rv}`;
         const args = expr.args.map(a => emitRustExpr(a, ctx));
         const resTy = unwrapType(expr.type);
@@ -231,7 +249,10 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
         const val = emitRustExpr(a, ctx);
         return a.kind === 'local' ? `${val}.clone()` : val;
       });
-      if (target.isStateReader) args.unshift('_state');
+      if (target.isStateReader) {
+        const sv = ctx.stateVar ?? '_state';
+        args.unshift(ctx.stateIsRef === false ? `&${sv}` : sv);
+      }
       return `${fnName}(${args.join(', ')})`;
     }
     default: {

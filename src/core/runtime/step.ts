@@ -67,6 +67,7 @@ function collectIrEffects(
       case 'if': {
         const cond = evalIrExpr(eff.condition, effectEnv, irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
         if (cond.kind !== 'bool') return { ok: false, code: 'eval_error', message: 'Effect if condition must be Bool.' };
+        hooks.onTraceHit?.(`eff_if:${eff.span.start.line}:${eff.span.start.col}:${cond.value ? 'T' : 'F'}`);
         const sub = collectIrEffects(
           cond.value ? eff.thenEffects : (eff.elseEffects ?? []),
           effectEnv,
@@ -98,6 +99,7 @@ function collectIrEffects(
       case 'for_each': {
         if (unwrapType(eff.entityType).kind !== 'entity')
           return { ok: false, code: 'eval_error', message: 'for each requires entity domain.' };
+        let hit = 0;
         for (const h of hooks.instancesOf(eff.entityName, eff.entityArea)) {
           const loopEnv = new Map(effectEnv);
           loopEnv.set(eff.item, h);
@@ -106,9 +108,11 @@ function collectIrEffects(
             if (keep.kind !== 'bool') return { ok: false, code: 'eval_error', message: 'for each where must be Bool.' };
             if (!keep.value) continue;
           }
+          hit += 1;
           const sub = collectIrEffects(eff.effects, loopEnv, irArea, area, program, hooks, stateWrites, entityWrites, destroys);
           if (!sub.ok) return sub;
         }
+        hooks.onTraceHit?.(`eff_for:${eff.span.start.line}:${eff.span.start.col}:${hit === 0 ? '0' : hit === 1 ? '1' : '2+'}`);
         break;
       }
       case 'for_each_in': {
@@ -116,6 +120,9 @@ function collectIrEffects(
         if (iterVal.kind !== 'list' && iterVal.kind !== 'set') {
           return { ok: false, code: 'eval_error', message: `for each ... in expects List or Set, got ${iterVal.kind}.` };
         }
+        hooks.onTraceHit?.(
+          `eff_for_in:${eff.span.start.line}:${eff.span.start.col}:${iterVal.elements.length === 0 ? '0' : iterVal.elements.length === 1 ? '1' : '2+'}`,
+        );
         for (const el of iterVal.elements) {
           const loopEnv = new Map(effectEnv);
           loopEnv.set(eff.item, el);
@@ -152,6 +159,7 @@ export function runRuntimeAction(
   program: ProgramEnv,
   witnesses?: ReadonlyMap<string, CanonValue>,
   callExternalFn?: StateReaderHooks['callExternalFn'],
+  onTraceHit?: StateReaderHooks['onTraceHit'],
 ): RuntimeStepResult {
   const irArea = getOrLowerArea(area, program);
   const irAction = irArea.actions.find(a => a.name === actionEntry.name);
@@ -166,7 +174,7 @@ export function runRuntimeAction(
     };
   }
 
-  const hooksPre = makeStateReaderHooks(preState, area, undefined, callExternalFn);
+  const hooksPre = makeStateReaderHooks(preState, area, undefined, callExternalFn, undefined, onTraceHit);
   const paramEnv = new Map<string, CanonValue>();
   for (let i = 0; i < irAction.params.length; i++) {
     const p = irAction.params[i]!;
@@ -211,7 +219,7 @@ export function runRuntimeAction(
       seqAllocations.set(fieldName, count + 1);
       return { kind: 'int', value: baseVal.value + BigInt(count) };
     };
-    const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind, callExternalFn, nextSeq);
+    const hooksWithTentative = makeStateReaderHooks(preState, area, tentativeByKind, callExternalFn, nextSeq, onTraceHit);
 
     const peOutcome = runRuntimePreEffects(
       irAction.preEffects,
@@ -292,7 +300,7 @@ export function runRuntimeAction(
     if (!postValid.ok) return { status: 'error', code: 'E407', message: postValid.message };
 
     // Step 5 — Return (evaluated over pre-state S + step bindings, with next(...) over post-state S')
-    const hooksPost = makeStateReaderHooks(nextState, area, undefined, callExternalFn);
+    const hooksPost = makeStateReaderHooks(nextState, area, undefined, callExternalFn, undefined, onTraceHit);
     const retVal =
       irAction.returnExpr !== undefined
         ? evalActionReturnExpr(irAction.returnExpr, stepEnv, irArea, area, program, hooksWithTentative, hooksPost, irAction.returnType)

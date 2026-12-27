@@ -25,51 +25,31 @@ function emitBatchEntityMethods(ent: StoreEntityPlan): string[] {
     '    }',
     '',
     `    pub fn list_${ent.snake}_canonical(&self) -> Vec<${ent.pascal}Row> {`,
-    `        self.staged_${ent.snake}.values().cloned().collect()`,
+    `        let mut rows: Vec<${ent.pascal}Row> = self.staged_${ent.snake}.values().cloned().collect();`,
+    '        rows.sort_by(|a, b| _parse_handle_key(&a.handle).cmp(&_parse_handle_key(&b.handle)));',
+    '        rows',
     '    }',
     '',
     `    pub fn for_each_${ent.snake}<F>(&self, mut f: F) -> StoreResult<()>`,
     `    where F: FnMut(&${ent.pascal}Row) -> StoreResult<()> {`,
-    `        for row in self.staged_${ent.snake}.values() {`,
-    '            f(row)?;',
+    `        for row in self.list_${ent.snake}_canonical() {`,
+    '            f(&row)?;',
     '        }',
     '        Ok(())',
     '    }',
     '',
   ];
 
-  // create_*: enforces primary-key & unique-key checks, handles destroy+create transfer cleanly
-  lines.push(`    pub fn create_${ent.snake}(&mut self, mut row: ${ent.pascal}Row) -> StoreResult<String> {`);
-  if (ent.keyField !== undefined) {
-    const keyRs = rsIdent(ent.keyField);
-    lines.push(
-      `        if self.staged_${ent.snake}.values().any(|r| r.${keyRs} == row.${keyRs}) {`,
-      `            return Err(StoreError::DuplicateKey {`,
-      `                entity: String::from(${JSON.stringify(ent.name)}),`,
-      `                key: format!("{:?}", row.${keyRs}),`,
-      '            });',
-      '        }',
-    );
-  }
-  for (const idx of ent.indexes) {
-    if (idx.kind === 'unique' && idx.fields.length === 1) {
-      const f = ent.fields.find(x => x.name === idx.fields[0]);
-      if (f) {
-        lines.push(
-          `        if self.staged_${ent.snake}.values().any(|r| r.${f.rsName} == row.${f.rsName}) {`,
-          `            return Err(StoreError::DuplicateUnique {`,
-          `                entity: String::from(${JSON.stringify(ent.name)}),`,
-          `                index: String::from(${JSON.stringify(idx.name)}),`,
-          `                key: format!("{:?}", row.${f.rsName}),`,
-          '            });',
-          '        }',
-        );
-      }
-    }
-  }
+  // create_*: only checks explicit pre-populated duplicate handles; PK & unique checks run on post-state in commit_tx (Gate #3).
   lines.push(
+    `    pub fn create_${ent.snake}(&mut self, mut row: ${ent.pascal}Row) -> StoreResult<String> {`,
     '        if row.handle.is_empty() {',
     `            row.handle = self.next_${ent.snake}_handle();`,
+    `        } else if self.staged_${ent.snake}.contains_key(&row.handle) {`,
+    '            return Err(StoreError::DuplicateKey {',
+    `                entity: String::from(${JSON.stringify(ent.name)}),`,
+    '                key: row.handle.clone(),',
+    '            });',
     '        }',
     '        let handle = row.handle.clone();',
     `        self.created_${ent.snake}.insert(handle.clone());`,
@@ -123,7 +103,19 @@ function emitBatchEntityMethods(ent: StoreEntityPlan): string[] {
 
 /** Emits `<AreaPascal>StoreBatch` impl + `InMemory<AreaPascal>Store`. */
 export function emitInMemoryStore(plan: StoreAreaPlan): string[] {
-  const lines: string[] = [
+  const lines: string[] = [];
+  if (plan.entities.length > 0) {
+    lines.push(
+      'fn _parse_handle_key(h: &str) -> (&str, u64) {',
+      "    match h.rsplit_once('#') {",
+      '        Some((prefix, id)) => (prefix, id.parse::<u64>().unwrap_or(u64::MAX)),',
+      '        None => (h, u64::MAX),',
+      '    }',
+      '}',
+      '',
+    );
+  }
+  lines.push(
     `impl ${plan.pascal}StoreBatch {`,
     '    pub fn next_seq(&mut self) -> u64 {',
     '        self.staged_seq += 1;',
@@ -134,7 +126,7 @@ export function emitInMemoryStore(plan: StoreAreaPlan): string[] {
     '        &self.snapshot_state',
     '    }',
     '',
-  ];
+  );
 
   for (const sf of plan.stateFields) {
     lines.push(
@@ -219,7 +211,9 @@ export function emitInMemoryStore(plan: StoreAreaPlan): string[] {
       `        self.${ent.snake}.get(handle).cloned()`,
       '    }',
       `    fn list_${ent.snake}(&self) -> Vec<${ent.pascal}Row> {`,
-      `        self.${ent.snake}.values().cloned().collect()`,
+      `        let mut rows: Vec<${ent.pascal}Row> = self.${ent.snake}.values().cloned().collect();`,
+      '        rows.sort_by(|a, b| _parse_handle_key(&a.handle).cmp(&_parse_handle_key(&b.handle)));',
+      '        rows',
       '    }',
     );
     if (ent.keyField !== undefined) {
@@ -282,6 +276,55 @@ export function emitInMemoryStore(plan: StoreAreaPlan): string[] {
     '        if !self.tx_open {',
     '            return Err(StoreError::TxNotOpen);',
     '        }',
+    ...plan.entities.flatMap(ent => {
+      const checks: string[] = [];
+      if (ent.keyField !== undefined) {
+        const keyRs = rsIdent(ent.keyField);
+        checks.push(
+          '        {',
+          '            let mut _seen = BTreeSet::new();',
+          `            for _r in batch.staged_${ent.snake}.values() {`,
+          `                let _k = format!("{:?}", _r.${keyRs});`,
+          '                if !_seen.insert(_k.clone()) {',
+          '                    self.tx_open = false;',
+          '                    return Err(StoreError::DuplicateKey {',
+          `                        entity: String::from(${JSON.stringify(ent.name)}),`,
+          '                        key: _k,',
+          '                    });',
+          '                }',
+          '            }',
+          '        }',
+        );
+      }
+      for (const idx of ent.indexes) {
+        if (idx.kind === 'unique' && idx.fields.length >= 1) {
+          const fs = idx.fields.map(fn => ent.fields.find(x => x.name === fn)).filter(x => x !== undefined);
+          if (fs.length === idx.fields.length) {
+            const keyExpr =
+              fs.length === 1
+                ? `format!("{:?}", _r.${fs[0]!.rsName})`
+                : `format!("{:?}", (${fs.map(f => `&_r.${f.rsName}`).join(', ')}))`;
+            checks.push(
+              '        {',
+              '            let mut _seen = BTreeSet::new();',
+              `            for _r in batch.staged_${ent.snake}.values() {`,
+              `                let _k = ${keyExpr};`,
+              '                if !_seen.insert(_k.clone()) {',
+              '                    self.tx_open = false;',
+              '                    return Err(StoreError::DuplicateUnique {',
+              `                        entity: String::from(${JSON.stringify(ent.name)}),`,
+              `                        index: String::from(${JSON.stringify(idx.name)}),`,
+              '                        key: _k,',
+              '                    });',
+              '                }',
+              '            }',
+              '        }',
+            );
+          }
+        }
+      }
+      return checks;
+    }),
     '        self.state = batch.staged_state;',
     '        self.seq = batch.staged_seq;',
     ...plan.entities.map(ent => `        self.${ent.snake} = batch.staged_${ent.snake};`),

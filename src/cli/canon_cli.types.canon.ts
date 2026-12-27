@@ -10,10 +10,10 @@ export const CLI_EXIT_CODE_MEMBERS: readonly ["exit_ok", "exit_spec_failure", "e
 export function decodeCliExitCode(raw: unknown): DecodeResult<CliExitCode> { return _runDecoder(_dec_CliExitCode, raw); }
 export function assertCliExitCode(raw: unknown): CliExitCode { return _runAsserter("CliExitCode", decodeCliExitCode, raw); }
 
-export type TargetNameResolution = "res_ts" | "res_python" | "res_rust" | "res_rejected_legacy" | "res_unknown";
-export const TARGET_NAME_RESOLUTION_MEMBERS: readonly ["res_ts", "res_python", "res_rust", "res_rejected_legacy", "res_unknown"] = /* @__PURE__ */ Object.freeze(["res_ts", "res_python", "res_rust", "res_rejected_legacy", "res_unknown"] as const);
-export function decodeTargetNameResolution(raw: unknown): DecodeResult<TargetNameResolution> { return _runDecoder(_dec_TargetNameResolution, raw); }
-export function assertTargetNameResolution(raw: unknown): TargetNameResolution { return _runAsserter("TargetNameResolution", decodeTargetNameResolution, raw); }
+export type TargetNameError = "res_rejected_legacy" | "res_unknown";
+export const TARGET_NAME_ERROR_MEMBERS: readonly ["res_rejected_legacy", "res_unknown"] = /* @__PURE__ */ Object.freeze(["res_rejected_legacy", "res_unknown"] as const);
+export function decodeTargetNameError(raw: unknown): DecodeResult<TargetNameError> { return _runDecoder(_dec_TargetNameError, raw); }
+export function assertTargetNameError(raw: unknown): TargetNameError { return _runAsserter("TargetNameError", decodeTargetNameError, raw); }
 
 export type LegacyTargetName = "leg_ts_app" | "leg_ts_zod" | "leg_ts_store" | "leg_python_app" | "leg_py_app" | "leg_py_pydantic" | "leg_py_store";
 export const LEGACY_TARGET_NAME_MEMBERS: readonly ["leg_ts_app", "leg_ts_zod", "leg_ts_store", "leg_python_app", "leg_py_app", "leg_py_pydantic", "leg_py_store"] = /* @__PURE__ */ Object.freeze(["leg_ts_app", "leg_ts_zod", "leg_ts_store", "leg_python_app", "leg_py_app", "leg_py_pydantic", "leg_py_store"] as const);
@@ -53,7 +53,7 @@ export function assertCodegenCustomEmitterVerdict(raw: unknown): CodegenCustomEm
 
 
 type _O_CliExitCode = "exit_ok" | "exit_spec_failure" | "exit_usage_or_block";
-type _O_TargetNameResolution = "res_ts" | "res_python" | "res_rust" | "res_rejected_legacy" | "res_unknown";
+export type _O_TargetNameError = "res_rejected_legacy" | "res_unknown";
 type _O_LegacyTargetName = "leg_ts_app" | "leg_ts_zod" | "leg_ts_store" | "leg_python_app" | "leg_py_app" | "leg_py_pydantic" | "leg_py_store";
 type _O_DepSourceResolution = "dep_res_manifest_specs_dir" | "dep_res_override_specs_dir" | "dep_res_default_specs_dir" | "dep_res_reject_cycle" | "dep_res_reject_not_found" | "dep_res_reject_missing_specs_dir";
 type _O_InheritedDepWinner = "dep_win_none" | "dep_win_root" | "dep_win_member";
@@ -63,8 +63,8 @@ type _O_CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_
 type _O_CodegenCustomEmitterVerdict = "custom_emitter_skip" | "custom_emitter_warn_w524";
 const _mapTo_CliExitCode: Readonly<Record<string, _O_CliExitCode>> = { exit_ok: "exit_ok", exit_spec_failure: "exit_spec_failure", exit_usage_or_block: "exit_usage_or_block" };
 function _dec_CliExitCode(raw: unknown, path: string, errs: DecodeError[]): CliExitCode { return _dEnum(raw, path, errs, _mapTo_CliExitCode, CLI_EXIT_CODE_MEMBERS, "CliExitCode") as CliExitCode; }
-const _mapTo_TargetNameResolution: Readonly<Record<string, _O_TargetNameResolution>> = { res_ts: "res_ts", res_python: "res_python", res_rust: "res_rust", res_rejected_legacy: "res_rejected_legacy", res_unknown: "res_unknown" };
-function _dec_TargetNameResolution(raw: unknown, path: string, errs: DecodeError[]): TargetNameResolution { return _dEnum(raw, path, errs, _mapTo_TargetNameResolution, TARGET_NAME_RESOLUTION_MEMBERS, "TargetNameResolution") as TargetNameResolution; }
+const _mapTo_TargetNameError: Readonly<Record<string, _O_TargetNameError>> = { res_rejected_legacy: "res_rejected_legacy", res_unknown: "res_unknown" };
+function _dec_TargetNameError(raw: unknown, path: string, errs: DecodeError[]): TargetNameError { return _dEnum(raw, path, errs, _mapTo_TargetNameError, TARGET_NAME_ERROR_MEMBERS, "TargetNameError") as TargetNameError; }
 const _mapTo_LegacyTargetName: Readonly<Record<string, _O_LegacyTargetName>> = { leg_ts_app: "leg_ts_app", leg_ts_zod: "leg_ts_zod", leg_ts_store: "leg_ts_store", leg_python_app: "leg_python_app", leg_py_app: "leg_py_app", leg_py_pydantic: "leg_py_pydantic", leg_py_store: "leg_py_store" };
 function _dec_LegacyTargetName(raw: unknown, path: string, errs: DecodeError[]): LegacyTargetName { return _dEnum(raw, path, errs, _mapTo_LegacyTargetName, LEGACY_TARGET_NAME_MEMBERS, "LegacyTargetName") as LegacyTargetName; }
 const _mapTo_DepSourceResolution: Readonly<Record<string, _O_DepSourceResolution>> = { dep_res_manifest_specs_dir: "dep_res_manifest_specs_dir", dep_res_override_specs_dir: "dep_res_override_specs_dir", dep_res_default_specs_dir: "dep_res_default_specs_dir", dep_res_reject_cycle: "dep_res_reject_cycle", dep_res_reject_not_found: "dep_res_reject_not_found", dep_res_reject_missing_specs_dir: "dep_res_reject_missing_specs_dir" };

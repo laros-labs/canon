@@ -8,7 +8,7 @@
 
 import type { TargetFamily, TargetFeature } from '../core/canon_core.types.canon.ts';
 import { featureSelectionValid, resolveTargetName } from './canon_cli.rules.canon.ts';
-import type { LegacyTargetName, TargetNameResolution } from './canon_cli.types.canon.ts';
+import type { LegacyTargetName, TargetNameError } from './canon_cli.types.canon.ts';
 
 export interface LegacyMigrationHint {
   readonly target: 'ts' | 'python' | 'rust';
@@ -96,11 +96,11 @@ export type ResolvedCliTarget =
   | {
       readonly ok: true;
       readonly id: 'ts' | 'python' | 'rust';
-      readonly resolution: Extract<TargetNameResolution, 'res_ts' | 'res_python' | 'res_rust'>;
+      readonly resolution: 'res_ts' | 'res_python' | 'res_rust';
     }
   | {
       readonly ok: false;
-      readonly resolution: Extract<TargetNameResolution, 'res_rejected_legacy' | 'res_unknown'>;
+      readonly resolution: TargetNameError;
       readonly error: string;
     };
 
@@ -112,15 +112,17 @@ export function resolveCliCodegenTarget(rawTarget: string): ResolvedCliTarget {
   const isPython = lower === 'python' || lower === 'py';
   const isRust = lower === 'rust' || lower === 'rs';
   const legacyHint = Object.hasOwn(LEGACY_NAME_TO_HINT, lower) ? LEGACY_NAME_TO_HINT[lower] : undefined;
-  const resolution = resolveTargetName(isTs, isPython, isRust, legacyHint !== undefined);
+  const res = resolveTargetName(isTs, isPython, isRust, legacyHint !== undefined);
 
-  if (resolution === 'res_ts') return { ok: true, id: 'ts', resolution };
-  if (resolution === 'res_python') return { ok: true, id: 'python', resolution };
-  if (resolution === 'res_rust') return { ok: true, id: 'rust', resolution };
-  if (resolution === 'res_rejected_legacy' && legacyHint !== undefined) {
+  if (res.ok) {
+    if (res.value === 'fam_ts') return { ok: true, id: 'ts', resolution: 'res_ts' };
+    if (res.value === 'fam_python') return { ok: true, id: 'python', resolution: 'res_python' };
+    return { ok: true, id: 'rust', resolution: 'res_rust' };
+  }
+  if (res.value === 'res_rejected_legacy' && legacyHint !== undefined) {
     return {
       ok: false,
-      resolution,
+      resolution: 'res_rejected_legacy',
       error: `Legacy target "${clean}" is no longer supported. Use --target ${legacyHint.target} --features ${legacyHint.feature} instead.`,
     };
   }

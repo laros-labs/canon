@@ -1,10 +1,12 @@
-import { makeDiagnostic, type Diagnostic } from './diagnostics.ts';
+import { makeDiagnostic, type Diagnostic, type DiagnosticCode } from './diagnostics.ts';
 import { compareCodePoints } from './tokens.ts';
 import { ratchetCloneGroupVerdict, ratchetLineLimitVerdict } from './canon_guardrails.rules.canon.ts';
 
 /** Complete exact-clone member lists attached to `W515` diagnostics by emitters (line-number-independent). */
 const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
 const CONTRACT_RATCHET_KEY = new WeakMap<Diagnostic, string>();
+const SPEC_HYGIENE_RATCHET_KEY = new WeakMap<Diagnostic, string>();
+const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set(['W528', 'W529', 'W530', 'W531', 'W532', 'W533']);
 
 /** Attaches the complete member list (`file::name` keys) to a `W515` clone diagnostic. */
 export function attachCloneMembers(diag: Diagnostic, members: readonly string[]): Diagnostic {
@@ -28,11 +30,40 @@ export function getContractRatchetKey(diag: Diagnostic): string | undefined {
   return CONTRACT_RATCHET_KEY.get(diag);
 }
 
+/** Attaches a line-number-independent ratchet key to a `W528`–`W533` diagnostic. */
+export function attachSpecHygieneRatchetKey(diag: Diagnostic, key: string): Diagnostic {
+  SPEC_HYGIENE_RATCHET_KEY.set(diag, key);
+  return diag;
+}
+
+/** Returns the attached ratchet key for a `W528`–`W533` diagnostic, if any. */
+export function getSpecHygieneRatchetKey(diag: Diagnostic): string | undefined {
+  return SPEC_HYGIENE_RATCHET_KEY.get(diag);
+}
+
+/** Promotes any warning diagnostic whose code appears in `deny` to `severity: 'error'`. */
+export function applyHygieneDenyList(diags: readonly Diagnostic[], deny: readonly string[] | undefined): Diagnostic[] {
+  if (deny === undefined || deny.length === 0) return [...diags];
+  const denySet = new Set(deny);
+  return diags.map(d => {
+    if (d.severity !== 'warning' || !denySet.has(d.code)) return d;
+    const promoted: Diagnostic = { ...d, severity: 'error' };
+    const members = CLONE_MEMBERS.get(d);
+    if (members !== undefined) CLONE_MEMBERS.set(promoted, members);
+    const ck = CONTRACT_RATCHET_KEY.get(d);
+    if (ck !== undefined) CONTRACT_RATCHET_KEY.set(promoted, ck);
+    const sk = SPEC_HYGIENE_RATCHET_KEY.get(d);
+    if (sk !== undefined) SPEC_HYGIENE_RATCHET_KEY.set(promoted, sk);
+    return promoted;
+  });
+}
+
 export interface HygieneRatchetBaseline {
   readonly version: 1;
   readonly line_budgets: Readonly<Record<string, number>>;
   readonly clones: readonly string[];
   readonly contract_clones?: readonly string[];
+  readonly spec_hygiene?: readonly string[];
 }
 
 export interface RatchetApplyResult {
@@ -82,6 +113,7 @@ export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]
   const budgets: Record<string, number> = {};
   const cloneSet = new Set<string>();
   const contractCloneSet = new Set<string>();
+  const specHygieneSet = new Set<string>();
 
   for (const d of diags) {
     if (d.code === 'W514') {
@@ -93,6 +125,8 @@ export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]
       cloneSet.add(cloneRatchetKey(d));
     } else if (d.code === 'W525' || d.code === 'W526') {
       contractCloneSet.add(getContractRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`);
+    } else if (SPEC_HYGIENE_CODES.has(d.code)) {
+      specHygieneSet.add(getSpecHygieneRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`);
     }
   }
 
@@ -101,11 +135,13 @@ export function buildRatchetBaselineFromDiagnostics(diags: readonly Diagnostic[]
     sortedBudgets[k] = budgets[k]!;
   }
   const sortedContracts = [...contractCloneSet].sort(compareCodePoints);
+  const sortedSpecHygiene = [...specHygieneSet].sort(compareCodePoints);
   return {
     version: 1,
     line_budgets: sortedBudgets,
     clones: [...cloneSet].sort(compareCodePoints),
     ...(sortedContracts.length > 0 ? { contract_clones: sortedContracts } : {}),
+    ...(sortedSpecHygiene.length > 0 ? { spec_hygiene: sortedSpecHygiene } : {}),
   };
 }
 
@@ -145,11 +181,15 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
   if (rec.contract_clones !== undefined && (!Array.isArray(rec.contract_clones) || rec.contract_clones.some(x => typeof x !== 'string'))) {
     throw new Error(`Invalid ratchet baseline "${label}": "contract_clones" must be a string array.`);
   }
+  if (rec.spec_hygiene !== undefined && (!Array.isArray(rec.spec_hygiene) || rec.spec_hygiene.some(x => typeof x !== 'string'))) {
+    throw new Error(`Invalid ratchet baseline "${label}": "spec_hygiene" must be a string array.`);
+  }
   return {
     version: 1,
     line_budgets: budgets,
     clones: [...(rec.clones as string[])],
     ...(rec.contract_clones !== undefined ? { contract_clones: [...(rec.contract_clones as string[])] } : {}),
+    ...(rec.spec_hygiene !== undefined ? { spec_hygiene: [...(rec.spec_hygiene as string[])] } : {}),
   };
 }
 
@@ -160,16 +200,22 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
 export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: HygieneRatchetBaseline): RatchetApplyResult {
   const baselineClones = new Set(baseline.clones);
   const baselineContractClones = new Set(baseline.contract_clones ?? []);
+  const baselineSpecHygiene = new Set(baseline.spec_hygiene ?? []);
   const out: Diagnostic[] = [];
   let regressions = 0;
   let improvements = 0;
   const seenW514Files = new Set<string>();
   const seenClones = new Set<string>();
   const seenContractClones = new Set<string>();
+  const seenSpecHygiene = new Set<string>();
 
   const parsedBaselineClones = baseline.clones.map(c => parseCloneRatchetKey(c));
 
   for (const d of diags) {
+    if (d.severity === 'error') {
+      out.push(d);
+      continue;
+    }
     if (d.code === 'W514') {
       seenW514Files.add(d.file);
       const count = parseLineCountFromW514(d.message);
@@ -274,6 +320,68 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
       continue;
     }
 
+    if (SPEC_HYGIENE_CODES.has(d.code)) {
+      const key = getSpecHygieneRatchetKey(d) ?? `${d.code}|${d.file}|${d.area ?? ''}`;
+      seenSpecHygiene.add(key);
+      if (baselineSpecHygiene.has(key)) {
+        out.push(d);
+        continue;
+      }
+      if (d.code === 'W531') {
+        const parts = key.split('|');
+        if (parts.length === 4) {
+          const prefix = `${parts[0]}|${parts[1]}|${parts[2]}|`;
+          const curMembers = parts[3]!.split(',').filter(Boolean);
+          const shrunkBase = [...baselineSpecHygiene].find(baseKey => {
+            if (!baseKey.startsWith(prefix)) return false;
+            const baseSet = new Set(baseKey.slice(prefix.length).split(',').filter(Boolean));
+            return curMembers.length > 0 && curMembers.length < baseSet.size && curMembers.every(m => baseSet.has(m));
+          });
+          if (shrunkBase !== undefined) {
+            seenSpecHygiene.add(shrunkBase);
+            improvements += 1;
+            const shrunkDiag = makeDiagnostic(d.code, d.file, d.span, d.message, {
+              severity: 'warning',
+              ...(d.area !== undefined ? { area: d.area } : {}),
+              ...(d.because !== undefined ? { because: d.because } : {}),
+              hint: 'Unfactored law group shrank compared to ratchet baseline; tighten via "--ratchet-update".',
+            });
+            out.push(attachSpecHygieneRatchetKey(shrunkDiag, key));
+            continue;
+          }
+        }
+      }
+      if (d.code === 'W530') {
+        const parts = key.split('|');
+        if (parts.length === 3 && parts[1]!.includes('::') && !parts[2]!.includes('::')) {
+          const prefix = `${parts[0]}|${parts[1]}|`;
+          const matchedBase = [...baselineSpecHygiene].find(
+            baseKey => baseKey.startsWith(prefix) && !baseKey.slice(prefix.length).includes('::'),
+          );
+          if (matchedBase !== undefined) {
+            seenSpecHygiene.add(matchedBase);
+            out.push(d);
+            continue;
+          }
+        }
+      }
+      regressions += 1;
+      const failedDiag = makeDiagnostic(
+        d.code,
+        d.file,
+        d.span,
+        `${d.message} [ratchet failure: new spec hygiene finding not in baseline]`,
+        {
+          severity: 'error',
+          ...(d.area !== undefined ? { area: d.area } : {}),
+          ...(d.because !== undefined ? { because: d.because } : {}),
+          ...(d.hint !== undefined ? { hint: d.hint } : {}),
+        },
+      );
+      out.push(attachSpecHygieneRatchetKey(failedDiag, key));
+      continue;
+    }
+
     out.push(d);
   }
 
@@ -285,6 +393,9 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
   }
   for (const c of baselineContractClones) {
     if (!seenContractClones.has(c)) improvements += 1;
+  }
+  for (const c of baselineSpecHygiene) {
+    if (!seenSpecHygiene.has(c)) improvements += 1;
   }
 
   return { diagnostics: out, regressions, improvements };

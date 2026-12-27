@@ -5,7 +5,9 @@
 import { callableKey } from '../../../core/ir/name-tables.ts';
 import type { IrQuery, IrRule } from '../../../core/ir/types.ts';
 import type { QueryToEmit, RuleToEmit } from '../../../core/ir/name-tables.ts';
-import { escapeRustIdent, rsSnakeName, rsVis, type RsCompileContext } from './context.ts';
+import { unwrapType } from '../../../core/types.ts';
+import { createSavedScope, emitRustPreEffects, restoreScope } from './actions-effects.ts';
+import { escapeRustIdent, rsSnakeName, rsStrLit, rsVis, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
 import { emitRustRuleBody } from './rules-cases.ts';
 import { rsType } from './types-state.ts';
@@ -86,11 +88,26 @@ export function emitRustQueries(
     const isPub = q.exportedName !== null;
     const fnName = escapeRustIdent(q.fnName);
     const { sig, savedVars, savedTypes } = emitParamList(ir.params, ctx, true, areaPascal);
-    const retTy = rsType(ir.returnType, ctx);
-    const body = ir.returnExpr ? emitRustExpr(ir.returnExpr, ctx) : '()';
-    restoreVars(ctx, savedVars, savedTypes);
+    const hasErr = unwrapType(ir.errorType).kind !== 'never';
+    const baseRet = rsType(ir.returnType, ctx);
+    const retTy = hasErr ? `Result<${baseRet}, ${rsType(ir.errorType, ctx)}>` : baseRet;
+    const qCtx: RsCompileContext = { ...ctx, stateVar: '_state', stateIsRef: true };
+    const scope = createSavedScope();
     lines.push(`${rsVis(ctx, isPub)}fn ${fnName}(${sig}) -> ${retTy} {`);
-    lines.push(`    ${body}`);
+    emitRustPreEffects(
+      lines,
+      ir.preEffects,
+      qCtx,
+      scope,
+      '    ',
+      '_state',
+      errExpr => `return Err(${errExpr});`,
+      () => `panic!(${rsStrLit(`choose domain empty in query "${ir.name}"`)});`,
+    );
+    const body = ir.returnExpr ? emitRustExpr(ir.returnExpr, qCtx) : '()';
+    restoreScope(ctx, scope);
+    restoreVars(ctx, savedVars, savedTypes);
+    lines.push(`    ${hasErr ? `Ok(${body})` : body}`);
     lines.push('}', '');
   }
 }

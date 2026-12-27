@@ -10,11 +10,117 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../../core/ir/temporal.ts';
 import type { IrArea, IrExpr, IrLaw } from '../../../core/ir/types.ts';
 import { analyzeLawAntecedent } from '../../../core/law-coverage.ts';
+import { typeKey } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { escapeRustIdent, type RsCompileContext } from './context.ts';
+import { escapeRustIdent, rsPascalName, rsStrLit, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
+import { rsVariantName } from './types-state.ts';
 
-function genExprForSemType(t: SemType, rngVar: string, depth = 0): string | null {
+function registerOracleEnum(
+  u: Extract<SemType, { kind: 'enum' | 'subset' | 'lattice' }>,
+  ctx: RsCompileContext,
+  program: ProgramEnv,
+  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }>,
+): { readonly rsName: string; readonly variantByMember: ReadonlyMap<string, string> } {
+  const area = u.kind === 'subset' ? u.parentEnum.area : u.area;
+  const name = u.kind === 'subset' ? u.parentEnum.name : u.name;
+  const key = typeKey(area, name);
+  let info = oracleEnums.get(key);
+  if (info === undefined) {
+    const parentSem = program.areas.get(area)?.types.get(name)?.semType;
+    const parentU = parentSem !== undefined ? unwrapType(parentSem) : u;
+    const allMembers =
+      parentU.kind === 'enum' || parentU.kind === 'lattice' ? parentU.members : u.members;
+    const rsName = ctx.rsNameByKey.get(key) ?? rsPascalName(name);
+    info = { rsName, members: allMembers };
+    oracleEnums.set(key, info);
+  }
+  const used = new Set<string>();
+  const variantByMember = new Map<string, string>();
+  for (const m of info.members) variantByMember.set(m, rsVariantName(m, used));
+  return { rsName: info.rsName, variantByMember };
+}
+
+function collectExprOracleEnums(
+  expr: IrExpr,
+  ctx: RsCompileContext,
+  program: ProgramEnv,
+  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }>,
+): void {
+  const checkType = (t: SemType | undefined) => {
+    if (t === undefined) return;
+    const u = unwrapType(t);
+    if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+      registerOracleEnum(u, ctx, program, oracleEnums);
+    }
+  };
+  checkType(expr.type);
+  switch (expr.kind) {
+    case 'ctor_ref':
+      checkType(expr.type);
+      break;
+    case 'paren':
+      collectExprOracleEnums(expr.inner, ctx, program, oracleEnums);
+      break;
+    case 'labeled':
+      collectExprOracleEnums(expr.expr, ctx, program, oracleEnums);
+      break;
+    case 'unary':
+      collectExprOracleEnums(expr.operand, ctx, program, oracleEnums);
+      break;
+    case 'binary':
+      collectExprOracleEnums(expr.left, ctx, program, oracleEnums);
+      collectExprOracleEnums(expr.right, ctx, program, oracleEnums);
+      break;
+    case 'if':
+      collectExprOracleEnums(expr.cond, ctx, program, oracleEnums);
+      collectExprOracleEnums(expr.thenExpr, ctx, program, oracleEnums);
+      collectExprOracleEnums(expr.elseExpr, ctx, program, oracleEnums);
+      break;
+    case 'list_lit':
+    case 'set_lit':
+    case 'tuple_lit':
+      for (const el of expr.elements) collectExprOracleEnums(el, ctx, program, oracleEnums);
+      break;
+    default:
+      break;
+  }
+}
+
+/** Emits standalone `enum` declarations with `as_wire_str()` used by compiled pure oracle laws. */
+export function emitOracleEnumDecls(
+  oracleEnums: ReadonlyMap<string, { readonly rsName: string; readonly members: readonly string[] }>,
+): string[] {
+  const lines: string[] = [];
+  for (const { rsName, members } of oracleEnums.values()) {
+    const used = new Set<string>();
+    const vars = members.map(m => ({ m, rv: rsVariantName(m, used) }));
+    lines.push(
+      '#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]',
+      `enum ${rsName} {`,
+      ...vars.map(v => `    ${v.rv},`),
+      '}',
+      `impl ${rsName} {`,
+      "    fn as_wire_str(&self) -> &'static str {",
+      '        match self {',
+      ...vars.map(v => `            Self::${v.rv} => ${rsStrLit(v.m)},`),
+      '        }',
+      '    }',
+      '}',
+      '',
+    );
+  }
+  return lines;
+}
+
+function genExprForSemType(
+  t: SemType,
+  rngVar: string,
+  ctx: RsCompileContext,
+  program: ProgramEnv,
+  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }>,
+  depth = 0,
+): string | null {
   if (depth > 4) return null;
   const u = unwrapType(t);
   switch (u.kind) {
@@ -34,27 +140,32 @@ function genExprForSemType(t: SemType, rngVar: string, depth = 0): string | null
       }
       return null;
     case 'refined_alias':
-      return genExprForSemType(u.base, rngVar, depth + 1);
+      return genExprForSemType(u.base, rngVar, ctx, program, oracleEnums, depth + 1);
     case 'string':
       return `${rngVar}.gen_ascii_string(12)`;
     case 'enum':
-    case 'subset': {
+    case 'subset':
+    case 'lattice': {
       if (u.members.length === 0) return null;
-      const list = u.members.map(m => JSON.stringify(m)).join(', ');
-      return `String::from(${rngVar}.gen_enum(&[${list}]))`;
+      const { rsName, variantByMember } = registerOracleEnum(u, ctx, program, oracleEnums);
+      const list = u.members.map(m => rsStrLit(m)).join(', ');
+      const arms = u.members
+        .map(m => `${rsStrLit(m)} => ${rsName}::${variantByMember.get(m) ?? rsVariantName(m, new Set())}`)
+        .join(', ');
+      return `match ${rngVar}.gen_enum(&[${list}]) { ${arms}, _ => unreachable!() }`;
     }
     case 'option': {
-      const inner = genExprForSemType(u.elem, rngVar, depth + 1);
+      const inner = genExprForSemType(u.elem, rngVar, ctx, program, oracleEnums, depth + 1);
       if (!inner) return null;
       return `if ${rngVar}.gen_bool() { Some(${inner}) } else { None }`;
     }
     case 'list': {
-      const inner = genExprForSemType(u.elem, rngVar, depth + 1);
+      const inner = genExprForSemType(u.elem, rngVar, ctx, program, oracleEnums, depth + 1);
       if (!inner) return null;
       return `${rngVar}.gen_vec(4, |${rngVar}| ${inner})`;
     }
     case 'set': {
-      const inner = genExprForSemType(u.elem, rngVar, depth + 1);
+      const inner = genExprForSemType(u.elem, rngVar, ctx, program, oracleEnums, depth + 1);
       if (!inner) return null;
       return `${rngVar}.gen_vec(4, |${rngVar}| ${inner}).into_iter().collect::<BTreeSet<_>>()`;
     }
@@ -80,9 +191,11 @@ function wireExprForSemType(t: SemType, valExpr: string, depth = 0): string | nu
     case 'refined_alias':
       return wireExprForSemType(u.base, valExpr, depth + 1);
     case 'string':
+      return `WireValue::Str((${valExpr}).clone())`;
     case 'enum':
     case 'subset':
-      return `WireValue::Str((${valExpr}).clone())`;
+    case 'lattice':
+      return `WireValue::Str(String::from((${valExpr}).as_wire_str()))`;
     case 'option': {
       const inner = wireExprForSemType(u.elem, 'x', depth + 1);
       if (!inner) return null;
@@ -131,7 +244,8 @@ export function compileLawOracleBlock(
   irArea: IrArea,
   obId: string,
   ctx: RsCompileContext,
-  _program: ProgramEnv,
+  program: ProgramEnv,
+  oracleEnums: Map<string, { readonly rsName: string; readonly members: readonly string[] }> = new Map(),
 ): string[] | null {
   if (law.mode !== 'pure') return null;
   const vars: { readonly name: string; readonly rsName: string; readonly type: SemType }[] = [];
@@ -146,7 +260,7 @@ export function compileLawOracleBlock(
   const gens: string[] = [];
   const wires: string[] = [];
   for (const v of vars) {
-    const g = genExprForSemType(v.type, 'rng');
+    const g = genExprForSemType(v.type, 'rng', ctx, program, oracleEnums);
     const w = wireExprForSemType(v.type, v.rsName);
     if (!g || !w) return null;
     gens.push(g);
@@ -161,6 +275,8 @@ export function compileLawOracleBlock(
   if (containsStatefulOrExternalNode(consequence) || (guardExpr && containsStatefulOrExternalNode(guardExpr))) {
     return null;
   }
+  collectExprOracleEnums(consequence, ctx, program, oracleEnums);
+  if (guardExpr) collectExprOracleEnums(guardExpr, ctx, program, oracleEnums);
 
   let guardRs: string | null = null;
   let consRs: string;
@@ -218,7 +334,7 @@ export function compileLawOracleBlock(
     '            match check_ok {',
     '                Ok(true) => {}',
     '                Ok(false) | Err(_) => {',
-    ...(vars.length === 1
+    ...(vars.length === 1 && shrinkBody !== 'Vec::new()'
       ? [
           `                    let mut best = sample.clone();`,
           '                    let mut shrunk = false;',

@@ -117,6 +117,7 @@ export function generateTsAppCode(
     ...codecOut.internalCodecBlocks,
     ...typeSplit.fnBlocks,
     ...rtOut.internalFnBlocks,
+    ...[...(oracleCtx.refinementHelpers?.values() ?? [])],
     ...stateSplit.fnBlocks,
   ];
   const keptHelpers = treeShakeHelperBlocks(rootLines, allBlocks);

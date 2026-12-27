@@ -27,13 +27,13 @@ area canon_typescript
   binds fn live_ts_contract_affinity_case(c: ContractAffinityCase) -> Bool = "../../tests/dogfood-adapters/v089-contract-index-binds.ts"::liveTsContractAffinityCase
   binds fn live_ts_contract_dup_case(c: TsContractDupCase) -> Bool = "../../tests/dogfood-adapters/v089-contract-dupes-binds.ts"::liveTsContractDupCase
   binds fn live_ts_contract_f6_case(c: TsContractF6Case) -> Bool = "../../tests/dogfood-adapters/v089-contract-f6-binds.ts"::liveTsContractF6Case
-  binds fn live_zod_option_runtime_ok(m: ZodOptionMode) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveZodOptionRuntimeOk
+  binds fn live_zod_option_runtime_ok(m: WireOptionMode) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveZodOptionRuntimeOk
   binds fn live_gate5_duration_ok(d: IsoDurationVector, t: Gate5WireTarget) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5DurationOk
   binds fn live_gate5_interval_ok(c: DurationIntervalCase) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5IntervalOk
   binds fn live_gate5_recursive_set_ok(rc: RecursiveCodecCase) -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5RecursiveSetOk
   binds fn live_gate5_union_discriminator(s: TaggedUnionShape, t: Gate5WireTarget) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5UnionDiscriminator
   binds fn live_gate5_untagged_decimal_tsc_ok() -> Bool = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate5UntaggedDecimalTscOk
-  binds fn live_gate7_default_value(d: Gate7DefaultCase, t: Gate7DefaultTarget) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate7DefaultValue
+  binds fn live_gate7_default_value(d: CoreDefaultExprKind, t: Gate5Target) -> String = "../../tests/dogfood-adapters/v09-track1-wire-binds.ts"::liveGate7DefaultValue
   binds fn live_ts_store_config_ok(has_reads: Bool, use_metior: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreConfigOk
   binds fn live_ts_store_ghost_witness(has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track3-binds.ts"::liveTsStoreGhostWitness
   binds fn live_ts_adapter_contract_ok(is_keyed: Bool, has_ghost_entity: Bool, has_ghost_state: Bool) -> Bool = "../../tests/dogfood-adapters/v09-track4-binds.ts"::liveTsAdapterContractOk
@@ -44,15 +44,15 @@ area canon_typescript
   binds fn live_ts_f06_named_union_query(layout: canon_core::UnionVariantLayout, is_other_variant: Bool, is_nested_pattern: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF06NamedUnionQuery
   binds fn live_ts_f08_choose_store(has_eligible_candidate: Bool, has_explicit_witness: Bool, witness_valid: Bool, has_dominating_binding: Bool) -> canon_core::ChooseOutcome = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF08ChooseStore
   binds fn live_ts_f09_enum_set_order(via_to_set: Bool, has_duplicates: Bool, is_reversed: Bool, is_subset_or_alias: Bool) -> canon_core::EnumSetOrderBasis = "../../tests/dogfood-adapters/consolidation-t5-binds.ts"::liveTsF09EnumSetOrder
-  binds fn live_f04_ts_decimal_bound(v: TsDecimalBoundCase) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04TsDecimalBound
+  binds fn live_f04_ts_decimal_bound(v: DecimalBoundVector) -> DecimalBoundOutcome = "../../tests/dogfood-adapters/consolidation-t3-binds.ts"::liveF04TsDecimalBound
   binds fn live_t4_ts_f12_positional_ok(has_named: Bool, collides: Bool) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF12PositionalOk
   binds fn live_t4_ts_f13_nested_ok(nt: TsNestedWireType) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF13NestedOk
-  binds fn live_t4_ts_f14_map_dup_ok(k: TsMapKeyCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF14MapDupOk
-  binds fn live_t4_ts_f15_default_ok(c: TsDefaultMatCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF15DefaultOk
+  binds fn live_t4_ts_f14_map_dup_ok(k: CoreMapKeyCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF14MapDupOk
+  binds fn live_t4_ts_f15_default_ok(c: CoreDefaultCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF15DefaultOk
   binds fn live_t4_ts_f16_interval_ok(c: TsIntervalCase) -> Bool = "../../tests/dogfood-adapters/consolidation-t4-binds.ts"::liveT4TsF16IntervalOk
   binds adapter target_analyzer = "../../tests/dogfood-adapters/targets-adapter.ts"::targetAnalyzerAdapter
 
-use canon_core::{ DecimalBoundOutcome }
+use canon_core::{ CoreDefaultCase, CoreDefaultExprKind, CoreMapKeyCase, DecimalBoundOutcome, DecimalBoundVector, WireOptionMode }
 use canon_targets::{ BoundaryDiagnostic, ConcurrencyPoolState, ConcurrencyPoolVerdict, ImportKind, SchemaCheckResult, concurrency_pool_policy, effective_fc_seed, import_boundary_verdict }
 
 type BoundedSeed = Int where self >= 1 and self <= 8
