@@ -140,10 +140,10 @@ export function readGitCanonConfig(
   repoRelConfig: string,
   ref: string,
   fallbackConfig: CanonConfig,
-): { readonly ok: true; readonly config: CanonConfig } | { readonly ok: false; readonly error: string } {
+): { readonly ok: true; readonly config: CanonConfig; readonly missing?: true } | { readonly ok: false; readonly error: string } {
   const tree = runGit(repoRoot, ['ls-tree', '-z', '--name-only', ref, repoRelConfig]);
   if (!tree.ok) return { ok: false, error: `Failed to inspect git ref "${ref}": ${tree.stderr}` };
-  if (tree.stdout.trim().length === 0) return { ok: true, config: fallbackConfig };
+  if (tree.stdout.trim().length === 0) return { ok: true, config: fallbackConfig, missing: true };
   const show = runGit(repoRoot, ['show', `${ref}:${repoRelConfig}`]);
   if (!show.ok) return { ok: false, error: `Failed to read "${repoRelConfig}" at "${ref}": ${show.stderr}` };
   try {

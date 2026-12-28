@@ -55,7 +55,11 @@ export interface ViewInfo {
 
 export * from './env-lookup.ts';
 
-export type CheckOptions = { readonly draft?: boolean };
+export type CheckOptions = {
+  readonly draft?: boolean;
+  readonly codeAreas?: Readonly<Record<string, readonly string[]>>;
+  readonly resolveRealPath?: (rawPath: string) => string;
+};
 
 export type CheckedFileInput = { readonly file: string; readonly ast: SpecFile };
 

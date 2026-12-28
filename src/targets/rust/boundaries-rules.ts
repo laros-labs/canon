@@ -8,6 +8,7 @@ import {
 } from '../../core/config-codec.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import { toPosixPath } from '../../core/paths.ts';
@@ -404,6 +405,7 @@ export function checkRustExtendedBoundaries(
   ctx: TargetAnalysisContext,
   parsed: readonly ParsedRustFile[],
   sortedAreas: readonly { readonly name: string; readonly patterns: readonly string[] }[],
+  glueIndex?: GlueOwnershipIndex,
 ): Diagnostic[] {
   const b = ctx.config.boundaries;
   const requireOwned = b.require_owned ?? [];
@@ -412,7 +414,11 @@ export function checkRustExtendedBoundaries(
   const diags: Diagnostic[] = [];
   for (const file of parsed) {
     if (isGeneratedRustPath(file.path)) continue;
-    const unclaimedOwned = requireOwned.length > 0 && matchesAnyFolder(file.path, requireOwned) && matchOwnerArea(file.path, sortedAreas) === undefined;
+    const unclaimedOwned =
+      requireOwned.length > 0 &&
+      matchesAnyFolder(file.path, requireOwned) &&
+      matchOwnerArea(file.path, sortedAreas) === undefined &&
+      !(glueIndex !== undefined && isPathOwnedOrGlue(glueIndex, file.path));
     const verdict = rsExtendedBoundaryPolicy(true, unclaimedOwned, false, false);
     if (verdict === 'rs_ext_unowned_e519') {
       diags.push(makeRsDiag('E519', file.path, { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 }, `File "${file.path}" is in [boundaries.require_owned] but not owned by any area.`));

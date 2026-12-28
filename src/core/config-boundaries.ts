@@ -53,6 +53,14 @@ export interface AllowImportRule {
   readonly except: readonly string[];
 }
 
+export type GlueRoleConfigKey = 'store' | 'externs' | 'ffi' | 'surface' | 'port' | 'component';
+
+export interface GlueRoleBoundaryRule {
+  readonly allow_packages: readonly string[];
+}
+
+export type GlueRolesBoundaryConfig = Readonly<Partial<Record<GlueRoleConfigKey, GlueRoleBoundaryRule>>>;
+
 export interface BoundariesConfig {
   readonly siblings_isolated: readonly string[];
   readonly only_in: readonly OnlyInBoundaryRule[];
@@ -64,6 +72,7 @@ export interface BoundariesConfig {
   readonly forbid_imports?: readonly ForbidImportRule[];
   readonly enum_branch_allow?: readonly EnumBranchAllowRule[];
   readonly allow_imports?: readonly AllowImportRule[];
+  readonly glue_roles?: GlueRolesBoundaryConfig;
   readonly no_cycles?: boolean;
   readonly no_cycles_rule?: NoCyclesBoundaryRule;
   readonly barrel?: string;
@@ -83,6 +92,7 @@ export function hasConfiguredBoundaries(b: BoundariesConfig): boolean {
     (b.forbid_imports?.length ?? 0) > 0 ||
     (b.enum_branch_allow?.length ?? 0) > 0 ||
     (b.allow_imports?.length ?? 0) > 0 ||
+    (b.glue_roles !== undefined && Object.keys(b.glue_roles).length > 0) ||
     b.no_cycles === true ||
     b.no_cycles_rule !== undefined ||
     b.barrel !== undefined ||
@@ -101,6 +111,7 @@ export const DEFAULT_BOUNDARIES_CONFIG: BoundariesConfig = {
   forbid_imports: [],
   enum_branch_allow: [],
   allow_imports: [],
+  glue_roles: {},
   no_cycles: false,
 };
 
@@ -118,9 +129,12 @@ const ALLOWED_BOUNDARIES_KEYS = new Set([
   'forbid_imports',
   'enum_branch_allow',
   'allow_imports',
+  'glue_roles',
   'no_cycles',
   'barrel',
 ]);
+const ALLOWED_GLUE_ROLE_NAMES = new Set<GlueRoleConfigKey>(['store', 'externs', 'ffi', 'surface', 'port', 'component']);
+const ALLOWED_GLUE_ROLE_RULE_KEYS = new Set(['allow_packages']);
 const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders', 'except']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns', 'except']);
 const ALLOWED_REQUIRE_EXT_KEYS = new Set(['folders', 'extensions', 'except']);
@@ -188,11 +202,28 @@ function parseBarrelConfig(raw: TomlValue | undefined): { barrel?: string; barre
   throw new CanonConfigError('Expected "boundaries.barrel" to be a filename string, inline table, or array of inline tables.');
 }
 
+function parseGlueRolesConfig(raw: TomlValue | undefined): GlueRolesBoundaryConfig {
+  if (raw === undefined) return {};
+  const tbl = asTable(raw, 'boundaries.glue_roles');
+  assertKnownKeys(tbl, ALLOWED_GLUE_ROLE_NAMES, 'boundaries.glue_roles');
+  const out: Partial<Record<GlueRoleConfigKey, GlueRoleBoundaryRule>> = {};
+  for (const [key, val] of Object.entries(tbl)) {
+    const rolePath = `boundaries.glue_roles.${key}`;
+    const roleTbl = asTable(val, rolePath);
+    assertKnownKeys(roleTbl, ALLOWED_GLUE_ROLE_RULE_KEYS, rolePath);
+    out[key as GlueRoleConfigKey] = {
+      allow_packages: asNonEmptyStringArray(roleTbl.allow_packages, `${rolePath}.allow_packages`, []),
+    };
+  }
+  return out;
+}
+
 export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): BoundariesConfig {
   const bndT = asTable(rawBoundaries, 'boundaries');
   assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
   const ncCfg = parseNoCyclesConfig(bndT.no_cycles);
   const barrelCfg = parseBarrelConfig(bndT.barrel);
+  const glueRoles = parseGlueRolesConfig(bndT.glue_roles);
   return {
     siblings_isolated: asNonEmptyStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
     only_in: parseRuleArray(bndT.only_in, 'boundaries.only_in', ALLOWED_ONLY_IN_KEYS, (ruleT, p) => {
@@ -261,6 +292,7 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
         except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
       };
     }),
+    glue_roles: glueRoles,
     no_cycles: ncCfg.no_cycles,
     ...(ncCfg.no_cycles_rule !== undefined ? { no_cycles_rule: ncCfg.no_cycles_rule } : {}),
     ...(barrelCfg.barrel !== undefined ? { barrel: barrelCfg.barrel } : {}),

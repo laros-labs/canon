@@ -57,7 +57,7 @@ export function collectTaskReferencedAreas(task: TaskContractFile, includeVerify
   for (const r of task.repro) areas.add(r.area);
   for (const s of task.scope.allowSpec) areas.add(s.area);
   for (const c of task.scope.allowCode) {
-    if (c.kind === 'owns') areas.add(c.area);
+    if (c.kind === 'owns' || c.kind === 'owns_glue' || c.kind === 'owns_all') areas.add(c.area);
   }
   for (const sym of [
     ...task.expectDiff.mustModify,
@@ -149,11 +149,11 @@ export function resolveTaskContract(
   }
 
   for (const c of task.scope.allowCode) {
-    if (c.kind !== 'owns') continue;
+    if (c.kind !== 'owns' && c.kind !== 'owns_glue' && c.kind !== 'owns_all') continue;
     const knownInProgram = headProgram.areas.has(c.area) || (baseProgram?.areas.has(c.area) ?? false);
     const knownInConfig = config !== undefined && Object.prototype.hasOwnProperty.call(config.code_areas, c.area);
     if (!knownInProgram && !knownInConfig) {
-      diags.push(makeDiagnostic('E703', file, c.span, `Unknown area "${c.area}" in owns(${c.area}).`));
+      diags.push(makeDiagnostic('E703', file, c.span, `Unknown area "${c.area}" in ${c.kind}(${c.area}).`));
     }
   }
 

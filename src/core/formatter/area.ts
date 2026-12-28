@@ -24,6 +24,13 @@ function formatAreaClause(clause: AreaClause, cc: CommentCursor): string {
   switch (clause.kind) {
     case 'owns_code':
       return `  owns code ${clause.paths.map(p => escapeString(p.value)).join(', ')}`;
+    case 'owns_glue': {
+      const paths = clause.paths.map(p => escapeString(p.value)).join(', ');
+      const roles = clause.roles
+        .map(r => (r.target !== undefined ? `${r.kind}(${r.target})` : r.kind))
+        .join(', ');
+      return `  owns glue ${paths} implements ${roles}`;
+    }
     case 'owns_enum':
       return `  owns enum ${clause.enums.map(e => e.name).join(', ')}`;
     case 'guarded':

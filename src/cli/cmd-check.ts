@@ -7,10 +7,12 @@ import {
   formatDiagnosticsJson,
   makeDiagnostic,
   parse,
+  toPosixPath,
   type CheckedFileInput,
   type Diagnostic,
 } from '../core/index.ts';
 import {
+  canonicalDiskPath,
   cliExitCodeNumber,
   formatCliDiagnosticsHuman,
   formatCliUsageError,
@@ -221,12 +223,21 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
 
   const strictImportsOnly = cfgRes.hasConfigFile && !usedExplicitFiles;
   const checkCache = cfgRes.hasConfigFile && !noCache ? loadCheckCache(workspaceRoot) : undefined;
+  const resolveRealPath = (rawPath: string): string => {
+    const posix = toPosixPath(rawPath);
+    if (posix.startsWith('/')) return posix;
+    const canon = toPosixPath(canonicalDiskPath(rawPath, workspaceRoot));
+    const rootPosix = toPosixPath(canonicalDiskPath(workspaceRoot)).replace(/\/+$/, '');
+    return canon.startsWith(`${rootPosix}/`) ? canon.slice(rootPosix.length + 1) : posix;
+  };
   const staticRes = checkProgram(parsedSpecs, {
     draft,
     strictImportsOnly,
     skipRuntimeChecks: true,
     collectTimings: profile,
     manifestCodec: cfgRes.config.codec,
+    codeAreas: cfgRes.config.code_areas,
+    resolveRealPath,
     ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
   });
 

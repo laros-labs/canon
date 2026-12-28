@@ -1,0 +1,755 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  checkProgram,
+  diffPrograms,
+  format,
+  parse,
+  parseCanonConfig,
+  parseTaskContract,
+  verifyTaskCodeScope,
+  type CheckedFileInput,
+  type SourceFileInput,
+} from '../src/core/index.ts';
+import { evaluateTaskEditTool } from '../src/core/hook-task.ts';
+import {
+  buildGlueOwnershipIndex,
+  checkGlueOwnershipDiagnostics,
+  normalizeGluePathInfo,
+  normalizeGluePathSegments,
+  ownershipPatternsOverlap,
+} from '../src/core/glue/ownership-index.ts';
+import {
+  evaluateGluePackageImport,
+  measurePythonBranchDepth,
+  measureRustBranchDepth,
+  parsePythonImportedPackages,
+} from '../src/core/glue/role-checks.ts';
+import { computeTargetHygieneCacheKey } from '../src/cli/check-cache.ts';
+import { makeRealPathResolver } from '../src/cli/task-git.ts';
+import { liveCheckGlueBudget, liveCheckGluePackageImport, liveCheckOwnershipOverlap } from './dogfood-adapters/glue-ownership-binds.ts';
+import { analyzePythonBoundaries } from '../src/targets/python/analyzer.ts';
+import { analyzeRustBoundaries } from '../src/targets/rust/boundaries.ts';
+import { analyzeTsBoundaries } from '../src/targets/ts/boundaries.ts';
+import { analyzeTsHygiene } from '../src/targets/ts/hygiene.ts';
+
+function parseAndCheck(files: readonly SourceFileInput[]) {
+  const checked: CheckedFileInput[] = [];
+  const diags = [];
+  for (const f of files) {
+    const p = parse(f.content, f.path);
+    diags.push(...p.diagnostics);
+    if (p.ast !== null) checked.push({ file: f.path, ast: p.ast });
+  }
+  const res = checkProgram(checked);
+  diags.push(...res.diagnostics);
+  return { program: res.program, diagnostics: diags };
+}
+
+function makeTempDir(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+describe('Host Glue Slice A: grammar, version, and contextual keywords', () => {
+  test('accepts canon 1.0 and spec_version = "1.0" and round-trips owns glue byte-for-byte', () => {
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n');
+    expect(cfg.project.spec_version).toBe('1.0');
+
+    const src = [
+      'canon 1.0',
+      '',
+      'area billing',
+      '  owns code "src/domain/"',
+      '  owns glue "src/infra/store/", "src/infra/ui/" implements store, port(io.Save), component(ui.Editor)',
+      '',
+      'pub enum Status = active | failed',
+      '',
+    ].join('\n');
+
+    const parsed = parse(src, 'billing.canon');
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.ast).not.toBeNull();
+    const formatted = format(parsed.ast!);
+    expect(formatted).toBe(src);
+  });
+
+  test('rejects owns glue on fragment area with E101', () => {
+    const src = 'canon 1.0\nfragment area billing\n  owns glue "src/infra/" implements store\n';
+    const parsed = parse(src, 'billing_frag.canon');
+    expect(parsed.diagnostics.some(d => d.code === 'E101')).toBe(true);
+  });
+
+  test('treats glue header words strictly as contextual identifiers (no E104)', () => {
+    const src = [
+      'canon 1.0',
+      '',
+      'area sample',
+      '',
+      'pub record GlueConfig {',
+      '  glue: String',
+      '  implements: String',
+      '  store: String',
+      '  externs: String',
+      '  ffi: String',
+      '  surface: String',
+      '  port: String',
+      '  component: String',
+      '}',
+      '',
+      'pub rule pick_port(store: String, port: String, component: String) -> String',
+      '  because "Contextual host-glue words remain legal identifiers."',
+      '  = if len(store) > 0 then port else component',
+      '',
+    ].join('\n');
+
+    const res = parseAndCheck([{ path: 'sample.canon', content: src }]);
+    expect(res.diagnostics.filter(d => d.code === 'E104' || d.severity === 'error')).toEqual([]);
+  });
+});
+
+describe('Host Glue Slice A: ownership index and E825 overlaps', () => {
+  test('detects cross-area, code-vs-glue, and duplicate glue overlaps while allowing siblings and multi-role entries', () => {
+    const files: SourceFileInput[] = [
+      {
+        path: 'billing.canon',
+        content: [
+          'canon 1.0',
+          'area billing',
+          '  owns code "src/billing/"',
+          '  owns glue "src/billing/store/" implements store',
+          '  owns glue "src/shared/io/" implements store, port(io.Save)',
+          '  owns glue "src/shared/io/sub/" implements surface',
+        ].join('\n'),
+      },
+      {
+        path: 'ledger.canon',
+        content: [
+          'canon 1.0',
+          'area ledger',
+          '  owns glue "src/shared/io/" implements externs',
+          '  owns glue "src/shared/iokit/" implements store',
+        ].join('\n'),
+      },
+    ];
+    const { program, diagnostics } = parseAndCheck(files);
+    const e825 = diagnostics.filter(d => d.code === 'E825');
+    expect(e825.length).toBeGreaterThanOrEqual(3);
+    const idx = buildGlueOwnershipIndex(program);
+    const extra = checkGlueOwnershipDiagnostics(idx);
+    expect(extra.some(d => d.message.includes('iokit'))).toBe(false);
+    expect(normalizeGluePathSegments('@app/temp/../ui', [['@app', 'app']])).toEqual(['app', 'ui']);
+  });
+});
+
+describe('Host Glue Slice A: TS boundaries (E519, E826, E827) and budgets (W829)', () => {
+  test('enforces E827 with barrel re-export tracking, explicit-ban precedence, and E519 satisfaction', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/orders.canon',
+      content: [
+        'canon 1.0',
+        'area orders',
+        '  owns code "src/domain/"',
+        '  owns glue "src/store/" implements store',
+        '  owns glue "src/surface/" implements surface',
+        'pub enum State = open | closed',
+      ].join('\n'),
+    };
+    const { program } = parseAndCheck([spec]);
+    const config = parseCanonConfig(`
+[project]
+spec_version = "1.0"
+[boundaries]
+require_owned = ["src/"]
+forbid_imports = [{ folders = ["src/store/banned.ts"], packages = ["pg"] }]
+[boundaries.glue_roles]
+store = { allow_packages = ["pg"] }
+`);
+    const files: SourceFileInput[] = [
+      {
+        path: 'src/domain/order.ts',
+        content: `import { pg } from './barrel.ts';\nexport const x = pg;\n`,
+      },
+      {
+        path: 'src/domain/barrel.ts',
+        content: `export * from 'pg';\n`,
+      },
+      {
+        path: 'src/store/index.ts',
+        content: `import pg from 'pg';\nimport type { OrderStorePort } from '../gen/orders.ts';\nexport function createOrderStore(): OrderStorePort { return pg as unknown as OrderStorePort; }\n`,
+      },
+      {
+        path: 'src/store/banned.ts',
+        content: `import pg from 'pg';\nexport const bad = pg;\n`,
+      },
+      {
+        path: 'src/surface/route.ts',
+        content: `import pg from 'pg';\nimport { CreateOrderWireSchema } from '../gen/orders.ts';\nexport const handle = (x: unknown) => CreateOrderWireSchema.safeParse(x ?? pg);\n`,
+      },
+    ];
+    const diags = analyzeTsBoundaries({
+      program,
+      config,
+      workspaceRoot: '/tmp/ws-glue-e827',
+      files,
+    });
+    expect(diags.some(d => d.code === 'E519')).toBe(false);
+    // Domain barrel re-export of pg -> E827
+    expect(diags.some(d => d.code === 'E827' && d.file === 'src/domain/order.ts')).toBe(true);
+    // Wrong glue role (surface importing pg) -> E827
+    expect(diags.some(d => d.code === 'E827' && d.file === 'src/surface/route.ts')).toBe(true);
+    // Matching store role (non-banned file) -> allowed
+    expect(diags.some(d => d.code === 'E827' && d.file === 'src/store/index.ts')).toBe(false);
+    // Explicit forbid_imports ALWAYS overrides role grant (E522 fires!)
+    expect(diags.some(d => d.code === 'E522' && d.file === 'src/store/banned.ts')).toBe(true);
+  });
+
+  test('rejects empty dir, filename-only, type-only, props-only, and wrong port target with E826', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/app.canon',
+      content: [
+        'canon 1.0',
+        'area app',
+        '  owns glue "src/empty/" implements store',
+        '  owns glue "src/filename_only/" implements store',
+        '  owns glue "src/type_only/" implements surface',
+        '  owns glue "src/props_only/" implements component(Editor)',
+        '  owns glue "src/wrong_port/" implements port(PortA)',
+        '  owns glue "src/ok_port/" implements port(PortA)',
+        '  owns glue "src/ok_component/" implements component(Editor)',
+        '  owns glue "src/ok_ffi/" implements ffi',
+        '  owns glue "src/ok_externs/" implements externs',
+        '  binds fn calc_tax = "src/ok_externs/index.ts"::calcTax',
+      ].join('\n'),
+    };
+    const { program } = parseAndCheck([spec]);
+    const config = parseCanonConfig('[project]\nspec_version = "1.0"\n');
+    const files: SourceFileInput[] = [
+      { path: 'src/filename_only/store.ts', content: 'export const noop = 1;\n' },
+      { path: 'src/type_only/route.ts', content: 'import type { RouteWireSchema } from "./gen.ts";\nexport type R = RouteWireSchema;\n' },
+      { path: 'src/props_only/editor.ts', content: 'import type { EditorProps } from "./gen.ts";\nexport function render(p: EditorProps) { return p; }\n' },
+      { path: 'src/wrong_port/p.ts', content: 'import { PortBContract } from "./gen.ts";\nexport const makeB = () => PortBContract;\n' },
+      { path: 'src/ok_port/p.ts', content: 'import { PortAContract } from "./gen.ts";\nexport const makeA = () => PortAContract;\n' },
+      { path: 'src/ok_component/ed.ts', content: 'import { createEditorDriver } from "./gen.ts";\nexport const mount = () => createEditorDriver();\n' },
+      { path: 'src/ok_ffi/bridge.ts', content: 'import { decodeEnvelopeCodec } from "./gen.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
+      { path: 'src/ok_externs/index.ts', content: 'export { calcTax } from "./impl.ts";\n' },
+      { path: 'src/ok_externs/impl.ts', content: 'export function calcTax(n: number) { return n; }\n' },
+    ];
+    const diags = analyzeTsBoundaries({ program, config, workspaceRoot: '/tmp/ws-glue-e826', files });
+    const e826 = diags.filter(d => d.code === 'E826');
+    const msg = (s: string) => e826.some(d => d.message.includes(s));
+    expect(msg('src/empty/')).toBe(true);
+    expect(msg('src/filename_only/')).toBe(true);
+    expect(msg('src/type_only/')).toBe(true);
+    expect(msg('src/props_only/')).toBe(true);
+    expect(msg('src/wrong_port/')).toBe(true);
+    expect(msg('src/ok_port/')).toBe(false);
+    expect(msg('src/ok_component/')).toBe(false);
+    expect(msg('src/ok_ffi/')).toBe(false);
+    expect(msg('src/ok_externs/')).toBe(false);
+  });
+
+  test('emits W829 on glue budget/depth excess and honors preset overrides', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/g.canon',
+      content: 'canon 1.0\narea g\n  owns glue "src/glue/" implements store\n',
+    };
+    const { program } = parseAndCheck([spec]);
+    const bigLines = Array.from({ length: 251 }, (_, i) => `export const v${i} = ${i};`).join('\n');
+    const deep = [
+      'export function deep(a: number) {',
+      '  if (a > 0) { if (a > 1) { if (a > 2) { if (a > 3) { if (a > 4) { if (a > 5) { return 1; } } } } } }',
+      '  return 0;',
+      '}',
+    ].join('\n');
+    const files: SourceFileInput[] = [
+      { path: 'src/glue/big.ts', content: bigLines },
+      { path: 'src/glue/deep.ts', content: deep },
+      { path: 'src/glue/big.test.ts', content: bigLines },
+    ];
+    const progDiags = analyzeTsHygiene({
+      program,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\npreset = "progressive"\n'),
+      workspaceRoot: '/tmp/ws-w829',
+      files,
+    });
+    expect(progDiags.filter(d => d.code === 'W829' && d.file === 'src/glue/big.ts')).toHaveLength(1);
+    expect(progDiags.filter(d => d.code === 'W829' && d.file === 'src/glue/deep.ts')).toHaveLength(1);
+    expect(progDiags.filter(d => d.code === 'W829' && d.file === 'src/glue/big.test.ts')).toHaveLength(0);
+
+    const strictDiags = analyzeTsHygiene({
+      program,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\npreset = "strict"\nmax_glue_lines = 300\n'),
+      workspaceRoot: '/tmp/ws-w829',
+      files,
+    });
+    expect(strictDiags.some(d => d.code === 'W829' && d.file === 'src/glue/big.ts')).toBe(false);
+    expect(strictDiags.some(d => d.code === 'W829' && d.file === 'src/glue/deep.ts' && d.severity === 'error')).toBe(true);
+
+    const noneDiags = analyzeTsHygiene({
+      program,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\npreset = "none"\n'),
+      workspaceRoot: '/tmp/ws-w829',
+      files,
+    });
+    expect(noneDiags.filter(d => d.code === 'W829')).toHaveLength(0);
+  });
+
+  test('reports unsupported glue role evidence separately on Python and Rust targets', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/pyrs.canon',
+      content: 'canon 1.0\narea pyrs\n  owns glue "src/glue/" implements store\n',
+    };
+    const { program } = parseAndCheck([spec]);
+    const config = parseCanonConfig('[project]\nspec_version = "1.0"\n');
+    const ws = makeTempDir('canon-glue-pyrs-');
+    try {
+      mkdirSync(join(ws, 'src', 'glue'), { recursive: true });
+      const pyFile = { path: 'src/glue/store.py', content: 'x = 1\n' };
+      const rsFile = { path: 'src/glue/lib.rs', content: 'pub fn f() {}\n' };
+      writeFileSync(join(ws, pyFile.path), pyFile.content);
+      writeFileSync(join(ws, rsFile.path), rsFile.content);
+      const pyDiags = analyzePythonBoundaries({ program, config, workspaceRoot: ws, files: [pyFile] });
+      expect(pyDiags.some(d => d.message.includes('role_evidence_unsupported') && d.severity === 'warning')).toBe(true);
+      const rsDiags = analyzeRustBoundaries({ program, config, workspaceRoot: ws, files: [rsFile] });
+      expect(rsDiags.some(d => d.message.includes('role_evidence_unsupported') && d.severity === 'warning')).toBe(true);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Host Glue Slice A: task selectors, hook G06 self-escalation block, and canon diff', () => {
+  const baseSpec: SourceFileInput = {
+    path: 'specs/svc.canon',
+    content: [
+      'canon 1.0',
+      'area svc',
+      '  owns code "src/domain/"',
+      '  owns glue "src/shared/" implements port(A), port(B)',
+      '  owns glue "src/only_a/" implements port(A)',
+      'pub enum E = x | y',
+    ].join('\n'),
+  };
+
+  test('enforces owns vs owns_glue vs owns_all, exact qualified targets, and multi-role authorization', () => {
+    const { program: baseProg } = parseAndCheck([baseSpec]);
+    const config = parseCanonConfig('[project]\nspec_version = "1.0"\n');
+
+    const parseTask = (allowCode: string) => {
+      const parsed = parseTaskContract(
+        `canon task 0.9\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [${allowCode}]\n  }\n}\n`,
+        '.canon/task.canon',
+      );
+      expect(parsed.diagnostics).toEqual([]);
+      return parsed.ast!;
+    };
+
+    // owns(svc) admits domain only, never glue.
+    const tCode = parseTask('owns(svc)');
+    expect(verifyTaskCodeScope(tCode, ['src/domain/a.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(0);
+    expect(verifyTaskCodeScope(tCode, ['src/only_a/a.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(1);
+
+    // owns_glue(svc, port(A)) admits single-role port(A), rejects shared [port(A), port(B)].
+    const tOnlyA = parseTask('owns_glue(svc, port(A))');
+    expect(verifyTaskCodeScope(tOnlyA, ['src/only_a/a.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(0);
+    expect(verifyTaskCodeScope(tOnlyA, ['src/shared/s.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(1);
+
+    // owns_glue(svc, port(B)) does NOT admit port(A).
+    const tOnlyB = parseTask('owns_glue(svc, port(B))');
+    expect(verifyTaskCodeScope(tOnlyB, ['src/only_a/a.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(1);
+
+    // Both roles authorized -> shared path admitted.
+    const tBoth = parseTask('owns_glue(svc, port(A)), owns_glue(svc, port(B))');
+    expect(verifyTaskCodeScope(tBoth, ['src/shared/s.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(0);
+
+    // owns_all admits domain and all baseline-authorized glue paths.
+    const tAll = parseTask('owns_all(svc)');
+    expect(verifyTaskCodeScope(tAll, ['src/domain/a.ts', 'src/shared/s.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(0);
+
+    // G06 self-escalation: editing owns glue in HEAD cannot widen access against locked base.
+    const escalatedSpec: SourceFileInput = {
+      path: 'specs/svc.canon',
+      content: baseSpec.content.replace('owns glue "src/only_a/" implements port(A)', 'owns glue "src/only_a/" implements port(B)'),
+    };
+    const { program: headProg } = parseAndCheck([escalatedSpec]);
+    const hookRes = evaluateTaskEditTool(
+      ['src/only_a/a.ts'],
+      { content: 'export const x = 1;\n' },
+      {
+        taskFile: '.canon/task.canon',
+        contract: tOnlyA,
+        config,
+        baseSpecFiles: [baseSpec],
+        headSpecFiles: [escalatedSpec],
+        baseProgram: baseProg,
+        headProgram: headProg,
+      },
+      {
+        specsDir: 'specs',
+        isProtectedSpec: p => p.endsWith('.canon'),
+      },
+    );
+    expect(hookRes?.allow).toBe(false);
+  });
+
+  test('reports added, removed, and roles-changed owns glue declarations in canon diff', () => {
+    const { program: baseProg } = parseAndCheck([baseSpec]);
+    const headSpec: SourceFileInput = {
+      path: 'specs/svc.canon',
+      content: [
+        'canon 1.0',
+        'area svc',
+        '  owns code "src/domain/"',
+        '  owns glue "src/shared/" implements port(A), port(C)',
+        '  owns glue "src/added/" implements ffi',
+        'pub enum E = x | y',
+      ].join('\n'),
+    };
+    const { program: headProg } = parseAndCheck([headSpec]);
+    const report = diffPrograms(baseProg, headProg, 'base');
+    const glueChanges = report.changed_symbols.filter(s => s.kind === 'owns_glue');
+    expect(glueChanges.some(s => s.change === 'added' && s.name.includes('src/added'))).toBe(true);
+    expect(glueChanges.some(s => s.change === 'removed' && s.name.includes('src/only_a'))).toBe(true);
+    expect(glueChanges.some(s => s.change === 'modified' && s.name.includes('port(B)') && s.name.includes('port(C)'))).toBe(true);
+  });
+});
+
+describe('Host Glue Slice A: codex review regression suite (#1-#12)', () => {
+  test('#1 checker detects [code_areas] vs owns glue overlap when codeAreas passed', () => {
+    const p = parse('canon 1.0\narea billing\n  owns glue "src/billing/" implements store\n', 'billing.canon');
+    const res = checkProgram([{ file: 'billing.canon', ast: p.ast! }], { codeAreas: { other: ['src/billing/'] } });
+    expect(res.diagnostics.some(d => d.code === 'E825')).toBe(true);
+  });
+
+  test('#2 preserves absolute roots, flags .. root escape, and resolves realpath aliases', () => {
+    const abs = normalizeGluePathInfo('/app/ui');
+    expect(abs.isAbsolute).toBe(true);
+    expect(abs.normalizedPath).toBe('/app/ui');
+    const rel = normalizeGluePathInfo('app/ui');
+    expect(rel.isAbsolute).toBe(false);
+    expect(rel.normalizedPath).toBe('app/ui');
+    const esc = normalizeGluePathInfo('../outside/ui');
+    expect(esc.escapesRoot).toBe(true);
+    const aliased = normalizeGluePathInfo('link/ui', [], [], p => (p === 'link/ui' ? 'real/ui' : p));
+    expect(aliased.normalizedPath).toBe('real/ui');
+  });
+
+  test('#3 detects intersecting globs (src/*/index.ts vs src/store/*.ts) and rejects disjoint siblings', () => {
+    const files: SourceFileInput[] = [
+      { path: 'a.canon', content: 'canon 1.0\narea a\n  owns glue "src/*/index.ts" implements store\n' },
+      { path: 'b.canon', content: 'canon 1.0\narea b\n  owns glue "src/store/*.ts" implements surface\n' },
+      { path: 'c.canon', content: 'canon 1.0\narea c\n  owns glue "src/other/*.css" implements ffi\n' },
+    ];
+    const { program, diagnostics } = parseAndCheck(files);
+    expect(diagnostics.some(d => d.code === 'E825')).toBe(true);
+    const idx = buildGlueOwnershipIndex(program);
+    const aEntry = idx.entries.find(e => e.area === 'a')!;
+    const bEntry = idx.entries.find(e => e.area === 'b')!;
+    const cEntry = idx.entries.find(e => e.area === 'c')!;
+    expect(ownershipPatternsOverlap(aEntry, bEntry)).toBe(true);
+    expect(ownershipPatternsOverlap(aEntry, cEntry)).toBe(false);
+  });
+
+  test('#4 locked baseline config prevents [code_areas] edits from widening selector access', () => {
+    const spec: SourceFileInput = { path: 'specs/svc.canon', content: 'canon 1.0\narea svc\n  owns code "src/domain/"\n' };
+    const { program } = parseAndCheck([spec]);
+    const baseConfig = parseCanonConfig('[project]\nspec_version = "1.0"\n[code_areas]\nsvc = ["src/base/"]\n');
+    const headConfig = parseCanonConfig('[project]\nspec_version = "1.0"\n[code_areas]\nsvc = ["src/base/", "src/escalated/"]\n');
+    const task = parseTaskContract(
+      'canon task 0.9\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [owns(svc)]\n  }\n}\n',
+      '.canon/task.canon',
+    ).ast!;
+    expect(verifyTaskCodeScope(task, ['src/base/a.ts'], program, headConfig, '.canon/task.canon', program, baseConfig)).toHaveLength(0);
+    expect(verifyTaskCodeScope(task, ['src/escalated/a.ts'], program, headConfig, '.canon/task.canon', program, baseConfig)).toHaveLength(1);
+  });
+
+  test('#6 rejects unused type imports alongside unrelated exports and externs without binds fn', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/strict.canon',
+      content: [
+        'canon 1.0',
+        'area strict',
+        '  owns glue "src/bluff_store/" implements store',
+        '  owns glue "src/bluff_externs/" implements externs',
+      ].join('\n'),
+    };
+    const { program } = parseAndCheck([spec]);
+    const config = parseCanonConfig('[project]\nspec_version = "1.0"\n');
+    const files: SourceFileInput[] = [
+      { path: 'src/bluff_store/s.ts', content: 'import type { OrderStorePort } from "./gen.ts";\nexport const unrelated = 42;\n' },
+      { path: 'src/bluff_externs/e.ts', content: 'export const randomHelper = 1;\n' },
+    ];
+    const diags = analyzeTsBoundaries({ program, config, workspaceRoot: '/tmp/ws-bluff', files });
+    const e826 = diags.filter(d => d.code === 'E826');
+    expect(e826.some(d => d.message.includes('src/bluff_store/'))).toBe(true);
+    expect(e826.some(d => d.message.includes('src/bluff_externs/'))).toBe(true);
+  });
+
+  test('#7 & #8 checks barrel packages individually and matches explicit bans on subpaths', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/pkg.canon',
+      content: 'canon 1.0\narea pkg\n  owns glue "src/store/" implements store\n',
+    };
+    const { program } = parseAndCheck([spec]);
+    const config = parseCanonConfig(`
+[project]
+spec_version = "1.0"
+[boundaries]
+forbid_imports = [{ folders = ["src/store/"], packages = ["pg"] }]
+[boundaries.glue_roles]
+store = { allow_packages = ["pg"] }
+surface = { allow_packages = ["hono"] }
+`);
+    const index = buildGlueOwnershipIndex(program, config);
+    // Barrel containing authorized pg AND unauthorized hono must reject hono with E827!
+    const mixRes = evaluateGluePackageImport({
+      importChain: ['pg', 'hono'],
+      explicitlyBannedPackages: [],
+      glueRoles: config.boundaries.glue_roles,
+      filePath: 'src/store/index.ts',
+      index,
+    });
+    expect(mixRes.verdict).toBe('pkg_import_reject_e827');
+    expect(mixRes.offendingPackage).toBe('hono');
+    // Explicit ban on "pg" must catch subpath "pg/pool"!
+    const subBan = evaluateGluePackageImport({
+      importChain: ['pg/pool'],
+      explicitlyBannedPackages: ['pg'],
+      glueRoles: config.boundaries.glue_roles,
+      filePath: 'src/store/index.ts',
+      index,
+    });
+    expect(subBan.verdict).toBe('pkg_import_reject_explicit_ban');
+  });
+
+  test('#9 parses Python multi-imports and skips comments/multiline strings', () => {
+    const py = [
+      '"""',
+      'import fake_docstring_pkg',
+      '"""',
+      '# import fake_comment_pkg',
+      'import os, pg as db',
+      'from hono.app import (',
+      '  Router,',
+      '  Response,',
+      ')',
+    ].join('\n');
+    const specs = parsePythonImportedPackages(py).map(r => r.specifier);
+    expect(specs).toEqual(['os', 'pg', 'hono']);
+  });
+
+  test('#10 hygiene cache key changes when owns_glue moves between equal-length paths', () => {
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\nmax_glue_lines = 250\n');
+    const { program: p1 } = parseAndCheck([{ path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/aa/" implements store\n' }]);
+    const { program: p2 } = parseAndCheck([{ path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/bb/" implements store\n' }]);
+    const k1 = computeTargetHygieneCacheKey('typescript', cfg, [], p1);
+    const k2 = computeTargetHygieneCacheKey('typescript', cfg, [], p2);
+    expect(k1).not.toBe(k2);
+  });
+
+  test('#11 measures Python indentation branch depth and Rust single-line nested depth accurately', () => {
+    const pyDeep = [
+      'def f(x):',
+      '    if x > 0:',
+      '        if x > 1:',
+      '            if x > 2:',
+      '                for i in range(x):',
+      '                    while i > 0:',
+      '                        if i == 1:',
+      '                            return 1',
+      '    elif x < 0:',
+      '        return -1',
+    ].join('\n');
+    expect(measurePythonBranchDepth(pyDeep)).toBe(6);
+    const rsOneLine = 'fn f(a: i32) -> i32 { if a > 0 { if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { 1 } else { 0 } } else { 0 } } else { 0 } } else { 0 } } else { 0 } } else { 0 } }';
+    expect(measureRustBranchDepth(rsOneLine)).toBe(6);
+  });
+
+  test('#12 live dogfood helpers run production implementations directly', () => {
+    expect(liveCheckOwnershipOverlap(false, true, true, 'src/x/', 'src/x/')).toBe('ownership_reject_e825');
+    expect(liveCheckOwnershipOverlap(false, true, false, 'src/x/', 'src/y/')).toBe('ownership_ok');
+    expect(liveCheckGlueBudget(251, 250, 1, 5).emittedW829).toBe(true);
+    expect(liveCheckGlueBudget(200, 250, 5, 5).emittedW829).toBe(false);
+    expect(liveCheckGluePackageImport(['pg/pool'], ['pg'], true, true).verdict).toBe('pkg_import_reject_explicit_ban');
+    expect(liveCheckGluePackageImport(['pg'], [], true, false).verdict).toBe('pkg_import_reject_e827');
+  });
+
+  test('round-3 #2/#3/#4/#6/#8/#9 regressions: symlinks, basename globs, fail-closed baseConfig, exact target/callable, barrel E522, Python ; and \\', () => {
+    // #3 slash-less basename glob *.ts intersects src/store/*.ts
+    const files: SourceFileInput[] = [
+      { path: 'a.canon', content: 'canon 1.0\narea a\n  owns glue "*.ts" implements store\n' },
+      { path: 'b.canon', content: 'canon 1.0\narea b\n  owns glue "src/store/*.ts" implements surface\n' },
+    ];
+    const { program: gp, diagnostics: gd } = parseAndCheck(files);
+    expect(gd.some(d => d.code === 'E825')).toBe(true);
+    const gi = buildGlueOwnershipIndex(gp);
+    expect(ownershipPatternsOverlap(gi.entries[0]!, gi.entries[1]!)).toBe(true);
+
+    // #4 fail closed when baseProgram provided without baseConfig (never inherit HEAD [code_areas])
+    const spec: SourceFileInput = { path: 'specs/svc.canon', content: 'canon 1.0\narea svc\n  owns code "src/domain/"\n' };
+    const { program: sp } = parseAndCheck([spec]);
+    const headCfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[code_areas]\nsvc = ["src/head_only/"]\n');
+    const task = parseTaskContract(
+      'canon task 0.9\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [owns(svc)]\n  }\n}\n',
+      '.canon/task.canon',
+    ).ast!;
+    expect(verifyTaskCodeScope(task, ['src/head_only/x.ts'], sp, headCfg, '.canon/task.canon', sp)).toHaveLength(1);
+
+    // #2 resolveRealPath catches symlink alias overlap in checker
+    const symP = parse('canon 1.0\narea s\n  owns glue "link/store/" implements store\n', 's.canon');
+    const symCheck = checkProgram([{ file: 's.canon', ast: symP.ast! }], {
+      codeAreas: { other: ['real/store/'] },
+      resolveRealPath: p => (p === 'link/store/' ? 'real/store/' : p),
+    });
+    expect(symCheck.diagnostics.some(d => d.code === 'E825')).toBe(true);
+
+    // #6 externs rejects non-callable export; port(PortA) rejects substring PortAExtra
+    const strictSpec: SourceFileInput = {
+      path: 'specs/st.canon',
+      content: [
+        'canon 1.0',
+        'area st',
+        '  owns glue "src/ext_scalar/" implements externs',
+        '  owns glue "src/port_sub/" implements port(PortA)',
+        '  binds fn calc_tax = "src/ext_scalar/index.ts"::calcTax',
+      ].join('\n'),
+    };
+    const { program: stp } = parseAndCheck([strictSpec]);
+    const stDiags = analyzeTsBoundaries({
+      program: stp,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n'),
+      workspaceRoot: '/tmp/ws-st-r3',
+      files: [
+        { path: 'src/ext_scalar/index.ts', content: 'export const calcTax = 42;\n' },
+        { path: 'src/port_sub/p.ts', content: 'import { PortAExtra } from "./gen.ts";\nexport const make = () => PortAExtra;\n' },
+      ],
+    });
+    expect(stDiags.some(d => d.code === 'E826' && d.message.includes('src/ext_scalar/'))).toBe(true);
+    expect(stDiags.some(d => d.code === 'E826' && d.message.includes('src/port_sub/'))).toBe(true);
+
+    // #8 explicit ban hidden behind local barrel emits E522
+    const bSpec: SourceFileInput = {
+      path: 'specs/b.canon',
+      content: 'canon 1.0\narea b\n  owns glue "src/store/" implements store\n',
+    };
+    const { program: bp } = parseAndCheck([bSpec]);
+    const bCfg = parseCanonConfig(`
+[project]
+spec_version = "1.0"
+[boundaries]
+forbid_imports = [{ folders = ["src/store/"], packages = ["pg"] }]
+[boundaries.glue_roles]
+store = { allow_packages = ["pg"] }
+`);
+    const bDiags = analyzeTsBoundaries({
+      program: bp,
+      config: bCfg,
+      workspaceRoot: '/tmp/ws-barrel-ban',
+      files: [
+        { path: 'src/store/barrel.ts', content: 'export * from "pg/pool";\n' },
+        { path: 'src/store/index.ts', content: 'import * as p from "./barrel.ts";\nexport const use = () => p;\n' },
+      ],
+    });
+    expect(bDiags.some(d => d.code === 'E522' && d.file === 'src/store/index.ts')).toBe(true);
+
+    // #9 Python semicolons and explicit backslash line continuation
+    const pyMulti = 'import os; import pg\nfrom hono \\\n  import App\n';
+    expect(parsePythonImportedPackages(pyMulti).map(r => r.specifier)).toEqual(['os', 'pg', 'hono']);
+  });
+
+  test('round-4 surgical fixes: symlink nonexistent child, Number(42) non-callable & qualified target, barrel E522 without glue_roles, Python ) remainder', () => {
+    // 1. makeRealPathResolver resolves nonexistent file under symlinked dir + workspace absolute path
+    const ws = makeTempDir('canon-glue-sym-');
+    try {
+      mkdirSync(join(ws, 'real', 'store'), { recursive: true });
+      symlinkSync(join(ws, 'real'), join(ws, 'link'));
+      const rp = makeRealPathResolver(ws);
+      expect(rp('link/store/new_file.ts')).toBe('real/store/new_file.ts');
+      expect(rp(join(ws, 'link/store/new_file.ts'))).toBe('real/store/new_file.ts');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+
+    // 2. Number(42) is NOT callable for externs; port(A.Foo) does NOT match bare Foo
+    const spec2: SourceFileInput = {
+      path: 'specs/s2.canon',
+      content: [
+        'canon 1.0',
+        'area s2',
+        '  owns glue "src/ext_num/" implements externs',
+        '  owns glue "src/port_qual/" implements port(A.Foo)',
+        '  binds fn calc_tax = "src/ext_num/index.ts"::calcTax',
+      ].join('\n'),
+    };
+    const { program: p2 } = parseAndCheck([spec2]);
+    const d2 = analyzeTsBoundaries({
+      program: p2,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n'),
+      workspaceRoot: '/tmp/ws-s2',
+      files: [
+        { path: 'src/ext_num/index.ts', content: 'export const calcTax = Number(42);\n' },
+        { path: 'src/port_qual/p.ts', content: 'import { Foo } from "./gen.ts";\nexport const make = () => Foo;\n' },
+      ],
+    });
+    expect(d2.some(d => d.code === 'E826' && d.message.includes('src/ext_num/'))).toBe(true);
+    expect(d2.some(d => d.code === 'E826' && d.message.includes('src/port_qual/'))).toBe(true);
+
+    // 3. Barrel explicit ban emits E522 even when [boundaries.glue_roles] is absent
+    const spec3: SourceFileInput = { path: 'specs/s3.canon', content: 'canon 1.0\narea s3\n  owns code "src/app/"\n' };
+    const { program: p3 } = parseAndCheck([spec3]);
+    const cfg3 = parseCanonConfig('[project]\nspec_version = "1.0"\n[boundaries]\nforbid_imports = [{ folders = ["src/app/"], packages = ["pg"] }]\n');
+    const d3 = analyzeTsBoundaries({
+      program: p3,
+      config: cfg3,
+      workspaceRoot: '/tmp/ws-s3',
+      files: [
+        { path: 'src/app/barrel.ts', content: 'export * from "pg/pool";\n' },
+        { path: 'src/app/main.ts', content: 'import * as p from "./barrel.ts";\nexport const use = () => p;\n' },
+      ],
+    });
+    expect(d3.some(d => d.code === 'E522' && d.file === 'src/app/main.ts')).toBe(true);
+
+    // 4. Python multiline closing paren preserves trailing `; import pg`
+    const pyRem = 'from hono import (\n  App,\n); import pg\n';
+    expect(parsePythonImportedPackages(pyRem).map(r => r.specifier)).toEqual(['hono', 'pg']);
+  });
+
+  test('round-5 edge cases: missing root dir preservation, sibling externs masking, Python ); import \\ continuation', () => {
+    // 1. Missing root dir preserves first character (path.relative instead of slice)
+    const ws = makeTempDir('canon-glue-root-');
+    try {
+      const rp = makeRealPathResolver(ws);
+      expect(rp('/missing-root-dir/file.ts')).toBe('/missing-root-dir/file.ts');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+
+    // 2. Sibling file exporting callable calcTax cannot mask Number(42) in the actual bound file
+    const extSpec: SourceFileInput = {
+      path: 'specs/ext.canon',
+      content: [
+        'canon 1.0',
+        'area ext',
+        '  owns glue "src/ext/" implements externs',
+        '  binds fn calc_tax = "src/ext/bound.ts"::calcTax',
+      ].join('\n'),
+    };
+    const { program: ep } = parseAndCheck([extSpec]);
+    const ed = analyzeTsBoundaries({
+      program: ep,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n'),
+      workspaceRoot: '/tmp/ws-ext-r5',
+      files: [
+        { path: 'src/ext/bound.ts', content: 'export const calcTax = Number(42);\n' },
+        { path: 'src/ext/decoy.ts', content: 'export function calcTax(x: number) { return x; }\n' },
+      ],
+    });
+    expect(ed.some(d => d.code === 'E826' && d.message.includes('src/ext/bound.ts::calcTax'))).toBe(true);
+
+    // 3. Python `); import \\\n pg` joins backslash continuation cleanly
+    const pyCont = 'from hono import (\n  App,\n); import \\\n  pg\n';
+    expect(parsePythonImportedPackages(pyCont).map(r => r.specifier)).toEqual(['hono', 'pg']);
+  });
+});

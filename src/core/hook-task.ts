@@ -15,6 +15,8 @@ export interface TaskHookContext {
   readonly contract: TaskContractFile | null;
   readonly parseDiagnostics?: readonly Diagnostic[];
   readonly config: CanonConfig;
+  readonly baseConfig?: CanonConfig;
+  readonly resolveRealPath?: (rawPath: string) => string;
   readonly baseSpecFiles: readonly SourceFileInput[];
   readonly headSpecFiles: readonly SourceFileInput[];
   readonly headProgram?: ProgramEnv;
@@ -295,7 +297,17 @@ export function evaluateTaskEditTool(
       }
     } else {
       if (isOutsideWorkspacePath(rawPath, options.workspaceRoot, options.canonicalizePath)) continue;
-      const codeDiags = verifyTaskCodeScope(ctx.contract, [relPath], headProgram, ctx.config, ctx.taskFile);
+      const baseProgram = getOrBuildBaseProgram(ctx);
+      const codeDiags = verifyTaskCodeScope(
+        ctx.contract,
+        [relPath],
+        headProgram,
+        ctx.config,
+        ctx.taskFile,
+        baseProgram,
+        ctx.baseConfig,
+        ctx.resolveRealPath,
+      );
       if (codeDiags.length > 0) {
         return {
           allow: false,
@@ -375,6 +387,7 @@ export function evaluateTaskBashTool(
   }
 
   const headProgram = getOrBuildHeadProgram(ctx);
+  const baseProgram = getOrBuildBaseProgram(ctx);
   const isNonFileTarget = (raw: string): boolean => {
     const t = raw.trim().replace(/^['"]|['"]$/g, '');
     return t.length === 0 || t === '-' || t === '/dev/null' || t === '/dev/stdout' || t === '/dev/stderr' || /^&\d+$/.test(t);
@@ -384,7 +397,7 @@ export function evaluateTaskBashTool(
     if (isOutsideWorkspacePath(raw, options.workspaceRoot, options.canonicalizePath)) return false;
     const rel = normalizeRelativeToRoot(raw, options.workspaceRoot, options.canonicalizePath);
     if (isSelfProtected(rel) && taskUnlocked) return false;
-    return verifyTaskCodeScope(ctx.contract!, [rel], headProgram, ctx.config, ctx.taskFile).length > 0;
+    return verifyTaskCodeScope(ctx.contract!, [rel], headProgram, ctx.config, ctx.taskFile, baseProgram, ctx.baseConfig, ctx.resolveRealPath).length > 0;
   };
   const codeHit = findBashProtectedWriteTarget(command, {
     isProtected: isOutsideCodeScope,

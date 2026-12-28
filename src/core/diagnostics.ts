@@ -160,7 +160,11 @@ export type DiagnosticCode =
   | 'E706'
   | 'E707'
   | 'E708'
-  | 'E709';
+  | 'E709'
+  | 'E825'
+  | 'E826'
+  | 'E827'
+  | 'W829';
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;

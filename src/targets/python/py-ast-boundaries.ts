@@ -155,6 +155,7 @@ def main():
       try: ast_cache[rel] = ast.parse(txt, filename=rel) if txt is not None else None
       except SyntaxError: ast_cache[rel] = None
     return ast_cache[rel]
+  glue_pats = [p for a in areas for p in a.get("ownsGluePatterns", [])]
   entries, canon_areas, allowed_map, area_prefixes = [], set(), {}, {}
   for a in areas:
     an = a["areaName"]; canon_areas.add(an)
@@ -310,7 +311,7 @@ def main():
       if not fp.endswith(".py"): continue
       in_test = any(matches_glob(fp, tp) for tp in test_pats)
       imp_area = owner_of(fp)
-      if req_owned and any(matches_owned(fp, p) for p in req_owned) and not in_test and fp not in exempt_gen and imp_area is None:
+      if req_owned and any(matches_owned(fp, p) for p in req_owned) and not in_test and fp not in exempt_gen and imp_area is None and not any(matches_owned(fp, p) for p in glue_pats):
         emit("E519", fp, 1, 1, 1, 1, f'File "{fp}" matches [boundaries].require_owned but is not claimed by any area (owns code / [code_areas]).')
       if test_strict and not in_test and TEST_FILE_RE.match(posixpath.basename(fp)):
         emit("E521", fp, 1, 1, 1, 1, f'Test file "{fp}" must reside inside [hygiene].test_patterns (test_location_strict).')

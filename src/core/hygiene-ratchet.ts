@@ -17,6 +17,7 @@ const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set([
   'W535',
   'W536',
   'W537',
+  'W829',
 ]);
 
 /** Attaches the complete member list (`file::name` keys) to a `W515` clone diagnostic. */

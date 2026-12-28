@@ -1,6 +1,7 @@
 import type { CodecOptions, ManifestCodecConfig } from './config-codec.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { ProgramEnv } from './env.ts';
+import { diffAreaGlueHeaders, formatCanonicalGlueRole } from './glue/ownership-index.ts';
 import { compareCodePoints } from './tokens.ts';
 import { computeGridFlips } from './diff/grid-flips.ts';
 import { collectCitedDecisions, indexAreaDecls, normalizeAreaHeader } from './diff/normalize.ts';
@@ -79,6 +80,26 @@ export function diffPrograms(
         kind: 'area_header',
         name: areaName,
         change: baseArea === undefined ? 'added' : headArea === undefined ? 'removed' : 'modified',
+        old_decisions: [],
+        new_decisions: [],
+      });
+    }
+    for (const glueDiff of diffAreaGlueHeaders(areaName, baseArea, headArea)) {
+      const change =
+        glueDiff.kind === 'glue_diff_added'
+          ? 'added'
+          : glueDiff.kind === 'glue_diff_removed'
+            ? 'removed'
+            : 'modified';
+      const detail =
+        glueDiff.kind === 'glue_diff_roles_changed'
+          ? `${glueDiff.normalizedPath} (${glueDiff.baseRoles.map(formatCanonicalGlueRole).join(', ')} -> ${glueDiff.headRoles.map(formatCanonicalGlueRole).join(', ')})`
+          : glueDiff.normalizedPath;
+      changedSymbols.push({
+        area: areaName,
+        kind: 'owns_glue',
+        name: detail,
+        change,
         old_decisions: [],
         new_decisions: [],
       });

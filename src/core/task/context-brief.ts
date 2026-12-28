@@ -1,3 +1,4 @@
+import type { CanonConfig } from '../config.ts';
 import { diffPrograms } from '../diff.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
@@ -33,6 +34,10 @@ export interface TaskContextBriefOptions {
   readonly all?: boolean;
   /** Optional base program so changed declarations contribute to focused types/symbols. */
   readonly baseProgram?: ProgramEnv;
+  /** Optional HEAD manifest config for ownership selector matching. */
+  readonly config?: CanonConfig;
+  /** Optional baseline manifest config so selectors evaluate against locked baseline `[code_areas]`. */
+  readonly baseConfig?: CanonConfig;
   /** Maximum spec items shown in focused mode (defaults to 40). */
   readonly maxSpecItems?: number;
   /** Maximum target code items shown in focused mode (defaults to 25). */
@@ -274,7 +279,7 @@ export function buildTaskReuseBrief(
       }).length;
   const omittedSpecs = Math.max(0, allSpecCount - keptSpecs.length);
 
-  const allowCodeMatchers = expandAllowCodeMatchers(contract, program);
+  const allowCodeMatchers = expandAllowCodeMatchers(contract, program, options?.config, options?.baseProgram, options?.baseConfig);
   const rankedTarget = targetItems.map(item => {
     const inAllowCode = allowCodeMatchers.some(m => m(item.file));
     const matchesFocusType = item.matchedTypes.some(t => activeNames.has(t));

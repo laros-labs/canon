@@ -1,3 +1,4 @@
+import type { GlueRoleAst } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
 import type { Comment } from '../lexer.ts';
 import type { TaskMode } from './canon_task.types.canon.ts';
@@ -63,6 +64,8 @@ export type AllowSpecItem =
 
 export type AllowCodeItem =
   | { readonly kind: 'owns'; readonly area: string; readonly span: Span }
+  | { readonly kind: 'owns_glue'; readonly area: string; readonly role?: GlueRoleAst; readonly span: Span }
+  | { readonly kind: 'owns_all'; readonly area: string; readonly span: Span }
   | { readonly kind: 'pattern'; readonly pattern: string; readonly span: Span };
 
 export interface TaskSymbolRef {

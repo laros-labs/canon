@@ -10,6 +10,13 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
+import { buildGlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
+import {
+  collectActiveForbidPackages,
+  evaluateTargetGlueBoundaries,
+  parsePythonImportedPackages,
+  type TargetGlueFileImports,
+} from '../../core/glue/role-checks.ts';
 import { collectBoundAdapterCandidatePaths } from '../../core/hygiene-canon.ts';
 import { runTargetHygienePipeline } from '../../core/hygiene-pipeline.ts';
 import { isExternalArea } from '../../core/env.ts';
@@ -21,6 +28,7 @@ import { visitIrExpr } from '../../core/ir/visit.ts';
 import {
   isConventionalGeneratedFilePath,
   matchesFolderPrefix,
+  matchesGlobPattern,
   normalizeOwnedPattern,
   ownedPathSpecificity,
   toPosixPath,
@@ -131,6 +139,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
     const irArea = getOrLowerArea(area, ctx.program);
     const hasMultiCreate = findMultiCreateAction(area, ctx.program) !== null;
     const ownsCodePatterns: string[] = [];
+    const ownsGluePatterns: string[] = [];
     const importsCodeAreas: string[] = [];
     const bindsSchemas: Record<string, unknown>[] = [];
     const bindsFns: Record<string, unknown>[] = [];
@@ -139,6 +148,8 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
     for (const clause of area.header.clauses) {
       if (clause.kind === 'owns_code') {
         for (const p of clause.paths) ownsCodePatterns.push(p.value);
+      } else if (clause.kind === 'owns_glue') {
+        for (const p of clause.paths) ownsGluePatterns.push(p.value);
       } else if (clause.kind === 'imports_code') {
         for (const a of clause.areas) importsCodeAreas.push(a.name);
       } else if (clause.kind === 'binds_schema') {
@@ -204,6 +215,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
       areaName: area.areaName,
       file: toPosixPath(area.file),
       ownsCodePatterns: sortedPatterns,
+      ownsGluePatterns: sortPatterns(ownsGluePatterns),
       ownsEnums,
       importsAreas: area.importsOnly !== null ? [...area.importsOnly] : [],
       importsCodeAreas,
@@ -256,7 +268,30 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
     },
     pyBin,
   );
-  return out.diagnostics.map(toDiagnostic);
+  const pyDiags = out.diagnostics.map(toDiagnostic);
+  if (ctx.skipImportBoundaries !== true) {
+    const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config);
+    const pyFiles: TargetGlueFileImports[] = [];
+    const pyPaths: string[] = [];
+    for (const file of ctx.files) {
+      const normPath = toPosixPath(file.path);
+      if (!normPath.endsWith('.py')) continue;
+      pyPaths.push(file.path);
+      if (ctx.config.hygiene.test_patterns.some(tp => matchesGlobPattern(normPath, tp))) continue;
+      const bannedPackages = collectActiveForbidPackages(ctx.config.boundaries.forbid_imports, normPath);
+      const imports = parsePythonImportedPackages(file.content);
+      pyFiles.push({ filePath: normPath, imports, bannedPackages });
+    }
+    pyDiags.push(
+      ...evaluateTargetGlueBoundaries({
+        glueRoles: ctx.config.boundaries.glue_roles,
+        glueIndex,
+        files: pyFiles,
+        allTargetFilePaths: pyPaths,
+      }),
+    );
+  }
+  return pyDiags;
 }
 
 /** Checks Python `[hygiene]` line budgets (`W514`), AST/pipeline clones (`W515`), contract hygiene (`W518`/`E518`/`W525`/`W526`), and semantic code hygiene (`W534`–`W537`). */
