@@ -22,6 +22,7 @@ Find the language, command, and verification references for Canon.
 - [Wire codecs](./reference/wire-codecs.md)
 - [CLI and manifest](./reference/cli-and-manifest.md)
 - [Task contracts](./reference/task-contracts.md)
+- [Host glue and ports (1.0 draft)](./reference/host-glue.md)
 
 ## Canon 0.10 Highlights
 

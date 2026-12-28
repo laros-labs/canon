@@ -1,0 +1,172 @@
+canon 0.10
+
+fragment area canon_glue_ports
+
+pub record SaveIntent {
+  epoch: Int
+  request_id: Int
+  key: OpKey
+}
+
+pub record DeliveryLog {
+  entries: List<SaveIntent>
+}
+
+state {
+  epoch: Int = 1
+  mounted: Bool = true
+  readable: Bool = true
+  request_id: Int = 0
+  pending: OpKey? = none
+  emitted: DeliveryLog = DeliveryLog { entries: [] }
+  deliveries: DeliveryLog = DeliveryLog { entries: [] }
+  visible_revision: Int? = none
+}
+
+pub rule delivery_matches(emitted: List<SaveIntent>, physical: List<SaveIntent>) -> Bool
+  because "Compare ordered correlations as well as total physical calls."
+  = emitted == physical
+
+pub enum SaveError = no_access | already_pending | wrong_retry_key | tx_blocked
+
+pub rule append_delivery(log: List<SaveIntent>, intent: SaveIntent, duplicate: Bool) -> List<SaveIntent>
+  because "Append the ordered batch without coalescing repeated physical calls."
+  = list_flat_map([log, if duplicate then [intent, intent] else [intent]], fn(batch) => batch)
+
+action dispatch_save(k: OpKey, retry: Bool, faulty_skin: Bool) -> SaveIntent ! SaveError
+  because "Only explicit retries may reuse an unresolved durable key. The physical skin may deliver a batch twice."
+{
+  refuse when state.tx_active => tx_blocked
+  refuse when not state.mounted or not state.readable => no_access
+  refuse when retry and state.pending != some(k) => wrong_retry_key
+  refuse when not retry and state.pending != none => already_pending
+  let intent: SaveIntent = { epoch: state.epoch, request_id: state.request_id + 1, key: k }
+  state.pending := some(k)
+  state.request_id := intent.request_id
+  state.emitted := DeliveryLog { entries: append_delivery(state.emitted.entries, intent, false) }
+  state.deliveries := DeliveryLog { entries: append_delivery(state.deliveries.entries, intent, faulty_skin) }
+  return intent
+}
+
+action complete_save(epoch: Int, request_id: Int, revision: Int)
+  because "Correlate by mount and request before clearing the pending key or publishing a monotone revision."
+{
+  if state.mounted and state.readable and state.pending != none and state.epoch == epoch and request_id > 0 and state.request_id == request_id {
+    state.pending := none
+    if revision >= unwrap_or(state.visible_revision, 0) {
+      state.visible_revision := some(revision)
+    }
+  }
+}
+
+pub enum EditorLifecycle = dispose_editor | revoke_read | remount_editor
+
+action change_editor(event: EditorLifecycle)
+  because "Revoke and dispose clear projections. A fresh authorized owner gets a new epoch and can recover the pending operation."
+{
+  state.mounted := event == remount_editor
+  state.readable := event == remount_editor or (state.readable and event != revoke_read)
+  state.visible_revision := none
+  if event == remount_editor {
+    state.epoch := state.epoch + 1
+    state.request_id := 0
+  }
+}
+
+pub rule delivery_count(log: List<SaveIntent>) -> Int
+  because "Count every physical entry even when two correlations are identical."
+  = list_fold(log, 0, fn(total, entry) => total + 1)
+
+law duplicate_delivery_detected [reachable]
+  because "One successful emission increases the physical log by exactly the number of deliveries made by the skin."
+{
+  for any step dispatch_save(k, retry, faulty) -> res:
+    is_ok(res) implies (next(delivery_count(state.emitted.entries)) == delivery_count(state.emitted.entries) + 1 and next(delivery_count(state.deliveries.entries)) == delivery_count(state.deliveries.entries) + (if faulty then 2 else 1) and (faulty implies not delivery_matches(next(state.emitted.entries), next(state.deliveries.entries))))
+}
+
+law ignored_completion [reachable]
+  because "A stale response must preserve all state including any pending retry."
+{
+  for any step complete_save(epoch, request_id, revision):
+    (not state.mounted or not state.readable or epoch != state.epoch or request_id <= 0 or request_id != state.request_id or state.pending == none) implies unchanged_all
+}
+
+example "G07 retry, stale completion and remount"
+  because "An old owner cannot complete a recovered request even when its local counter repeats."
+{
+  given k: OpKey
+  step ok(initial) = dispatch_save(k, false, false)
+  step err(duplicate) = dispatch_save(k, false, false)
+  step ok(retry) = dispatch_save(k, true, false)
+  step complete_save(initial.epoch, initial.request_id, 3)
+  expect state.pending == some(k) and state.visible_revision == none
+  expect retry.key == initial.key and delivery_matches(state.emitted.entries, state.deliveries.entries)
+  step change_editor(dispose_editor)
+  step change_editor(remount_editor)
+  step complete_save(state.epoch, 0, 99)
+  expect state.pending == some(k) and state.visible_revision == none
+  step ok(recovered) = dispatch_save(k, true, false)
+  step complete_save(initial.epoch, initial.request_id, 5)
+  expect recovered.request_id == initial.request_id and state.visible_revision == none
+  step complete_save(recovered.epoch, recovered.request_id, 6)
+  expect state.visible_revision == some(6) and state.pending == none
+}
+
+example "G07 faulty skin duplicates the physical call"
+  because "The machine emits once even when the host delivers twice."
+{
+  given k: OpKey
+  step ok(sent) = dispatch_save(k, false, true)
+  expect state.emitted.entries == [sent] and state.deliveries.entries == [sent, sent]
+  expect not delivery_matches(state.emitted.entries, state.deliveries.entries)
+}
+
+pub enum ProjectionMode = authorized_only | leaking_projector | leaking_argument
+
+pub record HistoryFrame {
+  readable: Bool
+  public_value: Int
+  hidden: Int
+}
+
+pub record Observation {
+  projection: Int
+  provider_arg: Int
+}
+
+pub rule observe_frame(f: HistoryFrame, mode: ProjectionMode) -> Observation
+  because "Model projection and provider arguments as separately observable channels."
+  = { projection: if mode == leaking_projector then f.hidden else f.public_value, provider_arg: if mode == leaking_argument then f.hidden else f.public_value }
+
+pub rule observe_history(history: List<HistoryFrame>, mode: ProjectionMode) -> List<Observation>
+  because "Both rendering and outbound arguments consume the authorized projection. Revoked frames emit nothing."
+  = list_map(list_filter(history, fn(f) => f.readable), fn(f) => observe_frame(f, mode))
+
+pub rule disclosure_detected(history: List<HistoryFrame>, alternate: Int, mode: ProjectionMode) -> Bool
+  because "Hold the authorization trace and all public values fixed while varying only hidden inputs."
+  = observe_history(history, mode) != observe_history(list_map(history, fn(f) => f with { hidden: alternate }), mode)
+
+law paired_history_noninterference [pure]
+  because "Arbitrary changes to hidden fields preserve observations across authorized and revoked frames."
+{
+  for any history: List<HistoryFrame>(len: 0..5), secret: Int:
+    not disclosure_detected(history, secret, authorized_only)
+}
+
+example "G08 paired disclosure controls and revocation"
+  because "Both leak controls must fail. Revocation disposes the owner and blocks later saves and completions."
+{
+  given k: OpKey
+  let frame: HistoryFrame = { readable: true, public_value: 1, hidden: 2 }
+  let history = [frame, frame with { readable: false }]
+  expect not disclosure_detected(history, 3, authorized_only)
+  expect disclosure_detected(history, 3, leaking_projector)
+  expect disclosure_detected(history, 3, leaking_argument)
+  expect len(observe_history(history, authorized_only)) == 1
+  step ok(sent) = dispatch_save(k, false, false)
+  step change_editor(revoke_read)
+  step complete_save(sent.epoch, sent.request_id, 9)
+  step err(blocked) = dispatch_save(k, true, false)
+  expect not state.mounted and state.visible_revision == none and blocked == no_access
+  expect len(state.deliveries.entries) == 1
+}

@@ -1,0 +1,340 @@
+canon 0.10
+
+area canon_glue_ports
+
+use canon_glue_externs::{ DependencyKind, DependencyPath, ExternReplayMode, ExternReplayVerdict, MAX_FRAME, classify_extern_replay }
+
+pub enum PortOpSignatureVerdict = port_sig_ok | port_sig_reject_e823 | port_sig_reject_ghost_payload_e320
+
+pub grid classify_port_op_signature(returns_typed_result: Bool, exposes_ghost_or_storage_field: Bool) -> PortOpSignatureVerdict
+  because "Every port op must return a typed Result (E823) and must not expose ghost or storage-only fields in public payloads (E320)."
+{
+  | returns_typed_result | exposes_ghost_or_storage_field | => verdict                            |
+  | false                | _                              | => port_sig_reject_e823               |
+  | true                 | true                           | => port_sig_reject_ghost_payload_e320 |
+  | true                 | false                          | => port_sig_ok                        |
+}
+
+pub enum PortRefContext = ctx_host_glue_or_fake | ctx_component | ctx_rule_or_grid | ctx_view | ctx_check_or_effect | ctx_query_or_action | ctx_extern_contract | ctx_const_or_invariant
+
+pub enum PortIsolationVerdict = port_context_ok | port_context_reject_e822
+
+pub grid classify_port_context_isolation(ctx: PortRefContext) -> PortIsolationVerdict
+  because "Ports may only be referenced from host glue or fakes; any pure or transactional context fails with E822."
+{
+  | ctx                                                                                                                              | => verdict                  |
+  | ctx_host_glue_or_fake                                                                                                            | => port_context_ok          |
+  | ctx_component, ctx_rule_or_grid, ctx_view, ctx_check_or_effect, ctx_query_or_action, ctx_extern_contract, ctx_const_or_invariant | => port_context_reject_e822 |
+}
+
+pub enum ActiveTxPortTrapVerdict = tx_port_trap_ok | tx_port_trap_abort_e822
+
+pub grid classify_runtime_tx_port_call(tx_active: Bool) -> ActiveTxPortTrapVerdict
+  because "Instrumented transaction boundaries trap and abort any port call while a transaction is active (E822)."
+{
+  | tx_active | => verdict                 |
+  | true      | => tx_port_trap_abort_e822 |
+  | false     | => tx_port_trap_ok         |
+}
+
+pub enum PortMetadataVerdict = port_meta_ok | port_meta_warn_w830
+
+pub grid classify_port_metadata_review(ambiguous_retry_policy: Bool, fake_can_synthesize_valid_result: Bool, has_explicit_fake_handler: Bool) -> PortMetadataVerdict
+  because "Ambiguous retry metadata or unsynthesizable fake outputs without an explicit handler emit W830 for review."
+{
+  | ambiguous_retry_policy | fake_can_synthesize_valid_result | has_explicit_fake_handler | => verdict             |
+  | true                   | _                                | _                         | => port_meta_warn_w830 |
+  | false                  | false                            | false                     | => port_meta_warn_w830 |
+  | false                  | false                            | true                      | => port_meta_ok        |
+  | false                  | true                             | _                         | => port_meta_ok        |
+}
+
+pub enum FakeScheduleStepKind = fake_step_ok | fake_step_domain_err | fake_step_transient_transport_err | fake_step_lost_ack_after_commit | fake_step_duplicate_delivery | fake_step_reordered_completion
+
+pub enum IdempotentWriteVerdict = idem_execute_new | idem_replay_cached_receipt | idem_conflict_payload_mismatch
+
+pub grid classify_idempotent_write(is_idempotent: Bool, key_seen: Bool, hash_matches: Bool, frame_matches: Bool) -> IdempotentWriteVerdict
+  because "An idempotent write replays the original receipt on identical retry and reports conflict on payload mismatch."
+{
+  | is_idempotent | key_seen | hash_matches | frame_matches | => verdict                        |
+  | false         | _        | _            | _             | => idem_execute_new               |
+  | true          | false    | _            | _             | => idem_execute_new               |
+  | true          | true     | true         | true          | => idem_replay_cached_receipt     |
+  | true          | true     | false        | _             | => idem_conflict_payload_mismatch |
+  | true          | true     | true         | false         | => idem_conflict_payload_mismatch |
+}
+
+example "G04-G05 port signatures, isolation, and transaction trap"
+  because "Covers typed Result requirement, ghost payload ban, context isolation, and active transaction trapping."
+{
+  expect classify_port_op_signature(false, false) == port_sig_reject_e823
+  expect classify_port_op_signature(true, true) == port_sig_reject_ghost_payload_e320
+  expect classify_port_op_signature(true, false) == port_sig_ok
+  expect classify_port_context_isolation(ctx_host_glue_or_fake) == port_context_ok
+  expect classify_port_context_isolation(ctx_rule_or_grid) == port_context_reject_e822
+  expect classify_port_context_isolation(ctx_view) == port_context_reject_e822
+  expect classify_port_context_isolation(ctx_query_or_action) == port_context_reject_e822
+  expect classify_port_context_isolation(ctx_extern_contract) == port_context_reject_e822
+  expect classify_runtime_tx_port_call(true) == tx_port_trap_abort_e822
+  expect classify_runtime_tx_port_call(false) == tx_port_trap_ok
+}
+
+example "G04 metadata and retry policy"
+  because "Covers W830 review warnings, idempotent receipt replay/conflict, and non-idempotent execution."
+{
+  expect classify_port_metadata_review(true, true, true) == port_meta_warn_w830
+  expect classify_port_metadata_review(false, false, false) == port_meta_warn_w830
+  expect classify_port_metadata_review(false, false, true) == port_meta_ok
+  expect classify_port_metadata_review(false, true, false) == port_meta_ok
+  expect classify_idempotent_write(true, false, false, true) == idem_execute_new
+  expect classify_idempotent_write(true, true, true, true) == idem_replay_cached_receipt
+  expect classify_idempotent_write(true, true, false, true) == idem_conflict_payload_mismatch
+  expect classify_idempotent_write(false, true, true, true) == idem_execute_new
+}
+
+pub rule forbidden_port_path(ctx: PortRefContext, path: DependencyPath) -> DependencyPath?
+  because "An imported helper cannot hide a capability edge from the originating context."
+  = if path.kind == dep_port and classify_port_context_isolation(ctx) == port_context_reject_e822 then some(path) else none
+
+atom OpKey bound 3
+
+atom PayloadHash bound 3
+
+pub record WriteIdentity {
+  op_key: OpKey
+  payload_hash: PayloadHash
+}
+
+pub record WritePayload {
+  ...WriteIdentity
+  frame: List<Int(range: 0..255)>
+}
+
+pub rule valid_write_response(sent: WritePayload, received: WritePayload, serial: Int) -> Bool
+  because "A successful provider response must identify the original operation and payload and carry a positive commit serial."
+  = sent == received and serial > 0
+
+pub record IdempotentReceipt {
+  payload: WritePayload
+  serial: Int
+  window: Int
+}
+
+entity StoredReceipt bound 6 {
+  value: IdempotentReceipt
+}
+
+state {
+  receipt_count: Int = 0
+  window: Int = 0
+  acknowledged: IdempotentReceipt? = none
+  tx_active: Bool = false
+  provider_calls: Int = 0
+  calls_during_tx: Int = 0
+}
+
+pub enum IdempotentWriteError = conflict_payload_mismatch | invalid_frame_e506 | trapped_call_e822
+
+pub rule retained_receipt(k: OpKey) -> IdempotentReceipt?
+  because "This provider retains each operation key until the current retention window closes."
+  = first([r.value for r in instances(StoredReceipt) where r.value.window == state.window and r.value.payload.op_key == k])
+
+action execute_idempotent_write(k: OpKey, h: PayloadHash, frame: List<Int(range: 0..255)>, lose_ack: Bool) -> IdempotentReceipt ! IdempotentWriteError
+  because "A matching hash alone cannot identify the frame. Validate before dispatch and commit once and cache the original successful result independently of acknowledgement delivery."
+{
+  let payload: WritePayload = { op_key: k, payload_hash: h, frame: frame }
+  refuse when classify_runtime_tx_port_call(state.tx_active) == tx_port_trap_abort_e822 => trapped_call_e822
+  refuse when len(frame) > MAX_FRAME => invalid_frame_e506
+  let cached = retained_receipt(payload.op_key)
+  let fresh: IdempotentReceipt = { payload: payload, serial: state.receipt_count + 1, window: state.window }
+  let seen = cached != none
+  let receipt = unwrap_or(cached, fresh)
+  let decision = classify_idempotent_write(true, seen, receipt.payload.payload_hash == h, receipt.payload.frame == frame)
+  refuse when decision == idem_conflict_payload_mismatch => conflict_payload_mismatch
+  let saved = create StoredReceipt {
+    value: receipt,
+  } when decision == idem_execute_new
+  state.receipt_count := state.receipt_count + (if decision == idem_execute_new then 1 else 0)
+  state.provider_calls := state.provider_calls + 1
+  state.calls_during_tx := state.calls_during_tx + (if state.tx_active then 1 else 0)
+  state.acknowledged := if lose_ack then none else some(receipt)
+  return receipt
+}
+
+env action expire_receipts()
+  because "Advance the provider retention epoch without rewriting historical receipts."
+{
+  state.window := state.window + 1
+}
+
+env action transaction_boundary(active: Bool)
+  because "Instrument both entry and exit around the real dispatch transition."
+{
+  state.tx_active := active
+}
+
+invariant no_transaction_dispatch
+  because "The physical call counter must remain clear across all transaction boundaries."
+{
+  state.tx_active implies state.calls_during_tx == 0
+}
+
+invariant unique_receipt_per_op_key
+  because "Each retained key has a single commit per provider window."
+{
+  all(a in instances(StoredReceipt): all(b in instances(StoredReceipt): a != b and a.value.window == b.value.window implies a.value.payload.op_key != b.value.payload.op_key))
+}
+
+law successful_write_delta [reachable]
+  because "A new receipt adds one row and one commit. A successful replay adds neither."
+{
+  for any step execute_idempotent_write(k, h, frame, lost) -> result:
+    is_ok(result) implies (next(state.receipt_count) == state.receipt_count + (if exists(r in instances(StoredReceipt): r.value.window == state.window and r.value.payload.op_key == k) then 0 else 1) and next(size(instances(StoredReceipt))) == next(state.receipt_count) and next(state.provider_calls) == state.provider_calls + 1)
+}
+
+law original_result_survives_retry [reachable]
+  because "Within the window an identical admissible request must return the exact prior receipt."
+{
+  for any step execute_idempotent_write(k, h, frame, lost) -> result, r: StoredReceipt:
+    (not state.tx_active and r.value.window == state.window and r.value.payload.op_key == k and r.value.payload.payload_hash == h and r.value.payload.frame == frame) implies result == ok(r.value)
+}
+
+law changed_payload_conflicts [reachable]
+  because "A valid request cannot replace the hash or frame already committed for this key in this window."
+{
+  for any step execute_idempotent_write(k, h, frame, lost) -> result, r: StoredReceipt:
+    (not state.tx_active and list_take(frame, MAX_FRAME) == frame and r.value.window == state.window and r.value.payload.op_key == k and (r.value.payload.payload_hash != h or r.value.payload.frame != frame)) implies result == err(conflict_payload_mismatch)
+}
+
+law refused_write_preserves_state [reachable]
+  because "A trapped or invalid write cannot call the provider or change an acknowledgement or receipt."
+{
+  for any step execute_idempotent_write(k, h, frame, lost) -> result:
+    (is_err(result) implies unchanged_all) and (state.tx_active implies result == err(trapped_call_e822)) and (not state.tx_active and list_take(frame, MAX_FRAME) != frame implies result == err(invalid_frame_e506))
+}
+
+example "G04 lost acknowledgement at the composed payload bound"
+  because "Recovery returns the same provider receipt and only expiration permits a fresh commit."
+{
+  given k: OpKey
+  given h: PayloadHash
+  given changed: PayloadHash
+  let p: WritePayload = { op_key: k, payload_hash: h, frame: [0, 1, 2, 3, 4, 5, 6, 7] }
+  step err(invalid) = execute_idempotent_write(k, h, [0, 1, 2, 3, 4, 5, 6, 7, 8], false)
+  expect invalid == invalid_frame_e506 and state.provider_calls == 0
+  step ok(original) = execute_idempotent_write(k, h, p.frame, true)
+  expect state.acknowledged == none and state.receipt_count == 1
+  step ok(retry) = execute_idempotent_write(k, h, p.frame, false)
+  expect retry == original and state.acknowledged == some(original)
+  expect valid_write_response(p, retry.payload, retry.serial)
+  expect not valid_write_response(p, retry.payload with { payload_hash: changed }, retry.serial)
+  step err(collision) = execute_idempotent_write(k, h, [0], false)
+  expect collision == conflict_payload_mismatch and state.acknowledged == some(original)
+  expect not valid_write_response(p, retry.payload with { frame: [0] }, retry.serial)
+  step err(conflict) = execute_idempotent_write(k, changed, p.frame, false)
+  expect conflict == conflict_payload_mismatch and state.receipt_count == 1 and size(instances(StoredReceipt)) == 1
+  step expire_receipts()
+  step ok(second) = execute_idempotent_write(k, h, p.frame, false)
+  expect second.serial == 2 and second != original
+}
+
+example "G05 imported helper and instrumented transaction"
+  because "Attempting the port aborts before dispatch, while the same operation runs after exit."
+{
+  given k: OpKey
+  given h: PayloadHash
+  let path: DependencyPath = { helpers: ["editor.save", "imports.persist"], terminal: "remote.put", kind: dep_port }
+  expect forbidden_port_path(ctx_component, path) == some(path)
+  expect forbidden_port_path(ctx_query_or_action, path) == some(path)
+  expect forbidden_port_path(ctx_extern_contract, path) == some(path)
+  let p: WritePayload = { op_key: k, payload_hash: h, frame: [1] }
+  step transaction_boundary(true)
+  step err(trapped) = execute_idempotent_write(k, h, p.frame, false)
+  expect trapped == trapped_call_e822 and state.provider_calls == 0
+  step transaction_boundary(false)
+  step ok(done) = execute_idempotent_write(k, h, p.frame, false)
+  expect state.provider_calls == 1 and state.calls_during_tx == 0
+}
+
+pub record ProviderProfile {
+  contract_id: String
+  semantics: String
+  target: String
+  provider: String
+  revision: String
+  dataset_digest: String
+}
+
+pub enum PackageProfileCompatVerdict = pkg_compat_live_swap_ok | pkg_compat_exact_replay_incompatible | pkg_compat_contract_mismatch
+
+pub rule classify_package_provider_swap(recorded: ProviderProfile, native: ProviderProfile, exact: Bool) -> PackageProfileCompatVerdict
+  because "Compatible live swaps preserve the app contract. Exact replay additionally pins every native identity field and dataset."
+  = if recorded.contract_id != native.contract_id or recorded.semantics != native.semantics then pkg_compat_contract_mismatch else if classify_extern_replay(if exact then replay_exact_live else replay_cross_target, recorded == native, recorded.semantics == native.semantics, false) == replay_run_live then pkg_compat_live_swap_ok else pkg_compat_exact_replay_incompatible
+
+pub record ExternalFixture {
+  package_release: String
+  pure_contract: String
+  host_contract: String
+  claimed_paths: Set<String>
+  claimed_permissions: Set<String>
+}
+
+pub record LinkedConsumer {
+  domain_rule: String
+  component_binding: String
+  paths: Set<String>
+  permissions: Set<String>
+}
+
+pub rule consume_fixture(fixture: ExternalFixture, owned: Set<String>, grants: Set<String>) -> LinkedConsumer
+  because "Link the exported pure and hosted contracts by identity. Physical ownership and package permissions come exclusively from the consumer."
+  = { domain_rule: fixture.pure_contract, component_binding: fixture.host_contract, paths: owned, permissions: grants }
+
+pub record ReplayWitness {
+  witness_id: String
+  profile: ProviderProfile
+}
+
+pub record ProfileDiff {
+  revision_changed: Bool
+  affected: List<String>
+}
+
+pub rule provider_diff(before: ProviderProfile, after: ProviderProfile, witnesses: List<ReplayWitness>) -> ProfileDiff
+  because "Only witnesses pinned to the replaced profile lose their exact replay guarantee."
+  = { revision_changed: before.revision != after.revision, affected: list_map(list_filter(witnesses, fn(w) => w.profile == before and classify_package_provider_swap(w.profile, after, true) != pkg_compat_live_swap_ok), fn(w) => w.witness_id) }
+
+pub record ReplayObservation {
+  witness: ReplayWitness
+  position: Int
+  expected: Int
+  observed: Int
+}
+
+pub rule first_divergence(trace: List<ReplayObservation>) -> ReplayObservation?
+  because "Keep the earliest failing observation with its witness, provider and target for deterministic reproduction."
+  = list_find(trace, fn(obs) => obs.observed != obs.expected)
+
+example "G12 external fixture, consumer authority and native replay"
+  because "Provider changes preserve contract linking but invalidate exact replay even with unchanged data."
+{
+  let fixture: ExternalFixture = { package_release: "1", pure_contract: "units.scale", host_contract: "units.convert", claimed_paths: {"root"}, claimed_permissions: {"db"} }
+  let linked = consume_fixture(fixture, {"adapter"}, {"units"})
+  expect linked.paths == {"adapter"} and linked.permissions == {"units"}
+  expect linked.domain_rule == "units.scale" and linked.component_binding == "units.convert"
+  let base: ProviderProfile = { contract_id: linked.component_binding, semantics: "metric", target: "ts", provider: "local", revision: "1", dataset_digest: "abc" }
+  let upgrade = base with { revision: "2" }
+  let other = base with { provider: "other" }
+  expect classify_package_provider_swap(base, base, true) == pkg_compat_live_swap_ok
+  expect classify_package_provider_swap(base, other, false) == pkg_compat_live_swap_ok
+  expect classify_package_provider_swap(base, other, true) == pkg_compat_exact_replay_incompatible
+  expect classify_package_provider_swap(base, base with { target: "rust" }, true) == pkg_compat_exact_replay_incompatible
+  expect classify_package_provider_swap(base, base with { dataset_digest: "def" }, true) == pkg_compat_exact_replay_incompatible
+  expect classify_package_provider_swap(base, base with { semantics: "imperial" }, false) == pkg_compat_contract_mismatch
+  let w: ReplayWitness = { witness_id: "one", profile: base }
+  let delta = provider_diff(base, upgrade, [w, w with { witness_id: "two", profile: other }])
+  expect delta.revision_changed and delta.affected == ["one"]
+  let hit: ReplayObservation = { witness: w, position: 0, expected: 4, observed: 4 }
+  let miss = hit with { position: 1, observed: 3 }
+  expect first_divergence([hit, miss, miss with { position: 2 }]) == some(miss)
+}

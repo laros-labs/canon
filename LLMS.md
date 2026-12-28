@@ -133,6 +133,7 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 - **`4xx` State, StorePort & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W415` (`W415` Cartesian product), `E420`–`E427` / `W431` (keyed entities & index prefix).
 - **`5xx` Bindings, Hygiene & Secrets**: `E501`–`E513`, `W514` line limit, `W515` duplicate AST skeleton, `E516` cycles, `E517` barrel, `W518`/`E518` Zod-aware `unused_pub`, `E519`–`E522` extended boundaries, `E523`/`W524` stale/orphan codegen lockfile, `W525`/`W526` duplicate contract type / member array, `E527` secret leak (`@laros/celo/ci`).
 - **`7xx` Governance & Tasks**: `E701`/`W702`, `E703`–`E709` (task contract, scope, weakening, `repro` base/head, clone reimplementation).
+- **`8xx` Host Glue & Ports (1.0)**: `E820`–`E827` (`E828` deferred FFI), `W829`–`W831` (see `reference/host-glue`).
 
 ---
 
@@ -152,4 +153,4 @@ The full `docs/` corpus is embedded in the `canon` binary:
 
 - `canon docs --full` (alias `--all`): print `LLMS.md` followed by every page listed in `docs/docs.manifest.json`.
 - `canon docs --list`: list all embedded page slugs and labels.
-- `canon docs <page>`: print one page by full slug or basename (e.g. `reference/language-and-types`, `reference/decision-grids`, `reference/built-in-functions`, `reference/state-and-laws`, `reference/grammar`, `reference/diagnostics`, `reference/wire-codecs`, `reference/cli-and-manifest`, `reference/task-contracts`, `testing-and-adapters`, `task-workflow`, `spec-review`, `architecture`, `getting-started`, `case-studies/python-limits`).
+- `canon docs <page>`: print one page by full slug or basename (e.g. `reference/language-and-types`, `reference/decision-grids`, `reference/built-in-functions`, `reference/state-and-laws`, `reference/grammar`, `reference/diagnostics`, `reference/wire-codecs`, `reference/cli-and-manifest`, `reference/task-contracts`, `reference/host-glue`, `testing-and-adapters`, `task-workflow`, `spec-review`, `architecture`, `getting-started`, `case-studies/python-limits`).
