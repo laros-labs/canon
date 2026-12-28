@@ -250,7 +250,7 @@ function emitPythonFamilyFeatures(
       const baseMod = pyModuleName(area.areaName).replace(/_oracle_gen$/, '');
       files.push({
         path: joinDir(dir, `${baseMod}_externs_canon.py`),
-        content: emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans)),
+        content: emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
       });
     }
   }

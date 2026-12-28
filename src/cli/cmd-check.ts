@@ -268,13 +268,35 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
         if (!f.file.endsWith('.canon')) scanDirs.push({ dir: f.file, isGlue: false });
       }
     }
+    let collectTsIds: ((fp: string, text: string) => ReadonlySet<string>) | null = null;
+    try {
+      const mod = await import('../targets/ts/glue-w831.ts');
+      collectTsIds = mod.collectTsReferencedIdentifiers;
+    } catch {
+      collectTsIds = null;
+    }
+    const stripForNonTs = (content: string): ReadonlySet<string> => {
+      const out = new Set<string>();
+      const cleaned = content
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/\/\/[^\n]*/g, ' ')
+        .replace(/#[^\n]*/g, ' ')
+        .replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, ' ')
+        .replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, ' ');
+      const re = /\b[A-Za-z_][A-Za-z0-9_]*\b/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(cleaned)) !== null) out.add(m[0]);
+      return out;
+    };
     const scanFileText = (fp: string, text: string, isGlue: boolean): void => {
       if (fp.endsWith('.canon')) return;
+      const isTsFile = /\.(?:[cm]?[tj]sx?)$/.test(fp);
+      const idents = isTsFile && collectTsIds !== null ? collectTsIds(fp, text) : stripForNonTs(text);
       for (const a of staticRes.program.areaOrder) {
         for (const d of a.spec.decls) {
           if (d.kind !== 'ExternFnDecl') continue;
           const camel = d.name.name.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
-          if (text.includes(d.name.name) || text.includes(camel)) {
+          if (idents.has(d.name.name) || idents.has(camel)) {
             if (isGlue || glueIdxForW831.entries.some(e => e.isGlue && fp.startsWith(e.normalizedPath))) {
               glueConsumers.add(`${a.areaName}::${d.name.name}`);
             } else {

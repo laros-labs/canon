@@ -36,6 +36,7 @@ import { executeRustAreasTestRun } from './test-rust.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
 import {
   collectWitnessFiles,
+  extractValidatedRecordedFixtures,
   validateLoadedWitnesses,
   validateWitnessExternProvenanceEntries,
   type WitnessExternEntry,
@@ -347,6 +348,40 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
       });
       witnessAreaDiags.push(...provRes.diags);
       if (provRes.simulated) simulatedWitnessReplay = true;
+      if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && provRes.diags.length === 0) {
+        const fixtureMap = extractValidatedRecordedFixtures(witnessExternEntries);
+        if (fixtureMap.size === 0) {
+          witnessAreaDiags.push(
+            makeDiagnostic(
+              'E506',
+              replayWitnessDir,
+              { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
+              'Recorded-response replay extracted zero validated fixture entries (failing closed).',
+            ),
+          );
+        } else {
+          // Verify every reachable extern fn has at least one validated fixture key (qualified or bare).
+          for (const [ownerArea, fnNames] of reachableByOwnerArea) {
+            for (const fnName of fnNames) {
+              const qual = `${ownerArea}::${fnName}`;
+              const matched = [...fixtureMap.keys()].some(
+                k => k === qual || k === fnName || k.startsWith(`${qual}(`) || k.startsWith(`${fnName}(`),
+              );
+              if (!matched) {
+                witnessAreaDiags.push(
+                  makeDiagnostic(
+                    'E506',
+                    replayWitnessDir,
+                    { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
+                    `Recorded-response replay missing validated fixture entry for reachable extern fn "${qual}" (failing closed).`,
+                    { area: ownerArea },
+                  ),
+                );
+              }
+            }
+          }
+        }
+      }
     }
     if (witnessAreaDiags.length > 0) {
       allDiags.push(...witnessAreaDiags);

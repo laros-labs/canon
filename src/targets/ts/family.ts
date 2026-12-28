@@ -222,7 +222,7 @@ function emitTsFamilyFeatures(
           const plans = [...getAreaExternPlans(area).values()];
           if (plans.length === 0) continue;
           const dir = resolveAreaDir(area.areaName, typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir, rawCodegen?.areas);
-          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.externs.canon.ts` : `${area.areaName}.externs.canon.ts`, content: emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans)) });
+          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.externs.canon.ts` : `${area.areaName}.externs.canon.ts`, content: emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }) });
         }
         break;
       }

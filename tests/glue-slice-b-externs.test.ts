@@ -554,7 +554,7 @@ fn main() {
     try {
       // 1. #6 ensures r => r == n + 1 + #5 injected externs rule in TS, Python, Rust
       execFileSync('mkdir', ['-p', join(dir, 'specs'), join(dir, 'glue')]);
-      writeFileSync(join(dir, 'glue', 'host.ts'), 'export const use = "used_by_glue";\n');
+      writeFileSync(join(dir, 'glue', 'host.ts'), 'export const use = (ext: { usedByGlue: (n: bigint) => bigint }) => ext.usedByGlue(1n);\n');
       writeFileSync(join(dir, 'canon.toml'), [
         '[project]',
         'spec_version = "1.0"',
@@ -783,7 +783,7 @@ fn main() {
         'pub extern fn pkg_used(n: Int) -> Int',
         '  because "Consumed by package host file."',
       ].join('\n'));
-      writeFileSync(join(depDir, 'src', 'consumer.ts'), 'export const ref = "pkg_used";\n');
+      writeFileSync(join(depDir, 'src', 'consumer.ts'), 'export const ref = (ext: { pkgUsed: (n: bigint) => bigint }) => ext.pkgUsed(1n);\n');
       writeFileSync(join(dir, 'canon.toml'), [
         '[project]',
         'spec_version = "1.0"',
@@ -861,7 +861,7 @@ if (out.byteLength !== 3 || out[1] !== 2) throw new Error('bytes eq failed');`,
       const pktMain = join(dir, 'pkt_main.rs');
       writeFileSync(
         pktMain,
-        `#[derive(Debug, Clone, PartialEq, Eq)]\npub enum Packet { Empty, Raw(Vec<u8>), Named { data: Vec<u8>, tag: String } }\n${pktRs}\nstruct I; impl PktExterns for I { fn pass_pkt(&self, p: Packet) -> Packet { p } }\nfn main() { let g = GuardedPktExterns::new(I); assert_eq!(g.pass_pkt(Packet::Empty).unwrap(), Packet::Empty); assert_eq!(g.pass_pkt(Packet::Raw(vec![7])).unwrap(), Packet::Raw(vec![7])); assert_eq!(g.pass_pkt(Packet::Named { data: vec![9], tag: "ok".into() }).unwrap(), Packet::Named { data: vec![9], tag: "ok".into() }); }`,
+        `${pktRs}\nstruct I; impl PktExterns for I { fn pass_pkt(&self, p: Packet) -> Packet { p } }\nfn main() { let g = GuardedPktExterns::new(I); assert_eq!(g.pass_pkt(Packet::Empty).unwrap(), Packet::Empty); assert_eq!(g.pass_pkt(Packet::Raw(vec![7])).unwrap(), Packet::Raw(vec![7])); assert_eq!(g.pass_pkt(Packet::Named { data: vec![9], tag: "ok".into() }).unwrap(), Packet::Named { data: vec![9], tag: "ok".into() }); }`,
       );
       const pktBin = join(dir, 'pkt_main');
       const pktC = spawnSync('rustc', ['--edition', '2024', pktMain, '-o', pktBin], { encoding: 'utf8' });
@@ -1041,6 +1041,214 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       writeFileSync(join(witDir, 'w2.json'), JSON.stringify({ version: 1, area: 's21' }));
       const rep21 = runCli(['test', '--draft', '--replay-witnesses', witDir, '--replay-mode', 'recorded_response', '--json']);
       expect(rep21.status).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('gpt-6.1-sol PR #6 regressions: recursive refinements, Decimal math, TS Set eq, Color enum, record-lit rule, enum provenance, helper ensures, recorded fixtures, W831 AST', async () => {
+    const { computeExternProvenance } = await import('../src/core/glue/extern-plan.ts');
+    const { collectExternDependentRules } = await import('../src/core/glue/extern-rule-emit.ts');
+    const { buildRecordedResponseDispatcher } = await import('../src/core/glue/offline-stub-eval.ts');
+    const { collectTsReferencedIdentifiers, collectFallbackIdentifiersForW831 } = await import('../src/targets/ts/glue-w831.ts');
+
+    const src = [
+      'canon 1.0',
+      'area r6',
+      'pub enum Color = red | green | blue',
+      'pub type EvenInt = Int where self mod 2 == 0',
+      'pub record BoxVal {',
+      '  v: Int',
+      '}',
+      'pub rule is_valid_pair(a: Int, b: Int) -> Bool',
+      '  because "Pure helper usable inside ensures."',
+      '  = a + b > 0',
+      'pub extern fn list_bounded(n: Int) -> List<Int(range: 1..3)>',
+      '  because "Container element refinement guard."',
+      'pub extern fn even_only(n: Int) -> EvenInt',
+      '  because "Refined alias where guard."',
+      'pub extern fn dec_check(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2)',
+      '  requires a >= b',
+      '  ensures r => r == a + b',
+      '  because "Exact Decimal comparison and addition."',
+      'pub extern fn set_echo(s: Set<Int>) -> Set<Int>',
+      '  ensures r => r == s',
+      '  because "Order-independent Set equality."',
+      'pub extern fn pick_color(n: Int) -> Color',
+      '  because "Named enum return type must be emitted."',
+      'pub extern fn with_helper(n: Int) -> Int',
+      '  ensures r => is_valid_pair(n, r)',
+      '  because "Pure helper rule inside ensures."',
+      'pub rule wrap_box(n: Int) -> BoxVal',
+      '  because "Rule returning record literal containing extern call."',
+      '  = BoxVal { v: with_helper(n) }',
+    ].join('\n');
+
+    const checked = parseAndCheck([{ path: 'r6.canon', content: src }]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    const area = checked.program.areas.get('r6')!;
+    const plans = [...buildAreaExternPlans(area, checked.program, []).values()];
+    const rules = collectExternDependentRules(area, checked.program, plans);
+    expect(rules.some(r => r.name === 'wrap_box')).toBe(true);
+
+    const tsCode = emitTsExternsModule('r6', plans, rules, { area, program: checked.program });
+    const pyCode = emitPythonExternsModule('r6', plans, rules, { area, program: checked.program });
+    const rsCode = emitRustExternsModule('r6', plans, rules, { area, program: checked.program });
+
+    expect(tsCode).toContain('export type Color = "red" | "green" | "blue";');
+    expect(tsCode).toContain('_decCmp');
+    expect(tsCode).toContain('_decAdd');
+    expect(tsCode).toContain('_canonEqTyped');
+    expect(tsCode).toContain('export function wrapBox');
+    expect(pyCode).toContain('Color = Literal["red", "green", "blue"]');
+    expect(pyCode).toContain('def wrap_box');
+    expect(rsCode).toContain('pub enum Color');
+    expect(rsCode).toContain('_canon_dec_cmp');
+    expect(rsCode).toContain('_canon_dec_add');
+    expect(rsCode).toContain('pub fn wrap_box');
+
+    const dir = mkdtempSync(join(tmpdir(), 'canon-glue-r6-'));
+    try {
+      // TypeScript runtime execution via Bun
+      const tsPath = join(dir, 'r6.externs.ts');
+      writeFileSync(tsPath, tsCode);
+      const tsMod = await import(tsPath);
+      const g = tsMod.createGuardedR6Externs({
+        listBounded: (n: bigint) => (n === 0n ? [0n] : [1n, 2n]),
+        evenOnly: (n: bigint) => n,
+        decCheck: (a: string, b: string) => (a === '10.00' && b === '2.00' ? '12.00' : '0.00'),
+        setEcho: (s: readonly bigint[]) => [...s].reverse(),
+        pickColor: () => 'red',
+        withHelper: (n: bigint) => n + 1n,
+      });
+      // #1 List<Int(range: 1..3)> returning [0] -> E506
+      expect(() => g.listBounded(0n)).toThrow(/E506/);
+      expect(g.listBounded(1n)).toEqual([1n, 2n]);
+      // #1 Refined alias where self % 2 == 0 -> E506 on odd
+      expect(() => g.evenOnly(3n)).toThrow(/E506/);
+      expect(g.evenOnly(4n)).toBe(4n);
+      // #2 Decimal "10.00" >= "2.00" true & "10.00" + "2.00" == "12.00"
+      expect(g.decCheck('10.00', '2.00')).toBe('12.00');
+      expect(() => g.decCheck('2.00', '10.00')).toThrow(/E506/);
+      // #3 TS Set order-independent equality [1n, 2n] == [2n, 1n]
+      expect(g.setEcho([1n, 2n])).toEqual([2n, 1n]);
+      // #4 Color enum
+      expect(g.pickColor(1n)).toBe('red');
+      // #5 wrap_box rule
+      expect(tsMod.wrapBox(2n, {
+        listBounded: () => [1n],
+        evenOnly: () => 2n,
+        decCheck: () => '12.00',
+        setEcho: (s: readonly bigint[]) => s,
+        pickColor: () => 'red',
+        withHelper: (n: bigint) => n + 1n,
+      })).toEqual({ v: 3n });
+      // #7 pure helper in ensures rejects violating result
+      expect(() => g.withHelper(-10n)).toThrow(/E506/);
+
+      // Python runtime execution check
+      const pyBin = process.env.CANON_PYTHON;
+      if (pyBin) {
+        const pyPath = join(dir, 'r6_externs.py');
+        writeFileSync(pyPath, pyCode);
+        const pyTest = [
+          `import sys; sys.path.insert(0, ${JSON.stringify(dir)}); import r6_externs as m`,
+          'from decimal import Decimal',
+          'class Impl:',
+          '    def list_bounded(self, n): return [0] if n == 0 else [1, 2]',
+          '    def even_only(self, n): return n',
+          '    def dec_check(self, a, b): return a + b',
+          '    def set_echo(self, s): return s',
+          '    def pick_color(self, n): return "green"',
+          '    def with_helper(self, n): return n + 1',
+          'g = m.create_guarded_r6_externs(Impl())',
+          'try:',
+          '    g.list_bounded(0); raise AssertionError("expected E506")',
+          'except m.CanonExternContractError: pass',
+          'try:',
+          '    g.even_only(3); raise AssertionError("expected E506")',
+          'except m.CanonExternContractError: pass',
+          'assert g.even_only(4) == 4',
+          'assert g.dec_check(Decimal("10.00"), Decimal("2.00")) == Decimal("12.00")',
+          'assert g.pick_color(1) == "green"',
+          'assert m.wrap_box(2, Impl()) == {"v": 3}',
+          'try:',
+          '    g.with_helper(-10); raise AssertionError("expected E506")',
+          'except m.CanonExternContractError: pass',
+        ].join('\n');
+        execFileSync(pyBin, ['-c', pyTest], { encoding: 'utf8' });
+      }
+
+      // Rust Edition 2024 compile + execute check
+      const rsPath = join(dir, 'r6_externs.rs');
+      const rsBin = join(dir, 'r6_test');
+      writeFileSync(
+        rsPath,
+        [
+          rsCode,
+          'struct Impl;',
+          'impl R6Externs for Impl {',
+          '    fn list_bounded(&self, n: i64) -> Vec<i64> { if n == 0 { vec![0] } else { vec![1, 2] } }',
+          '    fn even_only(&self, n: i64) -> i64 { n }',
+          '    fn dec_check(&self, a: String, b: String) -> String { _canon_dec_add(&a, &b) }',
+          '    fn set_echo(&self, s: Vec<i64>) -> Vec<i64> { s }',
+          '    fn pick_color(&self, _n: i64) -> Color { Color::Blue }',
+          '    fn with_helper(&self, n: i64) -> i64 { n + 1 }',
+          '}',
+          'fn main() {',
+          '    let g = GuardedR6Externs::new(Impl);',
+          '    assert!(g.list_bounded(0).is_err());',
+          '    assert!(g.list_bounded(1).is_ok());',
+          '    assert!(g.even_only(3).is_err());',
+          '    assert_eq!(g.even_only(4).unwrap(), 4);',
+          '    assert_eq!(g.dec_check("10.00".to_string(), "2.00".to_string()).unwrap(), "12.00");',
+          '    assert!(g.dec_check("2.00".to_string(), "10.00".to_string()).is_err());',
+          '    assert_eq!(g.pick_color(1).unwrap(), Color::Blue);',
+          '    assert_eq!(wrap_box(2, Impl).unwrap(), BoxVal { v: 3 });',
+          '    assert!(g.with_helper(-10).is_err());',
+          '}',
+        ].join('\n'),
+      );
+      const rsCompile = spawnSync('rustc', ['--edition', '2024', rsPath, '-o', rsBin], { encoding: 'utf8' });
+      expect(rsCompile.stderr || '').toBe('');
+      expect(rsCompile.status).toBe(0);
+      const rsRun = spawnSync(rsBin, [], { encoding: 'utf8' });
+      expect(rsRun.status).toBe(0);
+
+      // #6 EnumDecl change shifts computeExternProvenance
+      const mkEnumProv = (enumLine: string) => {
+        const pr = parseAndCheck([{ path: 'ep.canon', content: `canon 1.0\narea ep\n${enumLine}\npub extern fn f(c: Mode) -> Int\n  because "Enum provenance."` }]);
+        return computeExternProvenance({ program: pr.program, activeAreas: new Set(['ep']), targetId: 'typescript', specVersion: '1.0' });
+      };
+      expect(mkEnumProv('pub enum Mode = fast | slow').semanticProfile).not.toBe(
+        mkEnumProv('pub enum Mode = fast | slow | turbo').semanticProfile,
+      );
+      expect(mkEnumProv('pub enum Mode: Int = fast = 1 | slow = 2').semanticProfile).not.toBe(
+        mkEnumProv('pub enum Mode: Int = fast = 1 | slow = 3').semanticProfile,
+      );
+
+      // #8 buildRecordedResponseDispatcher routes validated fixture & fails closed on missing entry
+      const diags: import('../src/core/diagnostics.ts').Diagnostic[] = [];
+      const disp = buildRecordedResponseDispatcher(
+        new Map([['r6::pick_color(bigint:1)', { response: 'blue', validated: true }]]),
+        'r6.canon',
+        { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
+        'r6',
+        diags,
+      );
+      expect(disp('r6', 'pick_color', [{ kind: 'int', value: 1n }])).toEqual({ kind: 'string', value: 'blue' });
+      expect(() => disp('r6', 'pick_color', [{ kind: 'int', value: 99n }])).toThrow(/missing validated fixture/i);
+      expect(diags.some(d => d.code === 'E506')).toBe(true);
+
+      // #9 W831 AST identifier precision: comments/strings ignored, real call/import matched
+      const commentAndStr = collectTsReferencedIdentifiers('a.ts', '// unused_pub\nexport const msg = "unusedPub";\nexport const unused_pub = 1;\n');
+      expect(commentAndStr.has('unused_pub')).toBe(false);
+      expect(commentAndStr.has('unusedPub')).toBe(false);
+      const realCall = collectTsReferencedIdentifiers('b.ts', 'export const go = (ext: { unusedPub: () => void }) => ext.unusedPub();\n');
+      expect(realCall.has('unusedPub')).toBe(true);
+      const pyFallback = collectFallbackIdentifiersForW831('# unused_pub\nx = "unused_pub"\nreal_call()\n');
+      expect(pyFallback.has('unused_pub')).toBe(false);
+      expect(pyFallback.has('real_call')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

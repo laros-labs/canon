@@ -1,12 +1,16 @@
 /**
  * TypeScript codegen emitter for Canon 1.0 `extern fn` contracts:
- * emits `<Area>Externs` dictionary interface + executable pre/post contract guard wrapper
+ * emits named signature types (`Enum`, `Subset`, `Record`, `Union`), exact `Decimal`
+ * and type-aware `Set` equality helpers, pure helper functions used by contracts,
+ * `<Area>Externs` dictionary interface, and executable pre/post contract guard wrapper
  * with recursive `Bytes` defensive copying (`G02`) and zero host provider imports.
  */
 
-import { buildExternParamGuardSteps } from '../../../core/glue/contract-expr-emit.ts';
+import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
+import { buildTsDecimalAndSetHelpers, collectExternReferencedNamedTypes } from '../../../core/glue/extern-types.ts';
 import type { SemType } from '../../../core/types.ts';
 
 const TS_TYPE_TABLE: ExternTypeTable = {
@@ -23,7 +27,7 @@ const TS_TYPE_TABLE: ExternTypeTable = {
   result: (ok, err) => `{ readonly ok: true; readonly value: ${ok} } | { readonly ok: false; readonly error: ${err} }`,
   map: (k, v) => `ReadonlyMap<${k}, ${v}>`,
   tuple: elems => `readonly [${elems.join(', ')}]`,
-  record: (_name, fields) => `{ ${fields.map(f => `readonly ${f.name}: ${f.type}`).join('; ')} }`,
+  record: (name, fields) => name ?? `{ ${fields.map(f => `readonly ${f.name}: ${f.type}`).join('; ')} }`,
   union: name => name,
   enum: name => name,
 };
@@ -39,13 +43,81 @@ function toCamel(snake: string): string {
   return p.length > 0 ? p[0]!.toLowerCase() + p.slice(1) : p;
 }
 
+function emitTsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
+  const extraTypes: SemType[] = [];
+  for (const r of rules) {
+    for (const p of r.params) extraTypes.push(p.type);
+    extraTypes.push(r.returnType);
+  }
+  const named = collectExternReferencedNamedTypes(plans, extraTypes);
+  const out: string[] = [];
+  for (const e of named.enums) {
+    const members = e.members.map(m => JSON.stringify(m)).join(' | ');
+    out.push(`export type ${e.name} = ${members || 'never'};`);
+  }
+  for (const s of named.subsets) {
+    const members = s.members.map(m => JSON.stringify(m)).join(' | ');
+    out.push(`export type ${s.name} = ${members || 'never'};`);
+  }
+  for (const r of named.records) {
+    if (r.name === undefined) continue;
+    const fields = [...r.fields.entries()].map(([k, ft]) => `  readonly ${k}: ${tsTypeFor(ft)};`);
+    out.push(`export interface ${r.name} {`, ...fields, '}');
+  }
+  for (const u of named.unions) {
+    const parts: string[] = [];
+    for (const [vName, args] of u.variants.entries()) {
+      const namedF = u.namedVariants?.get(vName);
+      if (namedF !== undefined && namedF.length > 0) {
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; ${namedF.map(f => `readonly ${f.name}: ${tsTypeFor(f.type)}`).join('; ')} }`);
+      } else if (args.length === 0) {
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)} }`);
+      } else if (args.length === 1) {
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly value: ${tsTypeFor(args[0]!)} }`);
+      } else {
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly values: readonly [${args.map(tsTypeFor).join(', ')}] }`);
+      }
+    }
+    out.push(`export type ${u.name} = ${parts.join(' | ') || 'never'};`);
+  }
+  if (out.length > 0) out.push('');
+  return out;
+}
+
 /** Emits a host-import-free TypeScript `<Area>Externs` interface and guarded wrapper. */
 export function emitTsExternsModule(
   areaName: string,
   plans: readonly ContractSpecPlan[],
   externRules: readonly ExternDependentRule[] = [],
+  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): string {
   const iface = `${toPascal(areaName)}Externs`;
+  const guardPlans = plans.map(plan => ({
+    plan,
+    guard: buildExternParamGuardSteps(plan, 'ts', options),
+  }));
+  const ruleLines = emitExternAwareRuleLines({
+    areaName,
+    rules: externRules,
+    plans,
+    dialect: 'ts',
+    typeTable: TS_TYPE_TABLE,
+    ...(options?.area !== undefined ? { area: options.area } : {}),
+    ...(options?.program !== undefined ? { program: options.program } : {}),
+  });
+  const helpers = new Map<string, PureHelperDef>();
+  let needsDecOrSet = false;
+  for (const { guard } of guardPlans) {
+    if (guard.unsupportedPredicates.length > 0) {
+      throw new Error(`E824: Cannot lower contract guard(s) for TypeScript: ${guard.unsupportedPredicates.join(', ')}`);
+    }
+    if (guard.usesDecimal || guard.usesTypedEq) needsDecOrSet = true;
+    for (const h of guard.helperDefs) helpers.set(h.fnName, h);
+  }
+  if (ruleLines.some(l => l.includes('_dec') || l.includes('_canonEqTyped') || l.includes('_canonSetEq'))) {
+    needsDecOrSet = true;
+  }
+
   const lines: string[] = [
     `// Generated by Canon — ${areaName} extern fn contracts (do not edit).`,
     `// Zero host provider imports; inject implementation via ${iface}.`,
@@ -95,10 +167,19 @@ export function emitTsExternsModule(
     '  }',
     '  return false;',
     '}',
-    '',
-    `export interface ${iface} {`,
   ];
+  if (needsDecOrSet) {
+    lines.push(...buildTsDecimalAndSetHelpers());
+  }
+  lines.push('');
+  lines.push(...emitTsNamedTypes(plans, externRules));
+  for (const h of helpers.values()) {
+    const ps = h.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
+    lines.push(`function ${h.fnName}(${ps}): ${tsTypeFor(h.returnType)} { return ${h.bodyExpr}; }`);
+  }
+  if (helpers.size > 0) lines.push('');
 
+  lines.push(`export interface ${iface} {`);
   for (const plan of plans) {
     const fnName = toCamel(plan.ownerName);
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
@@ -108,14 +189,10 @@ export function emitTsExternsModule(
 
   lines.push(`export function createGuarded${iface}(raw: ${iface}): ${iface} {`);
   lines.push('  return {');
-  for (const plan of plans) {
+  for (const { plan, guard: g } of guardPlans) {
     const fnName = toCamel(plan.ownerName);
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
     lines.push(`    ${fnName}(${params}) {`);
-    const g = buildExternParamGuardSteps(plan, 'ts');
-    if (g.unsupportedPredicates.length > 0) {
-      throw new Error(`E824: Cannot lower contract guard(s) for TypeScript: ${g.unsupportedPredicates.join(', ')}`);
-    }
     for (const s of g.steps) {
       if (s.snapshotExpr !== undefined) lines.push(`      const ${s.callArg} = ${s.snapshotExpr};`);
       for (const chk of s.checks) {
@@ -139,6 +216,6 @@ export function emitTsExternsModule(
   }
   lines.push('  };');
   lines.push('}', '');
-  lines.push(...emitExternAwareRuleLines({ areaName, rules: externRules, plans, dialect: 'ts', typeTable: TS_TYPE_TABLE }));
+  lines.push(...ruleLines);
   return lines.join('\n');
 }

@@ -6,7 +6,7 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import type { Diagnostic } from '../diagnostics.ts';
+import { makeDiagnostic, type Diagnostic, type Span } from '../diagnostics.ts';
 import { addDiag, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { ensureAreaExternPlans } from '../checker/extern-check.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
@@ -145,6 +145,69 @@ function inferCallTypeArgs(plan: ContractSpecPlan | undefined, args: readonly Ca
   };
   for (let i = 0; i < plan.params.length && i < args.length; i++) unify(plan.params[i]!.type, args[i]!);
   return plan.typeParams.map(tp => bindings.get(tp) ?? tp);
+}
+
+export interface RecordedExternFixtureEntry {
+  readonly response: unknown;
+  readonly validated: boolean;
+}
+
+export type RecordedExternFixtureMap = ReadonlyMap<string, RecordedExternFixtureEntry>;
+
+function plainJsonToCanonValue(val: unknown): CanonValue {
+  if (val === null || val === undefined) return { kind: 'unit' };
+  if (typeof val === 'boolean') return { kind: 'bool', value: val };
+  if (typeof val === 'bigint') return { kind: 'int', value: val };
+  if (typeof val === 'number' && Number.isInteger(val)) return { kind: 'int', value: BigInt(val) };
+  if (typeof val === 'string') return { kind: 'string', value: val };
+  if (val instanceof Uint8Array) return { kind: 'bytes', value: new Uint8Array(val) };
+  if (Array.isArray(val)) return { kind: 'list', elements: val.map(plainJsonToCanonValue) };
+  if (typeof val === 'object') {
+    const rec = val as Record<string, unknown>;
+    if (typeof rec.ok === 'boolean' && Object.keys(rec).length <= 2) {
+      return rec.ok
+        ? { kind: 'result', ok: true, value: plainJsonToCanonValue(rec.value) }
+        : { kind: 'result', ok: false, value: plainJsonToCanonValue(rec.error) };
+    }
+    return {
+      kind: 'record',
+      fields: Object.entries(rec).map(([name, v]) => ({ name, value: plainJsonToCanonValue(v) })),
+    };
+  }
+  return { kind: 'string', value: String(val) };
+}
+
+/**
+ * Builds a runtime fixture dispatcher for `--replay-mode recorded_response`.
+ * Routes calls against validated fixture entries and fails closed with `E506` on any missing entry.
+ */
+export function buildRecordedResponseDispatcher(
+  fixtures: RecordedExternFixtureMap,
+  file: string,
+  span: Span,
+  ownerAreaName: string,
+  diags: Diagnostic[],
+): (areaName: string, fnName: string, args: readonly CanonValue[]) => CanonValue {
+  return (areaName: string, fnName: string, args: readonly CanonValue[]): CanonValue => {
+    const qual = `${areaName}::${fnName}`;
+    const argsKey = args.map(a => canonicalStubValueKey(canonValueToPlain(a))).join(',');
+    const candidates = [`${qual}(${argsKey})`, `${fnName}(${argsKey})`, qual, fnName];
+    for (const key of candidates) {
+      const hit = fixtures.get(key);
+      if (hit !== undefined && hit.validated) {
+        return plainJsonToCanonValue(hit.response);
+      }
+    }
+    const diag = makeDiagnostic(
+      'E506',
+      file,
+      span,
+      `Recorded-response replay missing validated fixture entry for "${qual}(${argsKey})" (failing closed).`,
+      { area: ownerAreaName },
+    );
+    addDiag(diags, diag.code, diag.file, diag.span, diag.message, { area: ownerAreaName });
+    throw new OfflineStubDiagError(diag);
+  };
 }
 
 /**

@@ -434,7 +434,19 @@ export function checkAreaExterns(
           { area: plan.area },
         );
       } else if (!hasCycle && predType.kind !== 'error') {
-        const lowered = emitContractPredicateExpr(pred.expr, 'ts', pred.kind === 'ensures' ? '_res' : undefined, pred.kind === 'ensures' ? pred.binder : undefined);
+        const typeEnv = new Map<string, import('../types.ts').SemType>();
+        for (const p of plan.params) typeEnv.set(p.name, p.type);
+        if (pred.kind === 'ensures') {
+          typeEnv.set(pred.binder, plan.returnType);
+          typeEnv.set('result', plan.returnType);
+        }
+        const lowered = emitContractPredicateExpr(
+          pred.expr,
+          'ts',
+          pred.kind === 'ensures' ? '_res' : undefined,
+          pred.kind === 'ensures' ? pred.binder : undefined,
+          { typeEnv, area, program },
+        );
         if (lowered === null) {
           addDiag(
             diags,

@@ -100,6 +100,38 @@ function hasExternProvenanceField(rawJson: string): boolean {
   }
 }
 
+/** Extracts validated recorded-response fixture entries into a lookup map for `--replay-mode recorded_response`. */
+export function extractValidatedRecordedFixtures(
+  entries: readonly WitnessExternEntry[],
+): ReadonlyMap<string, { readonly response: unknown; readonly validated: boolean }> {
+  const map = new Map<string, { readonly response: unknown; readonly validated: boolean }>();
+  for (const entry of entries) {
+    let obj: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(entry.rawJson) as unknown;
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      obj = parsed as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const fix = obj.fixture;
+    if (fix === null || typeof fix !== 'object' || Array.isArray(fix)) continue;
+    for (const [k, v] of Object.entries(fix as Record<string, unknown>)) {
+      if (v === null || typeof v !== 'object' || Array.isArray(v)) continue;
+      const rec = v as Record<string, unknown>;
+      if (rec.validated === false) continue;
+      if ('response' in rec) {
+        map.set(k, { response: rec.response, validated: true });
+      } else if ('value' in rec) {
+        map.set(k, { response: rec.value, validated: true });
+      } else if ('ok' in rec) {
+        map.set(k, { response: rec.ok ? { ok: true, value: rec.value ?? null } : { ok: false, error: rec.error ?? 'err' }, validated: true });
+      }
+    }
+  }
+  return map;
+}
+
 /** Validates recorded `externProvenance` entries against `policy`, returning `E506` diagnostics and whether execution is simulated. */
 export function validateWitnessExternProvenanceEntries(
   entries: readonly WitnessExternEntry[],

@@ -224,10 +224,23 @@ export function computeExternProvenance(params: {
   const sigLines: string[] = [`spec:${specVersion}`, `codec:${codecTag ?? 'default'}`];
   const providerEntries: string[] = [];
   const includedAreas = new Set<string>(activeAreas);
-  for (const name of [...activeAreas]) {
+  const queue = [...activeAreas];
+  while (queue.length > 0) {
+    const name = queue.shift()!;
     const a = program.areas.get(name);
     if (a === undefined) continue;
-    for (const imp of a.importedCallables.values()) includedAreas.add(imp.area);
+    for (const imp of a.importedCallables.values()) {
+      if (!includedAreas.has(imp.area)) {
+        includedAreas.add(imp.area);
+        queue.push(imp.area);
+      }
+    }
+    for (const impT of a.importedTypes.values()) {
+      if (!includedAreas.has(impT.area)) {
+        includedAreas.add(impT.area);
+        queue.push(impT.area);
+      }
+    }
   }
   for (const area of [...program.areaOrder].sort((a, b) => a.areaName.localeCompare(b.areaName))) {
     if (!includedAreas.has(area.areaName)) continue;
@@ -237,6 +250,22 @@ export function computeExternProvenance(params: {
         const sigParams = decl.params.map(p => `${p.name.name}:${formatTypeExpr(p.type)}`).join(',');
         sigLines.push(`extern:${area.areaName}::${decl.name.name}(${sigParams})->${formatTypeExpr(decl.returnType)}[${contracts}]`);
         providerEntries.push(`${area.areaName}::${decl.name.name}`);
+      } else if (decl.kind === 'EnumDecl') {
+        const backing = decl.backingType ?? 'none';
+        const members = decl.variants
+          .map((v, i) => {
+            const iv = decl.variantValues?.[i];
+            return iv !== undefined ? `${v.name}=${iv}` : v.name;
+          })
+          .join(',');
+        const subs = decl.subDecls
+          .map(sd =>
+            sd.kind === 'subset'
+              ? `subset:${sd.name.name}[${sd.members.map(m => m.name).join(',')}]`
+              : `partition:${sd.name.name}[${sd.arms.map(ar => `${ar.name.name}=${ar.members.map(m => m.name).join('|')}`).join(',')}]`,
+          )
+          .join(';');
+        sigLines.push(`enum:${area.areaName}::${decl.name.name}:${backing}{${members}}${subs.length > 0 ? `[${subs}]` : ''}`);
       } else if (decl.kind === 'RecordDecl') {
         const fields = decl.fields.map(f => `${f.name.name}:${formatTypeExpr(f.type)}`).join(',');
         sigLines.push(`record:${area.areaName}::${decl.name.name}{${fields}}`);

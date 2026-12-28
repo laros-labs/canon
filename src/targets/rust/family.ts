@@ -288,7 +288,7 @@ export function compileRustFamily(
     const stem = rsAreaFileStem(area.areaName);
     pushUnique({
       path: joinDir(dir, `${stem}.externs.canon.rs`),
-      content: emitRustExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans)),
+      content: emitRustExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
     });
   }
 
