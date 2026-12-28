@@ -36,7 +36,7 @@ function compileArea(src: string, file = 'test.canon') {
 
 describe('v0.9 track4 law obligations & coverage reports', () => {
   test('extractAreaLawObligations separates model_only vs adapter_observed and respects law.adapters', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 
 area billing
   binds adapter live_pg = "./live-pg.ts"::livePgAdapter
@@ -219,7 +219,7 @@ area billing
 
 describe('v0.9 track4 guard fingerprint, witness cache & shrinker', () => {
   test('computeLawGuardFingerprint ignores formatting/comments and changes on guard/consequent/mode edits', () => {
-    const base = `canon 0.9
+    const base = `canon 1.0
 area demo
   state { n: Int = 0 }
   law check_it [pure]
@@ -230,7 +230,7 @@ area demo
       x >= 1 implies x > 0
   }
 `;
-    const reformatted = `canon 0.9
+    const reformatted = `canon 1.0
 -- leading comment
 area demo
   state { n: Int = 0 }
@@ -335,7 +335,7 @@ area demo
 
 describe('v0.9 track4 task repro law witness entries', () => {
   test('parses, round-trip formats, and validates law witness repro entries', () => {
-    const contractText = `canon task 0.8
+    const contractText = `canon task 1.0
 
 task bugfix "Fix discount rounding law" {
   base: "HEAD"
@@ -360,7 +360,7 @@ task bugfix "Fix discount rounding law" {
     expect(formatTaskContract(reparsed.ast!)).toBe(formatted);
 
     // Also accepts unparenthesized adapter "<id>" on law repro entries
-    const altText = `canon task 0.8
+    const altText = `canon task 1.0
 
 task bugfix "Alt syntax" {
   base: "HEAD"
@@ -374,7 +374,7 @@ task bugfix "Alt syntax" {
     expect(altParsed.diagnostics).toEqual([]);
     expect(altParsed.ast!.repro[0]!.target).toMatchObject({ kind: 'adapter', adapterId: 'pg' });
 
-    const specSrc = `canon 0.9
+    const specSrc = `canon 1.0
 area pricing
   binds adapter pg = "./pg.ts"::pgAdapter
   law discount_safe [pure]
@@ -392,7 +392,7 @@ area pricing
     const { program } = compileArea(specSrc, 'pricing.canon');
     expect(resolveTaskContract(parsed.ast!, program)).toEqual([]);
 
-    const badText = `canon task 0.8
+    const badText = `canon task 1.0
 task bugfix "Bad repros" {
   base: "HEAD"
   repro {
@@ -414,7 +414,7 @@ task bugfix "Bad repros" {
   });
 
   test('evaluateTransplantedLawWitnessRepro evaluates pureArgs and stateful traces against base vs HEAD', () => {
-    const baseSpec = `canon 0.9
+    const baseSpec = `canon 1.0
 area mathx
   law non_negative_sq [pure]
     because "Buggy base formula."
@@ -424,7 +424,7 @@ area mathx
       x - 10 > 0
   }
 `;
-    const headSpec = `canon 0.9
+    const headSpec = `canon 1.0
 area mathx
   law non_negative_sq [pure]
     because "Fixed formula."
@@ -486,7 +486,7 @@ area mathx
     });
     expect(noBase.kind).toBe('baseline_error');
 
-    const statefulBase = `canon 0.9
+    const statefulBase = `canon 1.0
 area acct
   state { bal: Int = 0 }
   action deposit(n: Int) -> Int
@@ -545,13 +545,13 @@ area acct
     if (mismatch.kind === 'head_error') expect(mismatch.diagnostic.code).toBe('E703');
 
     // (c) newly-added trivial HEAD law transplanted into base -> already_passes_on_base (E707)
-    const baseNoLaw = `canon 0.9
+    const baseNoLaw = `canon 1.0
 area mathx
   rule helper(x: Int) -> Int
     because "Buggy helper on base."
   = x - 10
 `;
-    const headTrivialNewLaw = `canon 0.9
+    const headTrivialNewLaw = `canon 1.0
 area mathx
   rule helper(x: Int) -> Int
     because "Fixed helper on HEAD."
@@ -564,7 +564,7 @@ area mathx
       x == x
   }
 `;
-    const headRealNewLaw = `canon 0.9
+    const headRealNewLaw = `canon 1.0
 area mathx
   rule helper(x: Int) -> Int
     because "Fixed helper on HEAD."

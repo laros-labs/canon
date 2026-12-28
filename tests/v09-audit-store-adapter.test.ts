@@ -83,7 +83,7 @@ function runPython(files: readonly { readonly path: string; readonly content: st
 }
 
 const AUDIT_STORE_SPEC = `
-canon 0.9
+canon 1.0
 area audit_store
 entity Item bound 8 {
   key id: String
@@ -192,7 +192,7 @@ pub query sort_div_check(xs: List<Int>, d: Int) -> List<Int>
 `;
 
 const ADAPTER_ATOM_SPEC = `
-canon 0.9
+canon 1.0
 area atom_box
 atom User
 state {

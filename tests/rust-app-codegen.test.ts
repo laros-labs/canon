@@ -60,13 +60,13 @@ describe('Rust Edition 2024 app codegen (zero-dep std-only)', () => {
   test('rejects foreign target features (zod, pydantic) and registers id/alias', () => {
     expect(rustFamilyEmitter.id).toBe('rust');
     expect(rustFamilyEmitter.aliases).toContain('rs');
-    const prog = compileSpecToProgram('canon 0.9\narea mini\n\npub enum Color = red | blue\n');
+    const prog = compileSpecToProgram('canon 1.0\narea mini\n\npub enum Color = red | blue\n');
     expect(() => compileRustFamily(prog, { features: ['zod' as never] })).toThrow(/not allowed/);
     expect(() => compileRustFamily(prog, { features: ['pydantic' as never] })).toThrow(/not allowed/);
   });
 
   test('strict Option A isolation: pure app bytes are identical across feature orders/subsets', () => {
-    const prog = compileSpecToProgram(`canon 0.9
+    const prog = compileSpecToProgram(`canon 1.0
 area iso_demo
 
 pub enum Priority = low | mid | high
@@ -204,7 +204,7 @@ fn main() {
   });
 
   test('emitted area compiles & executes with enums, : Int enums, recursive Box<T>, unions, F14 dup keys, F15 defaults', () => {
-    const prog = compileSpecToProgram(`canon 0.9
+    const prog = compileSpecToProgram(`canon 1.0
 area billing
 
 pub enum Tier = bronze | silver | gold
@@ -281,7 +281,7 @@ fn main() {
   });
 
   test('supports runtime="inline" and split=["types","rules","transitions","machine"]', () => {
-    const prog = compileSpecToProgram(`canon 0.9
+    const prog = compileSpecToProgram(`canon 1.0
 area mod_demo
 
 pub enum Kind = alpha | beta
@@ -317,7 +317,7 @@ fn main() {
   });
 
   test('stateful area with state, action, invariant, and query compiles & executes cleanly', () => {
-    const prog = compileSpecToProgram(`canon 0.9
+    const prog = compileSpecToProgram(`canon 1.0
 area counter_st
 
 state {

@@ -93,7 +93,7 @@ export const liveRatchetLineLimit = memoTuple((baselineState: string, delta: str
 
 export const liveRatchetCloneGroup = memoTuple((relation: string): string => {
   if (relation === 'clone_shrunk_from_5_group') {
-    const ast = parse('canon 0.8\narea r5\n', 'specs/r5.canon').ast!;
+    const ast = parse('canon 1.0\narea r5\n', 'specs/r5.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/r5.canon', ast }]);
     const cfg = { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, min_clone_nodes: 15, test_patterns: [] } };
     const mkFn = (name: string) =>
@@ -165,10 +165,10 @@ function ensureHookFixtures(): { readonly ws: string; readonly taskCtx: TaskHook
   const ratchetAbs = join(ws, '.canon', 'hygiene-ratchet.json');
   writeFileSync(ratchetAbs, '{"version":1,"line_budgets":{},"clones":[]}\n', 'utf8');
   symlinkSync(ratchetAbs, join(ws, 'ratchet-link.json'));
-  const specContent = 'canon 0.8\narea a\n  owns code "src/"\n';
+  const specContent = 'canon 1.0\narea a\n  owns code "src/"\n';
   writeFileSync(join(ws, 'specs/a.canon'), specContent, 'utf8');
   writeFileSync(join(ws, 'src/allowed.ts'), 'export const ok = 1;\n', 'utf8');
-  const taskSrc = `canon task 0.8\ntask feature "Hook ratchet" {\n  base: "main"\n  scope {\n    allow_code: ["src/"]\n  }\n}\n`;
+  const taskSrc = `canon task 1.0\ntask feature "Hook ratchet" {\n  base: "main"\n  scope {\n    allow_code: ["src/"]\n  }\n}\n`;
   const parsed = parseTaskContract(taskSrc, '.canon/task.canon');
   if (parsed.ast === null) throw new Error('Task contract parse failed in v087 hook probe');
   const specFiles = [{ path: 'specs/a.canon', content: specContent }];

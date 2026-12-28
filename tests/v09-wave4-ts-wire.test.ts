@@ -26,7 +26,7 @@ afterAll(() => {
 });
 
 function checkSpec(source: string, file?: string) {
-  const full = source.trimStart().startsWith('canon ') ? source : `canon 0.9\n${source}`;
+  const full = source.trimStart().startsWith('canon ') ? source : `canon 1.0\n${source}`;
   const m = /\barea\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(full);
   const resolvedFile = file ?? (m !== null ? `${m[1]}.canon` : 'spec.canon');
   const parsed = parse(full, resolvedFile);
@@ -65,7 +65,7 @@ async function importGenerated(dir: string, name: string, code: string) {
 
 describe('Wave 4 TS wire & Zod fixes', () => {
   test('1. ts/family.ts threads wirePlans and runtime decimalFromInt enforces maxPrecision', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area dec_family
 
 pub type Price = Decimal(21, 2)
@@ -83,7 +83,7 @@ pub rule from_i(n: Int) -> Price because "from int" = decimal_from_int(n, 2)
   });
 
   test('2. W-P0-1: numeric enum where in TS zod rejects invalid values and passes tsc --strict', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area num_enum_where
 
 pub enum Bucket: Int = small = 1 | large = 256
@@ -108,7 +108,7 @@ pub record BigOrder {
   });
 
   test('3. P1 #5: TS app untagged union with temporal: "temporal_api" recognizes post-decode Temporal objects and ISO strings', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area temp_union
   codec with { union_style: "untagged_exclusive", temporal: "temporal_api" }
 
@@ -130,7 +130,7 @@ pub rule is_span(x: DurOrInt) -> Bool because "check" = match x { | span(_) => t
   });
 
   test('4. P1 #6 & #7: Map lenBounds and Set/nested Timestamp keys in TS app & zod', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area map_keys
   codec with { temporal: "iso_string" }
 
@@ -205,7 +205,7 @@ pub type TsKeyMap = Map<TsKey, Int>
   });
 
   test('5. P1 #9: rec types with List<Self> and Set<Self> pass tsc --strict --declaration in zod-depth', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area rec_tree
 
 pub rec record Node depth 4 {
@@ -226,7 +226,7 @@ pub rec record Node depth 4 {
   });
 
   test('6. P1 #10: default-value renders interval, result, timestamp, duration closed defaults', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area v09_defaults
   codec with { temporal: "iso_string" }
 
@@ -257,7 +257,7 @@ pub type Config =
   });
 
   test('7. P1 #11: app-codec-decls enforces extra_keys reject (default) and passthrough', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area extra_rec
 
 pub record StrictRec { id: String }
@@ -280,7 +280,7 @@ pub record PassRec { id: String }
   });
 
   test('8. P1 #12: __proto__ catchall preservation and self.<rest> projection in zod where', async () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area rest_proto
 
 pub record Bag {
@@ -311,7 +311,7 @@ pub record Bag {
   });
 
   test('9. P1 #13: expr-binary widens eq_strict LHS so narrowed comparisons pass tsc --strict', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area eq_narrow
 
 pub enum Color = red | green | blue
@@ -336,7 +336,7 @@ pub rule check_narrow(n: Int, b: Bool, c: Color, code: Code, t: Tag) -> Bool
   });
 
   test('10. P1 #14: codec-marshal supports Decimal, Interval, boxed Option, temporal iso_string, ..rest, and Core defaults', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area marshal_v09
   codec with { temporal: "iso_string" }
 

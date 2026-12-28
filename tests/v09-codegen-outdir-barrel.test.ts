@@ -13,7 +13,7 @@ describe('canon codegen --out-dir barrel placement', () => {
       {
         'packages/protocol/canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "tests/.canon-gen"\n`,
         'packages/protocol/specs/proto.canon': `
-canon 0.9
+canon 1.0
 area proto
   binds fn echo_num = "../src/impl.ts"::echoNum
 pub rule echo_num(x: Int) -> Int because "Identity." = x

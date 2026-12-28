@@ -38,7 +38,7 @@ function runCanon(args: readonly string[], cwd: string) {
   return spawnSync('bun', [BIN, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
 }
 
-const PROTOCOL_L0 = `canon 0.9
+const PROTOCOL_L0 = `canon 1.0
 
 area protocol_l0
   binds fn missing_upstream_fn(x: Int) -> Int = "./src/does_not_exist.ts"::missingFn
@@ -71,7 +71,7 @@ example "failing upstream example skipped by consumer"
 }
 `;
 
-const PROTOCOL_L1 = `canon 0.9
+const PROTOCOL_L1 = `canon 1.0
 
 area protocol_l1
 
@@ -96,7 +96,7 @@ specs_dir = "specs"
 temporal = "iso_string"
 `;
 
-const CONSUMER_SPEC = `canon 0.9
+const CONSUMER_SPEC = `canon 1.0
 
 area consumer_app
 
@@ -178,23 +178,23 @@ describe('Canon 0.9.1 one-way read-only [dependencies] E2E', () => {
       'graph',
       {
         'dep_override/canon.toml': `[project]\nspecs_dir = "wrong"\n`,
-        'dep_override/custom_specs/ov.canon': `canon 0.9\narea ov\npub record Ov { n: Int }\n`,
-        'dep_a/specs/dep_a.canon': `canon 0.9\narea dep_a\npub record Base { x: Int }\n`,
+        'dep_override/custom_specs/ov.canon': `canon 1.0\narea ov\npub record Ov { n: Int }\n`,
+        'dep_a/specs/dep_a.canon': `canon 1.0\narea dep_a\npub record Base { x: Int }\n`,
         'dep_b/canon.toml': `[dependencies]\ndep_a = { path = "../dep_a" }\n`,
-        'dep_b/specs/dep_b.canon': `canon 0.9\narea dep_b\nuse dep_a::{ Base }\npub record Wrap { b: Base }\n`,
+        'dep_b/specs/dep_b.canon': `canon 1.0\narea dep_b\nuse dep_a::{ Base }\npub record Wrap { b: Base }\n`,
         'ws/canon.toml': `[workspace]\nmembers = ["members/*"]\n[dependencies]\nov = { path = "../dep_override", specs_dir = "custom_specs" }\n`,
         'ws/members/ok/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n[dependencies]\ndep_b = { path = "../../../dep_b" }\n`,
-        'ws/members/ok/specs/ok_app.canon': `canon 0.9\narea ok_app\nuse ov::{ Ov }\nuse dep_b::{ Wrap }\nrule f(o: Ov, w: Wrap) -> Int because "Indirect dep_a type ok." = o.n + w.b.x\n`,
+        'ws/members/ok/specs/ok_app.canon': `canon 1.0\narea ok_app\nuse ov::{ Ov }\nuse dep_b::{ Wrap }\nrule f(o: Ov, w: Wrap) -> Int because "Indirect dep_a type ok." = o.n + w.b.x\n`,
         'ws/members/diamond/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n[dependencies]\ndep_b = { path = "../../../dep_b" }\ndep_a = { path = "../../../dep_a" }\n`,
-        'ws/members/diamond/specs/dia.canon': `canon 0.9\narea dia\nuse dep_a::{ Base }\nuse dep_b::{ Wrap }\nrule f(a: Base, w: Wrap) -> Int because "Diamond dedup." = a.x + w.b.x\n`,
+        'ws/members/diamond/specs/dia.canon': `canon 1.0\narea dia\nuse dep_a::{ Base }\nuse dep_b::{ Wrap }\nrule f(a: Base, w: Wrap) -> Int because "Diamond dedup." = a.x + w.b.x\n`,
         'ws/members/trans/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n[dependencies]\ndep_b = { path = "../../../dep_b" }\n`,
-        'ws/members/trans/specs/tr.canon': `canon 0.9\narea tr\nuse dep_a::{ Base }\nrule f(a: Base) -> Int because "Should fail direct transitive." = a.x\n`,
+        'ws/members/trans/specs/tr.canon': `canon 1.0\narea tr\nuse dep_a::{ Base }\nrule f(a: Base) -> Int because "Should fail direct transitive." = a.x\n`,
         'cyc_a/canon.toml': `[dependencies]\ncyc_b = { path = "../cyc_b" }\n`,
-        'cyc_a/specs/ca.canon': `canon 0.9\narea ca\npub record A { x: Int }\n`,
+        'cyc_a/specs/ca.canon': `canon 1.0\narea ca\npub record A { x: Int }\n`,
         'cyc_b/canon.toml': `[dependencies]\ncyc_a = { path = "../cyc_a" }\n`,
-        'cyc_b/specs/cb.canon': `canon 0.9\narea cb\npub record B { x: Int }\n`,
+        'cyc_b/specs/cb.canon': `canon 1.0\narea cb\npub record B { x: Int }\n`,
         'cyc_app/canon.toml': `[dependencies]\ncyc_a = { path = "../cyc_a" }\n`,
-        'cyc_app/specs/app.canon': `canon 0.9\narea app\nrule f() -> Int because "Cycle." = 1\n`,
+        'cyc_app/specs/app.canon': `canon 1.0\narea app\nrule f() -> Int because "Cycle." = 1\n`,
       },
       dir => {
         const ws = join(dir, 'ws');
@@ -212,46 +212,46 @@ describe('Canon 0.9.1 one-way read-only [dependencies] E2E', () => {
   });
 
   test('negative boundaries: private, reads, stateful entity/action, local-vs-dep and dep-vs-dep collisions', () => {
-    const depSpec = `canon 0.9\narea dep_x\nrecord Priv { x: Int }\nentity Row { id: Int, v: Int }\npub record RowBox { row: Row }\naction bump(r: Row) = set r.v = r.v + 1\n`;
+    const depSpec = `canon 1.0\narea dep_x\nrecord Priv { x: Int }\nentity Row { id: Int, v: Int }\npub record RowBox { row: Row }\naction bump(r: Row) = set r.v = r.v + 1\n`;
     const baseFiles = {
       'dep_x/specs/dep_x.canon': depSpec,
-      'dep_x_dup/specs/dep_x.canon': `canon 0.9\narea dep_x\npub record Other { y: Int }\n`,
+      'dep_x_dup/specs/dep_x.canon': `canon 1.0\narea dep_x\npub record Other { y: Int }\n`,
     };
     const cases: { name: string; toml: string; spec: string; expectSub: string }[] = [
       {
         name: 'private',
         toml: `[dependencies]\ndep_x = { path = "../dep_x" }\n`,
-        spec: `canon 0.9\narea c\nuse dep_x::{ Priv }\nrule f(p: Priv) -> Int because "No." = p.x\n`,
+        spec: `canon 1.0\narea c\nuse dep_x::{ Priv }\nrule f(p: Priv) -> Int because "No." = p.x\n`,
         expectSub: 'private symbol',
       },
       {
         name: 'reads',
         toml: `[dependencies]\ndep_x = { path = "../dep_x" }\n`,
-        spec: `canon 0.9\narea c\n  reads dep_x\nrule f() -> Int because "No." = 1\n`,
+        spec: `canon 1.0\narea c\n  reads dep_x\nrule f() -> Int because "No." = 1\n`,
         expectSub: 'reads',
       },
       {
         name: 'stateful_entity',
         toml: `[dependencies]\ndep_x = { path = "../dep_x" }\n`,
-        spec: `canon 0.9\narea c\nuse dep_x::{ RowBox }\nrule f(r: RowBox) -> Int because "No." = r.row.v\n`,
+        spec: `canon 1.0\narea c\nuse dep_x::{ RowBox }\nrule f(r: RowBox) -> Int because "No." = r.row.v\n`,
         expectSub: 'stateful symbol',
       },
       {
         name: 'stateful_action',
         toml: `[dependencies]\ndep_x = { path = "../dep_x" }\n`,
-        spec: `canon 0.9\narea c\nuse dep_x::{ bump }\nrule f() -> Int because "No." = 1\n`,
+        spec: `canon 1.0\narea c\nuse dep_x::{ bump }\nrule f() -> Int because "No." = 1\n`,
         expectSub: 'stateful symbol',
       },
       {
         name: 'local_vs_dep',
         toml: `[dependencies]\ndep_x = { path = "../dep_x" }\n`,
-        spec: `canon 0.9\narea dep_x\npub record Mine { x: Int }\n`,
+        spec: `canon 1.0\narea dep_x\npub record Mine { x: Int }\n`,
         expectSub: 'collides between a local spec',
       },
       {
         name: 'dep_vs_dep',
         toml: `[dependencies]\na = { path = "../dep_x" }\nb = { path = "../dep_x_dup" }\n`,
-        spec: `canon 0.9\narea c\nrule f() -> Int because "No." = 1\n`,
+        spec: `canon 1.0\narea c\nrule f() -> Int because "No." = 1\n`,
         expectSub: 'distinct dependency packages',
       },
     ];
@@ -450,9 +450,9 @@ fn main() {
     withTemp(
       'codec-iso',
       {
-        'dep_plain/specs/dep_plain.canon': `canon 0.9\narea dep_plain\npub enum Sev = sev_info | sev_warn\npub record TsBox { sev: Sev, at: Timestamp }\n`,
+        'dep_plain/specs/dep_plain.canon': `canon 1.0\narea dep_plain\npub enum Sev = sev_info | sev_warn\npub record TsBox { sev: Sev, at: Timestamp }\n`,
         'consumer/canon.toml': `[project]\nspecs_dir = "specs"\n[dependencies]\ndep_plain = { path = "../dep_plain" }\n[codec]\ntemporal = "iso_string"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app", "zod"]\nenum_strip_prefix = true\n[codegen.python]\nout_dir = "gen_py"\nfeatures = ["app", "pydantic"]\nenum_strip_prefix = true\n`,
-        'consumer/specs/app.canon': `canon 0.9\narea app\nuse dep_plain::{ Sev, TsBox }\npub enum Level = lvl_low | lvl_high\npub record Wrap { box: TsBox, lvl: Level }\n`,
+        'consumer/specs/app.canon': `canon 1.0\narea app\nuse dep_plain::{ Sev, TsBox }\npub enum Level = lvl_low | lvl_high\npub record Wrap { box: TsBox, lvl: Level }\n`,
       },
       dir => {
         const res = runCanon(['codegen', '--target', 'ts'], join(dir, 'consumer'));
@@ -482,9 +482,9 @@ fn main() {
       withTemp(
         `dep-w526-${mapped ? 'mapped' : 'unmapped'}`,
         {
-          'protocol/specs/protocol_ui.canon': `canon 0.9\narea protocol_ui\npub enum AnswerLimit = fast | balanced | deep | exhaustive\n`,
+          'protocol/specs/protocol_ui.canon': `canon 1.0\narea protocol_ui\npub enum AnswerLimit = fast | balanced | deep | exhaustive\n`,
           'consumer/canon.toml': `[project]\nspecs_dir = "specs"\n[dependencies]\nprotocol = { path = "../protocol" }\n[hygiene]\ngenerated_member_clones = "warn"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app"]${importsBlock}`,
-          'consumer/specs/app.canon': `canon 0.9\narea app\nuse protocol_ui::{ AnswerLimit }\npub record Req { limit: AnswerLimit }\n`,
+          'consumer/specs/app.canon': `canon 1.0\narea app\nuse protocol_ui::{ AnswerLimit }\npub record Req { limit: AnswerLimit }\n`,
           'consumer/src/home-answers.ts': `import type { AnswerLimit } from '@laros/protocol/ui';\nexport const LIMITS: Record<AnswerLimit, number> = { fast: 1, balanced: 2, deep: 3, exhaustive: 4 };\n`,
           'consumer/src/stream/index.ts': `import type { AnswerLimit } from '@laros/protocol/ui';\nexport function cap(x: AnswerLimit): number {\n  switch (x) {\n    case 'fast': return 1;\n    case 'balanced': return 2;\n    case 'deep': return 3;\n    case 'exhaustive': return 4;\n  }\n}\n`,
           'consumer/src/raw-dupe.ts': `export const RAW: Record<'fast' | 'balanced' | 'deep' | 'exhaustive', number> = { fast: 1, balanced: 2, deep: 3, exhaustive: 4 };\n`,

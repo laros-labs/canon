@@ -55,7 +55,7 @@ function checkMultiArea(files: ReadonlyArray<{ readonly file: string; readonly s
 describe('Canon 0.9 — Permanent Differential Release Gates (G1–G7) & Option A Isolation', () => {
   test('G1: verification invariance & cache soundness — cache and reporting flags preserve failure detection across spec mutations', () => {
     const passingSpec = `
-canon 0.9
+canon 1.0
 area g1_inv
 rule good_add(x: Int) -> Int because "Sample." = x + 1
 law holds_initially [pure] because "Holds initially." {
@@ -64,7 +64,7 @@ law holds_initially [pure] because "Holds initially." {
 }
 `;
     const failingSpec = `
-canon 0.9
+canon 1.0
 area g1_inv
 rule good_add(x: Int) -> Int because "Broken sample." = x
 law holds_initially [pure] because "Must fail after regression." {
@@ -92,7 +92,7 @@ law holds_initially [pure] because "Must fail after regression." {
   test('G2: coverage honesty — positive guard-hit evidence required for covered across Core and Python (A x B impossible guard)', () => {
     // A x B: reachable guarded law vs impossible-guard law in the same area
     const spec = `
-canon 0.9
+canon 1.0
 area g2_honest
 law reachable_guard [pure] because "Reachable positive guard." {
   for any x: Int(min: 0, max: 10):
@@ -155,7 +155,7 @@ law impossible_guard [pure] because "Unsatisfiable guard must never claim covere
 
     // A x B live transactional differential check: create + transition + mutate + for each + destroy across Core, TS StorePort, Python StorePort
     const txSpec = `
-canon 0.9
+canon 1.0
 area g3_tx
 pub enum TaskState = draft | active | done
 entity Task bound 8 {
@@ -268,7 +268,7 @@ asyncio.run(main())`,
 
   test('G4: authorization equivalence — exhaustive enum subset, exact set patterns, and match by priority match across Core, TS, Python', () => {
     const src = `
-canon 0.9
+canon 1.0
 area g4_auth
 pub enum Role = admin | editor | viewer | guest
   partition Staff {
@@ -357,7 +357,7 @@ print(json.dumps({
 
   test('G5: decoder closure — wire_only/split Zod & modular Pydantic cross-area imports with ..rest, where, Decimal, Interval, Timestamp', () => {
     const baseSrc = `
-canon 0.9
+canon 1.0
 area g5_base
   codec with { temporal: "iso_string", decimal: "string", option: "null" }
 pub record MoneyBag {
@@ -368,7 +368,7 @@ pub record MoneyBag {
 } where self.amount > 0.00
 `;
     const consumerSrc = `
-canon 0.9
+canon 1.0
 area g5_consumer
   codec with { temporal: "iso_string", decimal: "string", option: "null" }
 use g5_base::MoneyBag
@@ -484,7 +484,7 @@ print(json.dumps({
   test('G6: witness validity — repro witnesses must belong to declared input domains (bounded Int + refined record)', () => {
     // A x B: live CLI counterexample on bounded Int + refined record must satisfy declared domain bounds
     const spec = `
-canon 0.9
+canon 1.0
 area g6_dom
 pub record Bounds {
   lo: Int(min: 10, max: 20),
@@ -523,7 +523,7 @@ law always_fails_in_domain [pure] because "Fails for all valid Bounds." {
 
     // A x B: closed defaults for Interval, Result, Timestamp, Duration across TS app, TS Zod, Python app, Python Pydantic
     const defSpec = `
-canon 0.9
+canon 1.0
 area g7_defs
 pub type ClosedBundle =
   | entry {
@@ -594,7 +594,7 @@ print(json.dumps({
     for (const c of ['py_iso_app_only_stdlib', 'py_iso_app_plus_pydantic_bytes', 'py_iso_app_plus_store_bytes'] as const) {
       expect(livePyIsolationCase(c), c).toBe(true);
     }
-    const checked = checkInlineSpec(`canon 0.9\narea iso_zero\npub record Ping { id: Int }\n`, 'iso_zero.canon');
+    const checked = checkInlineSpec(`canon 1.0\narea iso_zero\npub record Ping { id: Int }\n`, 'iso_zero.canon');
     const area = checked.program!.areas.get('iso_zero')!;
     const tsApp = generateTsAppCode(area, checked.program!, undefined, 'snake', {
       runtime: 'inline',
@@ -613,7 +613,7 @@ print(json.dumps({
 describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)', () => {
   test('G1 & G2: Rust failure detection invariance and coverage honesty', async () => {
     const failing = checkInlineSpec(
-      `canon 0.9\narea rs_g1\nlaw bad_law [pure] because "Must fail." {\n  for any x: Int(min: 0, max: 20):\n    x < 5\n}\n`,
+      `canon 1.0\narea rs_g1\nlaw bad_law [pure] because "Must fail." {\n  for any x: Int(min: 0, max: 20):\n    x < 5\n}\n`,
       'rs_g1.canon',
     );
     const area = failing.program!.areas.get('rs_g1')!;
@@ -650,7 +650,7 @@ describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)
 
       // G2: impossible guard is NOT marked ob_covered
       const vacuous = checkInlineSpec(
-        `canon 0.9\narea rs_g2\nlaw never_hits [pure] because "Impossible guard." {\n  for any x: Int(min: 0, max: 10) where x > 100:\n    x == x\n}\n`,
+        `canon 1.0\narea rs_g2\nlaw never_hits [pure] because "Impossible guard." {\n  for any x: Int(min: 0, max: 10) where x > 100:\n    x == x\n}\n`,
         'rs_g2.canon',
       );
       const vArea = vacuous.program!.areas.get('rs_g2')!;
@@ -675,7 +675,7 @@ describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)
 
   test('G3 & G4: Rust StorePort rollback/ghost-erasure and exhaustive auth emission', () => {
     const checked = checkInlineSpec(
-      `canon 0.9\narea rs_g34\nenum Role = owner | staff | guest\nsubset Admin = Role where self in [owner, staff]\nentity Item bound 4 {\n  key id: String\n  var count: Int = 0\n}\nstate {\n  ghost var note: String = ""\n}\ncan approve(r: Role) because "Admin only." = r in Admin\n`,
+      `canon 1.0\narea rs_g34\nenum Role = owner | staff | guest\nsubset Admin = Role where self in [owner, staff]\nentity Item bound 4 {\n  key id: String\n  var count: Int = 0\n}\nstate {\n  ghost var note: String = ""\n}\ncan approve(r: Role) because "Admin only." = r in Admin\n`,
       'rs_g34.canon',
     );
     const out = compileRustFamily(checked.program!, { features: ['app', 'store'], defaultOutDir: 'gen', skipRuntimeShake: true });
@@ -688,7 +688,7 @@ describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)
 
   test('G5 & G7: Rust serde/app decoder closure (F14/F17) and valid Record/Timestamp decode', async () => {
     const checked = checkInlineSpec(
-      `canon 0.9\narea rs_g57\n  codec with { temporal: "iso_string" }\npub record Entry {\n  count: Int\n  when: Timestamp\n}\n`,
+      `canon 1.0\narea rs_g57\n  codec with { temporal: "iso_string" }\npub record Entry {\n  count: Int\n  when: Timestamp\n}\n`,
       'rs_g57.canon',
     );
     expect(checked.errors).toEqual([]);
@@ -723,7 +723,7 @@ describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)
 
   test('G6: Rust test-runner rejects out-of-domain cached witnesses per F18', async () => {
     const checked = checkInlineSpec(
-      `canon 0.9\narea rs_g6\nlaw pos_only [pure] because "Domain check." {\n  for any x: Int(min: 1, max: 10):\n    x >= 1\n}\n`,
+      `canon 1.0\narea rs_g6\nlaw pos_only [pure] because "Domain check." {\n  for any x: Int(min: 1, max: 10):\n    x >= 1\n}\n`,
       'rs_g6.canon',
     );
     const area = checked.program!.areas.get('rs_g6')!;

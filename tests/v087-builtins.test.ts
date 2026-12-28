@@ -11,7 +11,7 @@ const BIN = join(ROOT, 'src/cli/bin.ts');
 
 describe('0.8.7 Built-ins: terminal(...) and join_over(...)', () => {
   test('terminal and join_over parse, format idempotently, typecheck, and evaluate in core', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area chains
 
 lattice Role = guest < reader < editor < admin
@@ -83,7 +83,7 @@ example "terminal acyclic, cyclic, and join_over empty/non-empty"
     const dir = mkdtempSync(join(tmpdir(), 'canon-v087-builtins-'));
     try {
       mkdirSync(join(dir, 'specs'), { recursive: true });
-      const specSrc = `canon 0.8
+      const specSrc = `canon 1.0
 area hop_graph
 
 lattice Sec = pub < internal < secret
@@ -169,7 +169,7 @@ law terminal_and_join_pure [pure]
 
   test('review regressions: terminal LUB widening, next() in step laws/returns, shadowing E203, polyglot binds & E508/E205, CLI target normalization, and nested schema-repro', () => {
     // 1. terminal(...) subset/refined LUB widening & unsound narrow step rejection (E205), plus E203 shadowing
-    const lubValidSpec = `canon 0.8
+    const lubValidSpec = `canon 1.0
 area terminal_lub
 enum Color = red | blue | green
 subset Warm = red | blue
@@ -200,7 +200,7 @@ example "widened terminal runs cleanly"
     expect(chkValidLub.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     // Unsound narrow use: parameter typed Pos is treated as Int because step returns some(0), so passing x to take_pos(Pos) inside step fails E205!
-    const unsoundStepSpec = `canon 0.8
+    const unsoundStepSpec = `canon 1.0
 area bad_lub
 type Pos = Int where self > 0
 rule need_pos(p: Pos) -> Option<Int> because "Requires positive." = some(p - 1)
@@ -213,7 +213,7 @@ rule bad_walk(start: Pos) -> Option<Int>
     expect(badLubChk.diagnostics.some(d => d.severity === 'error' && d.code === 'E205')).toBe(true);
 
     // Shadowing terminal and join_over as rule/param names fails E203
-    const shadowSpec = `canon 0.8
+    const shadowSpec = `canon 1.0
 area shadow_builtins
 rule terminal(join_over: Int) -> Int because "Shadows built-ins." = join_over
 `;
@@ -221,7 +221,7 @@ rule terminal(join_over: Int) -> Int because "Shadows built-ins." = join_over
     expect(shadowChk.diagnostics.some(d => d.code === 'E203')).toBe(true);
 
     // 2. next(...) inside terminal and join_over in step laws & action returns in Core
-    const nextBuiltinsSpec = `canon 0.8
+    const nextBuiltinsSpec = `canon 1.0
 area next_chains
 lattice Role = guest < editor < admin
 entity Node {
@@ -264,7 +264,7 @@ example "action returns and step laws with next() inside terminal/join_over pass
     expect(nextChk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     // 3. Polyglot binds fn on Canon rule, conflicting cross-target signatures (E205), unknown target alias (E508)
-    const polyCanonRuleSpec = `canon 0.8
+    const polyCanonRuleSpec = `canon 1.0
 area poly_rule
   binds fn double_val for typescript = "../src/ops.ts"::doubleVal
   binds fn double_val for python = "../py/ops.py"::double_val
@@ -273,7 +273,7 @@ rule double_val(x: Int) -> Int because "Canonical rule also implemented in TS an
     const polyChk = checkProgram([{ file: 'poly_rule.canon', ast: parse(polyCanonRuleSpec, 'poly_rule.canon').ast! }]);
     expect(polyChk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
-    const conflictSigSpec = `canon 0.8
+    const conflictSigSpec = `canon 1.0
 area bad_sig
   binds fn f(x: Int) -> Int for typescript = "../src/ops.ts"::f
   binds fn f(x: String) -> Int for python = "../py/ops.py"::f
@@ -281,7 +281,7 @@ area bad_sig
     const conflictChk = checkProgram([{ file: 'bad_sig.canon', ast: parse(conflictSigSpec, 'bad_sig.canon').ast! }]);
     expect(conflictChk.diagnostics.some(d => d.code === 'E205')).toBe(true);
 
-    const typoTargetSpec = `canon 0.8
+    const typoTargetSpec = `canon 1.0
 area bad_target
   binds fn f(x: Int) -> Int for typescirpt = "../src/ops.ts"::f
 `;
@@ -314,7 +314,7 @@ area bad_target
       );
       writeFileSync(
         join(dir, 'specs/schema_nest.canon'),
-        `canon 0.8
+        `canon 1.0
 area schema_nest
   binds schema PosRec for typescript = "../src/schemas.ts"::PosRecSchema
 record PosRec { code: Int }
@@ -385,7 +385,7 @@ example "nested schema inside Map/Option rejects bad value"
 
   test('final audit regressions: terminal @lbl widening + elemHint ambiguous enum, case-insensitive codegen, subprocess worker spec-only payload, and polyglot repro + given entity/create', () => {
     // 1. terminal(...) with @lbl label during widening + elemHint ambiguous enum member in both Core and IR lowering
-    const specSrc = `canon 0.8
+    const specSrc = `canon 1.0
 area term_lbl_hint
 enum A = shared_k | a_only
 subset SubA = a_only
@@ -479,7 +479,7 @@ export const ItemSchema = {
 `,
         'utf8',
       );
-      const specBody = `canon 0.8
+      const specBody = `canon 1.0
 area poly_repro
   binds fn bump(x: Int) -> Int for typescript = "../src/impl.ts"::bump
   binds schema ItemRec for typescript = "../src/impl.ts"::ItemSchema
@@ -520,7 +520,7 @@ export const ItemSchema = {
       mkdirSync(join(repo, '.canon'), { recursive: true });
       writeFileSync(
         join(repo, '.canon/task.canon'),
-        `canon task 0.8
+        `canon task 1.0
 task bugfix "fix ts bump" {
   base: "HEAD"
   repro {

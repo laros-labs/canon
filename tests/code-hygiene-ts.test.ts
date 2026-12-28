@@ -71,7 +71,7 @@ function runTsHygiene(
 
 describe('TypeScript Semantic Code Hygiene (6 pillars: W515 + W534-W537)', () => {
   test('Pillar 1 (W534): exact e-graph shadow, drifted domain shadow, and exemptions', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area orders
   owns code "src/orders.ts"
   binds fn bound_export(ctx: OrderCtx, limit: Int) -> Bool = "../src/bound.ts"::boundExport
@@ -126,7 +126,7 @@ export function unrelated(a: number, b: number): number {
   });
 
   test('Pillar 2 (W535): oracle echo, hollow hook, boundary cast bypasses, and clean adapter', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area billing
   owns code "src/billing.ts"
   binds adapter bad_adapter = "../src/bad-adapter.ts"::badAdapter
@@ -185,7 +185,7 @@ export function cleanDecode(s: string): Invoice { return fromJsonInvoice(s); }
   });
 
   test('Pillar 3 (W536): dead/test-only exports vs live roots, revision & structural twins vs extends', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area acct
   owns code "src/acct.ts"
   binds fn bound_fn(x: Int) -> Int = "../src/acct.ts"::boundFn
@@ -235,7 +235,7 @@ export interface FlatCopyB { alpha: string; beta: number; gamma: boolean; delta:
   });
 
   test('Pillar 4 (W515): semantic normalization equates early-return/ternary, ||/includes, filter.length/some', () => {
-    const spec = `canon 0.9\narea p4\npub rule check_ok(x: Int) -> Bool because "Simple non-neg check." = x >= 0\n`;
+    const spec = `canon 1.0\narea p4\npub rule check_ok(x: Int) -> Bool because "Simple non-neg check." = x >= 0\n`;
     const diags = runTsHygiene(
       { 'specs/p4.canon': spec },
       [
@@ -265,7 +265,7 @@ export function checkB(role: string, items: number[]): boolean {
   });
 
   test('Pillar 6 (W537): vacuous, self-mock, bound-rule recitation vs dynamic, and unrolled clone group', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area calc
   binds fn add_one(x: Int) -> Int = "../src/calc.ts"::addOne
   binds fn clamp_sel(x: Int) -> Int = "../src/calc.ts"::clampSel
@@ -318,7 +318,7 @@ test('mocks_sut', () => { const n = Date.now(); expect(addOne(n)).toBe(n + 1); }
   });
 
   test('CLI & ratchet: standard/warn/strict, deny, --ratchet-update, shrinkage 4->3, and new W535 regression', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area shop
   owns code "src/shop.ts"
 pub record Cart { total: Int, active: Bool, role: String }

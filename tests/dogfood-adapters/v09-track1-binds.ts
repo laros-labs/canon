@@ -53,7 +53,7 @@ export function liveUntaggedSymVerdict(opt: string, hasDefault: boolean, reqDefa
   const defA = hasDefault ? ' = none' : '';
   const defB = hasDefault ? ' = none' : '';
   const wreq = reqDefaults ? ', wire_require_defaults: true' : '';
-  const src = `canon 0.9
+  const src = `canon 1.0
 area p
 type U =
   | a { x: Int?${defA} }
@@ -66,7 +66,7 @@ type U =
 export function liveUntaggedAsymVerdict(extra: string, ov: string): UntaggedDisjointVerdict {
   const ex = extraLiteral(extra);
   if (ov === 'ov_rename_collide') {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area p
 type U =
   | a { user_id: String }
@@ -81,7 +81,7 @@ type U =
     return verdictOf(checkInline(src).diagnostics);
   }
   if (ov === 'ov_opt_null_disjoint') {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area p
 type U =
   | a { x: Int? }
@@ -95,7 +95,7 @@ type U =
 `;
     return verdictOf(checkInline(src).diagnostics);
   }
-  const src = `canon 0.9
+  const src = `canon 1.0
 area p
 type U =
   | a { id: String }
@@ -112,7 +112,7 @@ export function liveTemporalE312(mode: string, isTimestamp: boolean, peerIsStrin
   if (mode === 'temporal_iso_string') temporalClause = ', temporal: "iso_string"';
   else if (mode === 'temporal_temporal_api') temporalClause = ', temporal: "temporal_api"';
   else if (mode === 'temporal_epoch_ms') temporalClause = ', temporal: "epoch_ms"';
-  const src = `canon 0.9
+  const src = `canon 1.0
 area p
 type U = | t(${tType}) | p(${pType}) codec with { union_style: "untagged_exclusive"${temporalClause} }
 `;
@@ -122,7 +122,7 @@ type U = | t(${tType}) | p(${pType}) codec with { union_style: "untagged_exclusi
 export function liveDecimalE312(dec: string, peerIsString: boolean): boolean {
   const dMode = dec === 'wpk_number' ? 'number' : 'string';
   const pType = peerIsString ? 'String' : 'Int';
-  const src = `canon 0.9
+  const src = `canon 1.0
 area p
 type U = | d(Decimal(10, 2)) | p(${pType}) codec with { union_style: "untagged_exclusive", decimal: "${dMode}" }
 `;
@@ -131,12 +131,12 @@ type U = | d(Decimal(10, 2)) | p(${pType}) codec with { union_style: "untagged_e
 
 export function liveWithUpdateAllowed(isUnion: boolean): boolean {
   const src = isUnion
-    ? `canon 0.9
+    ? `canon 1.0
 area p
 type U = | a { x: Int } | b { y: Int }
 rule upd(u: U) -> U because "test union with update rejection" = u with { x: 1 }
 `
-    : `canon 0.9
+    : `canon 1.0
 area p
 record R { x: Int }
 rule upd(r: R) -> R because "test record with update allowed" = r with { x: 1 }
@@ -171,7 +171,7 @@ export function liveDiscriminatorCollisionE315(hasExplicitTagField: boolean, col
       codecClause = ' codec with { field_case: "camel" }';
     }
   }
-  const src = `canon 0.9
+  const src = `canon 1.0
 area p
 type U =
   | first { ${fieldName}: Int }
@@ -181,7 +181,7 @@ ${codecClause}
   return checkInline(src).diagnostics.some(d => d.code === 'E315');
 }
 
-export const DEFAULTS_FIXTURE_SPEC = `canon 0.9
+export const DEFAULTS_FIXTURE_SPEC = `canon 1.0
 area df
 
 pub enum Status = active | idle

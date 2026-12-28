@@ -80,14 +80,14 @@ describe('Wave 2: canon hook pre-tool false-positive fixes + security controls',
   });
 
   test('3-5. hook-blind: echo/printf/true/false, jq filter, git commit -m, rg -g/--iglob/-t, rg --, and git-only rev:path splitting', () => {
-    const specSrc = `canon 0.9
+    const specSrc = `canon 1.0
 area billing
   owns code "src/billing/**"
 
 type Invoice = { id: String }
 `;
     const { checked, path, source } = makeSpecProgram(specSrc);
-    const taskRes = parseTaskContract(`canon task 0.9
+    const taskRes = parseTaskContract(`canon task 1.0
 task feature "Blind spec test" {
   base: "HEAD"
   phase: spec
@@ -139,7 +139,7 @@ task feature "Blind spec test" {
   });
 
   test('6. hook-task: passes manifestCodec (config.codec) to checkProgram during spec edit validation', () => {
-    const baseSpec = `canon 0.9
+    const baseSpec = `canon 1.0
 area payments
 
 type Payment =
@@ -147,7 +147,7 @@ type Payment =
   | bank { routing_num: String }
   codec with { union_style: "untagged_exclusive" }
 `;
-    const nextSpec = `canon 0.9
+    const nextSpec = `canon 1.0
 area payments
 
 type Payment =
@@ -159,7 +159,7 @@ type Payment =
     variants: { cash: { fields: { other: "card_num" } } },
   }
 `;
-    const taskRes = parseTaskContract(`canon task 0.9
+    const taskRes = parseTaskContract(`canon task 1.0
 task feature "Untagged union check" {
   base: "HEAD"
   scope {
@@ -188,7 +188,7 @@ task feature "Untagged union check" {
 
 describe('Wave 2: P1 on binds structural record alias & Python wire encoding', () => {
   test('collectBoundSchemaTargets & collectMatchingSchemaValues match structural type Foo = { ... } record aliases', () => {
-    const specSrc = `canon 0.9
+    const specSrc = `canon 1.0
 area billing
   binds schema InvoicePayload = "./schemas.py"::InvoicePayload
 
@@ -269,8 +269,8 @@ type InvoicePayload = {
   });
 });
 
-describe('Wave 2: P2 canon task 0.9 header support', () => {
-  test('accepts both canon task 0.8 and canon task 0.9, rejects unsupported versions', () => {
+describe('Wave 2: P2 canon task 1.0 header support', () => {
+  test('accepts both canon task 1.0 and canon task 1.0, rejects unsupported versions', () => {
     const body = `
 task feature "Header test" {
   base: "HEAD"
@@ -280,11 +280,11 @@ task feature "Header test" {
   }
 }
 `;
-    const r08 = parseTaskContract(`canon task 0.8${body}`);
+    const r08 = parseTaskContract(`canon task 1.0${body}`);
     expect(r08.diagnostics).toEqual([]);
     expect(r08.ast?.version).toMatchObject({ major: '0', minor: '8' });
 
-    const r09 = parseTaskContract(`canon task 0.9${body}`);
+    const r09 = parseTaskContract(`canon task 1.0${body}`);
     expect(r09.diagnostics).toEqual([]);
     expect(r09.ast?.version).toMatchObject({ major: '0', minor: '9' });
 

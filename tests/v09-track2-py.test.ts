@@ -40,7 +40,7 @@ function compileAndRunPy(dir: string, filename: string, code: string, script: st
 
 describe('Canon 0.9 Track 2: python-app Decimal, Interval, Combinators & Ghost Erasure', () => {
   test('end-to-end span_ranking matches Core evaluator exact outputs with ghost erasure', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area span_ranking
 
 record SpanScore {
@@ -115,7 +115,7 @@ print("SPAN_RANKING_OK")
   });
 
   test('ghost erasure removes ghost fields, state, rules, blocks, assignments, and create initializers from python-app while oracle retains them', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area ghost_demo
 
 entity Item bound 4 {
@@ -189,7 +189,7 @@ print("GHOST_OK")
   });
 
   test('all 15 list_* combinators, asc/desc tuple stability, astral Unicode sort, enum declaration rank, and canonical to_list(Set)', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area comb_demo
 
 enum Priority = prio_high | prio_low | prio_mid
@@ -280,7 +280,7 @@ print("COMBINATORS_OK")
   });
 
   test('Decimal(P, S) 6 rounding modes, div_decimal, fit_decimal, prec=76 product, -0.00 normalization, and strict parsing', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area dec_demo
 
 rule r_mode(x: Decimal(10, 2), mode: RoundingMode) -> Decimal(10, 1)
@@ -377,7 +377,7 @@ print("DECIMAL_OK")
   });
 
   test('Interval<T> Allen helpers and temporal codec modes (iso_string, epoch_ms, temporal_api)', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area iv_demo
   codec with {
     temporal: "temporal_api",
@@ -437,7 +437,7 @@ print("IV_TEMPORAL_OK")
   });
 
   test('Hypothesis strategies emit st.decimals with bounds and ordered Interval<T>', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area strat_demo
 
 pub type Price = Decimal(8, 2) where self >= 0.00 and self <= 500.00
@@ -478,7 +478,7 @@ print("STRAT_OK")
 
 describe('Canon 0.9 Track 2: py-pydantic Decimal, Interval & Record where', () => {
   test('live Pydantic v2 validation for string/number Decimal, linear where bounds, Interval, and record where', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area pyd_v09
   codec with {
     decimal: "string",
@@ -610,7 +610,7 @@ print("PYDANTIC_V09_OK")
   });
 
   test('reviewer #52 regressions: Interval<Decimal>, non-alphabetical Interval<Enum>, Decimal(6,0) float 100.0, fit_decimal InvalidOp, default scale padding, finer-scale where bounds, record where', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area rev52_py
   codec with {
     decimal: "string",

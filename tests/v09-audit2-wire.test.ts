@@ -76,23 +76,23 @@ function emitFiles(src: string, area: string, target: 'ts-app' | 'ts-zod' | 'pyt
 
 describe('v0.9 audit2 wire parity fixes (#10-#14, E315, ov_rename_collide)', () => {
   test('#13 & ov_rename_collide: E315 discriminator collision and variant field_map E312', () => {
-    const canonCol = `canon 0.9\narea p\ntype U = | first { tag: Int } | second\n`;
+    const canonCol = `canon 1.0\narea p\ntype U = | first { tag: Int } | second\n`;
     expect(checkInline(canonCol).diagnostics.some(d => d.code === 'E315')).toBe(true);
 
-    const wireCol = `canon 0.9\narea p\ntype U = | first { event_tag: Int } | second\n  codec with { tag_field: "eventTag", field_case: "camel" }\n`;
+    const wireCol = `canon 1.0\narea p\ntype U = | first { event_tag: Int } | second\n  codec with { tag_field: "eventTag", field_case: "camel" }\n`;
     expect(checkInline(wireCol).diagnostics.some(d => d.code === 'E315')).toBe(true);
 
-    const okUnion = `canon 0.9\narea p\ntype U = | first { payload: Int } | second\n`;
+    const okUnion = `canon 1.0\narea p\ntype U = | first { payload: Int } | second\n`;
     expect(checkInline(okUnion).diagnostics.some(d => d.code === 'E315')).toBe(false);
 
-    const ovCollide = `canon 0.9\narea p\ntype U =\n  | a { user_id: String }\n  | b { other: String }\n  codec with {\n    union_style: "untagged_exclusive",\n    field_case: "camel",\n    extra_keys: "reject",\n    variants: { b: { fields: { other: "userId" } } },\n  }\n`;
+    const ovCollide = `canon 1.0\narea p\ntype U =\n  | a { user_id: String }\n  | b { other: String }\n  codec with {\n    union_style: "untagged_exclusive",\n    field_case: "camel",\n    extra_keys: "reject",\n    variants: { b: { fields: { other: "userId" } } },\n  }\n`;
     expect(checkInline(ovCollide).diagnostics.some(d => d.code === 'E312')).toBe(true);
   });
 
   test('#14 epoch_ms guard: zod-types does not emit unused _canonParseIsoDurationMs', () => {
     const dir = makeTmp('canon-b2-epoch-');
     const files = emitFiles(
-      `canon 0.9\narea ep codec with { temporal: "epoch_ms" }\npub record Box { d: Duration }\n`,
+      `canon 1.0\narea ep codec with { temporal: "epoch_ms" }\npub record Box { d: Duration }\n`,
       'ep',
       'ts-zod',
       dir,
@@ -118,7 +118,7 @@ describe('v0.9 audit2 wire parity fixes (#10-#14, E315, ov_rename_collide)', () 
   test('#10, #11, #12, #14 live TS (Zod 4 + ts-app + tsc --strict --declaration)', () => {
     const dir = makeTmp('canon-b2-ts-');
     linkZod(dir);
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area wf codec with { temporal: "iso_string" }
 pub enum Status = active | idle
 pub record IsoDurBox { d: Duration }
@@ -248,7 +248,7 @@ console.log(JSON.stringify({
 
   test('#11, #12, #14 live Python (py-app + Pydantic v2)', () => {
     const dir = makeTmp('canon-b2-py-');
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area wf codec with { temporal: "iso_string" }
 pub enum Status = active | idle
 pub record IsoDurBox { d: Duration }
@@ -352,7 +352,7 @@ print(json.dumps({
   });
 
   test('Codex b2 #2: closed wire defaults short-circuit and/or/implies across TS and Python', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area sc
 pub type ScUnion =
   | d_and { v: Bool = false and (1 div 0 == 0) }
@@ -427,7 +427,7 @@ print(json.dumps({
   });
 
   test('Codex b3 #2/#3: nullary mixed-union defaults and record-style variants.*.fields inherit "tag" across TS and Python', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area mu
 pub type Mixed =
   | empty

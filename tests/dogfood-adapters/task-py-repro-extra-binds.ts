@@ -22,7 +22,7 @@ export function runPyVerify(cwd: string) {
 export function evalPyTaskReproExtraCase(c: string): boolean | undefined {
   switch (c) {
     case 'adapter_repro_seeded_entity': {
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area tickets
   owns code "src/tickets/"
   binds adapter py_tickets = "../src/tickets/adapter.py"::TicketAdapter
@@ -85,7 +85,7 @@ example "closes seeded ticket"
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            `canon task 0.8
+            `canon task 1.0
 task bugfix "Close seeded ticket" {
   base: "main"
   scope { allow_code: [owns(tickets)] }
@@ -105,7 +105,7 @@ task bugfix "Close seeded ticket" {
     }
 
     case 'binds_schema_map_repro_and_test': {
-      const baseSpec = `canon 0.8
+      const baseSpec = `canon 1.0
 area parcels
   owns code "src/parcels/"
   binds schema ParcelCounts = "../src/parcels/schema.py"::validate_counts
@@ -141,7 +141,7 @@ example "counts map"
           writeFileSync(join(dir, 'specs/parcels.canon'), `${baseSpec}${headExample}`, 'utf8');
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            `canon task 0.8
+            `canon task 1.0
 task bugfix "Accept parcel count maps" {
   base: "main"
   scope {

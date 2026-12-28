@@ -52,14 +52,14 @@ describe('Canon 0.8.8 two-phase feature tasks, blind_spec_reads, and multi-file/
   test('two-phase feature task (--phase spec -> lock-spec -> phase: code) + blind_spec_reads hook + scratch path exemption', () => {
     const ws = createGitWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
 [hook]
 spec_lock_mode = "ask"
 `,
-      'specs/billing.canon': `canon 0.8
+      'specs/billing.canon': `canon 1.0
 
 area billing
   owns code "src/billing/"
@@ -163,7 +163,7 @@ example "fee baseline" because "Flat zero holds."
     expect(scratchRes.allow).toBe(true);
 
     // Editing specs with an allowed addition passes in phase: spec.
-    const nextSpec = `canon 0.8
+    const nextSpec = `canon 1.0
 
 area billing
   owns code "src/billing/"
@@ -236,13 +236,13 @@ example "tiered fee positive" because "Verify 10 percent tiered fee rule."
   test('canon task abort removes .canon/task.canon; init --allow-weaken populates expect_diff; canon.toml [hook].blind_spec_reads activates blind reads', () => {
     const ws = createGitWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 
 [hook]
 blind_spec_reads = true
 `,
-      'specs/core.canon': `canon 0.8
+      'specs/core.canon': `canon 1.0
 area core
   owns code "src/core/"
 rule id(x: Int) -> Int because "Identity helper." = x
@@ -285,7 +285,7 @@ rule id(x: Int) -> Int because "Identity helper." = x
   });
 
   test('verifyTaskSpecDiff permits AST-identical cross-area moves in refactor and feature modes, rejecting modified moves with E705', () => {
-    const baseA = `canon 0.8
+    const baseA = `canon 1.0
 area alpha
 rule doubled(x: Int) -> Int because "Double input." = x * 2
 law doubled_even [pure] because "Doubled integer is always even."
@@ -293,15 +293,15 @@ law doubled_even [pure] because "Doubled integer is always even."
   for any x: Int: doubled(x) mod 2 == 0
 }
 `;
-    const baseB = `canon 0.8
+    const baseB = `canon 1.0
 area beta
 rule id(x: Int) -> Int because "Identity." = x
 `;
-    const headA = `canon 0.8
+    const headA = `canon 1.0
 area alpha
 rule doubled(x: Int) -> Int because "Double input." = x * 2
 `;
-    const headB = `canon 0.8
+    const headB = `canon 1.0
 area beta
 use alpha::doubled
 rule id(x: Int) -> Int because "Identity." = x
@@ -320,12 +320,12 @@ law doubled_even [pure] because "Doubled integer is always even."
     ]).program;
 
     const refactorContract = parseTaskContract(
-      'canon task 0.8\ntask refactor "Split law to beta" {\n  base: "main"\n  scope {\n    allow_code: [owns(alpha), owns(beta)]\n  }\n}\n',
+      'canon task 1.0\ntask refactor "Split law to beta" {\n  base: "main"\n  scope {\n    allow_code: [owns(alpha), owns(beta)]\n  }\n}\n',
     ).ast!;
     expect(verifyTaskSpecDiff(refactorContract, baseProg, headProg).diagnostics).toEqual([]);
 
     const featureContract = parseTaskContract(
-      'canon task 0.8\ntask feature "Feature touching beta" {\n  base: "main"\n  scope {\n    allow_spec: [beta::id]\n    allow_code: [owns(beta)]\n  }\n}\n',
+      'canon task 1.0\ntask feature "Feature touching beta" {\n  base: "main"\n  scope {\n    allow_spec: [beta::id]\n    allow_code: [owns(beta)]\n  }\n}\n',
     ).ast!;
     expect(verifyTaskSpecDiff(featureContract, baseProg, headProg).diagnostics).toEqual([]);
 

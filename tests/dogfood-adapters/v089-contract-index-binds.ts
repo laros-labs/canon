@@ -13,7 +13,7 @@ import { checkSpecsProgram, memoCase, withTempDir } from './v089-enum-companions
 function verifyEmitterParity(runtimeMode: 'shared' | 'inline'): boolean {
   const splitLine = runtimeMode === 'shared' ? 'split = ["types", "rules"]\n' : '';
   const cfg = parseCanonConfig(`[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 [codegen.ts]
@@ -24,12 +24,12 @@ file_suffix = ".canon.ts"
 ${splitLine}function_case = "camel"
 exports = "pub_only"
 `);
-  const ownerSpec = `canon 0.8
+  const ownerSpec = `canon 1.0
 area defs
 pub enum ActionInput = act_a | act_b | act_c
 pub lattice Tier = low < mid < high
 `;
-  const consumerSpec = `canon 0.8
+  const consumerSpec = `canon 1.0
 area app
 use defs::{ ActionInput, Tier }
 pub enum AppFlag = f_one | f_two | f_three
@@ -69,7 +69,7 @@ pub rule check_it(a: ActionInput, t: Tier, f: AppFlag) -> Bool because "Uses imp
 function checkVisibilityAndGrouping(caseName: string): boolean {
   if (caseName === 'index_respects_pub_only_and_transitive') {
     const cfg = parseCanonConfig(`[project]
-spec_version = "0.8"
+spec_version = "1.0"
 target = "typescript"
 [codegen.ts]
 features = ["app"]
@@ -80,7 +80,7 @@ exports = "pub_only"
     const prog = checkSpecsProgram([
       {
         path: 'specs/vis.canon',
-        content: `canon 0.8
+        content: `canon 1.0
 area vis
 enum HiddenEnum = h_a | h_b | h_c
 enum TransitiveEnum = t_a | t_b | t_c
@@ -108,7 +108,7 @@ features = ["app"]\nout_dir = "src/gen"\n`);
     const prog = checkSpecsProgram([
       {
         path: 'specs/grp.canon',
-        content: `canon 0.8
+        content: `canon 1.0
 area grp
 pub enum AlphaMode = x | y | z
 pub enum BetaMode = z | x | y
@@ -135,8 +135,8 @@ pub enum BetaMode = z | x | y
   const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts]
 features = ["app"]\nout_dir = "src/gen"\n`);
   const prog = checkSpecsProgram([
-    { path: 'specs/orders.canon', content: `canon 0.8\narea orders\npub enum Status = open | closed | cancelled\n` },
-    { path: 'specs/billing.canon', content: `canon 0.8\narea billing\npub enum Status = open | closed | cancelled\n` },
+    { path: 'specs/orders.canon', content: `canon 1.0\narea orders\npub enum Status = open | closed | cancelled\n` },
+    { path: 'specs/billing.canon', content: `canon 1.0\narea billing\npub enum Status = open | closed | cancelled\n` },
   ]);
   const idx = buildTsGeneratedContractIndex(prog, cfg);
   const ord = idx.byTypeKey.get('orders::Status');
@@ -165,7 +165,7 @@ enum_strip_prefix = true
     const prog = checkSpecsProgram([
       {
         path: 'specs/wire.canon',
-        content: `canon 0.8
+        content: `canon 1.0
 area wire
   codec with { enum_variants: { p_a: "wire-a", p_b: "wire-b", p_c: "wire-c" } }
 pub enum Role = role_owner | role_member | role_guest
@@ -174,7 +174,7 @@ pub enum AutoPref = auto_x | auto_y | auto_z
       },
       {
         path: 'specs/wire_frag.canon',
-        content: `canon 0.8
+        content: `canon 1.0
 fragment area wire
 pub enum Prot = p_a | p_b | p_c
   subset SubProt = p_a | p_c
@@ -212,7 +212,7 @@ features = ["app"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
 `);
-    const prog = checkSpecsProgram([{ path: 'specs/shared.canon', content: `canon 0.8\narea shared\npub enum Mode = a | b | c\n` }]);
+    const prog = checkSpecsProgram([{ path: 'specs/shared.canon', content: `canon 1.0\narea shared\npub enum Mode = a | b | c\n` }]);
     const emAlias = buildTsGeneratedContractIndex(prog, cfgAlias).byTypeKey.get('shared::Mode')?.emissions[0];
     const emPlain = buildTsGeneratedContractIndex(prog, cfgPlain).byTypeKey.get('shared::Mode')?.emissions[0];
     if (emAlias === undefined || emPlain === undefined) return false;
@@ -226,7 +226,7 @@ file_suffix = ".canon.ts"
   if (caseName === 'index_ignores_stale_generated_files') {
     const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[codegen.ts]
 features = ["app"]\nout_dir = "src/gen"\nfile_suffix = ".canon.ts"\n`);
-    const prog = checkSpecsProgram([{ path: 'specs/m.canon', content: `canon 0.8\narea m\npub enum Mode = real_a | real_b | real_c\n` }]);
+    const prog = checkSpecsProgram([{ path: 'specs/m.canon', content: `canon 1.0\narea m\npub enum Mode = real_a | real_b | real_c\n` }]);
     const cleanJson = JSON.stringify(buildTsGeneratedContractIndex(prog, cfg).contracts);
     return withTempDir(
       'stale-gen',
@@ -238,7 +238,7 @@ features = ["app"]\nout_dir = "src/gen"\nfile_suffix = ".canon.ts"\n`);
   }
 
   if (caseName === 'index_lookup_is_indexed') {
-    const lines = ['canon 0.8', 'area big'];
+    const lines = ['canon 1.0', 'area big'];
     for (let i = 0; i < 300; i++) {
       lines.push(`pub enum E${i} = m${i}_a | m${i}_b | m${i}_c | m${i}_d | m${i}_e`);
     }

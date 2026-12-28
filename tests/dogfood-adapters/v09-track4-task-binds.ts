@@ -86,29 +86,29 @@ export const liveTrack4LawWitnessRepro = createMemoProbe((c: string): string => 
     case 'valid_red_to_green':
       return runEval(
         'valid_r',
-        `canon 0.9\narea valid_r\nlaw l [pure] because "base bug" {\n  for any x: Int(min: 0, max: 10): x == 3 implies x < 0\n}`,
-        `canon 0.9\narea valid_r\nlaw l [pure] because "head fix" {\n  for any x: Int(min: 0, max: 10): x == 3 implies x > 0\n}`,
+        `canon 1.0\narea valid_r\nlaw l [pure] because "base bug" {\n  for any x: Int(min: 0, max: 10): x == 3 implies x < 0\n}`,
+        `canon 1.0\narea valid_r\nlaw l [pure] because "head fix" {\n  for any x: Int(min: 0, max: 10): x == 3 implies x > 0\n}`,
         [3n],
       );
     case 'invalid_email_empty':
       return runEval(
         'email_r',
-        `canon 0.9\narea email_r\nlaw l [pure] because "email law" {\n  for any e: String(format: email): e != "a@b.com" implies false\n}`,
-        `canon 0.9\narea email_r\nlaw l [pure] because "email law fixed" {\n  for any e: String(format: email): e != "a@b.com" implies true\n}`,
+        `canon 1.0\narea email_r\nlaw l [pure] because "email law" {\n  for any e: String(format: email): e != "a@b.com" implies false\n}`,
+        `canon 1.0\narea email_r\nlaw l [pure] because "email law fixed" {\n  for any e: String(format: email): e != "a@b.com" implies true\n}`,
         [''],
       );
     case 'out_of_range_refined_int':
       return runEval(
         'range_r',
-        `canon 0.9\narea range_r\nlaw l [pure] because "range law" {\n  for any x: Int(min: 1, max: 5): x == 3 implies false\n}`,
-        `canon 0.9\narea range_r\nlaw l [pure] because "range law fixed" {\n  for any x: Int(min: 1, max: 5): x == 3 implies true\n}`,
+        `canon 1.0\narea range_r\nlaw l [pure] because "range law" {\n  for any x: Int(min: 1, max: 5): x == 3 implies false\n}`,
+        `canon 1.0\narea range_r\nlaw l [pure] because "range law fixed" {\n  for any x: Int(min: 1, max: 5): x == 3 implies true\n}`,
         [999n],
       );
     case 'wrong_area_or_law':
       return runEval(
         'target_r',
-        `canon 0.9\narea target_r\nlaw l [pure] because "target law" {\n  for any x: Int(min: 0, max: 10): x == 3 implies false\n}`,
-        `canon 0.9\narea target_r\nlaw l [pure] because "target law fixed" {\n  for any x: Int(min: 0, max: 10): x == 3 implies true\n}`,
+        `canon 1.0\narea target_r\nlaw l [pure] because "target law" {\n  for any x: Int(min: 0, max: 10): x == 3 implies false\n}`,
+        `canon 1.0\narea target_r\nlaw l [pure] because "target law fixed" {\n  for any x: Int(min: 0, max: 10): x == 3 implies true\n}`,
         [3n],
         'other_r',
       );
@@ -119,7 +119,7 @@ export const liveTrack4LawWitnessRepro = createMemoProbe((c: string): string => 
 
 export function liveTrack4TaskReproSyntax(c: string): string {
   const wrap = (body: string) =>
-    parseTaskContract(`canon task 0.8\ntask bugfix "repro check" {\n  base: "HEAD"\n  repro {\n${body}\n  }\n}`, '.canon/task.canon');
+    parseTaskContract(`canon task 1.0\ntask bugfix "repro check" {\n  base: "HEAD"\n  repro {\n${body}\n  }\n}`, '.canon/task.canon');
   const classify = (r: ReturnType<typeof wrap>): string => {
     if (r.ast !== null && r.diagnostics.length === 0) return 'task_parse_ok';
     if (r.diagnostics.some(d => d.code === 'E703')) return 'task_parse_e703';
@@ -142,11 +142,11 @@ export function liveTrack4TaskReproSyntax(c: string): string {
 }
 
 export const livePyCoverageHonesty = createMemoProbe((scenario: string): string => {
-  const pyToml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "python"\n\n[verification]\nfc_runs = 20\n`;
+  const pyToml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "python"\n\n[verification]\nfc_runs = 20\n`;
   const zeroSpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
   switch (scenario) {
     case 'impossible_guard_no_hit': {
-      const spec = `canon 0.9\narea py_imp\nlaw imp [pure] because "impossible guard must never report covered" {\n  for any y: Int: y != y implies false\n}`;
+      const spec = `canon 1.0\narea py_imp\nlaw imp [pure] because "impossible guard must never report covered" {\n  for any y: Int: y != y implies false\n}`;
       const checked = checkInline(spec, 'py_imp.canon');
       const area = checked.program?.areas.get('py_imp');
       if (!checked.program || !area) return 'claim_covered';
@@ -174,7 +174,7 @@ export const livePyCoverageHonesty = createMemoProbe((scenario: string): string 
       return cliCovered ? 'claim_covered' : 'claim_not_covered';
     }
     case 'skipped_after_prior_failure': {
-      const spec = `canon 0.9\narea py_skip\nlaw fail_first [pure] because "fails early" {\n  for any x: Int(min: 0, max: 5): x == x implies false\n}\nlaw skipped_second [pure] because "skipped after failure" {\n  for any x: Int(min: 0, max: 5): x >= 0 implies x + 1 > 0\n}`;
+      const spec = `canon 1.0\narea py_skip\nlaw fail_first [pure] because "fails early" {\n  for any x: Int(min: 0, max: 5): x == x implies false\n}\nlaw skipped_second [pure] because "skipped after failure" {\n  for any x: Int(min: 0, max: 5): x >= 0 implies x + 1 > 0\n}`;
       const checked = checkInline(spec, 'py_skip.canon');
       const area = checked.program?.areas.get('py_skip');
       if (!checked.program || !area) return 'claim_covered';
@@ -189,7 +189,7 @@ export const livePyCoverageHonesty = createMemoProbe((scenario: string): string 
       return ob?.status === 'covered' ? 'claim_covered' : 'claim_not_covered';
     }
     case 'crashed_adapter_run': {
-      const spec = `canon 0.9\narea py_crash\nstate { var n: Int = 0 }\naction inc() -> Unit because "inc" { state.n := state.n + 1 }\nlaw r_ok [reachable] because "non-negative" {\n  state.n > 0 implies state.n >= 1\n}`;
+      const spec = `canon 1.0\narea py_crash\nstate { var n: Int = 0 }\naction inc() -> Unit because "inc" { state.n := state.n + 1 }\nlaw r_ok [reachable] because "non-negative" {\n  state.n > 0 implies state.n >= 1\n}`;
       const checked = checkInline(spec, 'py_crash.canon');
       const area = checked.program?.areas.get('py_crash');
       if (!checked.program || !area) return 'claim_covered';
@@ -205,7 +205,7 @@ export const livePyCoverageHonesty = createMemoProbe((scenario: string): string 
       return ob?.status === 'covered' ? 'claim_covered' : 'claim_not_covered';
     }
     case 'verified_positive_hit': {
-      const spec = `canon 0.9\narea py_ok\nlaw cond_ok [pure] because "hits guard x==2" {\n  for any x: Int(min: 0, max: 5): x == 2 implies x + 1 == 3\n}`;
+      const spec = `canon 1.0\narea py_ok\nlaw cond_ok [pure] because "hits guard x==2" {\n  for any x: Int(min: 0, max: 5): x == 2 implies x + 1 == 3\n}`;
       const checked = checkInline(spec, 'py_ok.canon');
       const area = checked.program?.areas.get('py_ok');
       if (!checked.program || !area) return 'claim_not_covered';

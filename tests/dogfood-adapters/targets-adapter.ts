@@ -17,7 +17,7 @@ interface TargetDriver {
   lock: Promise<void>;
 }
 
-const PLAIN_PROG = checkProgram([{ file: 'a.canon', ast: parse('canon 0.8\narea a\n', 'a.canon').ast! }]).program;
+const PLAIN_PROG = checkProgram([{ file: 'a.canon', ast: parse('canon 1.0\narea a\n', 'a.canon').ast! }]).program;
 
 function makeFileSource(row: CloneFileRow, seqSeed: number): string {
   if (row.identical) {

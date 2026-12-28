@@ -21,7 +21,7 @@ function evalTsCodecCase(c: string): boolean {
       const checked = checkSpecSources([
         {
           path: 'codec_unit.canon',
-          content: `canon 0.8\narea codec_unit\nenum Mode = fast | slow\nrecord Payload {\n  user_id: Int,\n  opt_note: String?,\n  stamp: Timestamp,\n}\ntype Msg = ping(Int) | pong\n`,
+          content: `canon 1.0\narea codec_unit\nenum Mode = fast | slow\nrecord Payload {\n  user_id: Int,\n  opt_note: String?,\n  stamp: Timestamp,\n}\ntype Msg = ping(Int) | pong\n`,
         },
       ]);
       const area = checked.program.areas.get('codec_unit')!;
@@ -64,7 +64,7 @@ function evalTsCodecCase(c: string): boolean {
     }
 
     case 'runtime_liveness_and_handle_table_finalize': {
-      const src = `canon 0.8
+      const src = `canon 1.0
 area sec
 entity SecurityRecord bound 3 { var level: Int }
 action inspect_from(from_end: SecurityRecord?) -> Int because "Checks pre-state liveness." {
@@ -130,7 +130,7 @@ fc_runs = 8
 fc_max_steps = 4
 `,
           'tsconfig.json': '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true}}\n',
-          'specs/tenancy.canon': `canon 0.8
+          'specs/tenancy.canon': `canon 1.0
 
 area tenancy
   binds fn normalize_note(rec: TenantInput) -> String = "../src/impl.ts"::normalizeNote

@@ -51,7 +51,7 @@ import {
 } from './config-codegen-schemas.ts';
 import { asTable, assertKnownKeys } from './config-sections.ts';
 import { toPosixPath } from './paths.ts';
-import { CanonConfigError, type TomlValue } from './toml.ts';
+import { type TomlValue } from './toml.ts';
 
 export {
   DEFAULT_PY_ADAPTER_FILE_SUFFIX,
@@ -106,33 +106,10 @@ export const DEFAULT_CODEGEN_CONFIG: CodegenConfig = {};
 
 const ALLOWED_CODEGEN_KEYS = new Set(['ts', 'python', 'rust']);
 
-const LEGACY_SECTION_HINTS: Readonly<Record<string, { readonly section: string; readonly feature: string }>> = Object.freeze({
-  ts_app: { section: '[codegen.ts]', feature: 'app' },
-  ts_zod: { section: '[codegen.ts]', feature: 'zod' },
-  ts_store: { section: '[codegen.ts]', feature: 'store' },
-  ts_adapter: { section: '[codegen.ts]', feature: 'adapter' },
-  py_app: { section: '[codegen.python]', feature: 'app' },
-  py_pydantic: { section: '[codegen.python]', feature: 'pydantic' },
-  py_store: { section: '[codegen.python]', feature: 'store' },
-  py_adapter: { section: '[codegen.python]', feature: 'adapter' },
-  rs_app: { section: '[codegen.rust]', feature: 'app' },
-  rs_serde: { section: '[codegen.rust]', feature: 'serde' },
-  rs_store: { section: '[codegen.rust]', feature: 'store' },
-  rs_adapter: { section: '[codegen.rust]', feature: 'adapter' },
-});
-
 /** Parses and validates the `[codegen]` table in `canon.toml` under Option A (`ts` / `python` / `rust`). */
 export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenConfig {
   if (raw === undefined) return DEFAULT_CODEGEN_CONFIG;
   const codegenT = asTable(raw, 'codegen');
-  for (const key of Object.keys(codegenT)) {
-    if (Object.hasOwn(LEGACY_SECTION_HINTS, key)) {
-      const hint = LEGACY_SECTION_HINTS[key]!;
-      throw new CanonConfigError(
-        `Legacy manifest section "[codegen.${key}]" is no longer supported. Use ${hint.section} with features = ["${hint.feature}"] instead.`,
-      );
-    }
-  }
   assertKnownKeys(codegenT, ALLOWED_CODEGEN_KEYS, 'codegen');
   const ts = codegenT.ts !== undefined ? parseTsFamilyCodegenConfig(codegenT.ts) : undefined;
   const python = codegenT.python !== undefined ? parsePythonFamilyCodegenConfig(codegenT.python) : undefined;

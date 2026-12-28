@@ -38,7 +38,7 @@ function evalRule(source: string, ruleName: string, args: readonly CanonValue[])
 describe('Canon 0.9 Track 2 — Core Language & Verification', () => {
   test('pipe operator |> desugars left-associatively and tightens over comparisons; E109 on bad RHS', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 rule inc(x: Int) -> Int
@@ -57,7 +57,7 @@ rule pipe_ok(n: Int) -> Bool
     expect(val).toEqual({ kind: 'bool', value: true });
 
     const bad = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 rule bad(n: Int) -> Int
@@ -67,7 +67,7 @@ rule bad(n: Int) -> Int
     expect(bad.codes).toContain('E109');
 
     const badNoParens = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 rule inc(x: Int) -> Int
@@ -83,7 +83,7 @@ rule bad(n: Int) -> Int
 
   test('decimal literals do not break tuple projections t.0.1 or ranges 1..10', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 rule proj(p: ((Int, String), Decimal(6, 2))) -> (String, Decimal(7, 2))
@@ -118,7 +118,7 @@ type Tiny = Int(range: 1..10)
 
   test('ghost rules, fields, state, blocks, E310, E320 (direct & implicit pc), E208, and stripGhostIr', () => {
     const e310 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 pub ghost rule leaked(x: Int) -> Int
@@ -128,7 +128,7 @@ pub ghost rule leaked(x: Int) -> Int
     expect(e310.codes).toContain('E310');
 
     const e320Direct = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -142,7 +142,7 @@ rule leak() -> Int
     expect(e320Direct.codes).toContain('E320');
 
     const e320Guard = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -161,7 +161,7 @@ action bump() -> Unit
     expect(e320Guard.codes).toContain('E320');
 
     const e320GhostBlock = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -179,7 +179,7 @@ action bad() -> Unit
     expect(e320GhostBlock.codes).toContain('E320');
 
     const e320ListLambda = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 entity Item {
@@ -194,7 +194,7 @@ rule leak(items: List<Item>) -> List<Int>
     expect(e320ListLambda.codes).toContain('E320');
 
     const e208Ghost = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 entity Token {
@@ -211,7 +211,7 @@ action mint(n: String) -> Unit
     expect(e208Ghost.codes).toContain('E221');
 
     const validGhost = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -273,7 +273,7 @@ invariant shadow_matches
 
   test('all 15 list_* combinators, asc/desc tuple keys, astral Unicode code-point sort, E322–E326', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 record Item {
@@ -417,32 +417,32 @@ rule test_max_by(xs: List<Item>) -> Item?
     expect(evalRule(src, 'test_max_by', [{ kind: 'list', elements: [] }])).toEqual({ kind: 'option', value: null });
 
     // Diagnostics E322, E323, E324, E325, E326
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f(x: Int) -> Int because "e322" = let g = fn(y) => y; x`).codes).toContain('E322');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> List<Int> because "e323" = list_map([], fn(x) => x + 1)`).codes).toContain(
+    expect(parseAndCheck(`canon 1.0\narea demo\nrule f(x: Int) -> Int because "e322" = let g = fn(y) => y; x`).codes).toContain('E322');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrule f() -> List<Int> because "e323" = list_map([], fn(x) => x + 1)`).codes).toContain(
       'E323',
     );
     expect(
       parseAndCheck(
-        `canon 0.9\narea demo\nrule f(xs: List<Map<String, Int>>) -> List<Map<String, Int>> because "e324" = list_dedup_by(xs, fn(x) => x)`,
+        `canon 1.0\narea demo\nrule f(xs: List<Map<String, Int>>) -> List<Map<String, Int>> because "e324" = list_dedup_by(xs, fn(x) => x)`,
       ).codes,
     ).toContain('E324');
     expect(
       parseAndCheck(
-        `canon 0.9\narea demo\nrecord R { a: Int }\nrule f(xs: List<R>) -> List<R> because "e325" = list_sort_by(xs, fn(x) => x)`,
+        `canon 1.0\narea demo\nrecord R { a: Int }\nrule f(xs: List<R>) -> List<R> because "e325" = list_sort_by(xs, fn(x) => x)`,
       ).codes,
     ).toContain('E325');
     expect(
       parseAndCheck(
-        `canon 0.9\narea demo\nlattice P { a < b < d, a < c < d }\nrule f(xs: List<P>) -> List<P> because "e325 partial" = list_sort_by(xs, fn(x) => x)`,
+        `canon 1.0\narea demo\nlattice P { a < b < d, a < c < d }\nrule f(xs: List<P>) -> List<P> because "e325 partial" = list_sort_by(xs, fn(x) => x)`,
       ).codes,
     ).toContain('E325');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f(x: Int) -> Int because "e326" = asc(x)`).codes).toContain('E326');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f(x: Int) -> Int because "e326d" = desc(x)`).codes).toContain('E326');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrule f(x: Int) -> Int because "e326" = asc(x)`).codes).toContain('E326');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrule f(x: Int) -> Int because "e326d" = desc(x)`).codes).toContain('E326');
   });
 
   test('to_list(Set<T>) deterministic order and E327 in pub/effect runtime code', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 pub rule sorted_keys(s: Set<String>) -> List<String>
@@ -467,7 +467,7 @@ pub rule sorted_keys(s: Set<String>) -> List<String>
     });
 
     const e327 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 
 record Pair { a: Int, b: Int }
@@ -481,7 +481,7 @@ pub rule bad(s: Set<Pair>) -> List<Pair>
 
   test('Decimal(P, S) arithmetic, rounding, fit_decimal, sum, list_fold, E328–E330, E205', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 rule total(prices: List<Decimal(10, 2)>) -> Decimal(12, 2)
@@ -541,24 +541,24 @@ rule cross_scale_cmp(a: Decimal(10, 2), b: Decimal(10, 4)) -> Bool
       ]),
     ).toEqual({ kind: 'decimal', mantissa: 2200n, scale: 2 });
 
-    expect(parseAndCheck(`canon 0.9\narea demo\ntype Bad = Decimal(0, 0)`).codes).toContain('E328');
-    expect(parseAndCheck(`canon 0.9\narea demo\ntype Bad = Decimal(5, 6)`).codes).toContain('E328');
+    expect(parseAndCheck(`canon 1.0\narea demo\ntype Bad = Decimal(0, 0)`).codes).toContain('E328');
+    expect(parseAndCheck(`canon 1.0\narea demo\ntype Bad = Decimal(5, 6)`).codes).toContain('E328');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(25, 2), b: Decimal(25, 2)) -> Decimal(38, 4) because "overflow" = a * b`)
+      parseAndCheck(`canon 1.0\narea demo\nrule f(a: Decimal(25, 2), b: Decimal(25, 2)) -> Decimal(38, 4) because "overflow" = a * b`)
         .codes,
     ).toContain('E329');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "div" = a div b`).codes,
+      parseAndCheck(`canon 1.0\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "div" = a div b`).codes,
     ).toContain('E330');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "mod" = a mod b`).codes,
+      parseAndCheck(`canon 1.0\narea demo\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "mod" = a mod b`).codes,
     ).toContain('E330');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> Decimal(10, 2) because "no int coercion" = 42`).codes).toContain('E205');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrule f() -> Decimal(10, 2) because "no int coercion" = 42`).codes).toContain('E205');
   });
 
   test('Interval<T> Allen helpers and record-level where invariant (E314)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 record Span {
@@ -614,8 +614,8 @@ rule dec_span(a: Decimal(8, 2), b: Decimal(8, 2)) -> Decimal(9, 2)
       ]),
     ).toThrow();
 
-    expect(parseAndCheck(`canon 0.9\narea demo\nrecord Bad { x: Int } where self.x < unbound_var`).codes).toContain('E314');
-    expect(parseAndCheck(`canon 0.9\narea demo\nrecord R { x: Int }\ntype Bad = Interval<R>`).codes).toContain('E325');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrecord Bad { x: Int } where self.x < unbound_var`).codes).toContain('E314');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrecord R { x: Int }\ntype Bad = Interval<R>`).codes).toContain('E325');
   });
 
   test('CodecOptions decimal & temporal parsing and formatter round-trip', () => {
@@ -625,7 +625,7 @@ rule dec_span(a: Decimal(8, 2), b: Decimal(8, 2)) -> Decimal(9, 2)
     expect(() => parseManifestCodecConfig({ decimal: 'float' })).toThrow();
     expect(() => parseManifestCodecConfig({ temporal: 'invalid' })).toThrow();
 
-    const src = `canon 0.9
+    const src = `canon 1.0
 
 area demo
   codec with {
@@ -666,7 +666,7 @@ rule rank(xs: List<Decimal(10, 2)>) -> List<Decimal(10, 2)>
 
   test('end-to-end span_ranking spec (pipe + combinators + Decimal + Interval + ghost + where)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area span_ranking
 
 record SpanScore {
@@ -715,7 +715,7 @@ rule total_weighted(items: List<SpanScore>) -> Decimal(38, 2)
   test('review fixes: ghost_block runtime execution & bisimilarity, Interval .start/.end, E320 soundness, scale coercion, cross-area stripGhostIr', () => {
     // B1 + I1 + I2: ghost_block executes on unstripped IR; return handles -next(decimal) and combinator; state static -> E211
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -772,12 +772,12 @@ action add(p: Decimal(8, 2), tag: Int) -> (Decimal(8, 2), List<Int>)
 
     // I2: mutating static state field -> E211
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nstate { ghost static c: Int = 1 }\naction a() -> Unit because "e211" { state.c := 2 }`).codes,
+      parseAndCheck(`canon 1.0\narea demo\nstate { ghost static c: Int = 1 }\naction a() -> Unit because "e211" { state.c := 2 }`).codes,
     ).toContain('E211');
 
     // B2: Interval .start / .end
     const intvSrc = `
-canon 0.9
+canon 1.0
 area demo
 rule endpoints(i: Interval<Int>) -> (Int, Int)
   because "structural interval fields"
@@ -796,25 +796,25 @@ rule endpoints(i: Interval<Int>) -> (Int, Int)
     // B3: E320 soundness (EffectDecl, for_each where, let alias, quantifier, ghost-only effect allowed)
     expect(
       parseAndCheck(
-        `canon 0.9\narea demo\nstate { ghost var g: Int = 0\n var r: Int = 0 }\neffect bad() because "e" { state.r := state.g }`,
+        `canon 1.0\narea demo\nstate { ghost var g: Int = 0\n var r: Int = 0 }\neffect bad() because "e" { state.r := state.g }`,
       ).codes,
     ).toContain('E320');
     expect(
       parseAndCheck(
-        `canon 0.9\narea demo\nentity It { ghost var g: Bool = false }\nstate { var r: Int = 0 }\naction a() -> Unit because "w" { for each x: It where x.g { state.r := 1 } }`,
+        `canon 1.0\narea demo\nentity It { ghost var g: Bool = false }\nstate { var r: Int = 0 }\naction a() -> Unit because "w" { for each x: It where x.g { state.r := 1 } }`,
       ).codes,
     ).toContain('E320');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nentity It { ghost static g: Int = 0 }\nrule f(x: It) -> Int because "alias" = let y = x; y.g`)
+      parseAndCheck(`canon 1.0\narea demo\nentity It { ghost static g: Int = 0 }\nrule f(x: It) -> Int because "alias" = let y = x; y.g`)
         .codes,
     ).toContain('E320');
     expect(
       parseAndCheck(
-        `canon 0.9\narea demo\nentity It { ghost static g: Bool = false }\nrule f() -> Bool because "q" = all(x in instances(It): x.g)`,
+        `canon 1.0\narea demo\nentity It { ghost static g: Bool = false }\nrule f() -> Bool because "q" = all(x in instances(It): x.g)`,
       ).codes,
     ).toContain('E320');
     const ghostOnlyEff = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity It { ghost var g: Int = 0 }
 action make() -> Unit because "create an entity for testing" {
@@ -832,15 +832,15 @@ action a(x: It) -> Unit because "invoke ghost-only effect" {
     expect(ghostOnlyEff.diags.filter(d => d.severity === 'error')).toHaveLength(0);
 
     // B4: Interval element compatibility checks
-    expect(parseAndCheck(`canon 0.9\narea demo\nrule f() -> Interval<Int> because "bad" = interval_of(1, "hi")`).codes).toContain('E205');
+    expect(parseAndCheck(`canon 1.0\narea demo\nrule f() -> Interval<Int> because "bad" = interval_of(1, "hi")`).codes).toContain('E205');
     expect(
-      parseAndCheck(`canon 0.9\narea demo\nrule f(a: Interval<Int>, b: Interval<String>) -> Bool because "bad" = interval_overlaps(a, b)`)
+      parseAndCheck(`canon 1.0\narea demo\nrule f(a: Interval<Int>, b: Interval<String>) -> Bool because "bad" = interval_overlaps(a, b)`)
         .codes,
     ).toContain('E205');
 
     // B5 + I3 + I4: Decimal literal scale coercion, precision bound check, list_fold widening, pipe keyword builtins
     const decCoerce = `
-canon 0.9
+canon 1.0
 area demo
 rule coerce() -> (Decimal(10, 2), Decimal(10, 2))
   because "rescale 1.5 and -1.5 to scale 2"
@@ -887,7 +887,7 @@ rule is_some_check(o: Int?) -> Bool
 
     // B5: precision overflow enforced at let boundary
     expect(() =>
-      evalRule(`canon 0.9\narea demo\nrule ov() -> Decimal(4, 2) because "ov" = let x: Decimal(4, 2) = 99.99 + 99.99; x`, 'ov', []),
+      evalRule(`canon 1.0\narea demo\nrule ov() -> Decimal(4, 2) because "ov" = let x: Decimal(4, 2) = 99.99 + 99.99; x`, 'ov', []),
     ).toThrow();
 
     // B5: invalid interval rejected by checkValueMatchesType
@@ -901,12 +901,12 @@ rule is_some_check(o: Int?) -> Bool
 
     // B6: stripGhostIr cross-area entity name collision
     const pA = parse(
-      `canon 0.9\narea area_a\nentity Item { ghost var tag: Int = 0 }\naction mk_a() -> Unit because "create ghost item" { let it = create Item { tag: 0 } }\naction set_a(x: Item) -> Unit because "set ghost tag" { x.tag := 1 }\n`,
+      `canon 1.0\narea area_a\nentity Item { ghost var tag: Int = 0 }\naction mk_a() -> Unit because "create ghost item" { let it = create Item { tag: 0 } }\naction set_a(x: Item) -> Unit because "set ghost tag" { x.tag := 1 }\n`,
       'area_a.canon',
       { checkFileName: false },
     );
     const pB = parse(
-      `canon 0.9\narea area_b\nentity Item { var tag: Int = 0 }\naction mk_b() -> Unit because "create runtime item" { let it = create Item { tag: 0 } }\naction set_b(x: Item) -> Unit because "set runtime tag" { x.tag := 2 }\n`,
+      `canon 1.0\narea area_b\nentity Item { var tag: Int = 0 }\naction mk_b() -> Unit because "create runtime item" { let it = create Item { tag: 0 } }\naction set_b(x: Item) -> Unit because "set runtime tag" { x.tag := 2 }\n`,
       'area_b.canon',
       { checkFileName: false },
     );

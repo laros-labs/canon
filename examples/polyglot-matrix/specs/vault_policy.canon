@@ -1,4 +1,4 @@
-canon 0.10
+canon 1.0
 
 area vault_policy
   imports only shared_wire

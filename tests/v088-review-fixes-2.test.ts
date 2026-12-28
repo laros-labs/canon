@@ -34,9 +34,9 @@ function makeWs(prefix: string, files: Record<string, string>): string {
 
 describe('Canon 0.8.8 Opus round-2 fixes', () => {
   test('Python diamond reads witness replay aliases CanonRecord layers without TypeError', async () => {
-    const leafSpec = `canon 0.8\narea leaf\nentity Box bound 2 { v: Int }\naction make_box() -> Box because "Create." { let b = create Box { v: 1 }\n return b }\n`;
-    const midSpec = `canon 0.8\narea mid\n  reads leaf\nstate { tag: Int = 0 }\n`;
-    const topSpec = `canon 0.8\narea top\n  reads leaf, mid\n  binds adapter mem for python = "../adapter.py"::adapter\nstate { n: Int = 0 }\naction bump() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n`;
+    const leafSpec = `canon 1.0\narea leaf\nentity Box bound 2 { v: Int }\naction make_box() -> Box because "Create." { let b = create Box { v: 1 }\n return b }\n`;
+    const midSpec = `canon 1.0\narea mid\n  reads leaf\nstate { tag: Int = 0 }\n`;
+    const topSpec = `canon 1.0\narea top\n  reads leaf, mid\n  binds adapter mem for python = "../adapter.py"::adapter\nstate { n: Int = 0 }\naction bump() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n`;
     const ws = makeWs('py-diamond', {
       'specs/leaf.canon': leafSpec,
       'specs/mid.canon': midSpec,
@@ -54,7 +54,7 @@ adapter = {"name": "mem", "hydrate": _hydrate, "init": _init, "step": _step}
 `,
     });
     const cfg = parseCanonConfig(
-      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 7\n',
+      '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 7\n',
     );
     const prog = checkProgram([
       { file: 'specs/leaf.canon', ast: parse(leafSpec, 'specs/leaf.canon').ast! },
@@ -95,7 +95,7 @@ adapter = {"name": "mem", "hydrate": _hydrate, "init": _init, "step": _step}
   });
 
   test('Type-directed create ... when x != none supports Option rule arg, nested record Option field, p == some(fb), deref, and runs TS & Python', async () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 
 area tree2
 
@@ -213,7 +213,7 @@ assert row.owner == rh and row.parent_ref == rh and row.nested.matches_fb is Tru
 
   test('extractRefinedIntRange handles where over Int(a..b) aliases; Python keyword field + IntEnum trace; parser E703 & blind globs', async () => {
     // 1. extractRefinedIntRange with where over Int(a..b)
-    const rangeSpec = `canon 0.8
+    const rangeSpec = `canon 1.0
 area ranges
 type Bounded = Int(min: 0, max: 100) where self >= 10
 type Wide = Int where self >= 0 and self <= 200
@@ -228,7 +228,7 @@ example "widen bounded" because "Valid." { expect call_widen(25) == 25 }
 
     // 2. Python witness replay with keyword field `from` serialized as `from_`, plus IntEnum before int in _to_trace_json
     {
-      const kwSpec = `canon 0.8
+      const kwSpec = `canon 1.0
 area kw_rec
   binds adapter mem for python = "../adapter.py"::adapter
 record Packet { from: String, qty: Int }
@@ -247,7 +247,7 @@ adapter = {"name": "mem", "init": _init, "step": _step}
 `,
       });
       const cfg = parseCanonConfig(
-        '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 3\n',
+        '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\nfc_seed = 3\n',
       );
       const kwProg = checkProgram([{ file: 'specs/kw_rec.canon', ast: parse(kwSpec, 'specs/kw_rec.canon').ast! }]).program;
       const kwPy = generatePythonOracleCode(kwProg.areaOrder[0]!, kwProg);
@@ -294,17 +294,17 @@ adapter = {"name": "mem", "init": _init, "step": _step}
 
     // 3. Hand-edited blind_spec_reads: true without phase: spec rejected with E703
     const badTask = parseTaskContract(
-      `canon task 0.8\ntask feature "No phase" {\n  blind_spec_reads: true\n  scope { allow_code: ["src/"] }\n}\n`,
+      `canon task 1.0\ntask feature "No phase" {\n  blind_spec_reads: true\n  scope { allow_code: ["src/"] }\n}\n`,
       '.canon/task.canon',
     );
     expect(badTask.diagnostics.some(d => d.code === 'E703' && d.message.includes('phase: spec'))).toBe(true);
 
     // 4. Hook blind globs & recursive search commands
     const ws = makeWs('blind-globs', {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
-      'specs/core.canon': 'canon 0.8\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Identity." = x\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
+      'specs/core.canon': 'canon 1.0\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Identity." = x\n',
       '.canon/task.canon':
-        'canon task 0.8\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
+        'canon task 1.0\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
     });
     for (const cmd of ['cat src/core/**', 'head src/c*/x.ts', 'ls -R', 'tree', 'egrep -r foo']) {
       const r = spawnSync('bun', [BIN, 'hook', 'pre-tool', '--format', 'claude'], {
@@ -325,7 +325,7 @@ adapter = {"name": "mem", "init": _init, "step": _step}
   });
 
   test('TS oracle widens const _ret / _retVal / _errVal / let annotations on narrowed union variant literals before refinement switches', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 
 area next_step_ref
 
@@ -421,8 +421,8 @@ example "checks ok" because "All calls execute cleanly."
 
   test('canon test guards arbActionByName and queries when reads / imported entity pools are empty', async () => {
     const ws = makeWs('reads-empty-pool', {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[verification]\nfc_runs = 25\nfc_max_steps = 6\nfc_seed = 7\n',
-      'specs/owner.canon': `canon 0.8
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n\n[verification]\nfc_runs = 25\nfc_max_steps = 6\nfc_seed = 7\n',
+      'specs/owner.canon': `canon 1.0
 area owner
 entity Tenant bound 3 {
   tag: Int
@@ -433,7 +433,7 @@ action mk_tenant(tag: Int) -> Tenant because "Create a tenant."
   return t
 }
 `,
-      'specs/egress.canon': `canon 0.8
+      'specs/egress.canon': `canon 1.0
 area egress
   reads owner
   binds adapter live_egress for typescript = "../adapter.ts"::egressAdapter
@@ -455,7 +455,7 @@ law nonneg_sent [reachable]
   because "Sent counter never drops below 0."
   { state.sent >= 0 }
 `,
-      'specs/egress_ro.canon': `canon 0.8
+      'specs/egress_ro.canon': `canon 1.0
 area egress_ro
   reads owner
 use owner::{ Tenant }
@@ -474,7 +474,7 @@ law always_ok [reachable]
   because "State remains ok."
   { state.ok }
 `,
-      'specs/egress_queries.canon': `canon 0.8
+      'specs/egress_queries.canon': `canon 1.0
 area egress_queries
   reads owner
   binds adapter ro_egress for typescript = "../ro_adapter.ts"::roAdapter
@@ -534,7 +534,7 @@ query get_tag(t: Tenant) -> Int because "Query requiring imported Tenant."
 
   test('Option narrowing syncs closure + generic rule args; env-only batch does not hang; hook-blind regex/grep safe; array tsconfig cache key', async () => {
     // 1. #7 + #8: closure & generic rule Option narrowing in checker + IR + runtime
-    const narSpec = `canon 0.8
+    const narSpec = `canon 1.0
 area opt_generic
 entity Node bound 2 {
   v: Int
@@ -574,10 +574,10 @@ example "ok" because "Runs cleanly in evaluator."
 
     // 2. #9: env action sampleable while non-env action requires empty imported pool does not hang
     const envWs = makeWs('env-empty-pool', {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[verification]\nfc_runs = 6\nfc_max_steps = 4\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n\n[verification]\nfc_runs = 6\nfc_max_steps = 4\n',
       'specs/up.canon':
-        'canon 0.8\narea up\nentity Tok bound 2 { k: Int }\naction mk() -> Tok because "Make tok." { let t = create Tok { k: 1 }\n return t }\n',
-      'specs/down.canon': `canon 0.8
+        'canon 1.0\narea up\nentity Tok bound 2 { k: Int }\naction mk() -> Tok because "Make tok." { let t = create Tok { k: 1 }\n return t }\n',
+      'specs/down.canon': `canon 1.0
 area down
   reads up
   binds adapter ad for typescript = "../ad.ts"::ad
@@ -595,10 +595,10 @@ action use_tok(t: Tok) -> Int because "Use tok." { return state.n }
 
     // 3. #10: hook-blind regex safety (`[foo`) and skipping search pattern positional (`rg "s*" specs/...`)
     const hWs = makeWs('hook-regex', {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
-      'specs/core.canon': 'canon 0.8\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Id." = x\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
+      'specs/core.canon': 'canon 1.0\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Id." = x\n',
       '.canon/task.canon':
-        'canon task 0.8\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
+        'canon task 1.0\ntask feature "Spec" {\n  base: "HEAD"\n  phase: spec\n  scope { allow_spec: [+rule core] allow_code: [owns(core)] }\n}\n',
     });
     for (const okCmd of [
       'grep "[foo" specs/core.canon',
@@ -627,10 +627,10 @@ action use_tok(t: Tok) -> Int because "Use tok." { return state.n }
       'tsconfig.b.json': '{"compilerOptions":{"strict":true}}',
     });
     const arrCfg = parseCanonConfig(
-      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[targets.typescript]\ntsconfig = ["tsconfig.a.json", "tsconfig.b.json"]\n',
+      '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n[targets.typescript]\ntsconfig = ["tsconfig.a.json", "tsconfig.b.json"]\n',
     );
     const prog = checkProgram([
-      { file: 'specs/s.canon', ast: parse('canon 0.8\narea s\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/s.canon').ast! },
+      { file: 'specs/s.canon', ast: parse('canon 1.0\narea s\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/s.canon').ast! },
     ]).program;
     const k1 = computeTargetBoundariesCacheKey('ts', arrCfg, cWs, [], prog);
     writeFileSync(join(cWs, 'tsconfig.b.json'), '{"compilerOptions":{"strict":false}}', 'utf8');

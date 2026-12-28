@@ -162,11 +162,11 @@ describe('Polish Wave 2 — §1 Architecture, Dogfooding & Purity', () => {
 
 describe('Polish Wave 2 — §2 Generated TS Oracle Quality', () => {
   test('minimal pure oracle and rich stateful oracle pass strict tsc (--noUnusedLocals, --noPropertyAccessFromIndexSignature), zero as-unknown-as, and CANON_RESULT_BRAND', async () => {
-    const minimalSrc = `canon 0.8
+    const minimalSrc = `canon 1.0
 area minimal
 rule add1(x: Int) -> Int because "Adds one." = x + 1
 `;
-    const richSrc = `canon 0.8
+    const richSrc = `canon 1.0
 area rich
 enum Err = bad
 record FakeRes { ok: Bool, value: Int, tag: String }
@@ -236,7 +236,7 @@ describe('Polish Wave 2 — §3 Front End, Lexer & Diagnostics Ergonomics', () =
     expect(doubleBom.diagnostics.map(d => d.code)).toEqual(['E101']);
     expect(doubleBom.diagnostics[0]!.span.start.col).toBe(1);
 
-    const bareCr = lex('canon 0.8\rarea sample\rrule f() -> Int = 1\r', 'sample.canon');
+    const bareCr = lex('canon 1.0\rarea sample\rrule f() -> Int = 1\r', 'sample.canon');
     expect(bareCr.diagnostics).toEqual([]);
     const areaTok = bareCr.tokens.find(t => t.text === 'area');
     const ruleTok = bareCr.tokens.find(t => t.text === 'rule');
@@ -245,17 +245,17 @@ describe('Polish Wave 2 — §3 Front End, Lexer & Diagnostics Ergonomics', () =
     expect(ruleTok?.span.start.line).toBe(3);
     expect(ruleTok?.span.start.col).toBe(1);
 
-    const crlf = lex('canon 0.8\r\narea sample\r\n', 'sample.canon');
+    const crlf = lex('canon 1.0\r\narea sample\r\n', 'sample.canon');
     expect(crlf.tokens.find(t => t.text === 'area')?.span.start).toEqual({ line: 2, col: 1, offset: 11 });
 
-    const astral = lex('canon 0.8\n🚀\n', 'sample.canon');
+    const astral = lex('canon 1.0\n🚀\n', 'sample.canon');
     expect(astral.diagnostics.map(d => d.code)).toEqual(['E101']);
     const span = astral.diagnostics[0]!.span;
     expect(span.end.col - span.start.col).toBe(1);
   });
 
   test('tab-aware diagnostic carets, CJK grid alignment, and Because closing-] comments', () => {
-    const tabbedSrc = 'canon 0.8\narea sample\nrule f() -> Int because "Tab caret test." =\n\t\tunknown_sym\n';
+    const tabbedSrc = 'canon 1.0\narea sample\nrule f() -> Int because "Tab caret test." =\n\t\tunknown_sym\n';
     const parsed = parse(tabbedSrc, 'sample.canon', { checkFileName: false });
     expect(parsed.diagnostics).toEqual([]);
     const checked = checkFile({ file: 'sample.canon', ast: parsed.ast! });
@@ -263,7 +263,7 @@ describe('Polish Wave 2 — §3 Front End, Lexer & Diagnostics Ergonomics', () =
     expect(human).toContain('  4 | \t\tunknown_sym');
     expect(human).toContain('    | \t\t^');
 
-    const cjkSrc = `canon 0.8
+    const cjkSrc = `canon 1.0
 area sample
 enum Tier = free | pro | vip
 grid g(t: Tier) -> String because "CJK padding test." {
@@ -291,7 +291,7 @@ grid g(t: Tier) -> String because "CJK padding test." {
     // "vip" (ASCII) takes more UTF-16 code units than "超级会员" (wide CJK) for the same visual width
     expect(cjkRows[3]!.length).toBeGreaterThan(cjkRows[2]!.length);
 
-    const becauseCommentSrc = `canon 0.8
+    const becauseCommentSrc = `canon 1.0
 area sample
 rule r(x: Int) -> Int
   because "Checks x." [
@@ -311,7 +311,7 @@ rule r(x: Int) -> Int
   });
 
   test('E302 uncovered witnesses generalize trailing columns to _ and diversify leading samples', () => {
-    const trailingSrc = `canon 0.8
+    const trailingSrc = `canon 1.0
 area sample
 enum Tier = free | gold
 enum Region = us | eu | apac
@@ -325,7 +325,7 @@ grid g(tier: Tier, region: Region) -> Int because "Misses all gold regions." {
     expect(e302Trailing?.message).toContain('(tier = gold, region = _)');
     expect(e302Trailing?.message).not.toContain('total)');
 
-    const diverseSrc = `canon 0.8
+    const diverseSrc = `canon 1.0
 area sample
 enum A = a1 | a2 | a3 | a4 | a5 | a6
 enum B = b1 | b2 | b3
@@ -345,7 +345,7 @@ grid g(a: A, b: B) -> Int because "Only covers b1, leaving b2 and b3 across all 
 
 describe('Polish Wave 2 — §4 Semantics & Evaluator Cleanliness', () => {
   test('lazy min_of / max_of defaults do not abort on non-empty collections and do abort on empty ones', async () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area lazy_agg
 rule min_nonempty() -> Int because "Non-empty min_of skips aborting default." = min_of([3, 1, 2], 1 div 0)
 rule max_nonempty() -> Int because "Non-empty max_of skips aborting default." = max_of([1, 2], 1 div 0)
@@ -391,7 +391,7 @@ rule max_empty() -> Int because "Empty max_of evaluates aborting default." = let
   });
 
   test('enumerateFiniteValues returns null when subset parentEnum cannot be resolved', () => {
-    const p = parse('canon 0.8\narea sample\n', 'sample.canon');
+    const p = parse('canon 1.0\narea sample\n', 'sample.canon');
     const resolved = resolveProgram([{ file: 'sample.canon', ast: p.ast! }]);
     const area = resolved.program.areas.get('sample')!;
     const vals = enumerateFiniteValues(
@@ -403,7 +403,7 @@ rule max_empty() -> Int because "Empty max_of evaluates aborting default." = let
   });
 
   test('grid skip when subset narrowing survives full-coverage any_of', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area sample
 enum E = a | b | c | d
   subset ABC = a | b | c
@@ -421,7 +421,7 @@ grid g(x: E) -> Int because "Full coverage any_of must preserve skip when ABC na
   });
 
   test('imports only nonexistent area: E201 in strictImportsOnly / manifest mode, permissive in standalone checks', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area sample
   imports only nonexistent_area
 rule simple_flag() -> Bool because "Simple rule." = true
@@ -554,7 +554,7 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
 
     const tmpDir = mkdtempSync(join(tmpdir(), 'canon-cli-ux-'));
     try {
-      const unformatted = 'canon 0.8\narea sample\nrule f(x: Int) -> Int because "Id." = x\n';
+      const unformatted = 'canon 1.0\narea sample\nrule f(x: Int) -> Int because "Id." = x\n';
       const fmtFile = join(tmpDir, 'a.canon');
       writeFileSync(fmtFile, unformatted, 'utf8');
       const fmtRes = runCli(['fmt', 'a.canon', './a.canon'], { cwd: tmpDir });
@@ -574,7 +574,7 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
       writeFileSync(join(nestedDir, 'canon.toml'), '[project]\nspecs_dir = "specs"\n', 'utf8');
       writeFileSync(
         join(nestedDir, 'specs', 's.canon'),
-        'canon 0.8\n\narea s\n\nrule id(x: Int) -> Int\n  because "Identity."\n  = x\n',
+        'canon 1.0\n\narea s\n\nrule id(x: Int) -> Int\n  because "Identity."\n  = x\n',
         'utf8',
       );
       expect(runCli(['check', '--config', 'nested/canon.toml', 'nested/specs/s.canon'], { cwd: tmpDir }).status).toBe(0);
@@ -613,9 +613,9 @@ function collectDocMarkdownFiles(dir: string, prefix = 'docs'): string[] {
 }
 
 describe('Polish Wave 2 — §6 Documentation .canon Snippet Sync', () => {
-  test('all fenced canon 0.x blocks in README.md and docs/ parse, check, and format identically', () => {
+  test('all fenced canon 1.0 blocks in README.md and docs/ parse, check, and format identically', () => {
     const docFiles = ['README.md', 'LLMS.md', 'skills/canon/SKILL.md', ...collectDocMarkdownFiles(join(ROOT, 'docs'))];
-    const blockRe = /```[a-zA-Z0-9_-]*\r?\n(canon 0\.[\s\S]*?)\r?\n```/g;
+    const blockRe = /```[a-zA-Z0-9_-]*\r?\n(canon 1\.0[\s\S]*?)\r?\n```/g;
     let totalBlocks = 0;
 
     for (const docName of docFiles) {
@@ -636,7 +636,7 @@ describe('Polish Wave 2 — §6 Documentation .canon Snippet Sync', () => {
       }
     }
 
-    const taskBlockRe = /```[a-zA-Z0-9_-]*\r?\n(canon task 0\.[\s\S]*?)\r?\n```/g;
+    const taskBlockRe = /```[a-zA-Z0-9_-]*\r?\n(canon task 1\.0[\s\S]*?)\r?\n```/g;
     let taskBlocks = 0;
     for (const docName of docFiles) {
       const md = readFileSync(join(ROOT, docName), 'utf8');
@@ -688,7 +688,7 @@ describe('Packaging — Standalone dist/cli/bin.js under Node 22+', () => {
       mkdirSync(join(tmpPkg, 'specs'), { recursive: true });
       writeFileSync(
         join(tmpPkg, 'specs/sample.canon'),
-        'canon 0.8\n\narea sample\n\nrule id(x: Int) -> Int\n  because "Identity."\n  = x\n',
+        'canon 1.0\n\narea sample\n\nrule id(x: Int) -> Int\n  because "Identity."\n  = x\n',
         'utf8',
       );
       const cli = join(tmpPkg, 'dist/cli/bin.js');

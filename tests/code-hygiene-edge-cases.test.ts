@@ -49,7 +49,7 @@ function checkSpecs(specs: Readonly<Record<string, string>>) {
 
 describe('Semantic Code Hygiene Wave 3D/3E edge cases', () => {
   test('W534: primitive min/max exempt, enum lattice caught, swapped/extra params, if(!c), class arrow, str +, x+x, extensionless bind', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area pol
   owns code "src/pol.ts"
   binds fn ext_bound(ctx: OrderCtx, limit: Int) -> Bool = "../src/bound"::ext_bound
@@ -108,7 +108,7 @@ export function idNum(x: number): number { return x; }
   });
 
   test('W535: non-owned binds_fn forbids rules, owns-code passthrough vs real logic, bidirectional erasure, JSON.parse, catch ok:false', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area hon
   owns code "src/hon.ts"
   binds fn dog_fn(x: Int) -> Int = "../tests/dogfood/dog.ts"::dogFn
@@ -150,7 +150,7 @@ export function directJsonVar(s: string): number { const inv: Invoice = JSON.par
   });
 
   test('W536: transitive entrypoint vs dead/test barrels, word-boundary twin names, and Rust glob owns code', () => {
-    const spec = `canon 0.9\narea isl\n  owns code "src/**/*.ts"\npub rule ok_isl(x: Int) -> Bool because "Positive check." = x > 0\n`;
+    const spec = `canon 1.0\narea isl\n  owns code "src/**/*.ts"\npub rule ok_isl(x: Int) -> Bool because "Positive check." = x > 0\n`;
     const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "off"\ncode_islands = "warn"\ntest_hygiene = "off"\n`);
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/isl.canon': spec }),
@@ -170,7 +170,7 @@ export function directJsonVar(s: string): number { const inv: Invoice = JSON.par
     expect(w536.some(m => m.includes('"viaTestReexp"'))).toBe(true);
     expect(w536.some(m => m.includes('twin') && (m.includes('Ipv4') || m.includes('Ipv6') || m.includes('Renew') || m.includes('Threshold')))).toBe(false);
 
-    const rsSpec = `canon 0.9\narea rs_isl\n  owns code "src/**/*.rs"\npub rule ok_rs(x: Int) -> Bool because "Positive check." = x > 0\n`;
+    const rsSpec = `canon 1.0\narea rs_isl\n  owns code "src/**/*.rs"\npub rule ok_rs(x: Int) -> Bool because "Positive check." = x > 0\n`;
     const rsDiags = analyzeRustHygiene({
       program: checkSpecs({ 'specs/rs_isl.canon': rsSpec }),
       config: cfg,
@@ -181,7 +181,7 @@ export function directJsonVar(s: string): number { const inv: Invoice = JSON.par
   });
 
   test('W537 TS/Py/Rs: .not/.rejects, stapled recitation, distinct callees, Py interest_rate/mocker.spy, Rs should_panic/per-group', () => {
-    const tsSpec = `canon 0.9\narea t7\n  binds fn inc_fn(x: Int) -> Int = "../src/t7.ts"::incFn\nlaw inc_eq [pure] because "Increment equality law." {\n  for any x: Int: inc_fn(x) == x + 1\n}\n`;
+    const tsSpec = `canon 1.0\narea t7\n  binds fn inc_fn(x: Int) -> Int = "../src/t7.ts"::incFn\nlaw inc_eq [pure] because "Increment equality law." {\n  for any x: Int: inc_fn(x) == x + 1\n}\n`;
     const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "warn"\n`);
     const tsDiags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/t7.canon': tsSpec }),
@@ -209,7 +209,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
     expect(tsW537.some(m => m.includes('Unrolled test clone group'))).toBe(false);
 
     // Python: model_validate(json.loads), intra-mod/logger/TypeVar/MAX/from . import utils, interest_rate & mocker.spy
-    const pySpec = `canon 0.9\narea p7\n  owns code "src/p7.py"\n  binds fn interest_rate(x: Int) -> Int for python = "../src/p7.py"::interest_rate\npub record Order { amount: Int }\nlaw ir_eq [pure] because "Interest rate identity law." {\n  for any x: Int: interest_rate(x) == x + 1\n}\n`;
+    const pySpec = `canon 1.0\narea p7\n  owns code "src/p7.py"\n  binds fn interest_rate(x: Int) -> Int for python = "../src/p7.py"::interest_rate\npub record Order { amount: Int }\nlaw ir_eq [pure] because "Interest rate identity law." {\n  for any x: Int: interest_rate(x) == x + 1\n}\n`;
     const pyCfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\ntest_patterns = ["tests/**"]\n`);
     withTemp('py', {}, dir => {
       const pyDiags = analyzePythonHygiene({
@@ -229,7 +229,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
     });
 
     // Rust: let o: Order = serde_json::from_str, #[should_panic], assert_matches!, per-group unrolled clones
-    const rsSpec = `canon 0.9\narea r7\n  owns code "src/r7.rs"\npub record Order { amount: Int }\n`;
+    const rsSpec = `canon 1.0\narea r7\n  owns code "src/r7.rs"\npub record Order { amount: Int }\n`;
     const rsCfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "warn"\ncode_islands = "off"\ntest_hygiene = "warn"\n`);
     const rsDiags = analyzeRustHygiene({
       program: checkSpecs({ 'specs/r7.canon': rsSpec }),
@@ -258,7 +258,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
   });
 
   test('ratchet multiplicity & cache-key invalidation on binds_fn retarget', () => {
-    const spec = `canon 0.9\narea rm\n  owns code "src/rm.ts"\npub record Invoice { amount: Int }\n`;
+    const spec = `canon 1.0\narea rm\n  owns code "src/rm.ts"\npub record Invoice { amount: Int }\n`;
     withTemp(
       'rm',
       {
@@ -278,8 +278,8 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
     );
 
     const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`);
-    const p1 = checkSpecs({ 'specs/c.canon': `canon 0.9\narea c\n  binds fn op(x: Int) -> Int = "../src/c.ts"::f\n` });
-    const p2 = checkSpecs({ 'specs/c.canon': `canon 0.9\narea c\n  binds fn op(x: Int) -> Int = "../src/c.ts"::g\n` });
+    const p1 = checkSpecs({ 'specs/c.canon': `canon 1.0\narea c\n  binds fn op(x: Int) -> Int = "../src/c.ts"::f\n` });
+    const p2 = checkSpecs({ 'specs/c.canon': `canon 1.0\narea c\n  binds fn op(x: Int) -> Int = "../src/c.ts"::g\n` });
     const k1 = computeTargetHygieneCacheKey('ts', cfg, [{ path: 'src/c.ts', content: 'export const f=1,g=2;\n' }], p1, '/virtual');
     const k2 = computeTargetHygieneCacheKey('ts', cfg, [{ path: 'src/c.ts', content: 'export const f=1,g=2;\n' }], p2, '/virtual');
     expect(k1).not.toBe(k2);

@@ -71,7 +71,7 @@ function runTscStrictNoUnused(dir: string, files: readonly string[]): void {
   }
 }
 
-const L0_SPEC = `canon 0.9
+const L0_SPEC = `canon 1.0
 
 area l0
 
@@ -112,7 +112,7 @@ pub type TaggedEvent =
 rule l0_keep() -> Int because "Keep area valid." = 1
 `;
 
-const UI_SPEC = `canon 0.9
+const UI_SPEC = `canon 1.0
 
 area ui
 
@@ -163,7 +163,7 @@ pub record Toolbar {
 rule ui_keep() -> Int because "Keep area valid." = 1
 `;
 
-const DOOR_SPEC = `canon 0.9
+const DOOR_SPEC = `canon 1.0
 
 area door
 
@@ -404,7 +404,7 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
   });
 
   test('recursive untagged union _depth_* helper omits unused const o and passes tsc --strict --noUnusedLocals', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area expr_tree
 codec with { union_style: "untagged" }
 

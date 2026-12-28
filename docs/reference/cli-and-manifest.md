@@ -38,7 +38,7 @@ Canon resolves workspace-relative settings from the manifest directory. Relative
 
 ```toml
 [project]
-spec_version = "0.10"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"

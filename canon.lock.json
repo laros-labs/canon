@@ -8,7 +8,7 @@
       "src/cli/canon_cli_workspace.rules.canon.ts": "b18e629d0535aee30f428275c3cba348706159106ed29661784a466f1ac633d5",
       "src/cli/canon_cli_workspace.types.canon.ts": "cce83f7d1886b2bfb35cb301df6e5d12a353850cf4859a8c072430e9d5e80569",
       "src/core/_runtime.canon.ts": "c7466ddcec7b8ba63fb2f12337b465f1296d87e7d56a8a0064924490a61e75b8",
-      "src/core/canon_core.rules.canon.ts": "2aef88076a17f5637eec3fb8e4830fa9b931b409e43a29326d9d201b46bae399",
+      "src/core/canon_core.rules.canon.ts": "fd1222a06dfa9f98cdfcbfbe1832b283d2183b36db4382320c90367c3c2bc298",
       "src/core/canon_core.types.canon.ts": "73fa99539dd99194a252b6c78213cd3ab124013ac508ce4d9dc7e947fcab80bf",
       "src/core/canon_guardrails.rules.canon.ts": "a5a8a7af98665d7902f9949b509584eef6e210452723b50a56e67d188f88e70f",
       "src/core/canon_guardrails.types.canon.ts": "fa09dbd11947778cada6920de3d247c7ce1acc035c34334de95c13c3e92509f5",

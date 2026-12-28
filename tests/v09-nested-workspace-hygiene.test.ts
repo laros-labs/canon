@@ -17,7 +17,7 @@ describe('Canon 0.9 nested workspace & feature-scoped canon.lock.json hygiene', 
       'v09-nested-ws',
       {
         'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -27,7 +27,7 @@ max_code_lines = 5
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 `,
-        'specs/root_area.canon': `canon 0.9
+        'specs/root_area.canon': `canon 1.0
 area root_area
 pub enum Mode = alpha | beta | gamma
 pub rule id(m: Mode) -> Mode because "Identity." = m
@@ -35,7 +35,7 @@ example "ok" because "Check." { expect id(alpha) == alpha }
 `,
         'src/root.ts': `export const ok = 1;\n`,
         'packages/protocol/canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -43,7 +43,7 @@ target = "typescript"
 [hygiene]
 max_code_lines = 200
 `,
-        'packages/protocol/specs/proto.canon': `canon 0.9
+        'packages/protocol/specs/proto.canon': `canon 1.0
 area proto
 pub enum Mode = alpha | beta | gamma
 pub rule id(m: Mode) -> Mode because "Identity." = m
@@ -64,12 +64,12 @@ example "ok" because "Check." { expect id(alpha) == alpha }
         // When specs_dir = ".", discoverCanonFiles skips nested canon.toml subdirectories too.
         writeFileSync(
           join(dir, 'root_dot.canon'),
-          `canon 0.9\narea root_dot\npub rule root_ready() -> Bool because "Ready." = true\n`,
+          `canon 1.0\narea root_dot\npub rule root_ready() -> Bool because "Ready." = true\n`,
           'utf8',
         );
         writeFileSync(
           join(dir, 'canon.toml'),
-          `[project]\nspec_version = "0.9"\nspecs_dir = "."\ngen_dir = "tests/.canon-gen"\ntarget = "typescript"\n`,
+          `[project]\nspec_version = "1.0"\nspecs_dir = "."\ngen_dir = "tests/.canon-gen"\ntarget = "typescript"\n`,
           'utf8',
         );
         const dotCheck = runCli(['check', '--json'], dir);
@@ -87,7 +87,7 @@ example "ok" because "Check." { expect id(alpha) == alpha }
         'v09-scoped-lock',
         {
           'packages/protocol/canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -102,7 +102,7 @@ max_code_lines = 5
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 `,
-          'packages/protocol/specs/proto.canon': `canon 0.9
+          'packages/protocol/specs/proto.canon': `canon 1.0
 area proto
 pub enum Role = reader | writer | admin
 pub rule id(r: Role) -> Role because "Identity." = r

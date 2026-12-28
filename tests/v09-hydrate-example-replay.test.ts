@@ -12,7 +12,7 @@ import { verifyExamples } from '../src/core/runtime/examples.ts';
 import { generateOracleCode } from '../src/targets/ts/emitter.ts';
 import { runLawObligations } from '../src/targets/ts/law-obligations-runner.ts';
 
-const TWELVE_ARG_SPEC_BASE = (lawBody: string) => `canon 0.9
+const TWELVE_ARG_SPEC_BASE = (lawBody: string) => `canon 1.0
 area hyd_replay
 binds adapter mem = "./mem.ts"::MemAdapter
 
@@ -121,7 +121,7 @@ async function runWithLiveAdapter(source: string, skipRuntimeChecks = false) {
     const oraclePath = join(tmp, 'hyd_replay.oracle.ts');
     writeFileSync(oraclePath, generateOracleCode(area, program), 'utf8');
     const oracle = (await import(pathToFileURL(oraclePath).href)) as OracleModuleLike;
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[verification]\nfc_runs = 10\nfc_seed = 7\n');
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[verification]\nfc_runs = 10\nfc_seed = 7\n');
 
     let hydrateCalls = 0;
     let sawNextSeq2 = false;
@@ -238,7 +238,7 @@ describe('hydrateTraces direct step replay for given-rooted examples', () => {
   });
 });
 
-const REFUSED_SPEC = (opts: { withGiven: boolean; lawBody: string }) => `canon 0.9
+const REFUSED_SPEC = (opts: { withGiven: boolean; lawBody: string }) => `canon 1.0
 area ref_replay
 binds adapter mem = "./mem.ts"::MemAdapter
 
@@ -314,7 +314,7 @@ async function runRefusedWithAdapter(source: string, withHydrate: boolean, skipR
     const oraclePath = join(tmp, 'ref_replay.oracle.ts');
     writeFileSync(oraclePath, generateOracleCode(area, program), 'utf8');
     const oracle = (await import(pathToFileURL(oraclePath).href)) as OracleModuleLike;
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[verification]\nfc_runs = 10\nfc_seed = 7\n');
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[verification]\nfc_runs = 10\nfc_seed = 7\n');
 
     const drv = { tokens: new Map<string, { seq: bigint; used: boolean }>(), nextSeq: 1n, approved: false };
     const adapter: AnySpecAdapter = {

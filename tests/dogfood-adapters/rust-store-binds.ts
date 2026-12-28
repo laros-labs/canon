@@ -85,7 +85,7 @@ export function liveRsAdapterGhostWitness(hasGhostEntity: boolean, hasGhostState
   if (hit !== undefined) return hit;
   const entFields = hasGhostEntity ? 'key id: String, ghost g: Int' : 'key id: String';
   const stFields = hasGhostState ? 'var n: Int = 0, ghost gs: Int = 0' : 'var n: Int = 0';
-  const spec = `canon 0.9\narea gw\nentity E { ${entFields} }\nstate { ${stFields} }\naction bump() because "Bump counter." { state.n := state.n + 1 }\n`;
+  const spec = `canon 1.0\narea gw\nentity E { ${entFields} }\nstate { ${stFields} }\naction bump() because "Bump counter." { state.n := state.n + 1 }\n`;
   const parsed = parse(spec, 'gw.canon');
   const checked = checkProgram([{ file: 'gw.canon', ast: parsed.ast! }]);
   const files = compileRustFamily(checked.program!, { features: ['app', 'adapter'], defaultOutDir: 'gen' });

@@ -84,7 +84,7 @@ describe('Seed stability across fragment splits and automatic failure witness em
 };
 `;
 
-    const singleSpec = `canon 0.8
+    const singleSpec = `canon 1.0
 area ledger
   codec with { int: "bigint" }
   binds adapter live_ledger = "../adapter.ts"::ledgerAdapter
@@ -126,12 +126,12 @@ example "ex_open_credit" because "Open and credit." {
 `;
 
     const fragFiles: Record<string, string> = {
-      'specs/ledger.canon': `canon 0.8
+      'specs/ledger.canon': `canon 1.0
 area ledger
   codec with { int: "bigint" }
   binds adapter live_ledger = "../adapter.ts"::ledgerAdapter
 `,
-      'specs/ledger/01_z_types.canon': `canon 0.8
+      'specs/ledger/01_z_types.canon': `canon 1.0
 fragment area ledger
 entity AuditNote bound 2 { tag: TagZ }
 atom TagZ { label: String }
@@ -139,7 +139,7 @@ state {
   op_count: Int = 0
 }
 `,
-      'specs/ledger/02_credit.canon': `canon 0.8
+      'specs/ledger/02_credit.canon': `canon 1.0
 fragment area ledger
 action credit(amount: Amount) -> Int because "Credits balance." {
   state.balance := state.balance + amount
@@ -148,7 +148,7 @@ action credit(amount: Amount) -> Int because "Credits balance." {
 }
 type Amount = Int where self >= 1 and self <= 5
 `,
-      'specs/ledger/03_docs.canon': `canon 0.8
+      'specs/ledger/03_docs.canon': `canon 1.0
 fragment area ledger
 action close_doc(doc: Doc) because "Marks document closed." {
   requires doc.active
@@ -164,7 +164,7 @@ state {
   balance: Int = 0
 }
 `,
-      'specs/ledger/04_queries_examples.canon': `canon 0.8
+      'specs/ledger/04_queries_examples.canon': `canon 1.0
 fragment area ledger
 query get_balance() -> Int because "Reads current balance." {
   return state.balance
@@ -183,7 +183,7 @@ example "ex_credit_two" because "Two credits add up." {
     };
 
     const toml = `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
@@ -254,7 +254,7 @@ fc_max_steps = 8
   }, 45_000);
 
   test('TS emits replayable witnesses with bigint args + choose witnesses and replays single file across buggy and fixed adapters', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area pick_game
   codec with { int: "bigint" }
   binds adapter game = "../game-ad.ts"::gameAdapter
@@ -293,7 +293,7 @@ export const gameAdapter = {
   },
 };
 `;
-    const toml = `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[verification]\nfc_runs = 6\nfc_seed = 7\nfc_max_steps = 4\n`;
+    const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[verification]\nfc_runs = 6\nfc_seed = 7\nfc_max_steps = 4\n`;
     const dir = makeWorkspace('choose-ts', { 'canon.toml': toml, 'specs/pick_game.canon': spec, 'game-ad.ts': adapter }, true);
 
     const failRun = runCli(dir, ['test', '--json']);
@@ -336,7 +336,7 @@ export const gameAdapter = {
   }, 45_000);
 
   test('Python adapter failure emits CanonicalTrace witness and single-file replay fails on buggy and passes on fixed', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area py_counter
   binds adapter mem for python = "./py_ad.py"::mem_adapter
 type StepInt = Int where self >= 1 and self <= 5
@@ -361,7 +361,7 @@ class MemCounter:
         return {"entities": {}, "state": {"value": d["value"]}}
 mem_adapter = MemCounter()
 `;
-    const toml = `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[targets.python]\npython = ${JSON.stringify(PY_BIN)}\n[verification]\nfc_runs = 6\nfc_seed = 42\nfc_max_steps = 4\n`;
+    const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[targets.python]\npython = ${JSON.stringify(PY_BIN)}\n[verification]\nfc_runs = 6\nfc_seed = 42\nfc_max_steps = 4\n`;
     const dir = makeWorkspace('py-witness', { 'canon.toml': toml, 'specs/py_counter.canon': spec, 'specs/py_ad.py': pyAd });
 
     const failRes = runCli(dir, ['test', '--json']);

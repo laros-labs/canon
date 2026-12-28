@@ -27,7 +27,7 @@ gen_dir = "tests/.canon-gen"
 shared = ["src/shared/"]
 `,
         'specs/alpha.canon': `
-canon 0.9
+canon 1.0
 area alpha
   owns code "src/alpha/"
   imports code beta
@@ -35,7 +35,7 @@ rule alpha_ok(x: Int) -> Int because "Identity." = x
 example "ok" because "Check." { expect alpha_ok(1) == 1 }
 `,
         'specs/beta.canon': `
-canon 0.9
+canon 1.0
 area beta
   owns code "src/beta/"
 rule beta_ok(x: Int) -> Int because "Identity." = x
@@ -64,14 +64,14 @@ specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 `,
         'specs/alpha.canon': `
-canon 0.9
+canon 1.0
 area alpha
   owns code "src/alpha/"
 rule alpha_ok(x: Int) -> Int because "Identity." = x
 example "ok" because "Check." { expect alpha_ok(1) == 1 }
 `,
         'specs/beta.canon': `
-canon 0.9
+canon 1.0
 area beta
   owns code "src/beta/"
 rule beta_ok(x: Int) -> Int because "Identity." = x
@@ -97,7 +97,7 @@ specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 `,
         'specs/alpha.canon': `
-canon 0.9
+canon 1.0
 area alpha
   owns code "src/alpha/"
   binds fn alpha_ok = "src/alpha/missing.ts"::alphaOk
@@ -105,7 +105,7 @@ rule alpha_ok(x: Int) -> Int because "Identity." = x
 example "ok" because "Check." { expect alpha_ok(1) == 1 }
 `,
         'specs/beta.canon': `
-canon 0.9
+canon 1.0
 area beta
   owns code "src/beta/"
 rule beta_ok(x: Int) -> Int because "Identity." = x
@@ -126,7 +126,7 @@ example "ok" because "Check." { expect beta_ok(2) == 2 }
 
   test('Bug 6: files importing solely from *.zod.canon.ts or custom zod_file_suffix do not trigger false W525/W526', () => {
     const src = `
-canon 0.9
+canon 1.0
 area auth
 pub enum Role = viewer | editor | admin
 `;

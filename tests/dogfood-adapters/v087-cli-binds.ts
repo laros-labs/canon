@@ -18,7 +18,7 @@ function memoTuple<A extends readonly unknown[], R>(fn: (...args: A) => R): (...
 export const liveRatchetCliOutcome = memoTuple((mode: string, hygiene: string): string => {
   const lineCount =
     hygiene === 'no_baseline_no_warnings' ? 4 : hygiene === 'baseline_clean_or_improved' ? 10 : hygiene === 'baseline_regressed' ? 14 : 12;
-  const specLines = ['canon 0.8', 'area cli_r', ...Array.from({ length: lineCount - 2 }, (_, i) => `type T${i} = Int`)];
+  const specLines = ['canon 1.0', 'area cli_r', ...Array.from({ length: lineCount - 2 }, (_, i) => `type T${i} = Int`)];
   const files: Record<string, string> = {
     'canon.toml': '[project]\nspecs_dir = "specs"\n[hygiene]\nmax_spec_lines = 8\n',
     'specs/cli_r.canon': `${specLines.join('\n')}\n`,

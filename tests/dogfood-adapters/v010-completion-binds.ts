@@ -62,7 +62,7 @@ const constProbe = createMemoProbe((key: string): ConstDeclVerdict => {
         ? `5`
         : `99`;
   decls.push(`pub const C: Pos = ${rhs}`);
-  const diags = runSpec(`canon 0.10\n\narea probe_v010\n\n${decls.join('\n')}\n`);
+  const diags = runSpec(`canon 1.0\n\narea probe_v010\n\n${decls.join('\n')}\n`);
   if (hasDiag(diags, 'E231')) return 'const_reject_e231';
   if (hasDiag(diags, 'E205')) return 'const_reject_e205';
   return 'const_ok';
@@ -143,7 +143,7 @@ const mixinProbe = createMemoProbe((key: string): EntityMixinVerdict => {
     parts.push(`mixin Host {\n  ...${targetRef}\n  ${hostField}\n}`);
   }
 
-  const diags = runSpec(`canon 0.10\n\narea probe_v010\n\n${parts.join('\n\n')}\n`);
+  const diags = runSpec(`canon 1.0\n\narea probe_v010\n\n${parts.join('\n\n')}\n`);
   if (hasDiag(diags, 'E420')) return 'mixin_reject_e420';
   if (hasDiag(diags, 'E331')) return 'mixin_reject_e331';
   if (hasDiag(diags, 'E332')) return 'mixin_reject_e332';
@@ -172,7 +172,7 @@ const partitionProbe = createMemoProbe((key: string): ViewPartitionVerdict => {
   if (hasDup) clauses.push('  keep id');
   if (!hasOmit) clauses.push('  drop secret');
 
-  const src = `canon 0.10
+  const src = `canon 1.0
 
 area probe_v010
 
@@ -248,7 +248,7 @@ const taintProbe = createMemoProbe((key: string): ViewTaintVerdict => {
     }
   }
 
-  const src = `canon 0.10
+  const src = `canon 1.0
 
 area probe_v010
 ${extraDecl}

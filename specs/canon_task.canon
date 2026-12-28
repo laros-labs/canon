@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 area canon_task
   owns code "src/core/task/"

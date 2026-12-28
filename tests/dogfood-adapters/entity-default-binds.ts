@@ -4,7 +4,7 @@ import { format } from '../../src/core/formatter.ts';
 import { wireToOracleValue } from '../../src/targets/ts/adapter-codec.ts';
 import { createMemoProbe } from './probe-helpers.ts';
 
-const header = 'canon 0.8\narea probe\n';
+const header = 'canon 1.0\narea probe\n';
 function checked(body: string) {
   const parsed = parse(header + body, 'specs/probe.canon');
   if (parsed.ast === null || parsed.diagnostics.some(d => d.severity === 'error')) return null;

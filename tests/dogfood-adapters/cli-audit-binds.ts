@@ -13,14 +13,14 @@ function evalCliAuditCase(c: string): boolean {
         { length: 20000 },
         (_, i) => `-- padding comment line ${i.toString().padStart(5, '0')} for >1.1MB git batch spec test`,
       ).join('\n');
-      const bigSpec = `canon 0.8\n\narea big\n${rules}\n${comments}\n`;
+      const bigSpec = `canon 1.0\n\narea big\n${rules}\n${comments}\n`;
       if (Buffer.byteLength(bigSpec, 'utf8') <= 1_100_000) return false;
       const files: Record<string, string> = {
         'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n',
         'specs/big.canon': bigSpec,
       };
       for (let i = 0; i < 40; i++) {
-        files[`specs/area_${i}.canon`] = `canon 0.8\n\narea area_${i}\nrule id_${i}(x: Int) -> Int because "Identity." = x\n`;
+        files[`specs/area_${i}.canon`] = `canon 1.0\n\narea area_${i}\nrule id_${i}(x: Int) -> Int because "Identity." = x\n`;
       }
       return withTempWorkspace('aud-1mb', files, dir => {
         initGitRepo(dir);
@@ -36,8 +36,8 @@ function evalCliAuditCase(c: string): boolean {
         'aud-e501',
         {
           'standalone_fn.canon':
-            'canon 0.8\n\narea standalone_fn\n  binds fn missing_helper(x: Int) -> Int = "./does_not_exist.ts"::missingHelper\n',
-          'standalone_ad.canon': 'canon 0.8\n\narea standalone_ad\n  binds adapter mem = "./missing_adapter.ts"::memAdapter\n',
+            'canon 1.0\n\narea standalone_fn\n  binds fn missing_helper(x: Int) -> Int = "./does_not_exist.ts"::missingHelper\n',
+          'standalone_ad.canon': 'canon 1.0\n\narea standalone_ad\n  binds adapter mem = "./missing_adapter.ts"::memAdapter\n',
         },
         dir => {
           const fnRes = runCanonCli(['check', '--json', 'standalone_fn.canon'], { cwd: dir });
@@ -59,7 +59,7 @@ function evalCliAuditCase(c: string): boolean {
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n\n[targets.python]\npython = "/nonexistent/canon-stale-python"\n',
-          'specs/plain.canon': 'canon 0.8\n\narea plain\nrule id(x: Int) -> Int because "Identity." = x\n',
+          'specs/plain.canon': 'canon 1.0\n\narea plain\nrule id(x: Int) -> Int because "Identity." = x\n',
           'src/app.py': 'def ok():\n    return 1\n',
         },
         dir => {
@@ -73,7 +73,7 @@ function evalCliAuditCase(c: string): boolean {
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n\n[targets.python]\npython = "/nonexistent/canon-stale-python"\n',
-          'specs/app.canon': 'canon 0.8\n\narea app\n  owns code "src/app/"\nrule id(x: Int) -> Int because "Identity." = x\n',
+          'specs/app.canon': 'canon 1.0\n\narea app\n  owns code "src/app/"\nrule id(x: Int) -> Int because "Identity." = x\n',
           'src/app/main.py': 'def run():\n    return 1\n',
         },
         dir => {
@@ -100,7 +100,7 @@ function evalCliAuditCase(c: string): boolean {
         'aud-blob',
         {
           'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n',
-          'specs/app.canon': 'canon 0.8\n\narea app\n  owns code "src/app/"\nrule id(x: Int) -> Int because "Identity." = x\n',
+          'specs/app.canon': 'canon 1.0\n\narea app\n  owns code "src/app/"\nrule id(x: Int) -> Int because "Identity." = x\n',
           'src/app/lib.ts': 'export const stableFn = () => 1;\n',
         },
         dir => {
@@ -207,11 +207,11 @@ console.log(JSON.stringify({ ok }));`,
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\n',
-          'specs/models.canon': 'canon 0.8\narea models\nenum Tier = free | pro\n',
-          'specs/tenancy.canon': `canon 0.8\narea tenancy\nuse models::Tier\nentity Account bound 2 { static label: String }\nentity Tenant bound 2 { static account: Account static tier: Tier }\nentity Vault bound 2 { static tenant: Tenant var active: Bool }\naction mk_all(tier: Tier) -> Vault because "Creates." {\n  let a = create Account { label: "acc" }\n  let t = create Tenant { account: a, tier: tier }\n  let v = create Vault { tenant: t, active: true }\n  return v\n}\nexample "seed" because "Seeds." {\n  step ok_v = mk_all(pro)\n  expect ok_v.active\n}\n`,
-          'specs/egress.canon': `canon 0.8\narea egress\n  reads tenancy\n  binds adapter live_egress = "../src/egress.ts"::liveEgress\nuse models::Tier\nuse tenancy::{ Account, Tenant, Vault }\nentity Delivery bound 2 { static vault: Vault var tier: Tier }\nstate { count: Int = 0 }\naction send_one(v: Vault, t: Tier) -> Delivery because "Sends." {\n  let d = create Delivery { vault: v, tier: t }\n  state.count := state.count + 1\n  return d\n}\nlaw delivery_count_matches [any] because "Checks." { size(instances(Delivery)) >= 0 }\nexample "send" because "Covers." {\n  given a = create Account { label: "x" }\n  given tn = create Tenant { account: a, tier: pro }\n  given v = create Vault { tenant: tn, active: true }\n  step d = send_one(v, pro)\n  expect d.tier == pro\n}\n`,
+          'specs/models.canon': 'canon 1.0\narea models\nenum Tier = free | pro\n',
+          'specs/tenancy.canon': `canon 1.0\narea tenancy\nuse models::Tier\nentity Account bound 2 { static label: String }\nentity Tenant bound 2 { static account: Account static tier: Tier }\nentity Vault bound 2 { static tenant: Tenant var active: Bool }\naction mk_all(tier: Tier) -> Vault because "Creates." {\n  let a = create Account { label: "acc" }\n  let t = create Tenant { account: a, tier: tier }\n  let v = create Vault { tenant: t, active: true }\n  return v\n}\nexample "seed" because "Seeds." {\n  step ok_v = mk_all(pro)\n  expect ok_v.active\n}\n`,
+          'specs/egress.canon': `canon 1.0\narea egress\n  reads tenancy\n  binds adapter live_egress = "../src/egress.ts"::liveEgress\nuse models::Tier\nuse tenancy::{ Account, Tenant, Vault }\nentity Delivery bound 2 { static vault: Vault var tier: Tier }\nstate { count: Int = 0 }\naction send_one(v: Vault, t: Tier) -> Delivery because "Sends." {\n  let d = create Delivery { vault: v, tier: t }\n  state.count := state.count + 1\n  return d\n}\nlaw delivery_count_matches [any] because "Checks." { size(instances(Delivery)) >= 0 }\nexample "send" because "Covers." {\n  given a = create Account { label: "x" }\n  given tn = create Tenant { account: a, tier: pro }\n  given v = create Vault { tenant: tn, active: true }\n  step d = send_one(v, pro)\n  expect d.tier == pro\n}\n`,
           'specs/security_privacy.canon':
-            'canon 0.8\narea security_privacy\nstate { ok: Bool = true }\nlaw intentional_fail_to_verify_scope [reachable] because "Scope check." { false }\n',
+            'canon 1.0\narea security_privacy\nstate { ok: Bool = true }\nlaw intentional_fail_to_verify_scope [reachable] because "Scope check." { false }\n',
           'src/egress.ts': okAdTs,
         },
         dir => {

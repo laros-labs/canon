@@ -125,7 +125,7 @@ describe('Wave 5 Stage 2: 3x3 Polyglot Conformance & Interop Matrix', () => {
       writeFileSync(
         join(dir, 'specs/enum_owner.canon'),
         [
-          `canon 0.10`,
+          `canon 1.0`,
           `area enum_owner`,
           `  owns code "src/ts/tier_owner.ts"`,
           `  owns enum ProbeKind`,

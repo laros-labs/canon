@@ -34,7 +34,7 @@ describe('0.8.9 GA final review fixes', () => {
   test('skips false-positive W406 on unexecuted [pure] law after an earlier failing [pure] law', () => {
     const ws = makeWs('pure-fail-no-w406', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -43,7 +43,7 @@ target = "typescript"
 fc_runs = 10
 fc_seed = 42
 `,
-      'specs/purefail.canon': `canon 0.8
+      'specs/purefail.canon': `canon 1.0
 
 area purefail
 
@@ -73,7 +73,7 @@ law b_conditional_never_runs [pure]
   test('isolates per-adapter [any] hits/cov and fc_runs across multiple adapters', () => {
     const ws = makeWs('any-per-adapter', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -87,7 +87,7 @@ fc_runs = 3
 [verification.adapters.ad_two]
 fc_runs = 5
 `,
-      'specs/perad.canon': `canon 0.8
+      'specs/perad.canon': `canon 1.0
 
 area perad
 
@@ -139,7 +139,7 @@ export const adTwo = makeAd('ad_two');
   test('canon check --codegen skips on parse error, skips TS analyzers on --target python, and handles custom lockfile targets cleanly', () => {
     const wsParse = makeWs('codegen-parse-err', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -150,7 +150,7 @@ out_dir = "src"
 split = ["types", "rules"]
 file_suffix = ".canon.ts"
 `,
-      'specs/good.canon': `canon 0.8
+      'specs/good.canon': `canon 1.0
 area good
 pub rule ok_fn(x: Int) -> Int
   because "Id."
@@ -163,7 +163,7 @@ pub rule ok_fn(x: Int) -> Int
     );
 
     // Introduce parse error: must emit E101 without spurious E523 against truncated ProgramEnv
-    writeFileSync(join(wsParse, 'specs/good.canon'), 'canon 0.8\narea good\npub rule broken( = 1\n', 'utf8');
+    writeFileSync(join(wsParse, 'specs/good.canon'), 'canon 1.0\narea good\npub rule broken( = 1\n', 'utf8');
     const parseRes = spawnSync('node', [CLI_DIST, 'check', '--codegen', '--json'], { cwd: wsParse, encoding: 'utf8' });
     expect(parseRes.status).toBe(1);
     const parseDiags = JSON.parse(parseRes.stdout) as Array<{ code: string }>;
@@ -173,7 +173,7 @@ pub rule ok_fn(x: Int) -> Int
     // Restore valid spec and test custom target key in canon.lock.json (no uncaught exception, valid --json E523)
     writeFileSync(
       join(wsParse, 'specs/good.canon'),
-      'canon 0.8\narea good\npub rule ok_fn(x: Int) -> Int\n  because "Id."\n  = x\n',
+      'canon 1.0\narea good\npub rule ok_fn(x: Int) -> Int\n  because "Id."\n  = x\n',
       'utf8',
     );
     const lockPath = join(wsParse, 'canon.lock.json');
@@ -192,7 +192,7 @@ pub rule ok_fn(x: Int) -> Int
     // --codegen --target python must not run TS analyzer plugins (e.g., banned_calls in src/)
     const wsPyTarget = makeWs('codegen-py-only', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -203,7 +203,7 @@ banned_calls = [{ folders = ["src/"], patterns = ["Date.now"] }]
 [codegen.python]
 features = ["app"]
 `,
-      'specs/mini.canon': `canon 0.8
+      'specs/mini.canon': `canon 1.0
 area mini
 rule f(x: Int) -> Int
   because "Id."
@@ -224,7 +224,7 @@ rule f(x: Int) -> Int
   });
 
   test('narrowed literal/let/union/boxed-Option matches compile cleanly under tsc --strict', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area nar
 
 enum St = st_active | st_done
@@ -306,7 +306,7 @@ pub rule nested_opt_match(o: Option<Option<Int>>, flag: Bool) -> Int
   });
 
   test('entity default checker rejects generic rules calling context builtins and uses Entity defaults wording', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area edef
 
 binds fn ext_fn(x: Int) -> Int = "../src/ext.ts"::extFn
@@ -362,7 +362,7 @@ entity Item bound 3 {
   test('per-law W406 skip keeps W406 on vacuous law before failing law and skips laws after it', () => {
     const ws = makeWs('per-law-w406', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -371,7 +371,7 @@ target = "typescript"
 fc_runs = 10
 fc_seed = 42
 `,
-      'specs/perlaw.canon': `canon 0.8
+      'specs/perlaw.canon': `canon 1.0
 
 area perlaw
 

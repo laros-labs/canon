@@ -110,7 +110,7 @@ export const RESERVED_CANON_CONFIG_KEYS = [
 ] as const;
 
 export const DEFAULT_CANON_CONFIG: CanonConfig = {
-  project: { spec_version: '0.8', specs_dir: 'specs', gen_dir: 'tests/.canon-gen', target: 'typescript', locales: ['en'] },
+  project: { spec_version: '1.0', specs_dir: 'specs', gen_dir: 'tests/.canon-gen', target: 'typescript', locales: ['en'] },
   targets: {},
   dependencies: {},
   codec: DEFAULT_CODEC_CONFIG,
@@ -180,10 +180,8 @@ export function parseCanonConfig(source: string): CanonConfig {
   const projT = asTable(raw.project, 'project');
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
   const specVersion = readTomlScalar(projT.spec_version, 'project.spec_version', 'string', DEFAULT_CANON_CONFIG.project.spec_version);
-  if (specVersion !== '0.8' && specVersion !== '0.9' && specVersion !== '0.10' && specVersion !== '1.0') {
-    throw new CanonConfigError(
-      `Unsupported "project.spec_version = \"${specVersion}\"": expected "1.0", "0.10", "0.9", or "0.8" (legacy 0.5/0.6 headers are rejected by the parser).`,
-    );
+  if (specVersion !== '1.0') {
+    throw new CanonConfigError(`Unsupported "project.spec_version = \"${specVersion}\"": expected "1.0".`);
   }
   const projTargets = projT.targets !== undefined ? asStringArray(projT.targets, 'project.targets', []) : undefined;
   if (projTargets !== undefined && projTargets.length === 0) {

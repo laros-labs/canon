@@ -81,7 +81,7 @@ export const nodeOnlyAdapter = {
         'utf8',
       );
 
-      const makeSpec = (exportName: string, modPath = '../src/rt.ts') => `canon 0.8
+      const makeSpec = (exportName: string, modPath = '../src/rt.ts') => `canon 1.0
 
 area rt
   binds adapter rt_check = ${JSON.stringify(modPath)}::${exportName}
@@ -177,7 +177,7 @@ action tick() -> Int
       );
       writeFileSync(
         join(dir, 'specs/hang.canon'),
-        `canon 0.8
+        `canon 1.0
 
 area hang
   binds adapter open_handle = "../src/open-handle.ts"::openHandleAdapter

@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 area audit_semver
   binds fn live_satisfies(version: String, range: String) -> Bool = "../adapters/semver-binds.ts"::liveSatisfies

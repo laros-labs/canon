@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 area canon_cli_workspace
   imports only canon_cli, canon_core, canon_registry, canon_targets

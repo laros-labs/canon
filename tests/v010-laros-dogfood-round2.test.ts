@@ -42,10 +42,10 @@ describe('Canon 0.10.0 Round-2 Laros dogfood bugs (1–6)', () => {
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-r2-b1-'));
     try {
       writeTree(ws, {
-        'canon.toml': `[project]\nspec_version = "0.10"\nspecs_dir = "specs"\n`,
-        'specs/base_consts.canon': `canon 0.10\narea base_consts\npub const MIN_EPOCH: Int = 100\npub enum PackKey = pk_core | pk_coding | pk_diary\npub const BOOT_PACK_KEYS: Set<PackKey> = { pk_core, pk_coding, pk_diary }\npub rule boot_pack_keys() -> Set<PackKey> because "Returns boot packs." = BOOT_PACK_KEYS\n`,
-        'specs/claim_time.canon': `canon 0.10\narea claim_time\nuse base_consts::{ MIN_EPOCH, boot_pack_keys }\nconst OPEN_START: Int = 42\npub rule start_plus_min() -> Int because "Adds start and min." = OPEN_START + MIN_EPOCH\nexample "const eval" because "Reads fragment and imported consts." {\n  expect start_plus_min() == 142\n  expect size(boot_pack_keys()) == 3\n}\n`,
-        'specs/claim_time/extra.canon': `canon 0.10\nfragment area claim_time\nexample "cross-fragment const" because "Reads OPEN_START from sibling fragment." {\n  expect OPEN_START == 42\n}\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n`,
+        'specs/base_consts.canon': `canon 1.0\narea base_consts\npub const MIN_EPOCH: Int = 100\npub enum PackKey = pk_core | pk_coding | pk_diary\npub const BOOT_PACK_KEYS: Set<PackKey> = { pk_core, pk_coding, pk_diary }\npub rule boot_pack_keys() -> Set<PackKey> because "Returns boot packs." = BOOT_PACK_KEYS\n`,
+        'specs/claim_time.canon': `canon 1.0\narea claim_time\nuse base_consts::{ MIN_EPOCH, boot_pack_keys }\nconst OPEN_START: Int = 42\npub rule start_plus_min() -> Int because "Adds start and min." = OPEN_START + MIN_EPOCH\nexample "const eval" because "Reads fragment and imported consts." {\n  expect start_plus_min() == 142\n  expect size(boot_pack_keys()) == 3\n}\n`,
+        'specs/claim_time/extra.canon': `canon 1.0\nfragment area claim_time\nexample "cross-fragment const" because "Reads OPEN_START from sibling fragment." {\n  expect OPEN_START == 42\n}\n`,
       });
       const out = execFileSync('bun', [BIN, 'check', '--no-cache', '--json'], { cwd: ws, encoding: 'utf8' });
       expect(JSON.parse(out)).toEqual([]);
@@ -55,7 +55,7 @@ describe('Canon 0.10.0 Round-2 Laros dogfood bugs (1–6)', () => {
   });
 
   test('Bug 2 (E518): pub view callers keep source, param, output, and nested child view types alive across TS, Python, and Rust', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area speakers
 pub enum ViewerRole = viewer_anon | viewer_admin
 pub record BadgeInfo { label: String }
@@ -122,7 +122,7 @@ pub view GatedSpeakerView of RawSpeakerActor for (role: ViewerRole) because "Pro
   });
 
   test('Bug 3 (TS2322) & Bug 5 (emitTsConstDecls): field_options null override & number/enum_strip_prefix consts pass tsc --strict', async () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area speaker_wire
 pub enum PackKey = pk_core | pk_coding | pk_diary
 pub const BLOB_FRAME_PLAINTEXT_BYTES: Int = 65536
@@ -170,7 +170,7 @@ pub view GatedSpeakerView of RawSpeaker for (is_admin: Bool)
 
   test('Bug 4 (W534 hang): deep 80-branch priority grid finishes policy_shadow index & check well under 2s', () => {
     const branches = Array.from({ length: 80 }, (_, i) => `  when x == ${i} and y == ${i % 5} => ${i + 10}`).join('\n');
-    const spec = `canon 0.10\narea deep_grid\npub rule huge_priority(x: Int, y: Int) -> Int by priority because "Deep grid." {\n${branches}\n  otherwise => 0\n}\n`;
+    const spec = `canon 1.0\narea deep_grid\npub rule huge_priority(x: Int, y: Int) -> Int by priority because "Deep grid." {\n${branches}\n  otherwise => 0\n}\n`;
     const program = checkSources([{ file: 'specs/deep_grid.canon', source: spec }]);
     const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\npolicy_shadow = "warn"\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-r2-b4-'));
@@ -193,7 +193,7 @@ pub view GatedSpeakerView of RawSpeaker for (is_admin: Bool)
   });
 
   test('Bug 6 (Int/Bytes bounds): folded Int consts work in type bounds and bytes_concat saturates at MAX_SAFE_INTEGER', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area bounds_ok
 pub const MIN_V: Int = 1
 pub const MAX_V: Int = 100

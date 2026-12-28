@@ -13,17 +13,17 @@ function compileZodAndRun(areaName: string, zodSrc: string, driver: string) {
 
 describe('Track T7 — Lossless ts (zod) -> z.toJSONSchema() (Draft 2020-12) & Python parity', () => {
   test('Feature 1: String(pattern: "...") validates statically and emits ECMA-262 pattern in TS Zod, TS app, and JSON Schema', () => {
-    const badRegex = checkInlineSpec(`canon 0.9\narea f1_bad\ntype Bad = String(pattern: "[unclosed")\n`, 'f1_bad.canon');
+    const badRegex = checkInlineSpec(`canon 1.0\narea f1_bad\ntype Bad = String(pattern: "[unclosed")\n`, 'f1_bad.canon');
     expect(badRegex.errors.some(d => d.code === 'E205')).toBe(true);
 
     const badSample = checkInlineSpec(
-      `canon 0.9\narea f1_samp\ntype Code = String(pattern: "^[A-Z]{2}\\\\d+$", sample: ["bad"])\n`,
+      `canon 1.0\narea f1_samp\ntype Code = String(pattern: "^[A-Z]{2}\\\\d+$", sample: ["bad"])\n`,
       'f1_samp.canon',
     );
     expect(badSample.errors.some(d => d.code === 'E205')).toBe(true);
 
     const src = `
-canon 0.9
+canon 1.0
 area f1_ok
 pub type TicketCode = String(len: 3..10, pattern: "^[A-Z]{2}\\\\d+$")
 pub rule ok_code(c: TicketCode) -> Bool because "Check." = len(c) >= 3
@@ -78,7 +78,7 @@ console.log(JSON.stringify({
 
   test('Feature 2: json_schema_ids = true lifts shared types into $defs with #/$defs/<Name> refs', () => {
     const src = `
-canon 0.9
+canon 1.0
 area f2_ids
 pub record Inner { tag: String }
 pub record Outer { first: Inner, second: Inner }
@@ -139,7 +139,7 @@ console.log(JSON.stringify(js));`,
 
   test('Feature 3: one_of = true and untagged_exclusive unions emit z.xor([...]) -> JSON Schema oneOf', () => {
     const src = `
-canon 0.9
+canon 1.0
 area f3_xor
 pub type Choice = alpha(Int) | beta(String)
 `;
@@ -178,7 +178,7 @@ console.log(JSON.stringify(z.toJSONSchema(ChoiceWireSchema, { target: "draft-202
 
   test('Feature 4: Set<T> emits uniqueItems and all 5 decidable where shapes emit merged JSON Schema .meta(...)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area f4_meta
 pub type Tags = Set<String>
 pub type NonEmpty = String where self != "reserved"
@@ -238,22 +238,22 @@ console.log(JSON.stringify({
 
   test('Feature 5: mixed fixed-keys + ..rest: Map<K, V> validates statically, formats cleanly, and lowers in TS Zod', () => {
     const dupRest = checkInlineSpec(
-      `canon 0.9\narea f5_dup\nrecord Bad { id: Int, ..a: Map<String, Int>, ..b: Map<String, Int> }\n`,
+      `canon 1.0\narea f5_dup\nrecord Bad { id: Int, ..a: Map<String, Int>, ..b: Map<String, Int> }\n`,
       'f5_dup.canon',
     );
     expect(dupRest.errors.some(d => d.code === 'E101')).toBe(true);
 
-    const collide = checkInlineSpec(`canon 0.9\narea f5_col\nrecord Bad { a: Int, ..a: Map<String, Int> }\n`, 'f5_col.canon');
+    const collide = checkInlineSpec(`canon 1.0\narea f5_col\nrecord Bad { a: Int, ..a: Map<String, Int> }\n`, 'f5_col.canon');
     expect(collide.errors.some(d => d.code === 'E204')).toBe(true);
 
-    const nonMap = checkInlineSpec(`canon 0.9\narea f5_nm\nrecord Bad { id: Int, ..rest: List<Int> }\n`, 'f5_nm.canon');
+    const nonMap = checkInlineSpec(`canon 1.0\narea f5_nm\nrecord Bad { id: Int, ..rest: List<Int> }\n`, 'f5_nm.canon');
     expect(nonMap.errors.some(d => d.code === 'E205')).toBe(true);
 
-    const nonStrKey = checkInlineSpec(`canon 0.9\narea f5_nk\nrecord Bad { id: Int, ..rest: Map<Int, String> }\n`, 'f5_nk.canon');
+    const nonStrKey = checkInlineSpec(`canon 1.0\narea f5_nk\nrecord Bad { id: Int, ..rest: Map<Int, String> }\n`, 'f5_nk.canon');
     expect(nonStrKey.errors.some(d => d.code === 'E205')).toBe(true);
 
     const src = `
-canon 0.9
+canon 1.0
 area f5_ok
 pub type NonAtKey = String(pattern: "^[^@].*$")
 pub record Mixed {
@@ -320,7 +320,7 @@ console.log(JSON.stringify({
 
   test('Feature 1 + 5 intersection in Python app and Pydantic v2', () => {
     const src = `
-canon 0.9
+canon 1.0
 area py_t7
 pub type NonAtKey = String(pattern: "^[^@].*$")
 pub record Mixed {
@@ -372,7 +372,7 @@ print(json.dumps({
 
   test('A x B intersection: json_schema_ids + one_of + Set + pattern + ..rest record together', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t7_combo
 pub type SafeKey = String(pattern: "^[a-z_]+$")
 pub record Inner { tags: Set<SafeKey> }
@@ -428,7 +428,7 @@ console.log(JSON.stringify({
   test('T7 follow-up: nested union & ..rest disjointness, union_style untagged, positive const, Map lenBounds', () => {
     // 1. Nested union + ..rest vs fixed-key object under untagged_exclusive (zero E312 + live runtime dispatch).
     const disjSrc = `
-canon 0.9
+canon 1.0
 area t7_disj
 codec with { union_style: "untagged_exclusive" }
 pub type KeyNoAt = String(pattern: "^[^@].*$")
@@ -490,7 +490,7 @@ console.log(JSON.stringify({
 
     // 2. union_style: "untagged" skips static E312; emits z.xor when one_of = true, z.union when false, and app _dec_ accepts overlap.
     const untaggedSrc = `
-canon 0.9
+canon 1.0
 area t7_ut
 codec with { union_style: "untagged" }
 pub type Ambig = left(Int) | right(Int)
@@ -527,7 +527,7 @@ console.log(JSON.stringify(decodeAmbig(42)));`,
 
     // 3. Positive literal const + 4. ..rest Map(len: 1..) open-ended minProperties + TS app G5 parity.
     const recSrc = `
-canon 0.9
+canon 1.0
 area t7_pos_len
 pub type KeyNoAt = String(pattern: "^[^@].*$")
 pub record Flagged {
@@ -610,7 +610,7 @@ console.log(JSON.stringify({
 
   test('mutually recursive untagged union/record (Val <-> Obj) emits without stack overflow and compiles under tsc --strict', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t7_rec_untagged
 codec with { union_style: "untagged" }
 rec type Val depth 4 = v_str(String) | v_arr(List<Val>) | v_obj(Obj)
@@ -650,7 +650,7 @@ console.log(JSON.stringify({
 
   test('Option<Enum> some(lit) unwraps in Zod .meta() if/then and != clauses (option: "omit", field_case: "camel", enum_strip_prefix: true)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t7_opt_some
 codec with { field_case: "camel", option: "omit" }
 enum Stance = stance_proposed | stance_accepted | stance_rejected
@@ -708,7 +708,7 @@ console.log(JSON.stringify({
 
   test('@laros/protocol strict+declaration: untagged refined interfaces with @-keys, recursive ..rest, and rec Selector', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t7_proto_strict
 codec with { union_style: "untagged" }
 type NonEmptyKey = String(len: 1.., pattern: "^[A-Za-z0-9_@-]+$")
@@ -784,7 +784,7 @@ console.log(JSON.stringify({
   test('18 optional omit fields emit zero TS2590 union explosion under tsc --strict (app + zod)', () => {
     const fields = Array.from({ length: 18 }, (_, i) => `  f${i}: Option<String>`).join('\n');
     const src = `
-canon 0.9
+canon 1.0
 area t7_wide_omit
 codec with { option: "omit", tag_field: "type" }
 record WideRec {

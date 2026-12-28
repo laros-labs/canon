@@ -56,14 +56,14 @@ const LEGACY_NAME_MAP: Readonly<Record<LegacyTargetName, string>> = {
 };
 
 const CLI_MINI_SPEC = `
-canon 0.9
+canon 1.0
 area mini
 pub type Code = String where len(self) > 0
 pub rule echo(c: Code) -> Code because "Echoes code value." = c
 `;
 
 const ISOLATION_SPEC = `
-canon 0.9
+canon 1.0
 area iso
 pub type Note = String where len(self) > 0
 pub record Event {
@@ -82,7 +82,7 @@ pub rule bump(x: Int) -> Int because "Adds one to input." = x + 1
 `;
 
 const B01_SPEC = `
-canon 0.9
+canon 1.0
 area b01
 pub type ImpossibleCode = String where self == "a" and self == "b"
 `;

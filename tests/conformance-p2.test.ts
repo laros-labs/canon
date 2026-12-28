@@ -14,10 +14,10 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/billing.canon': `canon 0.8\narea billing\nrule fee(x: Int) -> Int because "Computes fee." = x +\n`,
+      'specs/billing.canon': `canon 1.0\narea billing\nrule fee(x: Int) -> Int because "Computes fee." = x +\n`,
     });
     initGitRepo(dir);
-    writeFileSync(join(dir, 'specs/billing.canon'), `canon 0.8\narea billing\nrule fee(x: Int) -> Int because "Computes fee." = x + 1\n`);
+    writeFileSync(join(dir, 'specs/billing.canon'), `canon 1.0\narea billing\nrule fee(x: Int) -> Int because "Computes fee." = x + 1\n`);
 
     // Invalid base spec fails diff --strict exit 1 with [base HEAD]
     const strictFail = runCli(dir, ['diff', 'HEAD', '--strict', '--json']);
@@ -40,9 +40,9 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
   }, 15000);
 
   test('#9 --area scopes syntax and type errors identically across dependency closure vs unfiltered runs', () => {
-    const probeSpec = `canon 0.8\narea probe\nrule valid_val() -> Int because "Valid." = 1\n`;
-    const badTypeSpec = `canon 0.8\narea other_type\nrule bad() -> Int because "Type mismatch." = true\n`;
-    const badSyntaxSpec = `canon 0.8\narea other_syntax\nrule broken() -> Int because "Broken syntax." =\n`;
+    const probeSpec = `canon 1.0\narea probe\nrule valid_val() -> Int because "Valid." = 1\n`;
+    const badTypeSpec = `canon 1.0\narea other_type\nrule bad() -> Int because "Type mismatch." = true\n`;
+    const badSyntaxSpec = `canon 1.0\narea other_syntax\nrule broken() -> Int because "Broken syntax." =\n`;
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
       'specs/probe.canon': probeSpec,
@@ -63,9 +63,9 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     // Syntax error inside probe's transitive 2-hop dependency (with `-- area` comment trap) MUST fail --area probe
     const depDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
-      'specs/dep2.canon': `canon 0.8\n-- area trap\narea dep2\nrule inner_bad() -> Int because "Inner syntax error." =\n`,
-      'specs/dep.canon': `canon 0.8\n-- area misleading\narea dep\nuse dep2::inner_bad\nrule broken() -> Int because "Syntax error." =\n`,
-      'specs/probe.canon': `canon 0.8\narea probe\nuse dep::broken\nrule valid_val() -> Int because "Uses dep." = 1\n`,
+      'specs/dep2.canon': `canon 1.0\n-- area trap\narea dep2\nrule inner_bad() -> Int because "Inner syntax error." =\n`,
+      'specs/dep.canon': `canon 1.0\n-- area misleading\narea dep\nuse dep2::inner_bad\nrule broken() -> Int because "Syntax error." =\n`,
+      'specs/probe.canon': `canon 1.0\narea probe\nuse dep::broken\nrule valid_val() -> Int because "Uses dep." = 1\n`,
       'specs/unrelated.canon': badSyntaxSpec,
     });
     const depFail = runCli(depDir, ['test', '--area', 'probe', '--json']);
@@ -76,8 +76,8 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
   }, 15000);
 
   test('#10 canon fmt replaces atomically, checks write permission, reports partial edits cleanly without stack traces', () => {
-    const firstOrig = `canon 0.8\narea a\nrule   f() -> Int   because "First." = 1\n`;
-    const secondOrig = `canon 0.8\narea b\nrule   g() -> Int   because "Second." = 2\n`;
+    const firstOrig = `canon 1.0\narea a\nrule   f() -> Int   because "First." = 1\n`;
+    const secondOrig = `canon 1.0\narea b\nrule   g() -> Int   because "Second." = 2\n`;
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
       'specs/a.canon': firstOrig,
@@ -111,12 +111,12 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     expect(secCfg.hygiene.secrets?.disabled_rules).toEqual(['slack-token']);
     expect(secCfg.hygiene.secrets?.allowlist_fingerprints).toEqual([fp]);
     expect(() => parseCanonConfig('[hygiene.secrets]\nallowlist_fingerprints = ["not-a-hash"]\n')).toThrow(/64-hex/);
-    expect(() => parseCanonConfig('[project]\nspec_version = "0.6"\n')).toThrow(/spec_version/);
+    expect(() => parseCanonConfig('[project]\nspec_version = "1.0"\n')).toThrow(/spec_version/);
     expect(RESERVED_CANON_CONFIG_KEYS).not.toContain('hygiene.scan_secrets');
     expect(RESERVED_TS_TARGET_KEYS).toEqual([]);
     expect(RESERVED_PYTHON_TARGET_KEYS).toContain('test_runner');
 
-    const src = `canon 0.8\narea sample\nrule f(x: Int) -> Int because "Id." = x\n`;
+    const src = `canon 1.0\narea sample\nrule f(x: Int) -> Int because "Id." = x\n`;
     const checked = checkProgram([{ file: 'specs/sample.canon', ast: parse(src, 'specs/sample.canon').ast! }]);
     expect(() => emitProgram(checked.program)).toThrow(/requires an explicit EmitterRegistry/);
 
@@ -127,7 +127,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
 
   test('#12 Grouped bounded diagnostics cap 80 overlapping grid rows (<= 8 E303) and 40 identical TS/Python functions (1 W515)', () => {
     const rows80 = Array.from({ length: 80 }, () => '  | true | => 1 |').join('\n');
-    const gridSrc = `canon 0.8\narea big_grid\ngrid g(b: Bool) -> Int because "Eighty identical rows." {\n  | b    | => out |\n${rows80}\n}\n`;
+    const gridSrc = `canon 1.0\narea big_grid\ngrid g(b: Bool) -> Int because "Eighty identical rows." {\n  | b    | => out |\n${rows80}\n}\n`;
     const gridChecked = checkProgram([{ file: 'specs/big_grid.canon', ast: parse(gridSrc, 'specs/big_grid.canon').ast! }]);
     const e303s = gridChecked.diagnostics.filter(d => d.code === 'E303');
     expect(e303s.length).toBeLessThanOrEqual(8);
@@ -144,7 +144,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/h.canon': `canon 0.8\narea h\n  owns code "src/"\n`,
+      'specs/h.canon': `canon 1.0\narea h\n  owns code "src/"\n`,
       'src/dups.ts': tsHelpers,
     });
     const tsChk = runCli(tsDir, ['check', '--json']);
@@ -160,7 +160,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     ).join('\n\n');
     const pyDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n`,
-      'specs/h.canon': `canon 0.8\narea h\n  owns code "src/"\n`,
+      'specs/h.canon': `canon 1.0\narea h\n  owns code "src/"\n`,
       'src/dups.py': pyHelpers,
     });
     const pyChk = runCli(pyDir, ['check', '--json']);
@@ -201,7 +201,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
         'binds adapter async_memory = "../adapters/limits_adapters.py"::FixedWindowAsyncMemoryAdapter',
       );
       const asyncDir = makeWs({
-        'canon.toml': `[project]\nspec_version = "0.8"\ntarget = "python"\nspecs_dir = "specs"\ngen_dir = "gen"\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\ntarget = "python"\nspecs_dir = "specs"\ngen_dir = "gen"\n`,
         'specs/fixed_window.canon': fwSpec,
         'adapters/limits_adapters.py': readFileSync(join(ROOT, 'examples/python-limits/adapters/limits_adapters.py'), 'utf8'),
         'witnesses/bug1.witness.json': readFileSync(
@@ -300,7 +300,7 @@ console.log(JSON.stringify(out.map((o) => o.targetId)));
 
   test('release review regressions: symlink-preserving fmt, filtered witness areas, Python single-init imports, and release.yml SHA pin', () => {
     // 1. Symlink-preserving atomic canon fmt [P2]
-    const rawUnformatted = 'canon 0.8\narea target\nrule f(x: Int) -> Int because "Returns x." = x\n';
+    const rawUnformatted = 'canon 1.0\narea target\nrule f(x: Int) -> Int because "Returns x." = x\n';
     const fmtDir = makeWs({ 'real/target.canon': rawUnformatted });
     mkdirSync(join(fmtDir, 'links'), { recursive: true });
     symlinkSync('../real/target.canon', join(fmtDir, 'links/target.canon'));
@@ -315,8 +315,8 @@ console.log(JSON.stringify(out.map((o) => o.targetId)));
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/alpha.canon': `canon 0.8\n\narea alpha\n\nstate {\n  n: Int = 0\n}\n\naction ping() -> Int\n  because "Pings alpha."\n{\n  state.n := state.n + 1\n  return next(state.n)\n}\n`,
-      'specs/beta.canon': `canon 0.8\n\narea beta\n\nstate {\n  n: Int = 0\n}\n\naction pong() -> Int\n  because "Pongs beta."\n{\n  state.n := state.n + 1\n  return next(state.n)\n}\n`,
+      'specs/alpha.canon': `canon 1.0\n\narea alpha\n\nstate {\n  n: Int = 0\n}\n\naction ping() -> Int\n  because "Pings alpha."\n{\n  state.n := state.n + 1\n  return next(state.n)\n}\n`,
+      'specs/beta.canon': `canon 1.0\n\narea beta\n\nstate {\n  n: Int = 0\n}\n\naction pong() -> Int\n  because "Pongs beta."\n{\n  state.n := state.n + 1\n  return next(state.n)\n}\n`,
       'witnesses/alpha.json': JSON.stringify({ area: 'alpha', steps: [{ action: 'ping', args: {} }] }),
       'witnesses/beta.json': JSON.stringify({ area: 'beta', steps: [{ action: 'pong', args: {} }] }),
     });
@@ -345,7 +345,7 @@ console.log(JSON.stringify(out.map((o) => o.targetId)));
         '',
       ].join('\n'),
       'specs/modprobe.canon': [
-        'canon 0.8',
+        'canon 1.0',
         '',
         'area modprobe',
         '  binds fn f1 = "mypkg.single_init"::f1',

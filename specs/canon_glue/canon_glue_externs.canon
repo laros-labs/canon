@@ -1,4 +1,4 @@
-canon 0.10
+canon 1.0
 
 area canon_glue_externs
   binds fn live_classify_extern_call_site(site: ExternCallSite, has_contract_cycle: Bool) -> ExternSiteVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyExternCallSite

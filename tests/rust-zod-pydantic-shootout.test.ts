@@ -21,7 +21,7 @@ interface ShootoutProbe {
   readonly expectedValid: boolean;
 }
 
-const SHOOTOUT_SPEC = `canon 0.9
+const SHOOTOUT_SPEC = `canon 1.0
 area shootout
   codec with { temporal: "iso_string", decimal: "string" }
 

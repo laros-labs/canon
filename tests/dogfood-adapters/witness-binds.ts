@@ -55,8 +55,8 @@ function ensureInitStrategyCache(): Map<string, string> {
         `import { checkProgram, parse, parseCanonicalTraceJson, replayCanonicalTrace } from ${coreImport};
 import { writeAndLoadAreaOracle } from ${loaderImport};
 import { join } from 'node:path';
-const depSrc = 'canon 0.8\\narea dep\\nstate { d: Int = 0 }\\n';
-const mainSrc = \`canon 0.8
+const depSrc = 'canon 1.0\\narea dep\\nstate { d: Int = 0 }\\n';
+const mainSrc = \`canon 1.0
 area main_w
   reads dep
 atom Tag { v: Int }
@@ -118,7 +118,7 @@ export function liveWitnessInitStrategy(
   return ensureInitStrategyCache().get(key) ?? 'reject_e510';
 }
 
-const TS_CASES_SPEC = `canon 0.8
+const TS_CASES_SPEC = `canon 1.0
 area witness_probe
   codec with { int: "bigint" }
   binds adapter buggy = "./ad.ts"::buggyAdapter
@@ -169,7 +169,7 @@ export const buggyAdapter = {
 };
 `;
 
-const PY_CASE_SPEC = `canon 0.8
+const PY_CASE_SPEC = `canon 1.0
 area py_witness_probe
   binds adapter buggy for python = "./py_ad.py"::buggy_adapter
 state { count: Int = 0 }
@@ -196,7 +196,7 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
     return withTempWorkspace(
       'fw-py',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[targets.python]\npython = ${JSON.stringify(pyExec)}\n[verification]\nfc_runs = 6\nfc_seed = 42\nfc_max_steps = 4\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[targets.python]\npython = ${JSON.stringify(pyExec)}\n[verification]\nfc_runs = 6\nfc_seed = 42\nfc_max_steps = 4\n`,
         'specs/py_witness_probe.canon': PY_CASE_SPEC,
         'specs/py_ad.py': PY_CASE_AD,
       },
@@ -224,13 +224,13 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
 
   const spec =
     c === 'ts_initial_law_e506'
-      ? `canon 0.8\narea witness_probe\n  binds adapter buggy = "./ad.ts"::buggyAdapter\nstate { count: Int = -1 }\nlaw nonneg [reachable on buggy] because "Must be nonneg." { state.count >= 0 }\n`
+      ? `canon 1.0\narea witness_probe\n  binds adapter buggy = "./ad.ts"::buggyAdapter\nstate { count: Int = -1 }\nlaw nonneg [reachable on buggy] because "Must be nonneg." { state.count >= 0 }\n`
       : TS_CASES_SPEC;
 
   return withTempWorkspace(
     `fw-${c}`,
     {
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[verification]\nfc_runs = 8\nfc_seed = 42\nfc_max_steps = 5\n`,
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[verification]\nfc_runs = 8\nfc_seed = 42\nfc_max_steps = 5\n`,
       'specs/witness_probe.canon': spec,
       'specs/ad.ts': TS_CASES_AD,
     },

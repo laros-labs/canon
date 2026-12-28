@@ -34,7 +34,7 @@ function compileRustFiles(sources: Readonly<Record<string, string>>, features: r
 
 describe('Opus Rust codegen regressions (#177)', () => {
   test('P0 #1, P1 #2/#4/#5/#6/#7/#8/#9/#10, and P2s compile & run under rustc --edition 2024', async () => {
-    const mainSpec = `canon 0.9
+    const mainSpec = `canon 1.0
 area shop
   codec with { option: "omit" }
 enum ShopErr = locked | dup_code
@@ -72,7 +72,7 @@ action drop_item(it: Item) because "Destroy item." { destroy it }
 query item_count() -> Int because "Scan item count." { return size(scan_all(Item)) }
 pub rule roundtrip_outer(o: Outer) -> Outer because "Outer pass-through." = o
 `;
-    const namesSpec = `canon 0.9
+    const namesSpec = `canon 1.0
 area edge_names
 pub enum Collide = | x_1 | x1
 pub record Vec { item: Int }
@@ -167,11 +167,11 @@ fn main() {
   }, 60_000);
 
   test('closed P2 nits (#214): envelope option/conflict/extra, duplicate writes, cross-area pub visibility', async () => {
-    const extSpec = `canon 0.9
+    const extSpec = `canon 1.0
 area ext_types
 pub record Token { val: String }
 `;
-    const useSpec = `canon 0.9
+    const useSpec = `canon 1.0
 area env_dup
   use ext_types::{ Token }
 entity Item {
@@ -194,7 +194,7 @@ action mk_item(s: Int) -> Item because "Create item." {
 }
 pub rule echo_tok(t: Token) -> Token because "Cross-area pub rule." = t
 `;
-    const omitSpec = `canon 0.9
+    const omitSpec = `canon 1.0
 area env_omit
   codec with { option: "omit" }
 state { n: Int = 0 }

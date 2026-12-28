@@ -22,17 +22,17 @@ afterAll(() => {
 });
 
 function loadDiamondProgram() {
-  const tenancySrc = `canon 0.8
+  const tenancySrc = `canon 1.0
 area tenancy
 entity Vault bound 3 { label: String }
 `;
-  const dataSrc = `canon 0.8
+  const dataSrc = `canon 1.0
 area data
   reads tenancy
 use tenancy::Vault
 entity RecordItem bound 3 { static vault: Vault }
 `;
-  const spSrc = `canon 0.8
+  const spSrc = `canon 1.0
 area security_privacy
   reads tenancy, data
 use tenancy::Vault
@@ -102,7 +102,7 @@ describe('Diamond reads DAG cloning', () => {
     }
     writeFileSync(
       join(dir, 'canon.toml'),
-      `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
+      `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n`,
       'utf8',
     );
     const res = spawnSync('bun', [BIN, 'check', '--json'], { cwd: dir, encoding: 'utf8' });

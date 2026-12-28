@@ -70,7 +70,7 @@ const RECORD_LOCKING_FILES = [
   {
     file: 'records.canon',
     source: `
-canon 0.9
+canon 1.0
 area records
 entity Rec bound 12 {
   key id: String
@@ -138,7 +138,7 @@ pub action require_positive(n: Int) -> Int
   {
     file: 'reports.canon',
     source: `
-canon 0.9
+canon 1.0
 area reports
   reads records
   use records::Rec
@@ -372,7 +372,7 @@ describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter
         {
           file: 'notes.canon',
           source: `
-canon 0.9
+canon 1.0
 area notes
 entity Note {
   key id: String
@@ -408,7 +408,7 @@ export function accept(h: NotesAdapterHooks) { return h.store; }
         {
           file: 'ledger.canon',
           source: `
-canon 0.9
+canon 1.0
 area ledger
 entity Account {
   key id: String
@@ -440,7 +440,7 @@ pub action credit(a: Account, amount: Decimal(12, 2)) -> Decimal(12, 2) because 
       {
         file: 'app.canon',
         source: `
-canon 0.9
+canon 1.0
 area app
 entity Item {
   key id: String
@@ -452,7 +452,7 @@ entity Item {
       {
         file: 'app_frag.canon',
         source: `
-canon 0.9
+canon 1.0
 fragment area app
 pub query list_tenant(t: String) -> Set<Item> because "Merged fragment query." {
   return { x for x in instances(Item) where x.tenant == t }
@@ -473,7 +473,7 @@ pub query list_tenant(t: String) -> Set<Item> because "Merged fragment query." {
         {
           file: 'shop.canon',
           source: `
-canon 0.9
+canon 1.0
 area shop
 enum Priority = z_first | a_second | m_third
 entity Order {

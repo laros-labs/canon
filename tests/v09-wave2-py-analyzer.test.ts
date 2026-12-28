@@ -57,9 +57,9 @@ function sha256(text: string): string {
 describe('Wave 2: Python [boundaries] parity', () => {
   test('shared_areas allows non-shared -> shared (E504) while blocking shared -> non-shared and peer -> peer', () => {
     const specs = {
-      'specs/shared.canon': `canon 0.9\narea shared\n  owns code "src/shared/"\n`,
-      'specs/billing.canon': `canon 0.9\narea billing\n  owns code "src/billing/"\n`,
-      'specs/orders.canon': `canon 0.9\narea orders\n  owns code "src/orders/"\n`,
+      'specs/shared.canon': `canon 1.0\narea shared\n  owns code "src/shared/"\n`,
+      'specs/billing.canon': `canon 1.0\narea billing\n  owns code "src/billing/"\n`,
+      'specs/orders.canon': `canon 1.0\narea orders\n  owns code "src/orders/"\n`,
     };
     const pyFiles = {
       'src/shared/ids.py': `from src.orders.repo import get_order\n\ndef new_id() -> str:\n    return "id"\n`,
@@ -75,7 +75,7 @@ describe('Wave 2: Python [boundaries] parity', () => {
   });
 
   test('only_in (E512) and banned_calls (E513) honor except, glob folders, and first-class banned callable references', () => {
-    const specs = { 'specs/app.canon': `canon 0.9\narea app\n  owns code "src/"\n` };
+    const specs = { 'specs/app.canon': `canon 1.0\narea app\n  owns code "src/"\n` };
     const pyFiles = {
       'src/a/clients/ok.py': `import httpx\n`,
       'src/a/clients/excluded.py': `import httpx\n`,
@@ -95,7 +95,7 @@ banned_calls = [{ folders = ["src/**/ops/*.py"], patterns = ["os.system"], excep
   });
 
   test('require_owned (E519), test_location_strict (E521), forbid_imports and allow_imports.allow_dynamic (E522)', () => {
-    const specs = { 'specs/core.canon': `canon 0.9\narea core\n  owns code "src/core/"\n` };
+    const specs = { 'specs/core.canon': `canon 1.0\narea core\n  owns code "src/core/"\n` };
     const genCode = `def generated() -> int:\n    return 1\n`;
     const lockedCode = `def locked() -> int:\n    return 2\n`;
     const pyFiles = {
@@ -147,8 +147,8 @@ allow_imports = [{ folders = ["src/core/ok.py"], local_only = false, allow_packa
 
   test('owns enum (E505) flags partial if x == Status.ACTIVE and single Status.ACTIVE / aliased references', () => {
     const specs = {
-      'specs/orders.canon': `canon 0.9\narea orders\n  owns code "src/orders/"\n  owns enum Status\n  binds schema Status = "../src/orders/model.py"::Status\n\nenum Status = active | closed | archived\n`,
-      'specs/ui.canon': `canon 0.9\narea ui\n  owns code "src/ui/"\n  imports code orders\n`,
+      'specs/orders.canon': `canon 1.0\narea orders\n  owns code "src/orders/"\n  owns enum Status\n  binds schema Status = "../src/orders/model.py"::Status\n\nenum Status = active | closed | archived\n`,
+      'specs/ui.canon': `canon 1.0\narea ui\n  owns code "src/ui/"\n  imports code orders\n`,
     };
     const pyFiles = {
       'src/orders/model.py': `from enum import Enum\n\nclass Status(Enum):\n    ACTIVE = "active"\n    CLOSED = "closed"\n    ARCHIVED = "archived"\n\ndef ok_own(x):\n    return x == Status.ACTIVE\n`,
@@ -175,7 +175,7 @@ enum_branch_allow = [{ enum = "Status", folders = ["src/ui/allowed.py"] }]
 describe('Wave 2: Python binds fn / binds adapter / binds schema', () => {
   test('binds fn excludes kwonlyargs from mx, fails required kwonlyargs, and accepts callable ClassDef', () => {
     const specs = {
-      'specs/fn.canon': `canon 0.9
+      'specs/fn.canon': `canon 1.0
 area fn_area
   binds fn ok_kw(a: Int) -> Int = "../src/fns.py"::ok_kw
   binds fn bad_kw_mx(a: Int, b: Int) -> Int = "../src/fns.py"::ok_kw
@@ -200,7 +200,7 @@ area fn_area
 
   test('binds adapter checks init/step (E502), targeted [any on ...] laws (E510), instance assignments, and inherited base methods', () => {
     const specs = {
-      'specs/ad.canon': `canon 0.9
+      'specs/ad.canon': `canon 1.0
 area ad_area
   binds adapter good_inst = "../src/ad.py"::GOOD_ADAPTER
   binds adapter no_step = "../src/ad.py"::NoStepAdapter
@@ -254,7 +254,7 @@ law non_neg [any on good_inst, no_step, no_hyd]
 
   test('binds schema walks inherited fields, validates unions, and emits W503 on unrefined validators', () => {
     const specs = {
-      'specs/sch.canon': `canon 0.9
+      'specs/sch.canon': `canon 1.0
 area sch_area
   binds schema InheritedRec = "../src/models.py"::ChildModel
   binds schema InheritedTD = "../src/models.py"::ChildTD
@@ -308,7 +308,7 @@ record RefinedRec {
 
 describe('Wave 2: Python canon.lock.json, cwd, and must_reuse', () => {
   test('exempts locked canon.lock.json and [codegen.python].out_dir in hygiene, code_surface, and reuse; uses ctx.workspaceRoot', () => {
-    const specs = { 'specs/app.canon': `canon 0.9\narea app\n  owns code "src/"\n` };
+    const specs = { 'specs/app.canon': `canon 1.0\narea app\n  owns code "src/"\n` };
     const bigBody =
       `def dup_fn(a: int, b: int) -> int:\n    x = a + b\n    y = x * 2\n    if y > 10:\n        return y - 1\n    return y + 1\n\n` +
       'z = 1\n'.repeat(15);
@@ -356,7 +356,7 @@ min_clone_nodes = 15
 
   test('check_must_reuse requires an actual ast.Call to an imported binding from the bound module', () => {
     const specs = {
-      'specs/tax.canon': `canon 0.9
+      'specs/tax.canon': `canon 1.0
 area tax
   owns code "src/tax/"
   binds fn compute_tax(amount: Int) -> Int = "../src/tax/calc.py"::compute_tax

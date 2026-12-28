@@ -59,7 +59,7 @@ const policyCache = createMemoProbe((key: string): PolicyShadowVerdict => {
   const shares = sharesS === 'true';
   const shingleGe75 = shingleS === 'true';
 
-  const spec = `canon 0.9
+  const spec = `canon 1.0
 area orders
   owns code "src/orders.ts"
   ${isExempt ? 'binds fn can_export_live(ctx: OrderCtx, limit: Int) -> Bool = "../src/orders.ts"::canExport\n' : ''}
@@ -111,7 +111,7 @@ const honestyCache = createMemoProbe((key: string): AdapterHonestyVerdict => {
   const inOwned = inOwnedS === 'true';
   const domainCast = domainCastS === 'true';
 
-  const spec = `canon 0.9
+  const spec = `canon 1.0
 area billing
   ${inOwned ? 'owns code "src/billing.ts"\n' : ''}
   ${inAdapter ? 'binds adapter billing_adapter = "../src/billing.ts"::BillingAdapter\n' : ''}
@@ -172,7 +172,7 @@ const islandCache = createMemoProbe((key: string): CodeIslandVerdict => {
   const isEp = isEpS === 'true';
   const hasCaller = hasCallerS === 'true';
 
-  const spec = `canon 0.9
+  const spec = `canon 1.0
 area acct
   owns code "src/acct.ts"
   ${isEp ? 'binds fn target_fn(x: Int) -> Int = "../src/acct.ts"::targetFn\n' : ''}
@@ -216,7 +216,7 @@ const testCache = createMemoProbe((key: string): TestHygieneVerdict => {
   const recites = reciteS === 'true';
   const unrolled = unrolledS === 'true';
 
-  const spec = `canon 0.9
+  const spec = `canon 1.0
 area mathx
   binds fn add_one(x: Int) -> Int = "../src/mathx.ts"::addOne
 law add_one_eq [pure] because "Increment equals input plus one." {

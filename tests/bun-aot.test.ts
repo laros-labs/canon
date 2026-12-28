@@ -153,7 +153,7 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
     writeFileSync(
       join(wsTs, 'sp/counter.canon'),
       [
-        'canon 0.8',
+        'canon 1.0',
         '',
         'area counter',
         '  owns code "../src/**"',
@@ -277,7 +277,7 @@ describe('Standalone Bun Compiled / AOT Executable', () => {
       writeFileSync(
         join(wsPy, 'sp/counter.canon'),
         [
-          'canon 0.8',
+          'canon 1.0',
           '',
           'area counter',
           '  owns code "../src/**"',

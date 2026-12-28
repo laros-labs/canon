@@ -18,7 +18,7 @@ export function liveAcyclicMaxHopsValid(hops: bigint | number): boolean {
   const cached = acyclicCache.get(key);
   if (cached !== undefined) return cached;
   const ok = !checkInline(
-    `canon 0.9\narea sp\nentity It { key id: String\n var p: It? = none\n acyclic p (max_hops: ${hops}) }`,
+    `canon 1.0\narea sp\nentity It { key id: String\n var p: It? = none\n acyclic p (max_hops: ${hops}) }`,
   ).diagnostics.some(d => d.code === 'E425');
   acyclicCache.set(key, ok);
   return ok;
@@ -32,15 +32,15 @@ export function liveNextSeqDomainCheck(inGhost: boolean, inRule: boolean): boole
   let ok: boolean;
   if (inRule) {
     ok = checkInline(
-      `canon 0.9\narea sp\nstate { var c: Int = 0 }\nrule r() -> Int because "next_seq inside pure rule" = next_seq(state.c)`,
+      `canon 1.0\narea sp\nstate { var c: Int = 0 }\nrule r() -> Int because "next_seq inside pure rule" = next_seq(state.c)`,
     ).diagnostics.some(d => d.code === 'E424');
   } else if (inGhost) {
     ok = checkInline(
-      `canon 0.9\narea sp\nstate { var c: Int = 0\n ghost var g: Int = 0 }\naction a() -> Unit because "next_seq inside ghost block" { ghost { state.g := next_seq(state.c) } }`,
+      `canon 1.0\narea sp\nstate { var c: Int = 0\n ghost var g: Int = 0 }\naction a() -> Unit because "next_seq inside ghost block" { ghost { state.g := next_seq(state.c) } }`,
     ).diagnostics.some(d => d.code === 'E320');
   } else {
     const diags = checkInline(
-      `canon 0.9\narea sp\nstate { var c: Int = 0 }\naction a() -> Unit because "next_seq in runtime effect" { state.c := next_seq(state.c) }`,
+      `canon 1.0\narea sp\nstate { var c: Int = 0 }\naction a() -> Unit because "next_seq in runtime effect" { state.c := next_seq(state.c) }`,
     ).diagnostics;
     ok = !diags.some(d => d.code === 'E424' || d.code === 'E320');
   }
@@ -53,8 +53,8 @@ function storeGhostProgram(hasGhostEntity: boolean, hasGhostState: boolean) {
   const ghostEntInit = hasGhostEntity ? ', seen: false' : '';
   const ghostStateField = hasGhostState ? '\n  ghost var note: Int = 0' : '';
   const stateBlock = ghostStateField ? `state {${ghostStateField}\n}` : '';
-  const depSrc = `canon 0.9\narea tenancy\npub entity Tenant { key id: String }\npub action add_tenant(id: String) -> Unit because "create tenant row" { let t = create Tenant { id: id } }`;
-  const localSrc = `canon 0.9\narea items\nreads tenancy\nuse tenancy::{Tenant}\n${stateBlock}\nentity Item {\n  key id: String\n  static tenant: Tenant\n  var price: Decimal(10, 2) = 0.00${ghostEntField}\n  index by_tenant(tenant)\n}\npub action put(id: String, t: Tenant, p: Decimal(10, 2)) -> Unit ! String because "create item row" {\n  refuse when exists(x in instances(Item): x.id == id) => "dup"\n  let it = create Item { id: id, tenant: t, price: p${ghostEntInit} }\n}\npub query list_for(t: Tenant) -> List<Item> because "list tenant items" { return [x for x in instances(Item) where x.tenant == t] }`;
+  const depSrc = `canon 1.0\narea tenancy\npub entity Tenant { key id: String }\npub action add_tenant(id: String) -> Unit because "create tenant row" { let t = create Tenant { id: id } }`;
+  const localSrc = `canon 1.0\narea items\nreads tenancy\nuse tenancy::{Tenant}\n${stateBlock}\nentity Item {\n  key id: String\n  static tenant: Tenant\n  var price: Decimal(10, 2) = 0.00${ghostEntField}\n  index by_tenant(tenant)\n}\npub action put(id: String, t: Tenant, p: Decimal(10, 2)) -> Unit ! String because "create item row" {\n  refuse when exists(x in instances(Item): x.id == id) => "dup"\n  let it = create Item { id: id, tenant: t, price: p${ghostEntInit} }\n}\npub query list_for(t: Tenant) -> List<Item> because "list tenant items" { return [x for x in instances(Item) where x.tenant == t] }`;
   return checkMulti([
     { file: 'tenancy.canon', src: depSrc },
     { file: 'items.canon', src: localSrc },
@@ -78,7 +78,7 @@ export function livePyStoreGhostWitness(hasGhostEntity: boolean, hasGhostState: 
 }
 
 function standaloneStoreProgram() {
-  const src = `canon 0.9\narea items\nentity Item {\n  key id: String\n  var price: Decimal(10, 2) = 0.00\n}\npub action put(id: String, p: Decimal(10, 2)) -> Unit ! String because "create item row" {\n  refuse when exists(x in instances(Item): x.id == id) => "dup"\n  let it = create Item { id: id, price: p }\n}\npub query get_one(id: String) -> List<Item> because "get item" { return [x for x in instances(Item) where x.id == id] }`;
+  const src = `canon 1.0\narea items\nentity Item {\n  key id: String\n  var price: Decimal(10, 2) = 0.00\n}\npub action put(id: String, p: Decimal(10, 2)) -> Unit ! String because "create item row" {\n  refuse when exists(x in instances(Item): x.id == id) => "dup"\n  let it = create Item { id: id, price: p }\n}\npub query get_one(id: String) -> List<Item> because "get item" { return [x for x in instances(Item) where x.id == id] }`;
   return checkInline(src, 'items.canon').program;
 }
 

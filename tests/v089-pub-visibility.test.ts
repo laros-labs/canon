@@ -27,7 +27,7 @@ function makeWs(prefix: string, files: Record<string, string>): string {
 
 describe('0.8.9 pub visibility, exports = auto/pub_only, transitive types, and caller_roots', () => {
   test('parses and formats pub decls idempotently, preserves contextual pub idents, and rejects invalid pub targets', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 
 area sample
 
@@ -100,7 +100,7 @@ pub query get_count() -> Int
       'pub law l [pure] because "nope" { true }',
       'pub pub rule f() -> Bool because "dup" = true',
     ]) {
-      const errSrc = `canon 0.8\narea sample\n${bad}\n`;
+      const errSrc = `canon 1.0\narea sample\n${bad}\n`;
       const res = parse(errSrc, 'sample.canon');
       expect(res.diagnostics.some(d => d.code === 'E101')).toBe(true);
     }
@@ -109,7 +109,7 @@ pub query get_count() -> Int
   test('exports = "auto" filters pub areas with transitive unmarked types & cross-area helper inlining, while legacy areas keep full exports', async () => {
     const ws = makeWs('exports-auto', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -121,12 +121,12 @@ function_case = "camel"
 split = ["types", "rules", "transitions"]
 exports = "auto"
 `,
-      'specs/legacy.canon': `canon 0.8
+      'specs/legacy.canon': `canon 1.0
 area legacy
 record LegacyBox { v: Int }
 rule legacy_helper(b: LegacyBox) -> Bool because "No pub decls in legacy: everything stays exported." = b.v >= 0
 `,
-      'specs/base.canon': `canon 0.8
+      'specs/base.canon': `canon 1.0
 area base
 enum SecretMode = mode_fast | mode_safe
 record UnmarkedUsed { mode: SecretMode, count: Int }
@@ -135,7 +135,7 @@ rule internal_helper(u: UnmarkedUsed) -> Bool because "Private helper called fro
 pub rule exposed_base_ok(x: Int) -> Bool because "Makes base a pub-filtered area." = x > 0
 rule private_base_dead(d: UnmarkedDead) -> Bool because "Should not be emitted." = d.x == ""
 `,
-      'specs/consumer.canon': `canon 0.8
+      'specs/consumer.canon': `canon 1.0
 area consumer
   reads base
 use base::{ UnmarkedUsed, internal_helper }
@@ -208,7 +208,7 @@ rule helper_private(d: LocalDead) -> Bool because "Unmarked helper in pub area s
   test('exports = "pub_only" skips areas with zero pub decls and avoids orphan _runtime files', () => {
     const ws = makeWs('exports-pub-only', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -226,11 +226,11 @@ runtime_roots = ["src/core", "packages/dormant/src"]
 active = "src/core"
 dormant = "packages/dormant/src/gen"
 `,
-      'specs/active.canon': `canon 0.8
+      'specs/active.canon': `canon 1.0
 area active
 pub rule is_positive(x: Int) -> Bool because "Active rule." = x > 0
 `,
-      'specs/dormant.canon': `canon 0.8
+      'specs/dormant.canon': `canon 1.0
 area dormant
 record UnusedRec { a: Int }
 rule unused_fn(x: Int) -> Bool because "No pub decls under pub_only -> emit zero files." = x == 0
@@ -253,7 +253,7 @@ rule unused_fn(x: Int) -> Bool because "No pub decls under pub_only -> emit zero
   test('checks pub callers across configured caller_roots with warn/error modes and unused_pub_ignore_areas opt-out', () => {
     const ws = makeWs('caller-roots', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -273,16 +273,16 @@ metior = "packages/metior/src/gen"
 door = "shells/server/app/gen"
 tenancy = "src/core/gen"
 `,
-      'specs/metior.canon': `canon 0.8
+      'specs/metior.canon': `canon 1.0
 area metior
 pub rule window_valid(lo: Int, hi: Int) -> Bool because "Called from packages/metior/src." = lo <= hi
 `,
-      'specs/door.canon': `canon 0.8
+      'specs/door.canon': `canon 1.0
 area door
 pub rule allow_door(x: Int) -> Bool because "Called from shells/server/app." = x > 0
 pub rule dead_door_rule(x: Int) -> Bool because "Only imported in a test, not under caller_roots." = x < 0
 `,
-      'specs/tenancy.canon': `canon 0.8
+      'specs/tenancy.canon': `canon 1.0
 area tenancy
 pub rule wip_vault_rule(x: Int) -> Bool because "Intentionally unfinished and opted out via unused_pub_ignore_areas." = x == 1
 `,
@@ -338,7 +338,7 @@ export const tested = deadDoorRule(-1);
   test('emits unrefined pub type aliases, avoids TS2304 on unused entities in pub transitions, and filters runtime = inline', async () => {
     const ws = makeWs('pub-aliases-row-inline', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -350,7 +350,7 @@ function_case = "camel"
 split = ["types", "rules", "transitions"]
 exports = "pub_only"
 `,
-      'specs/ledger.canon': `canon 0.8
+      'specs/ledger.canon': `canon 1.0
 area ledger
 pub type Cents = Int
 entity Account bound 4 {
@@ -422,7 +422,7 @@ action private_touch(u: UnusedPrivateEntity) -> Unit because "Unmarked action to
     writeFileSync(
       join(ws, 'canon.toml'),
       `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -436,7 +436,7 @@ exports = "pub_only"
     );
     writeFileSync(
       join(ws, 'specs/dormant.canon'),
-      `canon 0.8\narea dormant\nrule dead_helper(x: Int) -> Bool because "No pub decls." = x == 0\n`,
+      `canon 1.0\narea dormant\nrule dead_helper(x: Int) -> Bool because "No pub decls." = x == 0\n`,
       'utf8',
     );
     const cgInline = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
@@ -450,7 +450,7 @@ exports = "pub_only"
   test('handles extensionless imports, type-only/namespace guards, colliding _rule names, and warm cache invalidation', () => {
     const ws = makeWs('pub-callers-edge', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -464,11 +464,11 @@ exports = "pub_only"
 caller_roots = ["src"]
 unused_pub = "warn"
 `,
-      'specs/dynmod.canon': `canon 0.8
+      'specs/dynmod.canon': `canon 1.0
 area dynmod
 pub rule dyn_ok(x: Int) -> Bool because "Imported via dynamic import()." = x > 0
 `,
-      'specs/edge.canon': `canon 0.8
+      'specs/edge.canon': `canon 1.0
 area edge
 record Box { v: Int }
 pub rule extless_ok(b: Box) -> Bool because "Imported extensionless." = b.v > 0
@@ -513,7 +513,7 @@ export async function callIt(x: number) {
   test('checks unused pub types with W518/E518 and clears them on type imports, companions, or cross-area rule usage', () => {
     const ws = makeWs('pub-types-unused', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -527,14 +527,14 @@ exports = "pub_only"
 caller_roots = ["src"]
 unused_pub = "warn"
 `,
-      'specs/shared.canon': `canon 0.8
+      'specs/shared.canon': `canon 1.0
 area shared
 pub enum CrossEnum = ce_a | ce_b
 pub type CrossPort = Int
 pub enum OrphanEnum = oe_a | oe_b
 pub record OrphanRec { count: Int }
 `,
-      'specs/consumer.canon': `canon 0.8
+      'specs/consumer.canon': `canon 1.0
 area consumer
 use shared::{ CrossEnum, CrossPort }
 pub enum ImpEnum = ie_a | ie_b
@@ -587,7 +587,7 @@ export const ok = (e: ImpEnum) => e === 'ie_a' && COMP_LAT_MEMBERS.length === 2 
   test('checks pub query callers, type-only Handlers imports, and split .types wildcard isolation', () => {
     const ws = makeWs('pub-query-handlers', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -601,13 +601,13 @@ exports = "pub_only"
 caller_roots = ["src"]
 unused_pub = "error"
 `,
-      'specs/shared.canon': `canon 0.8
+      'specs/shared.canon': `canon 1.0
 area shared
 pub enum ForeignUsed = fu_a | fu_b
 pub enum ForeignUnused = fx_a | fx_b
 pub record ForeignUnusedRec { n: Int }
 `,
-      'specs/svc.canon': `canon 0.8
+      'specs/svc.canon': `canon 1.0
 area svc
 use shared::{ ForeignUsed, ForeignUnused }
 pub enum QueryOut = qo_a | qo_b
@@ -651,7 +651,7 @@ export type _QT = SvcTypes.QueryOut;
     // 2. Call runSvcQuery + remove unused ForeignUnused/ForeignUnusedRec pub -> passes with zero E518!
     writeFileSync(
       join(ws, 'specs/shared.canon'),
-      `canon 0.8\narea shared\npub enum ForeignUsed = fu_a | fu_b\nenum ForeignUnused = fx_a | fx_b\n`,
+      `canon 1.0\narea shared\npub enum ForeignUsed = fu_a | fu_b\nenum ForeignUnused = fx_a | fx_b\n`,
       'utf8',
     );
     writeFileSync(

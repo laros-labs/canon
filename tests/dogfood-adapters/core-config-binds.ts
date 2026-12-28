@@ -13,7 +13,7 @@ function expectThrowsConfigError(raw: string): boolean {
 
 const FULL_TOML = `
 [project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "ts"
@@ -131,7 +131,7 @@ function evalConfigCase(c: string): string {
       const bad1 = expectThrowsConfigError('[codec]\nfield_case = "snake"\n');
       const bad2 = expectThrowsConfigError('[codec]\nextra_key = true\n');
       const ast = parse(
-        `canon 0.8
+        `canon 1.0
 area codec_ast
   binds schema Item = "./item.ts"::ItemSchema with {
     field_case: "camel",
@@ -159,7 +159,7 @@ record Item { item_id: String }
       return ok ? 'config_ok' : 'config_error';
     }
     case 'unsupported_version':
-      return expectThrowsConfigError('[project]\nspec_version = "0.6"\n') ? 'config_error' : 'config_ok';
+      return expectThrowsConfigError('[project]\nspec_version = "1.0"\n') ? 'config_error' : 'config_ok';
     case 'secrets_enabled_ok': {
       const fp = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
       const cfg = parseCanonConfig(

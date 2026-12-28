@@ -9,7 +9,7 @@ function evalPyTaskReproCase(c: string): boolean {
   switch (c) {
     case 'adapter_repro_red_to_green':
     case 'adapter_repro_e707': {
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area counter
   owns code "src/counter/"
   binds adapter py_counter = "../src/counter/adapter.py"::CounterAdapter
@@ -47,7 +47,7 @@ example "adds two"
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            `canon task 0.8
+            `canon task 1.0
 task bugfix "Fix increment amount" {
   base: "main"
   scope { allow_code: [owns(counter)] }
@@ -71,7 +71,7 @@ task bugfix "Fix increment amount" {
     }
 
     case 'binds_fn_repro_red_to_green': {
-      const baseSpec = `canon 0.8
+      const baseSpec = `canon 1.0
 area math_ext
   owns code "src/math_ext/"
   binds fn clamp_pos(n: Int) -> Int = "../src/math_ext/fns.py"::clamp_pos
@@ -92,7 +92,7 @@ example "clamps negative"
           writeFileSync(join(dir, 'specs/math_ext.canon'), `${baseSpec}${headExample}`, 'utf8');
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            `canon task 0.8
+            `canon task 1.0
 task bugfix "Clamp negative ints" {
   base: "main"
   scope {
@@ -115,7 +115,7 @@ task bugfix "Clamp negative ints" {
     }
 
     case 'binds_schema_repro_red_to_green': {
-      const baseSpec = `canon 0.8
+      const baseSpec = `canon 1.0
 area filing
   owns code "src/filing/"
   binds schema Statement = "../src/filing/schema.py"::validate_statement
@@ -142,7 +142,7 @@ example "accepts single quote"
           writeFileSync(join(dir, 'specs/filing.canon'), `${baseSpec}${headExample}`, 'utf8');
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            `canon task 0.8
+            `canon task 1.0
 task bugfix "Accept single-quote statement" {
   base: "main"
   scope {
@@ -165,7 +165,7 @@ task bugfix "Accept single-quote statement" {
     }
 
     case 'binds_fn_and_schema_rejects_partial_fix': {
-      const baseSpec = `canon 0.8
+      const baseSpec = `canon 1.0
 area filing
   owns code "src/filing/"
   binds fn make_quote(raw: String) -> String = "../src/filing/fns.py"::make_quote
@@ -198,7 +198,7 @@ example "normalizes and validates quote"
           writeFileSync(join(dir, 'specs/filing.canon'), `${baseSpec}${headExample}`, 'utf8');
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            `canon task 0.8
+            `canon task 1.0
 task bugfix "Trim quotes and accept valid statement" {
   base: "main"
   scope {

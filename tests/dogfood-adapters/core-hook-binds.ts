@@ -66,7 +66,7 @@ function evalHookFirewallCase(c: string): string {
         const ext = join(root, 'external-specs');
         mkdirSync(ws, { recursive: true });
         mkdirSync(ext, { recursive: true });
-        writeFileSync(join(ext, 'foo.canon'), 'canon 0.8\narea foo\n');
+        writeFileSync(join(ext, 'foo.canon'), 'canon 1.0\narea foo\n');
         symlinkSync(ext, join(ws, 'specs'), 'dir');
         const opts = { specsDir: 'specs', workspaceRoot: ws, canonicalizePath: canonicalDiskPath };
         const res = evaluatePreToolHook(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(ext, 'foo.canon') } }), opts);

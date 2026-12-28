@@ -46,7 +46,7 @@ function checkText(files: readonly { readonly file: string; readonly source: str
 }
 
 describe('given state.<field> = <expr> in example blocks', () => {
-  const DOOR_SPEC = `canon 0.9
+  const DOOR_SPEC = `canon 1.0
 
 area consent
 
@@ -160,7 +160,7 @@ example "seeded_consent_state"
     };
 
     const dummySpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[codec]\nint = "bigint"\n');
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[codec]\nint = "bigint"\n');
     const run = await runLawObligations(
       {
         area,
@@ -190,7 +190,7 @@ example "seeded_consent_state"
   });
 
   test('reports E201, E221, E205, and E407 on invalid given state overrides', () => {
-    const base = `canon 0.9
+    const base = `canon 1.0
 area bad
 entity Token bound 2 { var seq: Int = 0 }
 type SmallSeq = Int where self >= 1 and self <= 10
@@ -218,13 +218,13 @@ invariant ok_seq because "seq < next_seq" { all(t in instances(Token): t.seq < s
   });
 
   test('supports cross-area given upstream::state.<field> = <expr> and rejects unread areas', () => {
-    const up = `canon 0.9
+    const up = `canon 1.0
 area upstream
 state {
   var enabled: Bool = false
 }
 `;
-    const down = `canon 0.9
+    const down = `canon 1.0
 area downstream
   reads upstream
 
@@ -261,7 +261,7 @@ example "cross_state"
       { file: 'upstream.canon', source: up },
       {
         file: 'isolated.canon',
-        source: `canon 0.9\narea isolated\nexample "bad" because "no reads" {\n  given upstream::state.enabled = true\n  expect true\n}\n`,
+        source: `canon 1.0\narea isolated\nexample "bad" because "no reads" {\n  given upstream::state.enabled = true\n  expect true\n}\n`,
       },
     ]);
     expect(unread.diags.some(d => d.code === 'E201')).toBe(true);
@@ -289,7 +289,7 @@ example "cross_state"
     writeFileSync(
       join(dir, 'canon.toml'),
       `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "python"

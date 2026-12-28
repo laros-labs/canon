@@ -24,7 +24,7 @@ function makeWs(prefix: string, files: Record<string, string>): string {
   return dir;
 }
 
-const PRIVACY_SPEC = `canon 0.8
+const PRIVACY_SPEC = `canon 1.0
 
 area privacy_types
 
@@ -35,7 +35,7 @@ rule privacy_floor_of(a: PrivacyTier, b: PrivacyTier) -> PrivacyTier
   = if a >= b then a else b
 `;
 
-const METIOR_SPEC = `canon 0.8
+const METIOR_SPEC = `canon 1.0
 
 area metior
 
@@ -49,7 +49,7 @@ rule is_clock_precision(ms: Int) -> Bool
   = ms >= 0
 `;
 
-const CORE_SPEC = `canon 0.8
+const CORE_SPEC = `canon 1.0
 
 area core
   reads privacy_types
@@ -117,7 +117,7 @@ action reset_all_unsealed() -> Int
 }
 `;
 
-const SERVER_SPEC = `canon 0.8
+const SERVER_SPEC = `canon 1.0
 
 area server
   imports only privacy_types, metior, core
@@ -142,7 +142,7 @@ describe('0.8.8 Modular ts-app codegen, routing, row transitions, and hygiene', 
   test('monorepo multi-root routing, split files, camelCase rules, row transitions, tsc --strict --erasableSyntaxOnly, --check, and hygiene', async () => {
     const ws = makeWs('monorepo', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -318,7 +318,7 @@ min_clone_nodes = 5
   test('supports [codegen.ts.imports] alias prefixes and subset split = ["types", "rules"]', () => {
     const ws = makeWs('aliases-and-split', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -357,7 +357,7 @@ privacy_types = "@laros/core/gen"
   test('covers checkRefinement in machine, split types+transitions, missing out_dir fallback, omit option, and row exclusions', async () => {
     const ws = makeWs('spot-fixes', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -371,7 +371,7 @@ features = ["app"]
 split = ["types", "machine", "transitions"]
 function_case = "camel"
 `,
-      'specs/row_edge.canon': `canon 0.8
+      'specs/row_edge.canon': `canon 1.0
 
 area row_edge
 
@@ -470,7 +470,7 @@ action bad_live_hop(n: Node) -> Bool because "Calls live() on foreign pointer (e
   test('emits cross-area enum subset types locally in referencing area types.gen.ts with zero TS2304', async () => {
     const ws = makeWs('cross-subset', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -481,13 +481,13 @@ runtime = "shared"
 split = ["types", "rules", "transitions", "machine"]
 function_case = "camel"
 `,
-      'specs/claim_types.canon': `canon 0.8
+      'specs/claim_types.canon': `canon 1.0
 
 area claim_types
 
 enum Standing = active | replaced | ended | refuted | unsupported | lapsed | lost
 `,
-      'specs/recall.canon': `canon 0.8
+      'specs/recall.canon': `canon 1.0
 
 area recall
   imports only claim_types
@@ -562,7 +562,7 @@ action check_item(it: RecallItem, r: RetiredProvenanceStanding) -> Bool
   test('supports file_suffix, runtime_roots, and canon.lock.json tamper/forge protection', () => {
     const ws = makeWs('colocated-lock', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -588,30 +588,30 @@ door = "shells/server/app/door"
 [codegen.ts.imports]
 recall = "laros/core/recall"
 `,
-      'specs/recall.canon': `canon 0.8
+      'specs/recall.canon': `canon 1.0
 area recall
 enum Standing = active | replaced | ended
 type RefScore = Int where self >= 0
 rule is_elidable(s: Standing) -> Bool because "True for replaced or ended." = s == replaced or s == ended
 `,
-      'specs/filing.canon': `canon 0.8
+      'specs/filing.canon': `canon 1.0
 area filing
   reads recall
 record FilingReq { standing: recall::Standing, score: recall::RefScore }
 rule can_file(req: FilingReq) -> Bool because "Allows score >= 1 and not elidable." = req.score >= 1 and not recall::is_elidable(req.standing)
 `,
-      'specs/egress.canon': `canon 0.8
+      'specs/egress.canon': `canon 1.0
 area egress
   reads recall
 record EgressReq { standing: recall::Standing }
 rule can_egress(req: EgressReq) -> Bool because "Allows active only." = not recall::is_elidable(req.standing)
 `,
-      'specs/metior.canon': `canon 0.8
+      'specs/metior.canon': `canon 1.0
 area metior
 type ClockMs = Int where self >= 0
 rule clock_ok(t: ClockMs) -> Bool because "Non-negative clock." = t >= 0
 `,
-      'specs/door.canon': `canon 0.8
+      'specs/door.canon': `canon 1.0
 area door
   reads recall
 record DoorReq { standing: recall::Standing }
@@ -745,7 +745,7 @@ rule open_door(req: DoorReq) -> Bool because "Door rejects active when elidable.
     writeFileSync(
       join(ws, 'canon.toml'),
       `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
@@ -774,7 +774,7 @@ file_suffix = ".canon.ts"
   test('avoids camelCase helper name collisions with _runtime and inlines where rules in split=["types"]', () => {
     const ws = makeWs('camel-collision-and-where-types', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -784,7 +784,7 @@ out_dir = "src/gen"
 split = ["types"]
 function_case = "camel"
 `,
-      'specs/safe_ref.canon': `canon 0.8
+      'specs/safe_ref.canon': `canon 1.0
 area safe_ref
 rule is_pos(x: Int) -> Bool because "Positive integer." = x > 0
 rule constant_flag(unused_arg: Int) -> Bool because "Ignores arg cleanly under noUnusedParameters." = true
@@ -842,7 +842,7 @@ action keep(p: PosInt) -> PosInt because "Uses refined PosInt." { return p }
   test('supports enum_strip_prefix, enum_prefixes, bigint_types, and bigint_areas in ts-app 0.8.9-next1', async () => {
     const ws = makeWs('unprefixed-enums-and-bigint', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -861,12 +861,12 @@ bigint_areas = ["metior"]
 ErrCode = "err_"
 KeepPrefixed = ""
 `,
-      'specs/metior.canon': `canon 0.8
+      'specs/metior.canon': `canon 1.0
 area metior
 record TimeSpan { lo: Int, hi: Int }
 rule validate_time_interval(iv: TimeSpan) -> Bool because "lo <= hi across extreme 64/128-bit bounds." = iv.lo <= iv.hi
 `,
-      'specs/claim_types.canon': `canon 0.8
+      'specs/claim_types.canon': `canon 1.0
 area claim_types
 codec with {
   enum_variants: { col_a: "b" }
@@ -882,7 +882,7 @@ enum Standing = st_active | st_replaced | st_ended
 
 type NanoInstant = Int where self >= 0
 `,
-      'specs/ledger_big.canon': `canon 0.8
+      'specs/ledger_big.canon': `canon 1.0
 area ledger_big
 codec with {
   int: "bigint"
@@ -890,7 +890,7 @@ codec with {
 record Entry { amount: Int, span: Duration }
 rule is_positive_entry(e: Entry) -> Bool because "Area-level bigint survives global int = number." = e.amount > 0 and ticks_of(e.span) >= 0
 `,
-      'specs/recall.canon': `canon 0.8
+      'specs/recall.canon': `canon 1.0
 area recall
   reads claim_types
 use claim_types::{ ClaimOp, ErrCode, KeepPrefixed, PlainMode, Standing }
@@ -1001,7 +1001,7 @@ action promote_cut(w: CutWindow, next_role: claim_types::VaultRole, bumped_ns: c
     // Standalone (inline) mode also respects enum_strip_prefix & bigint_types and compiles strictly
     const inlineWs = makeWs('inline-unprefixed-bigint', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -1013,7 +1013,7 @@ function_case = "camel"
 enum_strip_prefix = true
 bigint_types = ["NanoInstant", "Timestamp", "Duration"]
 `,
-      'specs/app.canon': `canon 0.8
+      'specs/app.canon': `canon 1.0
 area app
 enum VaultRole = vault_owner | vault_member
 type NanoInstant = Int where self >= 0
@@ -1060,7 +1060,7 @@ rule check_span(s: Span, r: VaultRole) -> Bool because "Standalone ts-app with u
     // Listing a plain Int alias in bigint_types fails codegen with an explicit diagnostic
     const badWs = makeWs('bad-plain-bigint-alias', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -1069,7 +1069,7 @@ features = ["app"]
 out_dir = "src/gen"
 bigint_types = ["PlainBig"]
 `,
-      'specs/bad.canon': `canon 0.8
+      'specs/bad.canon': `canon 1.0
 area bad
 type PlainBig = Int
 rule id_big(x: PlainBig) -> PlainBig because "Plain alias loses identity." = x

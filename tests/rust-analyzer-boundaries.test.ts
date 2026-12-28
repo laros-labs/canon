@@ -14,7 +14,7 @@ import {
 
 function compileAreas(areas: Record<string, string>) {
   const parsedFiles = Object.entries(areas).map(([name, body]) => {
-    const full = `canon 0.9\n\narea ${name}\n${body}\n`;
+    const full = `canon 1.0\n\narea ${name}\n${body}\n`;
     const parsed = parse(full, `${name}.canon`);
     expect(parsed.diagnostics).toEqual([]);
     return { file: `${name}.canon`, ast: parsed.ast! };

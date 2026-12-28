@@ -57,7 +57,7 @@ describe('tsAdapterEmitter (general SpecAdapter factory)', () => {
       {
         file: 'cart.canon',
         source: `
-canon 0.9
+canon 1.0
 area cart
 enum ItemState = pending | reserved | released
 entity CartItem bound 8 {
@@ -172,7 +172,7 @@ export async function run() {
       {
         file: 'ledger.canon',
         source: `
-canon 0.9
+canon 1.0
 area ledger
 entity Entry bound 8 {
   var amount: Int = 0
@@ -257,7 +257,7 @@ export async function run() {
       {
         file: 'wallet.canon',
         source: `
-canon 0.9
+canon 1.0
 area wallet
 enum WalletErr = insufficient_funds
 enum CoinStatus = coin_active | coin_frozen | coin_closed
@@ -375,7 +375,7 @@ action debit(w: Wallet, amount: Int) -> Int ! WalletErr
 
 describe('contract-dupes-v09 reuse follow-up detectors', () => {
   const SPEC = `
-canon 0.9
+canon 1.0
 area orders
 binds schema OrderDto for typescript = "../src/bound.ts"::BoundOrderSchema
 enum OrderStatus = pending | paid | shipped | cancelled
@@ -397,7 +397,7 @@ type PaymentEvent =
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toHaveLength(0);
     const config = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
@@ -527,11 +527,11 @@ export const OrderStatusSchema = z.enum(['pending', 'paid', 'shipped', 'cancelle
   });
 
   test('detects z.enum in ts_zod-only enum-only specs and exempts type-importing enum consumers', () => {
-    const enumOnly = parse('canon 0.9\narea flags\nenum FlagState = on | off | paused\n', 'specs/flags.canon', { checkFileName: false });
+    const enumOnly = parse('canon 1.0\narea flags\nenum FlagState = on | off | paused\n', 'specs/flags.canon', { checkFileName: false });
     const enumChecked = checkProgram([{ file: 'specs/flags.canon', ast: enumOnly.ast! }], { skipRuntimeChecks: true });
     const zodOnlyCfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"

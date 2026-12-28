@@ -48,7 +48,7 @@ const RECORD_LOCKING_FILES = [
   {
     file: 'records.canon',
     source: `
-canon 0.9
+canon 1.0
 area records
 entity Rec bound 6 {
   key id: String
@@ -118,7 +118,7 @@ pub query find_in_group(t: String, g: String) -> Set<Rec>
   {
     file: 'reports.canon',
     source: `
-canon 0.9
+canon 1.0
 area reports
   reads records
   use records::Rec
@@ -404,7 +404,7 @@ asyncio.run(main())
       {
         file: 'orders.canon',
         source: `
-canon 0.9
+canon 1.0
 area orders
 entity Order bound 2 {
   key id: String
@@ -424,7 +424,7 @@ pub action open_order(k: String) -> Order
       {
         file: 'orders_b.canon',
         source: `
-canon 0.9
+canon 1.0
 fragment area orders
 pub action bump(o: Order, delta: Int) -> Int
   because "Mutates Order across merged fragments."
@@ -471,7 +471,7 @@ asyncio.run(main())
       {
         file: 'tenants.canon',
         source: `
-canon 0.9
+canon 1.0
 area tenants
 entity Tenant bound 4 {
   key id: String
@@ -488,7 +488,7 @@ pub action register_tenant(k: String, n: String) -> Tenant
       {
         file: 'items.canon',
         source: `
-canon 0.9
+canon 1.0
 area items
   reads tenants
   use tenants::Tenant

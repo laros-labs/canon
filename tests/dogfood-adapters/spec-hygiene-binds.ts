@@ -89,7 +89,7 @@ const lawCache = createMemoProbe((key: string): LawRecitationVerdict => {
   } else {
     law = `law p [pure] because "Commutative." { for any x: Int, y: Int: dbl(x + y) == dbl(y + x) }`;
   }
-  const spec = `canon 0.9\narea a\n${hdr}enum E = bad\nrule dbl(x: Int) -> Int because "Double input value." = x + x\nstate { n: Int = 0, locked: Bool = false }\naction act(x: Int) -> Int ! E because "Add positive delta." { requires x > 0 refuse when state.locked => bad state.n := state.n + x return state.n }\n${law}\n`;
+  const spec = `canon 1.0\narea a\n${hdr}enum E = bad\nrule dbl(x: Int) -> Int because "Double input value." = x + x\nstate { n: Int = 0, locked: Bool = false }\naction act(x: Int) -> Int ! E because "Add positive delta." { requires x > 0 refuse when state.locked => bad state.n := state.n + x return state.n }\n${law}\n`;
   const { program, cfg } = checkSpecs({ 'a.canon': spec }, warnCfg());
   const msgs = checkLawRecitationHygiene(program, cfg).map((d: Diagnostic) => d.message).join('\n');
   if (msgs.includes('unchanged_all')) return 'law_err_unchanged_tautology_w528';
@@ -115,7 +115,7 @@ const liveCache = createMemoProbe((key: string): SpecLivenessVerdict => {
   const pubKw = isPub ? 'pub ' : '';
   const stateDecl = reach ? `state { b: Base = ${twin ? 'b_one' : 'b_alpha'}, t: ${targetName} = t_one }` : `state { b: Base = ${twin ? 'b_one' : 'b_alpha'} }`;
   const actBody = reach ? `state.b := ${twin ? 'b_one' : 'b_alpha'}\n  state.t := t_one` : `state.b := ${twin ? 'b_one' : 'b_alpha'}`;
-  const spec = `canon 0.9\narea a\n${twin ? 'pub ' : ''}enum Base = ${twin ? 'b_one | b_two | b_three' : 'b_alpha | b_beta'}\n${pubKw}enum ${targetName} = t_one | t_two | t_three\n${stateDecl}\naction go() because "Keep roots live." {\n  ${actBody}\n}\n`;
+  const spec = `canon 1.0\narea a\n${twin ? 'pub ' : ''}enum Base = ${twin ? 'b_one | b_two | b_three' : 'b_alpha | b_beta'}\n${pubKw}enum ${targetName} = t_one | t_two | t_three\n${stateDecl}\naction go() because "Keep roots live." {\n  ${actBody}\n}\n`;
   const { program, cfg } = checkSpecs({ 'a.canon': spec }, warnCfg());
   const msgs = checkSpecIslandsHygiene(program, cfg).filter(d => d.message.includes(targetName)).map(d => d.message).join('\n');
   if (msgs.includes('shadow twin')) return 'decl_shadow_twin_w529';
@@ -133,14 +133,14 @@ export function liveClassifySpecLiveness(
 const domCache = createMemoProbe((key: string): DomainOpacityVerdict => {
   const [brS, allowS, pureS, forS, locS] = key.split('|');
   const br = brS === 'true', allow = allowS === 'true', isPure = pureS === 'true', touchesFor = forS === 'true', touchesLoc = locS === 'true';
-  const owner = `canon 0.9\narea owner\npub enum Priv = p_a | p_b\npub record Tok { p: Priv }\n`;
+  const owner = `canon 1.0\narea owner\npub enum Priv = p_a | p_b\npub record Tok { p: Priv }\n`;
   const params = [...(touchesFor || br ? ['t: Tok'] : []), ...(touchesLoc ? ['l: Loc'] : [])].join(', ');
   const brExpr = `match t.p { | p_a => true | p_b => false }`;
   const useAction = !isPure || (br && !touchesFor);
   const consBody = !useAction
     ? `rule check(${params}) -> Bool because "Check domain opacity." = ${br ? brExpr : 'true'}`
     : `state { n: Int = 0 }\naction run(${params}) because "Run state update." { ${br ? `requires ${brExpr}\n  ` : ''}state.n := state.n + 1 }`;
-  const cons = `canon 0.9\narea cons\nuse owner::{ Priv, Tok }\n${touchesLoc ? 'record Loc { v: Int }\n' : ''}${consBody}\n`;
+  const cons = `canon 1.0\narea cons\nuse owner::{ Priv, Tok }\n${touchesLoc ? 'record Loc { v: Int }\n' : ''}${consBody}\n`;
   const enumAllow = allow ? [{ enum: 'Priv', area: 'owner', folders: [], areas: ['cons'], except: [] }] : undefined;
   const { program, cfg } = checkSpecs({ 'owner.canon': owner, 'cons.canon': cons }, warnCfg(undefined, enumAllow));
   const msgs = checkDomainOpacityHygiene(program, cfg).map(d => d.message).join('\n');
@@ -181,7 +181,7 @@ const lggCache = createMemoProbe((key: string): LggCompressionVerdict => {
       body = `enum Err = bad\nstate { n: Int = 0, f1: Bool = false, f2: Bool = false, f3: Bool = false }\n${Array.from({ length: n }, (_, i) => `action a${i}(x: Int) -> Int ! Err because "Update state slot ${i}." { refuse when state.f1 or state.f2 or state.f3 or state.n < 0 => bad state.n := x return state.n }`).join('\n')}`;
       break;
   }
-  const { program, cfg } = checkSpecs({ 'a.canon': `canon 0.9\narea a\n${body}\n` }, warnCfg());
+  const { program, cfg } = checkSpecs({ 'a.canon': `canon 1.0\narea a\n${body}\n` }, warnCfg());
   const msgs = checkAntiUnifyHygiene(program, cfg).map(d => d.message).join('\n');
   if (msgs.includes('unroll finite')) return 'lgg_unrolled_quantifier_w531';
   if (msgs.includes('sibling subsets')) return 'lgg_subset_sliced_w531';
@@ -211,7 +211,7 @@ const exCache = createMemoProbe((key: string): ExampleHygieneVerdict => {
   if (overLine) while (bodyLines.length < 25) bodyLines.push('expect dbl(1) == 2');
   const ex1 = `example "e1" because "First hygiene example." {\n${bodyLines.map(l => `  ${l}`).join('\n')}\n}`;
   const ex2 = zeroMarg ? `\nexample "e2" because "Second hygiene example." {\n${bodyLines.map(l => `  ${l}`).join('\n')}\n}` : '';
-  const spec = `canon 0.9\narea a\nrule dbl(x: Int) -> Int because "Double input value." = x * 2\n${stateHdr}${ex1}${ex2}\n`;
+  const spec = `canon 1.0\narea a\nrule dbl(x: Int) -> Int because "Double input value." = x * 2\n${stateHdr}${ex1}${ex2}\n`;
   const cfg = warnCfg({ max_example_lines: 24, max_example_steps: 2, witness_redundancy: checkWit ? 'warn' : 'off' });
   const { program } = checkSpecs({ 'a.canon': spec }, cfg);
   const diags = checkExamplesWitnessHygiene(program, cfg);

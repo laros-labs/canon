@@ -41,22 +41,22 @@ function parseToInputs(items: readonly { readonly file: string; readonly src: st
 export function liveFragmentHeader(hdr: string): string {
   switch (hdr) {
     case 'primary_matching_stem':
-      return verdictFromDiags(parse('canon 0.8\narea ledger\n', 'specs/ledger.canon').diagnostics);
+      return verdictFromDiags(parse('canon 1.0\narea ledger\n', 'specs/ledger.canon').diagnostics);
     case 'primary_mismatched_stem':
-      return verdictFromDiags(parse('canon 0.8\narea ledger\n', 'specs/wrong.canon').diagnostics);
+      return verdictFromDiags(parse('canon 1.0\narea ledger\n', 'specs/wrong.canon').diagnostics);
     case 'fragment_any_stem':
-      return verdictFromDiags(parse('canon 0.8\nfragment area ledger\n', 'specs/ledger/undo.canon').diagnostics);
+      return verdictFromDiags(parse('canon 1.0\nfragment area ledger\n', 'specs/ledger/undo.canon').diagnostics);
     case 'fragment_with_header_clause':
-      return verdictFromDiags(parse('canon 0.8\nfragment area ledger\n  reads other\n', 'specs/ledger/undo.canon').diagnostics);
+      return verdictFromDiags(parse('canon 1.0\nfragment area ledger\n  reads other\n', 'specs/ledger/undo.canon').diagnostics);
     case 'fragment_missing_area_kw':
-      return verdictFromDiags(parse('canon 0.8\nfragment ledger\n', 'specs/ledger/undo.canon').diagnostics);
+      return verdictFromDiags(parse('canon 1.0\nfragment ledger\n', 'specs/ledger/undo.canon').diagnostics);
     default:
       return 'reject_e101';
   }
 }
 
 export function liveAreaAssembly(shape: string): string {
-  const primary = { file: 'specs/ledger.canon', src: 'canon 0.8\narea ledger\nstate { n: Int = 0 }\n' };
+  const primary = { file: 'specs/ledger.canon', src: 'canon 1.0\narea ledger\nstate { n: Int = 0 }\n' };
   let files: { file: string; src: string }[];
   switch (shape) {
     case 'single_primary':
@@ -67,7 +67,7 @@ export function liveAreaAssembly(shape: string): string {
         primary,
         {
           file: 'specs/ledger/writes.canon',
-          src: 'canon 0.8\nfragment area ledger\naction inc() because "Step counter." { state.n := state.n + 1 }\n',
+          src: 'canon 1.0\nfragment area ledger\naction inc() because "Step counter." { state.n := state.n + 1 }\n',
         },
       ];
       break;
@@ -78,7 +78,7 @@ export function liveAreaAssembly(shape: string): string {
       ];
       break;
     case 'orphan_fragment':
-      files = [{ file: 'specs/ledger/writes.canon', src: 'canon 0.8\nfragment area ledger\n' }];
+      files = [{ file: 'specs/ledger/writes.canon', src: 'canon 1.0\nfragment area ledger\n' }];
       break;
     default:
       return 'reject_e201';
@@ -89,22 +89,22 @@ export function liveAreaAssembly(shape: string): string {
 }
 
 export function liveCrossFileUse(shape: string): string {
-  const shared = { file: 'specs/shared.canon', src: 'canon 0.8\narea shared\nenum Color = red | blue\n' };
-  const primary = { file: 'specs/ledger.canon', src: 'canon 0.8\narea ledger\nuse shared::Color\n' };
+  const shared = { file: 'specs/shared.canon', src: 'canon 1.0\narea shared\nenum Color = red | blue\n' };
+  const primary = { file: 'specs/ledger.canon', src: 'canon 1.0\narea ledger\nuse shared::Color\n' };
   let files: { file: string; src: string }[];
   switch (shape) {
     case 'distinct_use':
       files = [
-        { file: 'specs/shared.canon', src: 'canon 0.8\narea shared\nenum Color = red | blue\nenum Size = sm | lg\n' },
+        { file: 'specs/shared.canon', src: 'canon 1.0\narea shared\nenum Color = red | blue\nenum Size = sm | lg\n' },
         primary,
-        { file: 'specs/ledger/part.canon', src: 'canon 0.8\nfragment area ledger\nuse shared::Size\n' },
+        { file: 'specs/ledger/part.canon', src: 'canon 1.0\nfragment area ledger\nuse shared::Size\n' },
       ];
       break;
     case 'same_file_dup':
-      files = [shared, { file: 'specs/ledger.canon', src: 'canon 0.8\narea ledger\nuse shared::Color\nuse shared::Color\n' }];
+      files = [shared, { file: 'specs/ledger.canon', src: 'canon 1.0\narea ledger\nuse shared::Color\nuse shared::Color\n' }];
       break;
     case 'different_file_same_area_dup':
-      files = [shared, primary, { file: 'specs/ledger/part.canon', src: 'canon 0.8\nfragment area ledger\nuse shared::Color\n' }];
+      files = [shared, primary, { file: 'specs/ledger/part.canon', src: 'canon 1.0\nfragment area ledger\nuse shared::Color\n' }];
       break;
     default:
       return 'reject_e202';
@@ -116,8 +116,8 @@ export function liveCrossFileUse(shape: string): string {
 
 export function liveDiagnosticFileProvenance(origin: string): string {
   const { inputs } = parseToInputs([
-    { file: 'specs/ledger.canon', src: 'canon 0.8\narea ledger\nrule bad_p() -> Int because "p" = "x"\n' },
-    { file: 'specs/ledger/writes.canon', src: 'canon 0.8\nfragment area ledger\nrule bad_f() -> Int because "f" = "x"\n' },
+    { file: 'specs/ledger.canon', src: 'canon 1.0\narea ledger\nrule bad_p() -> Int because "p" = "x"\n' },
+    { file: 'specs/ledger/writes.canon', src: 'canon 1.0\nfragment area ledger\nrule bad_f() -> Int because "f" = "x"\n' },
   ]);
   const res = checkProgram(inputs);
   if (origin === 'span_in_fragment') {
@@ -134,16 +134,16 @@ export function liveDiagnosticFileProvenance(origin: string): string {
 export function liveCrossAreaActionImport(inFragment: boolean, isActionOrEffect: boolean): string {
   const owner = {
     file: 'specs/ledger.canon',
-    src: 'canon 0.8\narea ledger\nstate { n: Int = 0 }\nrule cur() -> Int because "r" = 1\naction inc() because "w" { state.n := state.n + 1 }\n',
+    src: 'canon 1.0\narea ledger\nstate { n: Int = 0 }\nrule cur() -> Int because "r" = 1\naction inc() because "w" { state.n := state.n + 1 }\n',
   };
   const sym = isActionOrEffect ? 'inc' : 'cur';
   const consumerFiles = inFragment
     ? [
         owner,
-        { file: 'specs/undo.canon', src: 'canon 0.8\narea undo\n  reads ledger\n' },
-        { file: 'specs/undo/part.canon', src: `canon 0.8\nfragment area undo\nuse ledger::${sym}\n` },
+        { file: 'specs/undo.canon', src: 'canon 1.0\narea undo\n  reads ledger\n' },
+        { file: 'specs/undo/part.canon', src: `canon 1.0\nfragment area undo\nuse ledger::${sym}\n` },
       ]
-    : [owner, { file: 'specs/undo.canon', src: `canon 0.8\narea undo\n  reads ledger\nuse ledger::${sym}\n` }];
+    : [owner, { file: 'specs/undo.canon', src: `canon 1.0\narea undo\n  reads ledger\nuse ledger::${sym}\n` }];
   const { diags, inputs } = parseToInputs(consumerFiles);
   const res = checkProgram(inputs);
   return verdictFromDiags([...diags, ...res.diagnostics]);
@@ -182,20 +182,20 @@ export const liveSeedStability = createMemoProbe<string, string>((c: string): st
           'example "a_ex" because "Exercises alpha." { step zeta(1)\n step zeta(4)\n expect true }',
           'example "z_ex" because "Exercises zeta." { step zeta(2)\n step zeta(3)\n expect true }',
         ];
-    return ['canon 0.8', 'area seed_demo', ...atoms, ...ents, ...acts, ...queries, ...exs].join('\n');
+    return ['canon 1.0', 'area seed_demo', ...atoms, ...ents, ...acts, ...queries, ...exs].join('\n');
   };
 
   const singleA = mkSingle(false);
   const singleB = mkSingle(true);
   const fragInputs: { file: string; src: string }[] = [
-    { file: 'specs/seed_demo.canon', src: 'canon 0.8\narea seed_demo\n' },
+    { file: 'specs/seed_demo.canon', src: 'canon 1.0\narea seed_demo\n' },
     {
       file: 'specs/seed_demo/01_z.canon',
-      src: 'canon 0.8\nfragment area seed_demo\nentity Zebra bound 2 { v: Int }\naction zeta(x: Int) -> Int because "Zebra step." { return x + 1 }\nquery q_z() -> Int because "Query zeta value." { return 2 }\nexample "z_ex" because "Exercises zeta." { step zeta(2)\n step zeta(3)\n expect true }\n',
+      src: 'canon 1.0\nfragment area seed_demo\nentity Zebra bound 2 { v: Int }\naction zeta(x: Int) -> Int because "Zebra step." { return x + 1 }\nquery q_z() -> Int because "Query zeta value." { return 2 }\nexample "z_ex" because "Exercises zeta." { step zeta(2)\n step zeta(3)\n expect true }\n',
     },
     {
       file: 'specs/seed_demo/02_a.canon',
-      src: 'canon 0.8\nfragment area seed_demo\natom Beta { k: String }\natom Alpha { k: String }\nentity Ant bound 2 { v: Int }\naction alpha(a: Alpha) -> Int because "Alpha step." { return 1 }\nquery q_a() -> Int because "Query alpha value." { return 1 }\nexample "a_ex" because "Exercises alpha." { step zeta(1)\n step zeta(4)\n expect true }\n',
+      src: 'canon 1.0\nfragment area seed_demo\natom Beta { k: String }\natom Alpha { k: String }\nentity Ant bound 2 { v: Int }\naction alpha(a: Alpha) -> Int because "Alpha step." { return 1 }\nquery q_a() -> Int because "Query alpha value." { return 1 }\nexample "a_ex" because "Exercises alpha." { step zeta(1)\n step zeta(4)\n expect true }\n',
     },
   ];
 

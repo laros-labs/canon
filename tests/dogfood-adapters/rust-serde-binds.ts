@@ -15,7 +15,7 @@ export function liveRsIntVisitor(token: string, repr: RsIntRepr, memberExistsIfE
   return 'rs_wire_reject';
 }
 
-const NESTED_SPEC = `canon 0.9
+const NESTED_SPEC = `canon 1.0
 area nested_wire
   pub record Boxed {
     pairs: List<(Decimal(10, 2), Int)>,

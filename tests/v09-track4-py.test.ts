@@ -66,7 +66,7 @@ describe('v0.9 Track 4 Python general adapter factory', () => {
   test('unkeyed stateful area: driver-passing SpecAdapter protocol, fallible ! Err vs unwrapped infallible, hydrate+handles, teardown, replay_trace_twice', () => {
     const env = compileSpec({
       'wallet.canon': `
-canon 0.9
+canon 1.0
 area wallet
 
 enum Err = insufficient | bad_amount
@@ -273,7 +273,7 @@ print(json.dumps({"ok": True, "balance": rep["first_state"]["state"]["balance"]}
   test('keyed area with entities works via driver-passing step/project/handles', () => {
     const env = compileSpec({
       'inventory.canon': `
-canon 0.9
+canon 1.0
 area inventory
 
 entity Item bound 8 {
@@ -336,7 +336,7 @@ print(json.dumps({"ok": True}))
   test('ghost area requires ghost_witnesses and merges entity + state ghosts in project()', () => {
     const env = compileSpec({
       'ledger.canon': `
-canon 0.9
+canon 1.0
 area ledger
 
 entity Entry bound 8 {
@@ -448,7 +448,7 @@ describe('v0.9 Track 4 Python obligation report & witness cache parity', () => {
   test('honest classification: separates model_only vs adapter_observed, all 5 statuses, crash/unexecuted safety, no hollow cache writes', () => {
     const env = compileSpec({
       'orders.canon': `
-canon 0.9
+canon 1.0
 area orders
 
 state {

@@ -25,7 +25,7 @@ function compileAll(files: Record<string, string>) {
   return c.program;
 }
 
-const AUTH_SPEC = `canon 0.10
+const AUTH_SPEC = `canon 1.0
 
 area auth_area
 
@@ -40,7 +40,7 @@ pub rule can_read_tier(role: ViewerRole, tier: Int) -> Bool
   }
 `;
 
-const RECORDS_SPEC = `canon 0.10
+const RECORDS_SPEC = `canon 1.0
 
 area g8_records
 

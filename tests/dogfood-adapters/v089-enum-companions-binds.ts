@@ -38,7 +38,7 @@ function verifyInlineContract(
 }
 
 function checkMembersOrderAndSubsets(caseName: string): boolean {
-  const spec = `canon 0.8
+  const spec = `canon 1.0
 area prot
   codec with { enum_variants: { openai_chat: "openai-chat", anthropic_messages: "anthropic-messages", openai_embeddings: "openai-embeddings" } }
 pub enum Protocol = openai_chat | anthropic_messages | openai_embeddings
@@ -69,8 +69,8 @@ console.log('OK');`,
     return withTempDir(
       'subset-ws',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n[codegen.ts.enum_prefixes]\n"prot::Role" = "role_"\n`,
-        'specs/prot.canon': `canon 0.8\narea prot\n  codec with { enum_variants: { p_chat: "chat-v1", p_embed: "embed-v1" } }\npub enum Role = role_owner | role_member\n  subset AdminRole = role_owner\npub enum Prot = p_chat | p_embed\n  subset ChatProt = p_chat\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n[codegen.ts.enum_prefixes]\n"prot::Role" = "role_"\n`,
+        'specs/prot.canon': `canon 1.0\narea prot\n  codec with { enum_variants: { p_chat: "chat-v1", p_embed: "embed-v1" } }\npub enum Role = role_owner | role_member\n  subset AdminRole = role_owner\npub enum Prot = p_chat | p_embed\n  subset ChatProt = p_chat\n`,
         'src/verify.ts': `import { ROLE_MEMBERS, ADMIN_ROLE_MEMBERS, PROT_MEMBERS, CHAT_PROT_MEMBERS, type AdminRole, type ChatProt } from './gen/prot.types.canon.ts';
 const a: AdminRole = ADMIN_ROLE_MEMBERS[0];
 const c: ChatProt = CHAT_PROT_MEMBERS[0];
@@ -95,8 +95,8 @@ console.log('OK');\n`,
     return withTempDir(
       'prefix-strip',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\nenum_strip_prefix = true\n[codegen.ts.enum_prefixes]\n"cfg::ExplicitEnum" = "ex_"\n`,
-        'specs/cfg.canon': `canon 0.8\narea cfg\n  codec with { enum_variants: { v_a: "custom-a", v_b: "custom-b" } }\npub enum AutoEnum = auto_alpha | auto_beta\npub enum ExplicitEnum = ex_one | ex_two\npub enum VariantEnum = v_a | v_b\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\nenum_strip_prefix = true\n[codegen.ts.enum_prefixes]\n"cfg::ExplicitEnum" = "ex_"\n`,
+        'specs/cfg.canon': `canon 1.0\narea cfg\n  codec with { enum_variants: { v_a: "custom-a", v_b: "custom-b" } }\npub enum AutoEnum = auto_alpha | auto_beta\npub enum ExplicitEnum = ex_one | ex_two\npub enum VariantEnum = v_a | v_b\n`,
         'src/verify.ts': `import { AUTO_ENUM_MEMBERS, EXPLICIT_ENUM_MEMBERS, VARIANT_ENUM_MEMBERS } from './gen/cfg.types.canon.ts';
 if (AUTO_ENUM_MEMBERS.join(',') !== 'alpha,beta') throw new Error('auto');
 if (EXPLICIT_ENUM_MEMBERS.join(',') !== 'one,two') throw new Error('explicit');
@@ -118,7 +118,7 @@ console.log('OK');\n`,
   // members_zod_enum_compatible_and_frozen
   return verifyInlineContract(
     'zod-frozen',
-    `canon 0.8\narea auth\n  codec with { enum_variants: { openai_chat: "openai-chat", anthropic_messages: "anthropic-messages", openai_embeddings: "openai-embeddings" } }\npub enum Protocol = openai_chat | anthropic_messages | openai_embeddings\npub lattice PrivacyTier = open < private < secret\n`,
+    `canon 1.0\narea auth\n  codec with { enum_variants: { openai_chat: "openai-chat", anthropic_messages: "anthropic-messages", openai_embeddings: "openai-embeddings" } }\npub enum Protocol = openai_chat | anthropic_messages | openai_embeddings\npub lattice PrivacyTier = open < private < secret\n`,
     'auth',
     `import { PROTOCOL_MEMBERS, PRIVACY_TIER_ORDINAL, type Protocol } from './contract.canon.ts';
 function zEnum<U extends string, T extends Readonly<[U, ...U[]]>>(v: T): T[number] { return v[0]; }
@@ -141,7 +141,7 @@ function checkLattices(withWireMap: boolean): boolean {
   const codecHeader = withWireMap
     ? '  codec with { enum_variants: { bot: "tier-0", left: "tier-a", top_node: "tier-max", right: "tier-b", open: "lvl-open", priv: "lvl-priv", sec: "lvl-sec" } }\n'
     : '';
-  const spec = `canon 0.8
+  const spec = `canon 1.0
 area lat
 ${codecHeader}pub lattice Diamond {
   bot < left < top_node,
@@ -205,8 +205,8 @@ function checkModesAndVisibility(caseName: string): boolean {
       const ok = withTempDir(
         `mode-${runtimeMode}`,
         {
-          'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "${runtimeMode}"\nfile_suffix = ".custom.ts"\n${splitLine}function_case = "camel"\nexports = "pub_only"\n`,
-          'specs/m.canon': `canon 0.8\narea m\npub enum Kind = k_a | k_b\npub lattice Lvl = low < high\n`,
+          'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "${runtimeMode}"\nfile_suffix = ".custom.ts"\n${splitLine}function_case = "camel"\nexports = "pub_only"\n`,
+          'specs/m.canon': `canon 1.0\narea m\npub enum Kind = k_a | k_b\npub lattice Lvl = low < high\n`,
           'src/verify.ts':
             runtimeMode === 'shared'
               ? `import { KIND_MEMBERS, LVL_MEMBERS, joinLvl } from './gen/m.types.custom.ts';\nif (KIND_MEMBERS.length !== 2 || LVL_MEMBERS.length !== 2 || joinLvl('low', 'high') !== 'high') throw new Error('bad'); console.log('OK');\n`
@@ -231,8 +231,8 @@ function checkModesAndVisibility(caseName: string): boolean {
     return withTempDir(
       'pub-vis',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
-        'specs/vis.canon': `canon 0.8\narea vis\nenum HiddenEnum = h_a | h_b\nenum TransitiveEnum = t_a | t_b\npub enum PublicEnum = p_a | p_b\npub lattice PublicLat = low < high\npub rule use_trans(x: TransitiveEnum) -> Bool because "Exposes transitive enum." = x == t_a\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
+        'specs/vis.canon': `canon 1.0\narea vis\nenum HiddenEnum = h_a | h_b\nenum TransitiveEnum = t_a | t_b\npub enum PublicEnum = p_a | p_b\npub lattice PublicLat = low < high\npub rule use_trans(x: TransitiveEnum) -> Bool because "Exposes transitive enum." = x == t_a\n`,
       },
       dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
@@ -246,9 +246,9 @@ function checkModesAndVisibility(caseName: string): boolean {
     );
   }
   // companions_imported_types_and_fragments
-  const ownerSpec = `canon 0.8\narea shared_defs\npub lattice SecLevel { bot < l1 < top_l, bot < l2 < top_l }\n`;
-  const ownerFrag = `canon 0.8\nfragment area shared_defs\npub enum Color = red | blue\n  subset Primary = red\n`;
-  const userSpec = `canon 0.8\narea consumer\nuse shared_defs::{ SecLevel, Color }\npub enum LocalTag = tag_a | tag_b\npub rule allow_lvl(s: SecLevel, c: Color) -> Bool because "Uses imported lattice and enum." = s >= l1 and c in Primary\n`;
+  const ownerSpec = `canon 1.0\narea shared_defs\npub lattice SecLevel { bot < l1 < top_l, bot < l2 < top_l }\n`;
+  const ownerFrag = `canon 1.0\nfragment area shared_defs\npub enum Color = red | blue\n  subset Primary = red\n`;
+  const userSpec = `canon 1.0\narea consumer\nuse shared_defs::{ SecLevel, Color }\npub enum LocalTag = tag_a | tag_b\npub rule allow_lvl(s: SecLevel, c: Color) -> Bool because "Uses imported lattice and enum." = s >= l1 and c in Primary\n`;
   const monoOk = verifyInlineContract(
     'imp-mono',
     userSpec,
@@ -269,7 +269,7 @@ console.log('OK');`,
   return withTempDir(
     'imp-split',
     {
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
       'specs/shared_defs.canon': ownerSpec,
       'specs/shared_defs_frag.canon': ownerFrag,
       'specs/consumer.canon': userSpec,
@@ -302,7 +302,7 @@ console.log('OK');\n`,
 
 function checkEdgeCases(caseName: string): boolean {
   if (caseName === 'companion_name_collisions_resolved') {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area col
   codec with { enum_variants: { proto_rung: "__proto__", def_rung: "default" } }
 pub enum HTTPMode = h_fast | h_safe
@@ -331,8 +331,8 @@ console.log('OK');`,
     return withTempDir(
       'dts-clean',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
-        'specs/clean.canon': `canon 0.8\narea clean\npub enum Mode = fast | safe\n  subset FastMode = fast\npub lattice Tier { b < l < t, b < r < t }\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\n`,
+        'specs/clean.canon': `canon 1.0\narea clean\npub enum Mode = fast | safe\n  subset FastMode = fast\npub lattice Tier { b < l < t, b < r < t }\n`,
       },
       dir => {
         const cg = runCanonCli(dir, ['codegen', '--target', 'ts', '--features', 'app']);
@@ -351,9 +351,9 @@ console.log('OK');`,
     const cleanOk = withTempDir(
       'unused-pub-clean',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
-        'specs/used_mod.canon': `canon 0.8\narea used_mod\npub enum E = e1 | e2\n  subset S = e1\npub lattice L = l1 < l2\npub rule r(x: E) -> Bool because "Used rule." = x in S\n`,
-        'specs/only_types.canon': `canon 0.8\narea only_types\npub enum OnlyEnum = oe1 | oe2\npub lattice OnlyLat = ol1 < ol2\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
+        'specs/used_mod.canon': `canon 1.0\narea used_mod\npub enum E = e1 | e2\n  subset S = e1\npub lattice L = l1 < l2\npub rule r(x: E) -> Bool because "Used rule." = x in S\n`,
+        'specs/only_types.canon': `canon 1.0\narea only_types\npub enum OnlyEnum = oe1 | oe2\npub lattice OnlyLat = ol1 < ol2\n`,
         'src/app.ts': `import { joinL, type E } from './gen/used_mod.types.canon.ts';\nimport { r } from './gen/used_mod.rules.canon.ts';\nimport { ONLY_ENUM_MEMBERS, type OnlyLat } from './gen/only_types.types.canon.ts';\nexport function run(x: E, l: OnlyLat): boolean { return r(x) && joinL('l1', 'l2') === 'l2' && ONLY_ENUM_MEMBERS.length === 2 && l !== 'ol1'; }\n`,
       },
       dir => {
@@ -371,8 +371,8 @@ console.log('OK');`,
     return withTempDir(
       'unused-pub-dead-type',
       {
-        'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
-        'specs/dead_types.canon': `canon 0.8\narea dead_types\npub enum DeadEnum = de1 | de2\npub lattice UsedLat = ul1 < ul2\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[codegen.ts]\nfeatures = [\"app\"]\nout_dir = "src/gen"\nruntime = "shared"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nfunction_case = "camel"\nexports = "pub_only"\ncaller_roots = ["src"]\nunused_pub = "error"\n`,
+        'specs/dead_types.canon': `canon 1.0\narea dead_types\npub enum DeadEnum = de1 | de2\npub lattice UsedLat = ul1 < ul2\n`,
         'src/app.ts': `import { leqUsedLat } from './gen/dead_types.types.canon.ts';\nexport const ok = leqUsedLat('ul1', 'ul2');\n`,
       },
       dir => {
@@ -393,7 +393,7 @@ console.log('OK');`,
     );
   }
   // decoder_reuses_public_members
-  const spec = `canon 0.8\narea dec\npub enum Mode = mode_fast | mode_safe | mode_off\n`;
+  const spec = `canon 1.0\narea dec\npub enum Mode = mode_fast | mode_safe | mode_off\n`;
   return verifyInlineContract(
     'decoder-reuse',
     spec,

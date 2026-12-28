@@ -308,7 +308,7 @@ export function compileWithStrictTsc(dir: string, files: readonly string[]): voi
 
 describe('Canon 0.9 Track 1 — ts-app named & untagged unions', () => {
   test('decodes tagged named-field union with strip_prefix, field_case, option modes, and defaults', async () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area orders
 
 enum Scope = scope_local | scope_global
@@ -357,7 +357,7 @@ rule dummy() -> Int because "Keep area valid." = 1
   });
 
   test('decodes untagged_exclusive unions with strict extra keys, strip, passthrough, unit, 1-tuple, k-tuple, and defaults', async () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area sel
 
 enum Scope = local | global
@@ -449,7 +449,7 @@ rule dummy() -> Int because "Keep area valid." = 1
   });
 
   test('dispatches D5 named-field variants and refined_alias 1-tuples without mis-dispatch in ts-app and ts-zod', async () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area d5test
 
 pub enum KA = k_a
@@ -564,7 +564,7 @@ rule check_sign(x: SignVal) -> Int because "Returns signed tag." = match x {
 });
 
 describe('Canon 0.9 Track 1 — ts-zod (Zod 4) emitter A × B matrix', () => {
-  const matrixSpec = `canon 0.9
+  const matrixSpec = `canon 1.0
 area billing
 
 pub enum Status = status_open | status_paid | status_void
@@ -712,7 +712,7 @@ rule dummy() -> Int because "Keep area valid." = 1
   });
 
   test('pub_only keeps non-pub helpers unexported and compiles cleanly with tsc --strict --declaration', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area pub_test
 
 record Helper {

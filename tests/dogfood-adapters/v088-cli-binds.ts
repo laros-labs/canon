@@ -12,7 +12,7 @@ function toTargetString(v: string): string {
 }
 
 export const liveBoundaryCacheInvalidation = createMemoProbe((mutation: string): string => {
-  const baseCfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n');
+  const baseCfg = parseCanonConfig('[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n');
   const buildKey = (specFile: string, areaBody: string, tsconfigText: string): string =>
     withTempWorkspace('cache-probe', { 'tsconfig.json': tsconfigText }, ws => {
       const parsed = parse(areaBody, specFile);
@@ -20,7 +20,7 @@ export const liveBoundaryCacheInvalidation = createMemoProbe((mutation: string):
       return computeTargetBoundariesCacheKey('typescript', baseCfg, ws, [], prog);
     });
 
-  const baseSpec = `canon 0.8
+  const baseSpec = `canon 1.0
 area item
   binds schema Payload = "../src/p.ts"::Payload
 record Payload { user_id: Int }
@@ -51,8 +51,8 @@ export const liveHygieneCacheCaseNorm = (() => {
   return (a: string, b: string): string => {
     const k = `${a}|${b}`;
     if (cache.has(k)) return cache.get(k)!;
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n');
-    const p = parse('canon 0.8\narea h\n  owns code "src/"\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/h.canon');
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n');
+    const p = parse('canon 1.0\narea h\n  owns code "src/"\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/h.canon');
     const prog = checkProgram([{ file: 'specs/h.canon', ast: p.ast! }]).program;
     const k1 = computeTargetHygieneCacheKey(toTargetString(a), cfg, [], prog);
     const k2 = computeTargetHygieneCacheKey(toTargetString(b), cfg, [], prog);

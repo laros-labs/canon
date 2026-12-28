@@ -72,7 +72,7 @@ export function liveT4F11CheckDisjoint(a: string, b: string): string {
     const codecBody = variantsCodec
       ? `union_style: "untagged_exclusive", variants: { ${variantsCodec} }`
       : `union_style: "untagged_exclusive"`;
-    const src = `canon 0.9\narea f11_${a}_${b}\ntype U = | a { value: ${sa.type} } | b { value: ${sb.type} }\n  codec with { ${codecBody} }`;
+    const src = `canon 1.0\narea f11_${a}_${b}\ntype U = | a { value: ${sa.type} } | b { value: ${sb.type} }\n  codec with { ${codecBody} }`;
     const res = checkInlineSpec(src, `f11_${a}_${b}.canon`);
     if (res.errors.some(d => d.code === 'E312')) return 'wso_overlap_e312';
     return 'wso_disjoint';
@@ -84,7 +84,7 @@ export function liveT4F11NestedOverrideE312(ownerIsStr: boolean, hasOverride: bo
     const ownerMode = ownerIsStr ? 'iso_string' : 'epoch_ms';
     const varMode = varIsStr ? 'iso_string' : 'epoch_ms';
     const varClause = hasOverride ? `, variants: { ts: { temporal: "${varMode}" } }` : '';
-    const src = `canon 0.9\narea f11_ov\ntype U = | ts { value: Timestamp } | s { value: String }\n  codec with { union_style: "untagged_exclusive", temporal: "${ownerMode}"${varClause} }`;
+    const src = `canon 1.0\narea f11_ov\ntype U = | ts { value: Timestamp } | s { value: String }\n  codec with { union_style: "untagged_exclusive", temporal: "${ownerMode}"${varClause} }`;
     const res = checkInlineSpec(src, 'f11_ov.canon');
     const e312 = res.errors.find(d => d.code === 'E312');
     // When effective Timestamp mode is iso_string, it overlaps String -> E312 at the declaring span (line 3).
@@ -101,7 +101,7 @@ export function liveT4F12CheckPositional(hasNamed: boolean, collides: boolean): 
     const vCodec = hasNamed
       ? `tag_field: "kind", variants: { price: { tag: "price", fields: ["${collides ? 'kind' : 'amount'}"] } }`
       : `tag_field: "kind"`;
-    const src = `canon 0.9\narea f12_c\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { ${vCodec} }`;
+    const src = `canon 1.0\narea f12_c\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { ${vCodec} }`;
     const res = checkInlineSpec(src, 'f12_c.canon');
     return res.errors.some(d => d.code === 'E315') ? 'pos_verdict_e315' : 'pos_verdict_ok';
   });
@@ -148,26 +148,26 @@ export function liveT4F15CoreDefaultOk(c: string): boolean {
   return cached(`f15_core:${c}`, () => {
     const cases: Record<string, { src: string; expectErr?: boolean; expectVal?: (v: CanonValue | undefined) => boolean }> = {
       cdc_len_str: {
-        src: `canon 0.9\narea f15c\npub type U = | item { v: Int = len("abc") }`,
+        src: `canon 1.0\narea f15c\npub type U = | item { v: Int = len("abc") }`,
         expectVal: v => v?.kind === 'int' && v.value === 3n,
       },
       cdc_arith: {
-        src: `canon 0.9\narea f15c\npub type U = | item { v: Int = (2 + 3) * 4 }`,
+        src: `canon 1.0\narea f15c\npub type U = | item { v: Int = (2 + 3) * 4 }`,
         expectVal: v => v?.kind === 'int' && v.value === 20n,
       },
       cdc_bool_short_circuit: {
-        src: `canon 0.9\narea f15c\npub type U = | item { v: Bool = false and (1 div 0 == 0) }`,
+        src: `canon 1.0\narea f15c\npub type U = | item { v: Bool = false and (1 div 0 == 0) }`,
         expectVal: v => v?.kind === 'bool' && v.value === false,
       },
       cdc_neg_decimal: {
-        src: `canon 0.9\narea f15c\npub type U = | item { v: Decimal(10, 2) = -1.50 }`,
+        src: `canon 1.0\narea f15c\npub type U = | item { v: Decimal(10, 2) = -1.50 }`,
         expectVal: v => v?.kind === 'decimal' && v.mantissa === -150n && v.scale === 2,
       },
       cdc_explicit_null_vs_absent: {
-        src: `canon 0.9\narea f15c\npub type U = | item { v: Option<Int> = some(7) }`,
+        src: `canon 1.0\narea f15c\npub type U = | item { v: Option<Int> = some(7) }`,
         expectVal: v => v?.kind === 'option' && v.value?.kind === 'int' && v.value.value === 7n,
       },
-      cdc_non_closed_ref: { src: `canon 0.9\narea f15c\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, expectErr: true },
+      cdc_non_closed_ref: { src: `canon 1.0\narea f15c\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, expectErr: true },
     };
     const spec = cases[c];
     if (spec === undefined) throw new Error(`Unknown CoreDefaultCase: ${c}`);
@@ -195,7 +195,7 @@ export function liveT4F16CoreIntervalStrategy(kind: string): string {
     const m = map[kind];
     if (m === undefined) throw new Error(`Unknown IntervalOrderKind: ${kind}`);
     const { area, program } = compileInline(
-      `canon 0.9\narea f16c\npub record W { span: Interval<${m.elem}> }\n  ${m.codec}`,
+      `canon 1.0\narea f16c\npub record W { span: Interval<${m.elem}> }\n  ${m.codec}`,
       `f16_${kind}.canon`,
     );
     const plan = resolveWirePlan(area, program, m.manifest);
@@ -210,7 +210,7 @@ export function liveT4TsF12PositionalOk(hasNamed: boolean, collides: boolean): b
     const vCodec = hasNamed
       ? `tag_field: "kind", variants: { price: { tag: "price", fields: ["${collides ? 'kind' : 'amount'}"] } }`
       : `tag_field: "kind"`;
-    const src = `canon 0.9\narea f12_ts\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { ${vCodec} }`;
+    const src = `canon 1.0\narea f12_ts\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { ${vCodec} }`;
     if (hasNamed && collides) {
       const res = checkInlineSpec(src, 'f12_ts.canon');
       return !res.errors.some(d => d.code === 'E315');
@@ -242,7 +242,7 @@ export function liveT4TsF13NestedOk(nt: string): boolean {
     };
     const s = specs[nt];
     if (s === undefined) throw new Error(`Unknown TsNestedWireType: ${nt}`);
-    const { area, program } = compileInline(`canon 0.9\narea f13_ts\npub record Box { v: ${s.type} }`, `f13_${nt}.canon`);
+    const { area, program } = compileInline(`canon 1.0\narea f13_ts\npub record Box { v: ${s.type} }`, `f13_${nt}.canon`);
     const code = generateTsZodCode({ area, program });
     const run = runTsGeneratedModule(
       { 'f13_ts.zod.canon.ts': code },
@@ -268,7 +268,7 @@ function runMapDupTs(k: string): boolean {
           : k === 'tmk_dup_same_val' || k === 'cmk_dup_same_val'
             ? '[["a", 1], ["a", 1]]'
             : '[["a", 1], ["a", 2]]';
-    const { area, program } = compileInline(`canon 0.9\narea f14_ts\npub record H { m: Map<${kType}, Int> }${codec}`, `f14_${k}.canon`);
+    const { area, program } = compileInline(`canon 1.0\narea f14_ts\npub record H { m: Map<${kType}, Int> }${codec}`, `f14_${k}.canon`);
     const zCode = generateTsZodCode({ area, program });
     const aCode = generateTsAppCode(area, program);
     const zr = runTsGeneratedModule(
@@ -305,7 +305,7 @@ export function liveT4TsF15DefaultOk(c: string): boolean {
   return cached(`ts_f15:${c}`, () => {
     const norm = c === 'cdc_non_closed_ref' ? 'tdm_non_closed_diag' : c.startsWith('cdc_') ? `tdm_${c.slice(4)}` : c;
     if (norm === 'tdm_non_closed_diag') {
-      const res = checkInlineSpec(`canon 0.9\narea f15_ts\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, 'f15_nc.canon');
+      const res = checkInlineSpec(`canon 1.0\narea f15_ts\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`, 'f15_nc.canon');
       return res.errors.some(d => d.code === 'E212');
     }
     const defs: Record<string, { decl: string; input: string; check: string }> = {
@@ -317,7 +317,7 @@ export function liveT4TsF15DefaultOk(c: string): boolean {
     };
     const d = defs[norm];
     if (d === undefined) throw new Error(`Unknown TsDefaultMatCase: ${c}`);
-    const { area, program } = compileInline(`canon 0.9\narea f15_ts\npub type U = | item { ${d.decl} }`, `f15_${c}.canon`);
+    const { area, program } = compileInline(`canon 1.0\narea f15_ts\npub type U = | item { ${d.decl} }`, `f15_${c}.canon`);
     const zCode = generateTsZodCode({ area, program });
     const aCode = generateTsAppCode(area, program);
     const zr = runTsGeneratedModule(
@@ -349,7 +349,7 @@ export function liveT4TsF16IntervalOk(c: string): boolean {
     const codec: CodecOptions = isBytes ? { wire: 'bytes' } : { temporal: 'iso_string' };
     const codecSrc = isBytes ? 'wire: "bytes"' : 'temporal: "iso_string"';
     const { area, program } = compileInline(
-      `canon 0.9\narea f16_ts\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`,
+      `canon 1.0\narea f16_ts\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`,
       `f16_${c}.canon`,
     );
     const aCode = generateTsAppCode(area, program, codec);
@@ -407,7 +407,7 @@ export function liveT4PyF14MapDupOk(k: string): boolean {
           : k === 'cmk_dup_same_val'
             ? '[["a", 1], ["a", 1]]'
             : '[["a", 1], ["a", 2]]';
-    const { area, program } = compileInline(`canon 0.9\narea f14_py\npub record H { m: Map<${kType}, Int> }${codec}`, `f14_${k}.canon`);
+    const { area, program } = compileInline(`canon 1.0\narea f14_py\npub record H { m: Map<${kType}, Int> }${codec}`, `f14_${k}.canon`);
     const pCode = generatePythonPydanticCode({ area, program });
     const aCode = generatePythonAppCode({ area, program });
     const pr = runPyGeneratedModule(
@@ -436,7 +436,7 @@ export function liveT4PyF15DefaultOk(c: string): boolean {
   return cached(`py_f15:${c}`, () => {
     if (c === 'cdc_non_closed_ref') {
       const res = checkInlineSpec(
-        `canon 0.9\narea f15_py\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`,
+        `canon 1.0\narea f15_py\nstate { s: Int = 1 }\npub type U = | item { v: Int = state.s }`,
         'f15_pnc.canon',
       );
       return res.errors.some(d => d.code === 'E212');
@@ -450,7 +450,7 @@ export function liveT4PyF15DefaultOk(c: string): boolean {
     };
     const d = defs[c];
     if (d === undefined) throw new Error(`Unknown CoreDefaultCase: ${c}`);
-    const { area, program } = compileInline(`canon 0.9\narea f15_py\npub type U = | item { ${d.decl} }`, `f15_${c}.canon`);
+    const { area, program } = compileInline(`canon 1.0\narea f15_py\npub type U = | item { ${d.decl} }`, `f15_${c}.canon`);
     const pCode = generatePythonPydanticCode({ area, program });
     const aCode = generatePythonAppCode({ area, program });
     const pr = runPyGeneratedModule(
@@ -481,7 +481,7 @@ export function liveT4PyF16IntervalOk(c: string): boolean {
     const codec: CodecOptions = isBytes ? { wire: 'bytes' } : { temporal: 'iso_string' };
     const codecSrc = isBytes ? 'wire: "bytes"' : 'temporal: "iso_string"';
     const { area, program } = compileInline(
-      `canon 0.9\narea f16_py\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`,
+      `canon 1.0\narea f16_py\npub record W { span: Interval<${elem}> }\n  codec with { ${codecSrc} }`,
       `f16_${c}.canon`,
     );
     const aCode = generatePythonAppCode({ area, program, options: { codec } });

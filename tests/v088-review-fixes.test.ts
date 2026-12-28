@@ -53,8 +53,8 @@ function cli(cwd: string, args: string[], input?: string, extraEnv?: Record<stri
 describe('Canon 0.8.8 Opus review fixes', () => {
   test('task abort validates task file + hook blocks abort and init --force unless unlocked; --blind-spec-reads requires --phase spec', () => {
     const ws = makeWs('task-lock', {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
-      'specs/core.canon': 'canon 0.8\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Identity." = x\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n\n[hook]\nblind_spec_reads = true\n',
+      'specs/core.canon': 'canon 1.0\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Identity." = x\n',
       'src/core/x.ts': 'export const id = (x: number) => x;\n',
     });
     const badBlind = cli(ws, ['task', 'init', 'feature', 'Add rule', '--area', 'core', '--blind-spec-reads']);
@@ -110,10 +110,10 @@ describe('Canon 0.8.8 Opus review fixes', () => {
 
   test('canon check --jobs 2 emits resolver E201 diagnostics once (not 1 + N times)', () => {
     const ws = makeWs('jobs-e201', {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n',
-      'specs/a.canon': 'canon 0.8\narea a\nuse missing_area::ghost\nrule r(x: Int) -> Int because "r." = x\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n',
+      'specs/a.canon': 'canon 1.0\narea a\nuse missing_area::ghost\nrule r(x: Int) -> Int because "r." = x\n',
       'specs/b.canon':
-        'canon 0.8\narea b\nstate { n: Int = 0 }\naction inc() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n',
+        'canon 1.0\narea b\nstate { n: Int = 0 }\naction inc() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n',
     });
     const j1 = cli(ws, ['check', '--json', '--jobs', '1', '--no-cache']);
     const j2 = cli(ws, ['check', '--json', '--jobs', '2', '--no-cache']);
@@ -126,9 +126,9 @@ describe('Canon 0.8.8 Opus review fixes', () => {
   });
 
   test('boundary cache invalidates on codec options + default tsconfig.json; hygiene cache normalizes target case', () => {
-    const baseCfg = parseCanonConfig('[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n');
+    const baseCfg = parseCanonConfig('[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n');
     const mkProg = (codecClause: string) => {
-      const s = `canon 0.8\narea item\n  ${codecClause}\nrecord Payload { user_id: Int }\n`;
+      const s = `canon 1.0\narea item\n  ${codecClause}\nrecord Payload { user_id: Int }\n`;
       const p = parse(s, 'specs/item.canon');
       expect(p.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
       return checkProgram([{ file: 'specs/item.canon', ast: p.ast! }]).program;
@@ -165,7 +165,7 @@ describe('Canon 0.8.8 Opus review fixes', () => {
   });
 
   test('create ... when x != none supports Option field passthrough, unwrap_or, match x, and runs generated TS oracle', async () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 
 area tree
 
@@ -245,9 +245,9 @@ example "some and none execution" because "Both p != none and p == none branches
   });
 
   test('witness traces keep empty pools, initialState on createInitialState throw, TS diamond %INIT%, and alias diamond replay', async () => {
-    const leafSpec = `canon 0.8\narea leaf\nentity Box bound 2 { v: Int }\naction make_box() -> Box because "Create box." { let b = create Box { v: 1 }\n return b }\n`;
-    const midSpec = `canon 0.8\narea mid\n  reads leaf\nstate { tag: Int = 0 }\n`;
-    const topSpec = `canon 0.8\narea top\n  reads leaf, mid\nstate { n: Int = 0 }\naction bump() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n`;
+    const leafSpec = `canon 1.0\narea leaf\nentity Box bound 2 { v: Int }\naction make_box() -> Box because "Create box." { let b = create Box { v: 1 }\n return b }\n`;
+    const midSpec = `canon 1.0\narea mid\n  reads leaf\nstate { tag: Int = 0 }\n`;
+    const topSpec = `canon 1.0\narea top\n  reads leaf, mid\nstate { n: Int = 0 }\naction bump() -> Int because "Inc." { state.n := state.n + 1\n return next(state.n) }\n`;
     const parsed = [
       { file: 'specs/leaf.canon', ast: parse(leafSpec, 'specs/leaf.canon').ast! },
       { file: 'specs/mid.canon', ast: parse(midSpec, 'specs/mid.canon').ast! },
@@ -322,7 +322,7 @@ example "some and none execution" because "Both p != none and p == none branches
   });
 
   test('Python witness replay decodes complex record/option args & fragment reachable law keeps fragment provenance', async () => {
-    const primary = `canon 0.8
+    const primary = `canon 1.0
 area py_frag
   binds adapter mem for python = "../adapter.py"::adapter
 
@@ -337,7 +337,7 @@ action add_req(req: Req) -> Int because "Add qty."
   return next(state.total)
 }
 `;
-    const frag = `canon 0.8
+    const frag = `canon 1.0
 fragment area py_frag
 
 law always_small [reachable] because "Must stay small."
@@ -345,7 +345,7 @@ law always_small [reachable] because "Must stay small."
   state.total >= 0
 }
 `;
-    const failFrag = `canon 0.8
+    const failFrag = `canon 1.0
 fragment area py_frag
 
 law fail_now [reachable] because "Fails when total >= 1."
@@ -364,7 +364,7 @@ adapter = {"name": "mem", "init": _init, "step": _step}
 `,
     });
     const cfg = parseCanonConfig(
-      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\nfc_seed = 11\n',
+      '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "python"\n[verification]\nfc_runs = 5\nfc_max_steps = 4\nfc_seed = 11\n',
     );
     const p1 = parse(primary, 'specs/py_frag.canon').ast!;
     const p2 = parse(frag, 'specs/py_frag_laws.canon').ast!;

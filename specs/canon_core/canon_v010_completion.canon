@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 fragment area canon_core
 
@@ -100,7 +100,7 @@ pub grid reserved_config_key_verdict(key: ReservedConfigKey, explicitly_authored
   | key_project_locales, key_python_test_runner, key_verification_alloy, key_verification_z3_timeout_ms | true                | => config_key_warn_w538 |
 }
 
-example "canon 0.10.0 core completion decision policies"
+example "canon 1.0.0 core completion decision policies"
   because "Verify const, Bytes encoding, entity mixin spread, view partition and taint, and reserved config key W538 policies."
 {
   expect classify_const_decl(true, false, true) == const_ok

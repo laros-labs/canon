@@ -15,7 +15,7 @@ export function evalTsRunnerPart3(c: string): boolean | undefined {
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 20\nfc_max_steps = 8\n',
-          'specs/tenancy.canon': `canon 0.8
+          'specs/tenancy.canon': `canon 1.0
 area tenancy
 entity Account bound 2 { var active: Bool }
 entity Tenant bound 2 { var account: Account }
@@ -49,7 +49,7 @@ example "setup" because "4-step." {
   expect v.is_secret and tok.enabled
 }
 `,
-          'specs/egress.canon': `canon 0.8
+          'specs/egress.canon': `canon 1.0
 area egress
   reads tenancy
 use tenancy::{ Vault, AgentToken }
@@ -100,7 +100,7 @@ console.log(JSON.stringify({ ok: secretHits > 0 && tokenHits > 0 }));`,
     }
 
     case 'statement_hole_draft_vs_strict_cli': {
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area billing
 state { active: Bool = true }
 action process_charge(rare_edge: Bool) because "Open hole." {
@@ -146,7 +146,7 @@ example "rare" because "Hole." {
     }
 
     case 'map_comprehension_bulk_update': {
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area access
 state { roles: Map<(String, String), String> = map_of([]) }
 invariant valid_roles because "OK." { count(map_of([k -> "viewer" for k in keys(state.roles) where k.0 != ""])) >= 0 }
@@ -191,7 +191,7 @@ example "bulk" because "Verifies." {
     case 'deterministic_seed_default_and_override': {
       const makeCfg = (extra = '') =>
         `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 12\nfc_max_steps = 5\n${extra}`;
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area counter
   binds adapter counter_live = "../src/counter.ts"::counterAdapter
 type SmallDelta = Int where self >= 1 and self <= 50
@@ -257,7 +257,7 @@ export const counterAdapter = {
     }
 
     case 'twin_adapter_match_and_divergent_e506': {
-      const vaultSpec = `canon 0.8
+      const vaultSpec = `canon 1.0
 area twin_vault
   binds adapter mem_a = "./adapters.ts"::memAdapter
   binds adapter db_a = "./adapters.ts"::dbAdapter

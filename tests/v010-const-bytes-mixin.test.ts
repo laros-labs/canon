@@ -29,7 +29,7 @@ function checkSpecs(files: Record<string, string>) {
 
 describe('Canon 0.10.0 [pub] const, Bytes, and mixin/entity spreads', () => {
   test('[pub] const supports cross-area DAGs, rejects cycles/non-const (E231) and refined violations (E205), and emits to TS/Python/Rust', () => {
-    const baseSpec = `canon 0.10
+    const baseSpec = `canon 1.0
 
 area base_cfg
 
@@ -38,7 +38,7 @@ pub const HEADER_MAGIC: Bytes = bytes_hex("deadbeef")
 pub const ALLOWED_TAGS: List<String> = ["v1", "v2"]
 pub const ENABLED: Bool = true
 `;
-    const appSpec = `canon 0.10
+    const appSpec = `canon 1.0
 
 area app_cfg
 
@@ -61,25 +61,25 @@ pub rule magic_len() -> Int
 
     // E231 cycle
     const cyc = checkSpecs({
-      'c.canon': `canon 0.10\narea c\npub const A: Int = B + 1\npub const B: Int = A + 1\n`,
+      'c.canon': `canon 1.0\narea c\npub const A: Int = B + 1\npub const B: Int = A + 1\n`,
     });
     expect(cyc.diags.some(d => d.code === 'E231')).toBe(true);
 
     // E231 non-const initializer
     const nonConst = checkSpecs({
-      'nc.canon': `canon 0.10\narea nc\nrule f(x: Int) -> Int\n  because "helper"\n  = x + 1\npub const A: Int = f(1)\n`,
+      'nc.canon': `canon 1.0\narea nc\nrule f(x: Int) -> Int\n  because "helper"\n  = x + 1\npub const A: Int = f(1)\n`,
     });
     expect(nonConst.diags.some(d => d.code === 'E231')).toBe(true);
 
     // E205 refined where failure
     const badRef = checkSpecs({
-      'br.canon': `canon 0.10\narea br\ntype Pos = Int(min: 1, max: 10)\npub const A: Pos = 99\n`,
+      'br.canon': `canon 1.0\narea br\ntype Pos = Int(min: 1, max: 10)\npub const A: Pos = 99\n`,
     });
     expect(badRef.diags.some(d => d.code === 'E205')).toBe(true);
 
     // E205 invalid bytes_hex literal
     const badHex = checkSpecs({
-      'bh.canon': `canon 0.10\narea bh\npub const H: Bytes = bytes_hex("zzzz")\n`,
+      'bh.canon': `canon 1.0\narea bh\npub const H: Bytes = bytes_hex("zzzz")\n`,
     });
     expect(badHex.diags.some(d => d.code === 'E205' || d.code === 'E231')).toBe(true);
 
@@ -114,7 +114,7 @@ pub rule magic_len() -> Int
   });
 
   test('Bytes unsigned ordering, Set/Map keys, 4 codec encodings (base64/base64url/hex/raw), and 4-target differential parity', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 
 area bytes_demo
 
@@ -199,7 +199,7 @@ fn main() {
   });
 
   test('mixin & entity ...Mixin supports static/var/ghost/defaults, nested spreads, ...PureRecord, index/unique, and E420/E331-E333', () => {
-    const validSpec = `canon 0.10
+    const validSpec = `canon 1.0
 
 area mix_demo
 
@@ -231,24 +231,24 @@ entity Order {
     expect(ok.diags.filter(d => d.severity === 'error')).toEqual([]);
 
     // E420 primary key inside mixin
-    const pk = checkSpecs({ 'e420.canon': `canon 0.10\narea e420\nmixin Bad { key id: String }\n` });
+    const pk = checkSpecs({ 'e420.canon': `canon 1.0\narea e420\nmixin Bad { key id: String }\n` });
     expect(pk.diags.some(d => d.code === 'E420')).toBe(true);
 
     // E331 stateful mixin spread into plain record
     const stInRec = checkSpecs({
-      'e331.canon': `canon 0.10\narea e331\nmixin M { var x: Int = 0 }\nrecord R { ...M\n y: Int }\n`,
+      'e331.canon': `canon 1.0\narea e331\nmixin M { var x: Int = 0 }\nrecord R { ...M\n y: Int }\n`,
     });
     expect(stInRec.diags.some(d => d.code === 'E331')).toBe(true);
 
     // E332 cycle between mixin and record
     const cyc = checkSpecs({
-      'e332.canon': `canon 0.10\narea e332\nmixin A { ...B\n a: Int }\nrecord B { ...A\n b: Int }\n`,
+      'e332.canon': `canon 1.0\narea e332\nmixin A { ...B\n a: Int }\nrecord B { ...A\n b: Int }\n`,
     });
     expect(cyc.diags.some(d => d.code === 'E332')).toBe(true);
 
     // E333 collision between record and mixin
     const coll = checkSpecs({
-      'e333.canon': `canon 0.10\narea e333\nrecord S { a: Int }\nmixin M { ...S\n a: Int }\n`,
+      'e333.canon': `canon 1.0\narea e333\nrecord S { a: Int }\nmixin M { ...S\n a: Int }\n`,
     });
     expect(coll.diags.some(d => d.code === 'E333')).toBe(true);
 
@@ -265,31 +265,31 @@ entity Order {
 
   test('Stage 1 audit regressions (#429/#430): const builtins/refinements/un-used cross-area and use pub mixin', () => {
     expect(
-      checkSpecs({ 'd.canon': `canon 0.10\narea d\nconst D: Decimal(6, 2) = decimal_from_int(1, -2)\n` }).diags.some(
+      checkSpecs({ 'd.canon': `canon 1.0\narea d\nconst D: Decimal(6, 2) = decimal_from_int(1, -2)\n` }).diags.some(
         d => d.code === 'E205',
       ),
     ).toBe(true);
-    expect(checkSpecs({ 'o.canon': `canon 0.10\narea o\nconst X: Int? = some(1)\n` }).diags).toEqual([]);
+    expect(checkSpecs({ 'o.canon': `canon 1.0\narea o\nconst X: Int? = some(1)\n` }).diags).toEqual([]);
     expect(
-      checkSpecs({ 'l.canon': `canon 0.10\narea l\nconst BAD: List<Int(min: 1, max: 10)> = [999]\n` }).diags.some(d => d.code === 'E205'),
+      checkSpecs({ 'l.canon': `canon 1.0\narea l\nconst BAD: List<Int(min: 1, max: 10)> = [999]\n` }).diags.some(d => d.code === 'E205'),
     ).toBe(true);
     expect(
-      checkSpecs({ 'r.canon': `canon 0.10\narea r\ntype PosInt = Int where self > 0\nconst BAD: PosInt = -5\n` }).diags.some(
+      checkSpecs({ 'r.canon': `canon 1.0\narea r\ntype PosInt = Int where self > 0\nconst BAD: PosInt = -5\n` }).diags.some(
         d => d.code === 'E205',
       ),
     ).toBe(true);
     expect(
       checkSpecs({
-        'a.canon': `canon 0.10\narea a\npub const SECRET_N: Int = 7\n`,
-        'b.canon': `canon 0.10\narea b\n  imports only a\nconst LEAK: Int = a::SECRET_N\n`,
+        'a.canon': `canon 1.0\narea a\npub const SECRET_N: Int = 7\n`,
+        'b.canon': `canon 1.0\narea b\n  imports only a\nconst LEAK: Int = a::SECRET_N\n`,
       }).diags.some(d => d.code === 'E231'),
     ).toBe(true);
-    expect(checkSpecs({ 'bl.canon': `canon 0.10\narea bl\nconst K: Bytes = bytes_hex("deadbeef")\nconst N: Int = len(K)\n` }).diags).toEqual(
+    expect(checkSpecs({ 'bl.canon': `canon 1.0\narea bl\nconst K: Bytes = bytes_hex("deadbeef")\nconst N: Int = len(K)\n` }).diags).toEqual(
       [],
     );
     const useMix = checkSpecs({
-      'a.canon': `canon 0.10\narea a\npub mixin Audit { created_at: Int }\n`,
-      'b.canon': `canon 0.10\narea b\n  imports only a\nuse a::Audit\nentity Order { key id: String, ...Audit }\n`,
+      'a.canon': `canon 1.0\narea a\npub mixin Audit { created_at: Int }\n`,
+      'b.canon': `canon 1.0\narea b\n  imports only a\nuse a::Audit\nentity Order { key id: String, ...Audit }\n`,
     });
     expect(useMix.diags).toEqual([]);
     const order = useMix.program!.areas.get('b')!.types.get('Order')!.semType;
@@ -297,17 +297,17 @@ entity Order {
 
     // Round 2 #438 #4: refined_alias where predicate referencing another const
     const constAliasOk = checkSpecs({
-      'ca.canon': `canon 0.10\narea ca\nconst MAX_CAP: Int = 100\ntype Bounded = Int where self <= MAX_CAP\nconst OK_BOUNDED: Bounded = 50\n`,
+      'ca.canon': `canon 1.0\narea ca\nconst MAX_CAP: Int = 100\ntype Bounded = Int where self <= MAX_CAP\nconst OK_BOUNDED: Bounded = 50\n`,
     });
     expect(constAliasOk.diags.filter(d => d.severity === 'error')).toEqual([]);
     const constAliasBad = checkSpecs({
-      'cb.canon': `canon 0.10\narea cb\nconst MAX_CAP: Int = 100\ntype Bounded = Int where self <= MAX_CAP\nconst BAD_BOUNDED: Bounded = 150\n`,
+      'cb.canon': `canon 1.0\narea cb\nconst MAX_CAP: Int = 100\ntype Bounded = Int where self <= MAX_CAP\nconst BAD_BOUNDED: Bounded = 150\n`,
     });
     expect(constAliasBad.diags.some(d => d.code === 'E205')).toBe(true);
   });
 
   test('rec type / rec record accept folded Int const depth refs (local, computed, cross-area), preserve in formatter, and emit E227 on invalid refs (#463)', () => {
-    const localSrc = `canon 0.10
+    const localSrc = `canon 1.0
 
 area rec_const
 
@@ -338,8 +338,8 @@ pub rec record LinkedNode depth MAX_LIST_DEPTH {
 
     // Cross-area `use` const depth ref + cross-area imported rec type maxDepth
     const crossRes = checkSpecs({
-      'proto.canon': `canon 0.10\narea proto\npub const MAX_TREE_DEPTH: Int = 3\n`,
-      'consumer.canon': `canon 0.10\narea consumer\n  imports only proto\nuse proto::MAX_TREE_DEPTH\npub rec type TreeNode depth MAX_TREE_DEPTH = leaf { v: String } | branch { l: TreeNode, r: TreeNode }\n`,
+      'proto.canon': `canon 1.0\narea proto\npub const MAX_TREE_DEPTH: Int = 3\n`,
+      'consumer.canon': `canon 1.0\narea consumer\n  imports only proto\nuse proto::MAX_TREE_DEPTH\npub rec type TreeNode depth MAX_TREE_DEPTH = leaf { v: String } | branch { l: TreeNode, r: TreeNode }\n`,
     });
     expect(crossRes.diags.filter(d => d.severity === 'error')).toEqual([]);
     const consumerArea = crossRes.program!.areas.get('consumer')!;
@@ -355,11 +355,11 @@ pub rec record LinkedNode depth MAX_LIST_DEPTH {
 
     // Invalid const depth refs emit E227
     for (const bad of [
-      `canon 0.10\narea bad\nconst ZERO: Int = 0\nrec type T depth ZERO = leaf | node(T)\n`,
-      `canon 0.10\narea bad\nconst NEG: Int = -2\nrec type T depth NEG = leaf | node(T)\n`,
-      `canon 0.10\narea bad\nrec type T depth MISSING_CONST = leaf | node(T)\n`,
-      `canon 0.10\narea bad\nconst NOT_INT: String = "3"\nrec type T depth NOT_INT = leaf | node(T)\n`,
-      `canon 0.10\narea bad\nconst A: Int = B\nconst B: Int = A\nrec type T depth A = leaf | node(T)\n`,
+      `canon 1.0\narea bad\nconst ZERO: Int = 0\nrec type T depth ZERO = leaf | node(T)\n`,
+      `canon 1.0\narea bad\nconst NEG: Int = -2\nrec type T depth NEG = leaf | node(T)\n`,
+      `canon 1.0\narea bad\nrec type T depth MISSING_CONST = leaf | node(T)\n`,
+      `canon 1.0\narea bad\nconst NOT_INT: String = "3"\nrec type T depth NOT_INT = leaf | node(T)\n`,
+      `canon 1.0\narea bad\nconst A: Int = B\nconst B: Int = A\nrec type T depth A = leaf | node(T)\n`,
     ]) {
       expect(checkSpecs({ 'bad.canon': bad }).diags.some(d => d.code === 'E227')).toBe(true);
     }

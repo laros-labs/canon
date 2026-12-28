@@ -51,7 +51,7 @@ describe('Wave 1 — Decimal subtyping, decimal_from_int, and composite list_fol
     expect(isSubtype(d42, d43)).toBe(false);
 
     const bad = parseAndCheck(`
-canon 0.9
+canon 1.0
 area dec_sub
 
 rule narrow(x: Decimal(6, 2)) -> Decimal(4, 2)
@@ -63,7 +63,7 @@ rule narrow(x: Decimal(6, 2)) -> Decimal(4, 2)
 
   test('decimal_from_int synthesizes tight literal precision and enforces runtime maxPrecision', () => {
     const okSrc = `
-canon 0.9
+canon 1.0
 area dec_from_int
 
 rule z0() -> Decimal(2, 0)
@@ -100,7 +100,7 @@ rule conv(n: Int) -> Decimal(19, 0)
 
   test('composite list_fold accumulators reject Decimal precision widening (E329) and scale mismatch (E205)', () => {
     const tupleWiden = parseAndCheck(`
-canon 0.9
+canon 1.0
 area fold_tuple
 
 rule bad_tuple(xs: List<Decimal(4, 2)>) -> (Int, Decimal(4, 2))
@@ -110,7 +110,7 @@ rule bad_tuple(xs: List<Decimal(4, 2)>) -> (Int, Decimal(4, 2))
     expect(tupleWiden.codes).toContain('E329');
 
     const recordWiden = parseAndCheck(`
-canon 0.9
+canon 1.0
 area fold_record
 
 rule bad_rec(xs: List<Decimal(4, 2)>) -> { count: Int, total: Decimal(4, 2) }
@@ -120,7 +120,7 @@ rule bad_rec(xs: List<Decimal(4, 2)>) -> { count: Int, total: Decimal(4, 2) }
     expect(recordWiden.codes).toContain('E329');
 
     const optWiden = parseAndCheck(`
-canon 0.9
+canon 1.0
 area fold_opt
 
 rule bad_opt(xs: List<Decimal(4, 2)>) -> Option<Decimal(4, 2)>
@@ -130,7 +130,7 @@ rule bad_opt(xs: List<Decimal(4, 2)>) -> Option<Decimal(4, 2)>
     expect(optWiden.codes).toContain('E329');
 
     const scaleMismatch = parseAndCheck(`
-canon 0.9
+canon 1.0
 area fold_scale
 
 rule bad_scale(xs: List<Decimal(4, 3)>) -> (Int, Decimal(4, 2))
@@ -144,7 +144,7 @@ rule bad_scale(xs: List<Decimal(4, 3)>) -> (Int, Decimal(4, 2))
 describe('Wave 1 — Generic record where & ..rest (C-P0-4)', () => {
   test('generic record where and ..rest substitute and check cleanly', () => {
     const src = `
-canon 0.9
+canon 1.0
 area gen_rec
 
 record Range<T> {
@@ -266,7 +266,7 @@ describe('Wave 1 — Cross-area / refined_alias / recursive generic mixins & E22
       {
         file: 'base.canon',
         source: `
-canon 0.9
+canon 1.0
 area base
 
 rule is_positive(n: Int) -> Bool
@@ -283,7 +283,7 @@ type BigBase = BaseRec where self.a >= 10
       {
         file: 'consumer.canon',
         source: `
-canon 0.9
+canon 1.0
 area consumer
 use base::BigBase
 
@@ -325,7 +325,7 @@ record ChildRec {
 
   test('named union variant rejects refined_alias mixin with E331', () => {
     const res = parseAndCheck(`
-canon 0.9
+canon 1.0
 area variant_alias_mix
 
 record Plain { x: Int }
@@ -339,7 +339,7 @@ type Msg =
 
   test('recursive generic mixin sees local fields on rec record Node<T>', () => {
     const res = parseAndCheck(`
-canon 0.9
+canon 1.0
 area rec_mix
 
 record LinkMixin<T> {
@@ -361,7 +361,7 @@ rule head_val(n: Node<Int>) -> Int
 
   test('checkGenericExpandingCycles traverses mixins and restField (E227), and Map(len: 1..N) inhabitation (E227)', () => {
     const mixCycle = parseAndCheck(`
-canon 0.9
+canon 1.0
 area exp_mix
 
 record Wrap<T> {
@@ -372,7 +372,7 @@ record Wrap<T> {
     expect(mixCycle.codes).toContain('E227');
 
     const restCycle = parseAndCheck(`
-canon 0.9
+canon 1.0
 area exp_rest
 
 record Bag<T> {
@@ -383,7 +383,7 @@ record Bag<T> {
     expect(restCycle.codes).toContain('E227');
 
     const mapNoBase = parseAndCheck(`
-canon 0.9
+canon 1.0
 area map_no_base
 
 rec record Tree depth 3 {

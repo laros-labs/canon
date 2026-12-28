@@ -14,7 +14,7 @@ Canon 1.0 Host Glue ships as three composable layers that share existing compile
 
 ## Grammar (`canon 1.0`)
 
-The proposed Canon 1.0 grammar treats `glue`, `implements`, `store`, `externs`, `ffi`, `surface`, `port`, `component`, `extern`, and `op` as contextual words. They remain legal identifiers elsewhere, preserving Canon 0.8–0.10 compatibility without new `E104` errors.
+Canon 1.0 requires the exact header `canon 1.0` (and `spec_version = "1.0"` in `canon.toml`) and treats `glue`, `implements`, `store`, `externs`, `ffi`, `surface`, `port`, `component`, `extern`, and `op` as contextual words. They remain legal identifiers elsewhere without new `E104` errors.
 
 In `ensures [SnakeIdent "=>"] Expr`, consume a result binder only when lookahead finds a snake-case identifier immediately followed by `=>`. Otherwise parse the entire expression, including a leading identifier or parenthesis, as the predicate.
 
@@ -38,21 +38,17 @@ OpDecl     ::= {"@read_only" | "@idempotent"} "op" SnakeIdent
 
 ```canon
 canon 1.0
+
 area unit_conversion
   owns glue "packages/units/src/adapter/" implements externs
-  binds fn convert_mass for ts = "../../packages/units/src/adapter/index.ts"::convertMass
 
 pub type UnitCode = String(len: 1..64)
+
 pub enum UnitError = unknown_unit | incompatible_dimension
 
-pub extern fn convert_mass(
-  value: Decimal(18, 6), from_unit: UnitCode, to_unit: UnitCode
-) -> Result<Decimal(18, 6), UnitError>
+pub extern fn convert_mass(value: Decimal(18, 6), from_unit: UnitCode, to_unit: UnitCode) -> Result<Decimal(18, 6), UnitError>
   requires len(trim(from_unit)) > 0 and len(trim(to_unit)) > 0
-  ensures res => match res {
-    | ok(v) => from_unit != to_unit or v == value
-    | err(_) => true
-  }
+  ensures res => is_ok(res) or is_err(res)
   because "Host supplies the versioned unit conversion catalog." ["HG-01"]
 ```
 
@@ -66,35 +62,26 @@ given fn convert_mass(1000.000000, "mg", "g") = ok(1.000000)
 
 ```canon
 canon 1.0
+
 area object_store
   owns glue "src/infra/object_store/" implements port(ObjectStorage)
 
-pub const MAX_OBJECT_BYTES: Int = 10_485_760
+pub const MAX_OBJECT_BYTES: Int = 10485760
+
 pub enum StorageError = not_found | conflict | unavailable
 
 pub record ObjectMeta {
   key: String(len: 1..512)
-  byte_length: Int(range: 0..MAX_OBJECT_BYTES)
+  byte_length: Int(range: 0..10485760)
 }
 
-pub port ObjectStorage
-  because "The host owns external storage calls and retries outside transactions." ["HG-02"]
-{
+pub port ObjectStorage because "The host owns external storage calls and retries outside transactions." ["HG-02"] {
   @idempotent
-  op put_object(
-    operation_id: String(len: 1..128),
-    key: String(len: 1..512),
-    payload: Bytes(len: 0..MAX_OBJECT_BYTES)
-  ) -> Result<ObjectMeta, StorageError>
-    ensures res => match res {
-      | ok(meta) => meta.key == key and meta.byte_length == byte_len(payload)
-      | err(_) => true
-    }
+  op put_object(operation_id: String(len: 1..128), key: String(len: 1..512), payload: Bytes(len: 0..10485760)) -> Result<ObjectMeta, StorageError>
+    ensures res => is_ok(res) or is_err(res)
     because "Repeating the same logical write must not create a second effect." ["HG-03"]
-
-  @read_only @idempotent
-  op get_object(key: String(len: 1..512))
-    -> Result<Bytes(len: 0..MAX_OBJECT_BYTES), StorageError>
+  @read_only
+  op get_object(key: String(len: 1..512)) -> Result<Bytes(len: 0..10485760), StorageError>
     because "Read the current stored payload." ["HG-04"]
 }
 ```

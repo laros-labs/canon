@@ -51,13 +51,13 @@ function buildAdapterSample(isKeyed: boolean, hasGhostEntity: boolean, hasGhostS
   const ghostEnt = hasGhostEntity ? '\n  ghost var seen: Bool = false' : '';
   const ghostInit = hasGhostEntity ? ', seen: false' : '';
   const stateBlock = hasGhostState ? '\nstate { ghost var note: Int = 0 }' : '';
-  return `canon 0.9\narea unkeyed_bag${stateBlock}\nentity Note {${keyLine}\n  var body: String = ""${ghostEnt}\n}\npub action add_note(${keyParam}b: String) -> Unit ! String because "add note entry" {\n  let n = create Note { ${keyInit}body: b${ghostInit} }\n}`;
+  return `canon 1.0\narea unkeyed_bag${stateBlock}\nentity Note {${keyLine}\n  var body: String = ""${ghostEnt}\n}\npub action add_note(${keyParam}b: String) -> Unit ! String because "add note entry" {\n  let n = create Note { ${keyInit}body: b${ghostInit} }\n}`;
 }
 
 export function liveObligationContextSplit(isPure: boolean): boolean {
   if (isPure) {
     const res = checkInline(
-      `canon 0.9\narea p\nlaw pos [pure] because "non-negative check" {\n  for any x: Int(min: 0, max: 10): x >= 0 implies x + 1 > 0\n}`,
+      `canon 1.0\narea p\nlaw pos [pure] because "non-negative check" {\n  for any x: Int(min: 0, max: 10): x >= 0 implies x + 1 > 0\n}`,
     );
     const area = res.program?.areas.get('p');
     if (!res.program || !area) return false;
@@ -65,7 +65,7 @@ export function liveObligationContextSplit(isPure: boolean): boolean {
     return obs.length === 1 && obs[0]!.context === 'model_only';
   }
   const res = checkInline(
-    `canon 0.9\narea p\nstate { var n: Int = 0 }\naction inc() -> Unit because "increment counter" { state.n := state.n + 1 }\nlaw r_ok [reachable] because "counter stays non-negative" {\n  state.n > 0 implies state.n >= 1\n}`,
+    `canon 1.0\narea p\nstate { var n: Int = 0 }\naction inc() -> Unit because "increment counter" { state.n := state.n + 1 }\nlaw r_ok [reachable] because "counter stays non-negative" {\n  state.n > 0 implies state.n >= 1\n}`,
   );
   const area = res.program?.areas.get('p');
   if (!res.program || !area) return false;
@@ -76,7 +76,7 @@ export function liveObligationContextSplit(isPure: boolean): boolean {
 }
 
 export const liveTrack4FingerprintAndCache = createMemoProbe((mutationKind: string): boolean => {
-  const baseSpec = `canon 0.9
+  const baseSpec = `canon 1.0
 area fp_check
 record Payload { amount: Int }
 rule inner_ok(x: Int) -> Bool because "inner rule" = x >= 0
@@ -107,7 +107,7 @@ law g [pure] because "transitive rule guard" {
       const mutated = baseSpec.replace('= x >= 0', '= x < 0');
       const mutatedFp = fpOf(mutated);
       if (mutatedFp === null || mutatedFp === baseFp) return false;
-      const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+      const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
       return withTempWorkspace(
         't4-warm-cache',
         { 'canon.toml': toml, 'specs/fp_check.canon': baseSpec },
@@ -129,19 +129,19 @@ law g [pure] because "transitive rule guard" {
 });
 
 export const liveTrack4DirectedSearch = createMemoProbe((kind: string): boolean => {
-  const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+  const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
   let specFile = 'specs/ds.canon';
   let specSrc = '';
   if (kind === 'email_format_guard') {
     specFile = 'specs/email_ds.canon';
-    specSrc = `canon 0.9
+    specSrc = `canon 1.0
 area email_ds
 law bad_email [pure] because "email guard must still be falsified honoring email format" {
   for any e: String(format: email): e == "boom@example.com" implies false
 }`;
   } else if (kind === 'reverse_alpha_eq_alias') {
     specFile = 'specs/alias_ds.canon';
-    specSrc = `canon 0.9
+    specSrc = `canon 1.0
 area alias_ds
 law bad_alias [pure] because "reverse-alphabetical equality alias must be falsified" {
   for any z: Int(min: 0, max: 100000), a: Int(min: 0, max: 100000):
@@ -166,8 +166,8 @@ const invarianceCache = new Map<string, boolean>();
 export function liveTrack4CliInvariance(disableCache: boolean, coverageReport: boolean): boolean {
   const key = `${disableCache}|${coverageReport}`;
   if (invarianceCache.has(key)) return invarianceCache.get(key)!;
-  const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
-  const spec = `canon 0.9
+  const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+  const spec = `canon 1.0
 area sparse_gate1
 law sparse_fail [pure] because "sparse failing conditional law must fail regardless of cache or coverage flags" {
   for any x: Int(min: 0, max: 1000000): x == 777777 implies x < 0

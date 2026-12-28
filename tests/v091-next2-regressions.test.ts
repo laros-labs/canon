@@ -33,7 +33,7 @@ function runCanon(args: readonly string[], cwd: string) {
   return spawnSync('bun', [BIN, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
 }
 
-const PROTOCOL_SPEC = `canon 0.9
+const PROTOCOL_SPEC = `canon 1.0
 
 area protocol
 
@@ -78,7 +78,7 @@ pub type L3Claim =
   | claim_empty
 `;
 
-const CONSUMER_EXT_SPEC = `canon 0.9
+const CONSUMER_EXT_SPEC = `canon 1.0
 
 area consumer_ext
 
@@ -131,7 +131,7 @@ pub rule classify_sel(s: Selector) -> Int
     }
 `;
 
-const CONSUMER_STATE_SPEC = `canon 0.9
+const CONSUMER_STATE_SPEC = `canon 1.0
 
 area consumer_state
 
@@ -176,7 +176,7 @@ describe('Canon 0.9.1-next2 upstream [dependencies] regressions', () => {
     expect(e302.some(d => d.code === 'E302' && d.message.includes('claim_empty')), e302.map(d => `${d.code}: ${d.message}`).join('\n')).toBe(true);
     expect(e302.some(d => d.code === 'E306')).toBe(false);
 
-    const deepDestructure = `canon 0.9\narea consumer_ext\nuse protocol::{ Selector, TextQuoteSelector }\nrule bad(s: Selector) -> Int because "Deep destructure past cycle boundary." = match s {\n  | text_quote(TextQuoteSelector { exact: _, pos: _, refined_by: some(fragment { value: _ }) }) => 1\n  | text_quote(_) => 2\n  | fragment { value: _ } => 3\n}\n`;
+    const deepDestructure = `canon 1.0\narea consumer_ext\nuse protocol::{ Selector, TextQuoteSelector }\nrule bad(s: Selector) -> Int because "Deep destructure past cycle boundary." = match s {\n  | text_quote(TextQuoteSelector { exact: _, pos: _, refined_by: some(fragment { value: _ }) }) => 1\n  | text_quote(_) => 2\n  | fragment { value: _ } => 3\n}\n`;
     const e306 = checkWithDep(deepDestructure);
     expect(e306.some(d => d.code === 'E306'), e306.map(d => `${d.code}: ${d.message}`).join('\n')).toBe(true);
   });

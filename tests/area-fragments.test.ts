@@ -46,7 +46,7 @@ function parseJsonDiags(stdout: string, stderr: string): Diagnostic[] {
   return JSON.parse(txt.slice(idx)) as Diagnostic[];
 }
 
-const SINGLE_DATA_SPEC = `canon 0.8
+const SINGLE_DATA_SPEC = `canon 1.0
 
 area data
   binds adapter live_data = "../tests/live_data_adapter.ts"::liveDataAdapter
@@ -184,7 +184,7 @@ const LIVE_DATA_ADAPTER_TS = `export const liveDataAdapter = {
 
 const SPLIT_DATA_FILES: Record<string, string> = {
   'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
@@ -193,12 +193,12 @@ target = "typescript"
 test_runner = "bun"
 `,
   'tests/live_data_adapter.ts': LIVE_DATA_ADAPTER_TS,
-  'specs/data.canon': `canon 0.8
+  'specs/data.canon': `canon 1.0
 
 area data
   binds adapter live_data = "../tests/live_data_adapter.ts"::liveDataAdapter
 `,
-  'specs/data/ledger.canon': `canon 0.8
+  'specs/data/ledger.canon': `canon 1.0
 
 fragment area data
 
@@ -217,7 +217,7 @@ query active_claims() -> Int
   return len([c for c in instances(Claim) where not c.binned])
 }
 `,
-  'specs/data/claims.canon': `canon 0.8
+  'specs/data/claims.canon': `canon 1.0
 
 fragment area data
 
@@ -232,7 +232,7 @@ action write(key: String) -> Claim
   return c
 }
 `,
-  'specs/data/lifecycle.canon': `canon 0.8
+  'specs/data/lifecycle.canon': `canon 1.0
 
 fragment area data
 
@@ -250,7 +250,7 @@ action restore(claim: Claim)
   claim.binned := false
 }
 `,
-  'specs/data/undo.canon': `canon 0.8
+  'specs/data/undo.canon': `canon 1.0
 
 fragment area data
 
@@ -280,7 +280,7 @@ example "write bin undo restore"
   expect not c.binned
 }
 `,
-  'specs/data/laws.canon': `canon 0.8
+  'specs/data/laws.canon': `canon 1.0
 
 fragment area data
 
@@ -367,7 +367,7 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
   test('Preserves declaring file and spans for parser, type, decision, example, law, and hygiene diagnostics', () => {
     const dir = makeWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 
@@ -375,7 +375,7 @@ gen_dir = "gen"
 max_spec_lines = 10
 min_canon_clone_nodes = 15
 `,
-      'specs/base.canon': `canon 0.8
+      'specs/base.canon': `canon 1.0
 
 area base
 
@@ -383,13 +383,13 @@ enum Flag = on | off
 
 rule dup_a(x: Int) -> Int because "dup a" = (x + 1) + (x + 2) + (x + 3) + (x + 4) + (x + 5)
 `,
-      'specs/base/type_err.canon': `canon 0.8
+      'specs/base/type_err.canon': `canon 1.0
 
 fragment area base
 
 rule broken_type() -> Int because "bad return type" = "oops"
 `,
-      'specs/base/grid_err.canon': `canon 0.8
+      'specs/base/grid_err.canon': `canon 1.0
 
 fragment area base
 
@@ -398,11 +398,11 @@ grid incomplete_grid(f: Flag) -> Int because "missing off" {
   | on | => 1   |
 }
 `,
-      'specs/ex_area.canon': `canon 0.8
+      'specs/ex_area.canon': `canon 1.0
 
 area ex_area
 `,
-      'specs/ex_area/example_err.canon': `canon 0.8
+      'specs/ex_area/example_err.canon': `canon 1.0
 
 fragment area ex_area
 
@@ -410,7 +410,7 @@ example "bad assert" because "fails in fragment" {
   expect 1 == 2
 }
 `,
-      'specs/base/clone_long.canon': `canon 0.8
+      'specs/base/clone_long.canon': `canon 1.0
 
 fragment area base
 
@@ -422,7 +422,7 @@ rule dup_b(y: Int) -> Int because "dup b" = (y + 1) + (y + 2) + (y + 3) + (y + 4
 -- pad 5
 -- pad 6
 `,
-      'specs/orphan/lost.canon': `canon 0.8
+      'specs/orphan/lost.canon': `canon 1.0
 
 fragment area nonexistent
 `,
@@ -446,16 +446,16 @@ fragment area nonexistent
   test('Failing laws inside fragment report E506 on the declaring fragment file (TS and Python)', () => {
     const dir = makeWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
 `,
-      'specs/alpha.canon': `canon 0.8
+      'specs/alpha.canon': `canon 1.0
 
 area alpha
 `,
-      'specs/alpha/laws.canon': `canon 0.8
+      'specs/alpha/laws.canon': `canon 1.0
 
 fragment area alpha
 
@@ -481,20 +481,20 @@ law always_fails [pure]
 
   test('Rejects duplicate declarations/state fields across fragments, header clauses on fragments, and cross-area actions, while allowing idempotent cross-file uses and contextual fragment names', () => {
     const badRes = checkProgram([
-      { file: 'specs/shared.canon', ast: parse('canon 0.8\narea shared\nenum Color = red | blue\n', 'specs/shared.canon').ast! },
+      { file: 'specs/shared.canon', ast: parse('canon 1.0\narea shared\nenum Color = red | blue\n', 'specs/shared.canon').ast! },
       {
         file: 'specs/a.canon',
-        ast: parse('canon 0.8\narea a\nuse shared::Color\nstate { n: Int = 0 }\nrule ok_r() -> Int because "ok" = 1\n', 'specs/a.canon')
+        ast: parse('canon 1.0\narea a\nuse shared::Color\nstate { n: Int = 0 }\nrule ok_r() -> Int because "ok" = 1\n', 'specs/a.canon')
           .ast!,
       },
       {
         file: 'specs/a/dup.canon',
         ast: parse(
-          'canon 0.8\nfragment area a\nuse shared::Color\nstate { n: Int = 1 }\nrule ok_r() -> Int because "dup" = 2\n',
+          'canon 1.0\nfragment area a\nuse shared::Color\nstate { n: Int = 1 }\nrule ok_r() -> Int because "dup" = 2\n',
           'specs/a/dup.canon',
         ).ast!,
       },
-      { file: 'specs/other/a.canon', ast: parse('canon 0.8\narea a\n', 'specs/other/a.canon').ast! },
+      { file: 'specs/other/a.canon', ast: parse('canon 1.0\narea a\n', 'specs/other/a.canon').ast! },
     ]);
     expect(badRes.diagnostics.some(d => d.code === 'E202' && d.file === 'specs/other/a.canon' && d.hint?.includes('fragment area a'))).toBe(
       true,
@@ -507,24 +507,24 @@ law always_fails [pure]
     expect(badRes.diagnostics.some(d => d.code === 'E202' && d.message.includes('Duplicate import'))).toBe(false);
 
     // Header clause in fragment -> E101
-    const hdrErr = parse('canon 0.8\nfragment area a\n  reads shared\n', 'specs/a/hdr.canon');
+    const hdrErr = parse('canon 1.0\nfragment area a\n  reads shared\n', 'specs/a/hdr.canon');
     expect(hdrErr.diagnostics.some(d => d.code === 'E101' && d.file === 'specs/a/hdr.canon')).toBe(true);
 
     // Contextual identifier `fragment` remains valid as record field & param name
     const ctxOk = parse(
-      'canon 0.8\narea ctx\nrecord Chunk { fragment: String }\nrule id(fragment: Chunk) -> String because "ok" = fragment.fragment\n',
+      'canon 1.0\narea ctx\nrecord Chunk { fragment: String }\nrule id(fragment: Chunk) -> String because "ok" = fragment.fragment\n',
       'specs/ctx.canon',
     );
     expect(ctxOk.diagnostics).toEqual([]);
 
     // Cross-area boundary: action in fragment still refused (E220), while entity + query from fragment work with reads
-    const ownerPrimary = parse('canon 0.8\narea data\n', 'specs/data.canon').ast!;
+    const ownerPrimary = parse('canon 1.0\narea data\n', 'specs/data.canon').ast!;
     const ownerFrag = parse(
-      'canon 0.8\nfragment area data\nentity Item bound 2 { static label: String }\nquery count_items() -> Int because "Count live items." { return size(instances(Item)) }\naction add_item(s: String) because "Create a new item." { let it = create Item { label: s } }\n',
+      'canon 1.0\nfragment area data\nentity Item bound 2 { static label: String }\nquery count_items() -> Int because "Count live items." { return size(instances(Item)) }\naction add_item(s: String) because "Create a new item." { let it = create Item { label: s } }\n',
       'specs/data/items.canon',
     ).ast!;
     const readerOk = parse(
-      'canon 0.8\narea viewer\n  reads data\nuse data::{ Item, count_items }\nexample "read frag query" because "Read foreign query over seeded fragment entity." {\n  given it = create data::Item { label: "hi" }\n  step c = count_items()\n  expect c == 1\n}\n',
+      'canon 1.0\narea viewer\n  reads data\nuse data::{ Item, count_items }\nexample "read frag query" because "Read foreign query over seeded fragment entity." {\n  given it = create data::Item { label: "hi" }\n  step c = count_items()\n  expect c == 1\n}\n',
       'specs/viewer.canon',
     ).ast!;
     const okCross = checkProgram([
@@ -534,7 +534,7 @@ law always_fails [pure]
     ]);
     expect(okCross.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
-    const readerBad = parse('canon 0.8\narea viewer\n  reads data\nuse data::add_item\n', 'specs/viewer.canon').ast!;
+    const readerBad = parse('canon 1.0\narea viewer\n  reads data\nuse data::add_item\n', 'specs/viewer.canon').ast!;
     const badCross = checkProgram([
       { file: 'specs/data.canon', ast: ownerPrimary },
       { file: 'specs/data/items.canon', ast: ownerFrag },

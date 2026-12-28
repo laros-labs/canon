@@ -1,4 +1,4 @@
-canon 0.10
+canon 1.0
 
 area canon_glue_ports
   binds fn live_port_op_sig(returns_result: Bool, exposes_ghost: Bool) -> String = "../../tests/dogfood-adapters/glue-ports-binds.ts"::liveClassifyPortOpSig

@@ -35,12 +35,12 @@ describe('Laros Wave 4 — TS adapter factory fixes', () => {
   test('passes imported to hooks.init, keeps record fields snake_case under field_case=camel, and types Set/Map args as arrays', async () => {
     const program = checkMulti({
       'upstream.canon': `
-canon 0.9
+canon 1.0
 area upstream
 pub record UpstreamInfo { user_id: String, retry_count: Int }
 `,
       'consumer.canon': `
-canon 0.9
+canon 1.0
 area consumer
   reads upstream
   codec with { field_case: "camel" }
@@ -174,7 +174,7 @@ export function makeAdapter(onInit: (imp: Readonly<Record<string, unknown>> | un
   test('pub_only=true does not strip non-pub actions/queries from adapter and toSpec is generic on K', async () => {
     const program = checkMulti({
       'inv.canon': `
-canon 0.9
+canon 1.0
 area inv
 pub record ItemInfo { sku: String }
 entity Item bound 2 { static sku: String }
@@ -238,7 +238,7 @@ export function verify(initH: InitHandles, stepH: StepHandles) {
   test('adapter-factory falls back to manifestCodec.int when codegen.int is omitted', () => {
     const program = checkMulti({
       'intcfg.canon': `
-canon 0.9
+canon 1.0
 area intcfg
 record Counter { total: Int }
 action inc(delta: Int) -> Counter because "Increments." {
@@ -257,7 +257,7 @@ action inc(delta: Int) -> Counter because "Increments." {
   test('W526 detects inline z.enum([...]) inside z.object({...}) while ignoring companion/schema reuse', () => {
     const program = checkMulti({
       'auth.canon': `
-canon 0.9
+canon 1.0
 area auth
 pub enum Role = viewer | editor | admin
 `,
@@ -309,7 +309,7 @@ generated_member_clones = "warn"
   test('binds adapter with { int: "number" } overrides [codec].int = "bigint" in generated adapter', () => {
     const program = checkMulti({
       'override.canon': `
-canon 0.9
+canon 1.0
 area override
   binds adapter mem for typescript = "./mem.adapter.ts"::memAdapter with { int: "number" }
 record Counter { total: Int }

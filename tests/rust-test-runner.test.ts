@@ -35,7 +35,7 @@ function withTempDir(fn: (dir: string) => Promise<void> | void) {
 }
 
 const COUNTER_SPEC = `
-canon 0.9
+canon 1.0
 
 area counter
 
@@ -283,7 +283,7 @@ fn main() {
   test('false pure law genuinely fails and shrinks end-to-end (zero Ok(true) fake pass)', async () => {
     await withTempDir(async outGenDir => {
       const falseSpec = `
-canon 0.9
+canon 1.0
 area bad_math
 state { var x: Int = 0 }
 law always_small [pure]
@@ -321,7 +321,7 @@ law always_small [pure]
   test('unsupported multi-var law honestly reports ob_unsupported instead of faking covered', async () => {
     await withTempDir(async outGenDir => {
       const multiSpec = `
-canon 0.9
+canon 1.0
 area multi_var
 state { var x: Int = 0 }
 law pair_eq [pure]
@@ -358,7 +358,7 @@ law pair_eq [pure]
       mkdirSync(specsDir, { recursive: true });
       mkdirSync(srcDir, { recursive: true });
       const feesSpec = `
-canon 0.9
+canon 1.0
 area fees
   binds fn calc_fee(cents: Int) -> Int for rust = "../src/fees.rs"::calc_fee
 law fee_non_negative [pure]

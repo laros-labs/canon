@@ -130,7 +130,7 @@ describe('Canon 0.9 Consolidation T1 — Core plans & capability matrix', () => 
 
   test('lowerExecution produces location-independent semanticHash and feeds wire/transaction plans', () => {
     const src = `
-canon 0.9
+canon 1.0
 area sample
 enum Color = z_red | a_blue
 record Msg {

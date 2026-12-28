@@ -9,7 +9,7 @@ Canon 0.10 introduces `[pub] view` declarations with static taint checking (`E34
 Every non-ghost source field must be classified by exactly one clause (`E341` for omissions, `E342` for duplicates or unknown fields):
 
 ```canon
-canon 0.10
+canon 1.0
 
 area accounts
 

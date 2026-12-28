@@ -23,7 +23,7 @@ export type AuditBugCase =
   | 'bug11_ws_dot_selector';
 
 const PY_AUDIT_SPEC = `
-canon 0.9
+canon 1.0
 area py_audit
 type TsMap = Map<Timestamp, Int>
 type Dec38Map = Map<Decimal(38, 0), Int>
@@ -117,7 +117,7 @@ print(json.dumps(out))
 
 function checkBug01RecursiveWirePlan(): boolean {
   const src = `
-canon 0.9
+canon 1.0
 area rec_wp
 pub rec record TreeNode depth 2 {
   label: String
@@ -137,7 +137,7 @@ pub rec record TreeNode depth 2 {
 
 function checkBug07PyCoverageFabricatedHit(): boolean {
   const src = `
-canon 0.9
+canon 1.0
 area cov_bug
 state { x: Int = 0 }
 action bump() because "Bumps x." { state.x := state.x + 1 }
@@ -184,9 +184,9 @@ function checkBug10WsJsonOutput(): boolean {
     {
       'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`,
       'packages/a/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,
-      'packages/a/specs/a.canon': `canon 0.9\narea a\nrule id(x: Int) -> Int because "Id." = x\nexample "ok" because "Check." { expect id(1) == 1 }\n`,
+      'packages/a/specs/a.canon': `canon 1.0\narea a\nrule id(x: Int) -> Int because "Id." = x\nexample "ok" because "Check." { expect id(1) == 1 }\n`,
       'packages/b/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,
-      'packages/b/specs/b.canon': `canon 0.9\narea b\nrule id(x: Int) -> Int because "Id." = x\nexample "ok" because "Check." { expect id(2) == 2 }\n`,
+      'packages/b/specs/b.canon': `canon 1.0\narea b\nrule id(x: Int) -> Int because "Id." = x\nexample "ok" because "Check." { expect id(2) == 2 }\n`,
     },
     dir => {
       const res = spawnSync('bun', [join(ROOT, 'src', 'cli', 'bin.ts'), 'check', '--json'], { cwd: dir, encoding: 'utf8' });

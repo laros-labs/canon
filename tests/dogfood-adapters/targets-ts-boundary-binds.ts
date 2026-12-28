@@ -17,7 +17,7 @@ function evalTsBoundaryCase(c: string): boolean {
       const checked = assertZeroErrors([
         {
           path: 'specs/sample.canon',
-          content: `canon 0.8\narea sample\n  binds schema Mode = "@app/shape"::ModeSchema\nenum Mode = ready | done\n`,
+          content: `canon 1.0\narea sample\n  binds schema Mode = "@app/shape"::ModeSchema\nenum Mode = ready | done\n`,
         },
       ]);
       const analyze = (members: string) =>
@@ -40,10 +40,10 @@ function evalTsBoundaryCase(c: string): boolean {
 
     case 'comprehensive_matrix': {
       const checked = assertZeroErrors([
-        { path: 'specs/egress.canon', content: `canon 0.8\narea egress\n  owns code "src/core/security/egress/"\n` },
+        { path: 'specs/egress.canon', content: `canon 1.0\narea egress\n  owns code "src/core/security/egress/"\n` },
         {
           path: 'specs/routing.canon',
-          content: `canon 0.8\narea routing\n  owns code "src/routing/"\n  owns enum RouteKind\n  imports code egress\n  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema\n  binds schema MissingSchema = "src/routing/schema.ts"::MissingSchemaExport\nenum RouteKind = direct | proxied\nrecord MissingSchema {\n  x: Int\n}\n`,
+          content: `canon 1.0\narea routing\n  owns code "src/routing/"\n  owns enum RouteKind\n  imports code egress\n  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema\n  binds schema MissingSchema = "src/routing/schema.ts"::MissingSchemaExport\nenum RouteKind = direct | proxied\nrecord MissingSchema {\n  x: Int\n}\n`,
         },
       ]);
       const cfg = parseCanonConfig(`
@@ -94,7 +94,7 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now", "Math.random"
       const checked = assertZeroErrors([
         {
           path: 'specs/routing.canon',
-          content: `canon 0.8\narea routing\n  owns code "src/routing/"\n  owns enum RouteKind\n  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema\nenum RouteKind = direct | proxied\n`,
+          content: `canon 1.0\narea routing\n  owns code "src/routing/"\n  owns enum RouteKind\n  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema\nenum RouteKind = direct | proxied\n`,
         },
       ]);
       const cfg = parseCanonConfig(`
@@ -130,10 +130,10 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now"] }]
 
     case 'require_template_tsconfig_and_relative_schema': {
       const checked = assertZeroErrors([
-        { path: 'specs/payments.canon', content: `canon 0.8\narea payments\n  owns code "src/payments/"\n` },
+        { path: 'specs/payments.canon', content: `canon 1.0\narea payments\n  owns code "src/payments/"\n` },
         {
           path: 'specs/app.canon',
-          content: `canon 0.8\narea app\n  owns code "src/app/"\n  binds schema Item = "../src/app/schema.ts"::ItemSchema\n  binds schema Escaped = "../../outside/bad.ts"::EscapedSchema\nrecord Item { id: Int }\nrecord Escaped { id: Int }\n`,
+          content: `canon 1.0\narea app\n  owns code "src/app/"\n  binds schema Item = "../src/app/schema.ts"::ItemSchema\n  binds schema Escaped = "../../outside/bad.ts"::EscapedSchema\nrecord Item { id: Int }\nrecord Escaped { id: Int }\n`,
         },
       ]);
       const diags = tsTargetPlugin.analyzeBoundaries!({
@@ -160,10 +160,10 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now"] }]
 
     case 'union_only_in_fs_shadow_switch_import_type_export_star': {
       const checked = assertZeroErrors([
-        { path: '/virtual/specs/payments.canon', content: `canon 0.8\narea payments\n  owns code "src/payments/"\n` },
+        { path: '/virtual/specs/payments.canon', content: `canon 1.0\narea payments\n  owns code "src/payments/"\n` },
         {
           path: '/virtual/specs/app.canon',
-          content: `canon 0.8
+          content: `canon 1.0
 area app
   owns code "src/app/"
   owns enum StatusKind
@@ -229,7 +229,7 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
       const checked = assertZeroErrors([
         {
           path: 'specs/routing.canon',
-          content: `canon 0.8\narea routing\n  owns code "src/routing/"\n  owns enum RouteKind\n  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema\nenum RouteKind = direct | proxied\n`,
+          content: `canon 1.0\narea routing\n  owns code "src/routing/"\n  owns enum RouteKind\n  binds schema RouteKind = "src/routing/schema.ts"::RouteKindSchema\nenum RouteKind = direct | proxied\n`,
         },
       ]);
       const cfg = parseCanonConfig(`[boundaries]\nbanned_calls = [{ folders = ["src/app/"], patterns = ["Date.now"] }]\n`);
@@ -277,7 +277,7 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
       const checked = assertZeroErrors([
         {
           path: 'specs/egress.canon',
-          content: `canon 0.8\narea egress\n  binds schema WarningCode = "../src/types.ts"::WarningCodeSchema\n  binds schema EgressWarning = "../src/types.ts"::EgressWarningSchema\nenum WarningCode = secret_detected\nrecord EgressWarning { code: WarningCode, detail: String }\n`,
+          content: `canon 1.0\narea egress\n  binds schema WarningCode = "../src/types.ts"::WarningCodeSchema\n  binds schema EgressWarning = "../src/types.ts"::EgressWarningSchema\nenum WarningCode = secret_detected\nrecord EgressWarning { code: WarningCode, detail: String }\n`,
         },
       ]);
       const okTs = `import { z } from 'zod';\nexport const WarningCodeSchema = z.literal('secret_detected');\nexport const EgressWarningSchema = z.object({ code: z.literal('secret_detected'), detail: z.string() });\n`;
@@ -301,12 +301,12 @@ banned_calls = [{ folders = ["src/app/"], patterns = ["Date.now", "Math.random"]
       const checked = checkSpecSources([
         {
           path: 'specs/shared.canon',
-          content: `canon 0.8\narea shared\n  owns code "src/shared/"\n  owns enum FilingMode\nenum FilingMode = quick | full\n`,
+          content: `canon 1.0\narea shared\n  owns code "src/shared/"\n  owns enum FilingMode\nenum FilingMode = quick | full\n`,
         },
-        { path: 'specs/core.canon', content: `canon 0.8\narea core\n  owns code "src/core/"\n  imports only shared\n` },
+        { path: 'specs/core.canon', content: `canon 1.0\narea core\n  owns code "src/core/"\n  imports only shared\n` },
         {
           path: 'specs/filing.canon',
-          content: `canon 0.8\narea filing\n  owns code "src/filing/", "src/core/commands/file_*.ts", "src/core/**/filing*.ts"\n  imports only shared\nuse shared::FilingMode\n`,
+          content: `canon 1.0\narea filing\n  owns code "src/filing/", "src/core/commands/file_*.ts", "src/core/**/filing*.ts"\n  imports only shared\nuse shared::FilingMode\n`,
         },
       ]);
       const diags = tsTargetPlugin.analyzeBoundaries!({

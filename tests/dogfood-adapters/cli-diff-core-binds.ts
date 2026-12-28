@@ -9,8 +9,8 @@ function evalCliDiffCase(c: string): boolean {
     case 'ownership_and_use_diff': {
       const progFor = (meta: string) =>
         checkSpecSources([
-          { path: 'shared.canon', content: 'canon 0.8\narea shared\nenum Kind = first | second\nenum Other = x | y\n' },
-          { path: 'app.canon', content: `canon 0.8\narea app\n${meta}\n` },
+          { path: 'shared.canon', content: 'canon 1.0\narea shared\nenum Kind = first | second\nenum Other = x | y\n' },
+          { path: 'app.canon', content: `canon 1.0\narea app\n${meta}\n` },
         ]).program;
       const base = progFor('  owns code "src/app/"\nuse shared::Kind\nuse shared::Other');
       const reordered = progFor('  -- Ownership\n  owns code "src/app/"\nuse shared::{ Other, Kind }');
@@ -31,7 +31,7 @@ function evalCliDiffCase(c: string): boolean {
         checkSpecSources([
           {
             path: 'sample.canon',
-            content: `canon 0.8\narea sample\ngrid decide(${names.map(n => `${n}: Bool`).join(', ')}) -> Bool because "One." {\n  | ${names.join(' | ')} | => result |\n  | ${names.map(() => '_').join(' | ')} | => ${out} |\n}\n`,
+            content: `canon 1.0\narea sample\ngrid decide(${names.map(n => `${n}: Bool`).join(', ')}) -> Bool because "One." {\n  | ${names.join(' | ')} | => result |\n  | ${names.map(() => '_').join(' | ')} | => ${out} |\n}\n`,
           },
         ]).program;
       const flips = diffPrograms(progFor(false), progFor(true)).changed_symbols[0]?.grid_flips;
@@ -45,8 +45,8 @@ function evalCliDiffCase(c: string): boolean {
     }
 
     case 'symbols_flips_decisions_and_w307': {
-      const baseSrc = `canon 0.8\narea route\nenum Mode = direct | proxied | blocked\ngrid decide(m: Mode, trusted: Bool) -> Bool because "Base." ["d_base"] {\n  | m      | trusted | => out   |\n  | direct | _       | => true  |\n  | _      | true    | => true  |\n  | _      | false   | => false |\n}\nrule legacy() -> Int because "Removed." = 1\n`;
-      const headSrc = `canon 0.8\narea route\nenum Mode = direct | proxied | blocked | audited\ngrid decide(m: Mode, trusted: Bool) -> Bool because "Tightened." ["d_base", "ADR-42"] {\n  | m      | trusted | => out   |\n  | direct | _       | => true  |\n  | _      | true    | => false |\n  | _      | false   | => false |\n}\nrule added_fn() -> Int because "Added." ["ADR-43"] = 2\n`;
+      const baseSrc = `canon 1.0\narea route\nenum Mode = direct | proxied | blocked\ngrid decide(m: Mode, trusted: Bool) -> Bool because "Base." ["d_base"] {\n  | m      | trusted | => out   |\n  | direct | _       | => true  |\n  | _      | true    | => true  |\n  | _      | false   | => false |\n}\nrule legacy() -> Int because "Removed." = 1\n`;
+      const headSrc = `canon 1.0\narea route\nenum Mode = direct | proxied | blocked | audited\ngrid decide(m: Mode, trusted: Bool) -> Bool because "Tightened." ["d_base", "ADR-42"] {\n  | m      | trusted | => out   |\n  | direct | _       | => true  |\n  | _      | true    | => false |\n  | _      | false   | => false |\n}\nrule added_fn() -> Int because "Added." ["ADR-43"] = 2\n`;
       const report = diffPrograms(
         checkSpecSources([{ path: 'specs/route.canon', content: baseSrc }]).program,
         checkSpecSources([{ path: 'specs/route.canon', content: headSrc }]).program,
@@ -72,8 +72,8 @@ function evalCliDiffCase(c: string): boolean {
     }
 
     case 'ambiguous_outcome_multicol_w307': {
-      const baseSrc = `canon 0.8\narea dec\nenum A = a1 | a2\nenum B = b1 | b2\nenum Out1 = shared | only1\nenum Out2 = shared | only2\ngrid g(flag: Bool, b: B) -> Out1 because "Test." ["d1"] {\n  | flag  | b  | => out    |\n  | true  | b1 | => shared |\n  | true  | b2 | => only1  |\n  | false | _  | => shared |\n}\n`;
-      const headSrc = `canon 0.8\narea dec\nenum A = a1 | a2\nenum B = b1 | b2 | b3\nenum Out1 = shared | only1\nenum Out2 = shared | only2\ngrid g(flag: Bool, b: B) -> Out1 because "Test." ["d1"] {\n  | flag  | b  | => out    |\n  | true  | b1 | => only1  |\n  | true  | _  | => only1  |\n  | false | _  | => shared |\n}\n`;
+      const baseSrc = `canon 1.0\narea dec\nenum A = a1 | a2\nenum B = b1 | b2\nenum Out1 = shared | only1\nenum Out2 = shared | only2\ngrid g(flag: Bool, b: B) -> Out1 because "Test." ["d1"] {\n  | flag  | b  | => out    |\n  | true  | b1 | => shared |\n  | true  | b2 | => only1  |\n  | false | _  | => shared |\n}\n`;
+      const headSrc = `canon 1.0\narea dec\nenum A = a1 | a2\nenum B = b1 | b2 | b3\nenum Out1 = shared | only1\nenum Out2 = shared | only2\ngrid g(flag: Bool, b: B) -> Out1 because "Test." ["d1"] {\n  | flag  | b  | => out    |\n  | true  | b1 | => only1  |\n  | true  | _  | => only1  |\n  | false | _  | => shared |\n}\n`;
       const report = diffPrograms(
         checkSpecSources([{ path: 'specs/dec.canon', content: baseSrc }]).program,
         checkSpecSources([{ path: 'specs/dec.canon', content: headSrc }]).program,
@@ -91,9 +91,9 @@ function evalCliDiffCase(c: string): boolean {
     }
 
     case 'cross_area_w307_and_subdir_diff': {
-      const baseCore = 'canon 0.8\narea core\nenum Kind = k1 | k2\n';
-      const headCore = 'canon 0.8\narea core\nenum Kind = k1 | k2 | k3\n';
-      const appSpec = `canon 0.8\narea app\nuse core::Kind\ngrid g(k: Kind) -> Int because "Grid." {\n  | k  | => out |\n  | k1 | => 1   |\n  | _  | => 0   |\n}\nrule r_match(k: Kind) -> Int because "Match." = match k {\n  | k1 => 1\n  | _ => 0\n}\nrule r_cases(k: Kind) -> Int because "Otherwise." {\n  when k == k1 => 1\n  when k == k2 => 2\n  otherwise => 0\n}\n`;
+      const baseCore = 'canon 1.0\narea core\nenum Kind = k1 | k2\n';
+      const headCore = 'canon 1.0\narea core\nenum Kind = k1 | k2 | k3\n';
+      const appSpec = `canon 1.0\narea app\nuse core::Kind\ngrid g(k: Kind) -> Int because "Grid." {\n  | k  | => out |\n  | k1 | => 1   |\n  | _  | => 0   |\n}\nrule r_match(k: Kind) -> Int because "Match." = match k {\n  | k1 => 1\n  | _ => 0\n}\nrule r_cases(k: Kind) -> Int because "Otherwise." {\n  when k == k1 => 1\n  when k == k2 => 2\n  otherwise => 0\n}\n`;
       const diffRes = diffPrograms(
         checkSpecSources([
           { path: 'core.canon', content: baseCore },
@@ -108,12 +108,12 @@ function evalCliDiffCase(c: string): boolean {
       if (diffRes.wildcard_absorptions.length < 3 || diffRes.diagnostics.filter(d => d.code === 'W307').length < 3) return false;
       return withTempWorkspace(
         'subdir-diff',
-        { 'pkg/canon.toml': '[project]\nspecs_dir = "."\n', 'pkg/a.canon': 'canon 0.8\narea a\nrule keep() -> Int because "Stay." = 1\n' },
+        { 'pkg/canon.toml': '[project]\nspecs_dir = "."\n', 'pkg/a.canon': 'canon 1.0\narea a\nrule keep() -> Int because "Stay." = 1\n' },
         repo => {
           initGitRepo(repo);
           writeFileSync(
             join(repo, 'pkg/a.canon'),
-            'canon 0.8\narea a\nrule keep() -> Int because "Stay." = 1\nrule add_one() -> Int because "Added." = 2\n',
+            'canon 1.0\narea a\nrule keep() -> Int because "Stay." = 1\nrule add_one() -> Int because "Added." = 2\n',
             'utf8',
           );
           const subDiff = runCanonCli(['diff', 'main', '--json'], { cwd: join(repo, 'pkg') });
@@ -129,10 +129,10 @@ function evalCliDiffCase(c: string): boolean {
         'cli-med',
         {
           'pkg/canon.toml': '[project]\nspecs_dir = "specs"\n',
-          'pkg/specs/wrong_file.canon': 'canon 0.8\narea real_area\nrule BadName(x: Int)->Int because "Case."=x\n',
+          'pkg/specs/wrong_file.canon': 'canon 1.0\narea real_area\nrule BadName(x: Int)->Int because "Case."=x\n',
           'canon.toml': '[project]\nspecs_dir = "specs"\n[governance]\nenabled = true\nrequire_decisions = true\n',
           'specs/auth.canon':
-            'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
+            'canon 1.0\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\nrule to_remove() -> Int because "Legacy." ["D1"] = 2\n',
           'broken/canon.toml': 'not valid toml ===\n',
         },
         dir => {
@@ -141,8 +141,8 @@ function evalCliDiffCase(c: string): boolean {
           const noTomlChk = withTempWorkspace(
             'cli-no-toml',
             {
-              'specs/a.canon': 'canon 0.8\narea a\n  owns code "src/a/"\n',
-              'specs/b.canon': 'canon 0.8\narea b\n  owns code "src/b/"\n',
+              'specs/a.canon': 'canon 1.0\narea a\n  owns code "src/a/"\n',
+              'specs/b.canon': 'canon 1.0\narea b\n  owns code "src/b/"\n',
               'src/a/index.ts': "import { x } from '../b/index';\nexport { x };\n",
               'src/b/index.ts': 'export const x = 1;\n',
             },
@@ -151,11 +151,11 @@ function evalCliDiffCase(c: string): boolean {
           );
           writeFileSync(
             join(dir, 'specs/auth.canon'),
-            'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n',
+            'canon 1.0\narea auth\nrule stay() -> Int because "Stay." ["D1"] = missing_var\n',
             'utf8',
           );
           const nonStrict = runCanonCli(['diff', 'main', '--json'], { cwd: dir });
-          writeFileSync(join(dir, 'specs/auth.canon'), 'canon 0.8\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\n', 'utf8');
+          writeFileSync(join(dir, 'specs/auth.canon'), 'canon 1.0\narea auth\nrule stay() -> Int because "Stay." ["D1"] = 1\n', 'utf8');
           const strictRem = runCanonCli(['diff', 'main', '--json', '--strict'], { cwd: dir });
           const remDiags =
             (JSON.parse(strictRem.stdout || '{}') as { diagnostics?: { code: string; file: string; message: string }[] }).diagnostics ?? [];
@@ -203,14 +203,14 @@ function evalCliGovCase(c: string): boolean {
         {
           'canon.toml': '[project]\nspecs_dir = "specs"\ntarget = "ts"\n[governance]\nenabled = true\nrequire_decisions = true\n',
           'specs/auth.canon':
-            'canon 0.8\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\n',
+            'canon 1.0\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\n',
           'src/app.ts': 'export const baseVal = 1;\n',
         },
         dir => {
           initGitRepo(dir);
           writeFileSync(
             join(dir, 'specs/auth.canon'),
-            'canon 0.8\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\nrule can_delete(r: Role) -> Bool because "Missing." = r == admin\n',
+            'canon 1.0\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\nrule can_delete(r: Role) -> Bool because "Missing." = r == admin\n',
             'utf8',
           );
           writeFileSync(join(dir, 'src/app.ts'), 'export const baseVal = 1;\nexport interface NewSession { id: string; }\n', 'utf8');
@@ -244,7 +244,7 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
           );
           writeFileSync(
             join(dir, 'specs/auth.canon'),
-            'canon 0.8\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\nrule can_delete(r: Role) -> Bool because "Audited." ["d_bad"] = r == admin\n',
+            'canon 1.0\narea auth\nenum Role = guest | admin\nrule can_edit(r: Role) -> Bool because "Admins." ["ADR-1"] = r == admin\nrule can_delete(r: Role) -> Bool because "Audited." ["d_bad"] = r == admin\n',
             'utf8',
           );
           const strictGov = runCanonCli(['diff', 'main', '--json', '--strict'], { cwd: dir });
@@ -270,7 +270,7 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
       return withTempWorkspace(
         'gov-off',
         {
-          'examples/sample.canon': 'canon 0.8\narea sample\n',
+          'examples/sample.canon': 'canon 1.0\narea sample\n',
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = "out-gen"\ntarget = "typescript"\n[governance]\nenabled = false\nrequire_decisions = true\nverify_cmd = "exit 1"\n',
         },
@@ -279,7 +279,7 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
           mkdirSync(join(dir, 'specs'), { recursive: true });
           writeFileSync(
             join(dir, 'specs/rules.canon'),
-            'canon 0.8\narea rules\nrule always_ok(x: Bool) -> Bool because "No id." = x\n',
+            'canon 1.0\narea rules\nrule always_ok(x: Bool) -> Bool because "No id." = x\n',
             'utf8',
           );
           const chk = runCanonCli(['check'], { cwd: dir });
@@ -314,7 +314,7 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
         'gov-hard',
         {
           'canon.toml': '[project]\nspecs_dir = "specs"\n[governance]\nenabled = true\nverify_cmd = "node gov.mjs"\n',
-          'specs/a.canon': 'canon 0.8\narea a\nrule r() -> Int because "Ok." ["D1"] = 1\n',
+          'specs/a.canon': 'canon 1.0\narea a\nrule r() -> Int because "Ok." ["D1"] = 1\n',
         },
         dir => {
           for (const body of [

@@ -80,7 +80,7 @@ function runPydanticPy(dir: string, pyModules: Record<string, string>, script: s
 
 describe('v0.9 audit wire parity (#18, #19, #20, #21)', () => {
   test('#18: Interval<Duration> ISO validates numerically (PT2H < PT10H) with zero undefined helpers under tsc --strict & Zod 4', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area dur_iv
   codec with {
     temporal: "iso_string",
@@ -153,7 +153,7 @@ print("PY_18_OK")
   });
 
   test('#19: untagged named variants with variants.<v>.fields overrides agree across disjointness, Zod 4, ts-app, python-app, and Pydantic 2', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area var_ov
 
 pub type Entry =
@@ -238,7 +238,7 @@ print("PY_19_OK")
   });
 
   test('#20: untagged variants containing Decimal(10, 2) compile under tsc --strict --declaration and round-trip on Zod 4', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area dec_var
 
 pub type Price =
@@ -279,7 +279,7 @@ console.log("ZOD_20_OK");
   });
 
   test('#21: cross-target ISO Duration parity matrix (TS Zod 4 + live Pydantic 2 + python-app) and Python Decimal overflow parity', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area dur_mat
   codec with {
     temporal: "iso_string",

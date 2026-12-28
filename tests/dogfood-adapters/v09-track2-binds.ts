@@ -117,7 +117,7 @@ export function liveDecimalParamsValid(p: bigint | number, s: bigint | number): 
   const key = `${p}|${s}`;
   const cached = decParamCache.get(key);
   if (cached !== undefined) return cached;
-  const ok = !checkInline(`canon 0.9\narea p\ntype D = Decimal(${p}, ${s})`).diagnostics.some(d => d.code === 'E328');
+  const ok = !checkInline(`canon 1.0\narea p\ntype D = Decimal(${p}, ${s})`).diagnostics.some(d => d.code === 'E328');
   decParamCache.set(key, ok);
   return ok;
 }
@@ -126,19 +126,19 @@ export function liveGhostSinkCheck(sink: string): boolean {
   let src = '';
   switch (sink) {
     case 'runtime_expr':
-      src = `canon 0.9\narea g\nstate { ghost var x: Int = 0 }\naction a() -> Int because "ghost in runtime expr" { let y = state.x + 1\n return y }`;
+      src = `canon 1.0\narea g\nstate { ghost var x: Int = 0 }\naction a() -> Int because "ghost in runtime expr" { let y = state.x + 1\n return y }`;
       break;
     case 'action_guard':
-      src = `canon 0.9\narea g\nstate { ghost var x: Bool = false }\naction a() -> Unit because "ghost in guard" { requires state.x }`;
+      src = `canon 1.0\narea g\nstate { ghost var x: Bool = false }\naction a() -> Unit because "ghost in guard" { requires state.x }`;
       break;
     case 'action_return':
-      src = `canon 0.9\narea g\nstate { ghost var x: Int = 0 }\naction a() -> Int because "ghost in return" { return state.x }`;
+      src = `canon 1.0\narea g\nstate { ghost var x: Int = 0 }\naction a() -> Int because "ghost in return" { return state.x }`;
       break;
     case 'runtime_mutation':
-      src = `canon 0.9\narea g\nstate { ghost var x: Int = 0\n var r: Int = 0 }\naction a() -> Unit because "ghost in mutation" { state.r := state.x }`;
+      src = `canon 1.0\narea g\nstate { ghost var x: Int = 0\n var r: Int = 0 }\naction a() -> Unit because "ghost in mutation" { state.r := state.x }`;
       break;
     case 'ghost_context':
-      src = `canon 0.9\narea g\nstate { ghost var x: Int = 0 }\naction a() -> Unit because "ghost in ghost block" { ghost { state.x := 1 } }`;
+      src = `canon 1.0\narea g\nstate { ghost var x: Int = 0 }\naction a() -> Unit because "ghost in ghost block" { ghost { state.x := 1 } }`;
       break;
     default:
       return false;
@@ -151,12 +151,12 @@ export function liveGhostErasureParity(isTs: boolean): boolean {
   const cached = ghostErasureCache.get(isTs);
   if (cached !== undefined) return cached;
   const nextSeqRhs = checkInline(
-    `canon 0.9\narea g\nstate { var c: Int = 0\n ghost var x: Int = 0 }\naction a() -> Unit because "next_seq in ghost rhs" { ghost { state.x := next_seq(state.c) } }`,
+    `canon 1.0\narea g\nstate { var c: Int = 0\n ghost var x: Int = 0 }\naction a() -> Unit because "next_seq in ghost rhs" { ghost { state.x := next_seq(state.c) } }`,
   ).diagnostics.some(d => d.code === 'E320');
-  const nextSeqInit = checkInline(`canon 0.9\narea g\nstate { var c: Int = 0\n ghost var x: Int = next_seq(state.c) }`).diagnostics.some(
+  const nextSeqInit = checkInline(`canon 1.0\narea g\nstate { var c: Int = 0\n ghost var x: Int = next_seq(state.c) }`).diagnostics.some(
     d => d.code === 'E320',
   );
-  const cascadeSrc = `canon 0.9
+  const cascadeSrc = `canon 1.0
 area gh
 entity Marker { key id: String }
 state {
@@ -229,15 +229,15 @@ pub rule add_one(x: Int) -> Int because "non-ghost rule preserved by stripGhostI
 }
 
 export function liveDecimalAddOk(p1: number, s1: number, p2: number, s2: number): boolean {
-  const src = `canon 0.9\narea d\nrule f(a: Decimal(${p1}, ${s1}), b: Decimal(${p2}, ${s2})) -> Bool because "decimal add precision" = let x = a + b; true`;
+  const src = `canon 1.0\narea d\nrule f(a: Decimal(${p1}, ${s1}), b: Decimal(${p2}, ${s2})) -> Bool because "decimal add precision" = let x = a + b; true`;
   return !checkInline(src, 'd.canon').diagnostics.some(d => d.code === 'E329');
 }
 
 export function liveDecimalMulOk(p1: number, p2: number): boolean {
-  const mulSrc = `canon 0.9\narea d\nrule f(a: Decimal(${p1}, 0), b: Decimal(${p2}, 0)) -> Bool because "decimal mul precision" = let x = a * b; true`;
+  const mulSrc = `canon 1.0\narea d\nrule f(a: Decimal(${p1}, 0), b: Decimal(${p2}, 0)) -> Bool because "decimal mul precision" = let x = a * b; true`;
   const mulOk = !checkInline(mulSrc, 'd.canon').diagnostics.some(d => d.code === 'E329');
   const divRejected = checkInline(
-    `canon 0.9\narea d\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "decimal div forbidden" = a div b`,
+    `canon 1.0\narea d\nrule f(a: Decimal(10, 2), b: Decimal(10, 2)) -> Decimal(10, 2) because "decimal div forbidden" = a div b`,
   ).diagnostics.some(d => d.code === 'E330');
   return divRejected && mulOk;
 }
@@ -253,7 +253,7 @@ const ROUND_MODE_INDEX: Readonly<Record<string, number>> = {
 let roundBatchCache: Map<string, { core: string[]; ts: string[]; py: string[] }> | null = null;
 function getRoundBatch() {
   if (roundBatchCache !== null) return roundBatchCache;
-  const src = `canon 0.9
+  const src = `canon 1.0
 area dr
 pub rule round_all(x: Decimal(10, 1)) -> (Decimal(10, 0), Decimal(10, 0), Decimal(10, 0), Decimal(10, 0), Decimal(10, 0), Decimal(10, 0))
   because "all 6 rounding modes on signed halves"
@@ -323,7 +323,7 @@ let sumOverflowCache: boolean | null = null;
 export function liveDecimalSumFinalOverflowOk(): boolean {
   if (sumOverflowCache !== null) return sumOverflowCache;
   const max38 = '99999999999999999999999999999999999999';
-  const src = `canon 0.9\narea ds\npub rule total(xs: List<Decimal(38, 0)>) -> Decimal(38, 0) because "sum overflow checked only on final total (C3)" = sum(xs)`;
+  const src = `canon 1.0\narea ds\npub rule total(xs: List<Decimal(38, 0)>) -> Decimal(38, 0) because "sum overflow checked only on final total (C3)" = sum(xs)`;
   const res = checkInline(src, 'ds.canon');
   if (!res.program) return (sumOverflowCache = false);
   const coreVal = evalCoreRule(src, 'ds', 'total', [
@@ -373,7 +373,7 @@ export function liveDecimalSumFinalOverflowOk(): boolean {
   return (sumOverflowCache = coreOk && tsOk && pyOk);
 }
 
-const INTERVAL_SRC = `canon 0.9
+const INTERVAL_SRC = `canon 1.0
 area iv
 pub rule iv_check(a_lo: Int, a_hi: Int, b_lo: Int, b_hi: Int) -> Bool
   because "Allen interval algebraic laws"
@@ -467,7 +467,7 @@ export function liveCombinatorCheck(c: string): boolean {
   let ok = false;
   switch (c) {
     case 'nested_option_find_min_max': {
-      const src = `canon 0.9\narea cb\npub rule f(xs: List<Option<Int>>) -> (Option<Option<Int>>, Option<Option<Int>>, Option<Option<Int>>) because "preserve nested Option" = (list_find(xs, fn(x) => match x { | none => true | some(_) => false }), list_min_by(xs, fn(x) => match x { | none => 0 | some(let v) => v }), list_max_by(xs, fn(x) => match x { | none => 0 | some(let v) => v }))`;
+      const src = `canon 1.0\narea cb\npub rule f(xs: List<Option<Int>>) -> (Option<Option<Int>>, Option<Option<Int>>, Option<Option<Int>>) because "preserve nested Option" = (list_find(xs, fn(x) => match x { | none => true | some(_) => false }), list_min_by(xs, fn(x) => match x { | none => 0 | some(let v) => v }), list_max_by(xs, fn(x) => match x { | none => 0 | some(let v) => v }))`;
       const core = evalCoreRule(src, 'cb', 'f', [
         {
           kind: 'list',
@@ -484,7 +484,7 @@ export function liveCombinatorCheck(c: string): boolean {
       break;
     }
     case 'eager_sort_by_singleton_div_zero': {
-      const src = `canon 0.9\narea cb\npub rule f() -> List<Int> because "eager single-pass sort_by" = list_sort_by([1], fn(x) => 1 div 0)`;
+      const src = `canon 1.0\narea cb\npub rule f() -> List<Int> because "eager single-pass sort_by" = list_sort_by([1], fn(x) => 1 div 0)`;
       const res = checkInline(src, 'cb.canon');
       const coreThrew = evalCoreRule(src, 'cb', 'f', []) === 'THROW';
       const tsThrew = res.program
@@ -533,7 +533,7 @@ export function liveCombinatorCheck(c: string): boolean {
       break;
     }
     case 'fold_widens_subset_to_enum': {
-      const src = `canon 0.9\narea cb\npub enum Role = owner | staff | guest\n  subset Admin = owner | staff\npub rule f(init: Admin, xs: List<Role>) -> Role because "fold widens accumulator (#15)" = list_fold(xs, init, fn(acc, x) => x)`;
+      const src = `canon 1.0\narea cb\npub enum Role = owner | staff | guest\n  subset Admin = owner | staff\npub rule f(init: Admin, xs: List<Role>) -> Role because "fold widens accumulator (#15)" = list_fold(xs, init, fn(acc, x) => x)`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
       const core = evalCoreRule(src, 'cb', 'f', [
@@ -578,7 +578,7 @@ export function liveCombinatorCheck(c: string): boolean {
       break;
     }
     case 'unicode_codepoint_order': {
-      const src = `canon 0.9\narea cb\npub rule f(xs: List<String>) -> List<String> because "unicode code point sort order" = list_sort_by(xs, fn(s) => s)`;
+      const src = `canon 1.0\narea cb\npub rule f(xs: List<String>) -> List<String> because "unicode code point sort order" = list_sort_by(xs, fn(s) => s)`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
       const core = evalCoreRule(src, 'cb', 'f', [
@@ -591,7 +591,7 @@ export function liveCombinatorCheck(c: string): boolean {
       break;
     }
     case 'to_list_set_enum_decl_order': {
-      const src = `canon 0.9\narea cb\npub enum Prio = z_first | a_second | m_third\npub rule f(xs: Set<Prio>) -> List<Prio> because "enum declaration order (#16)" = to_list(xs)`;
+      const src = `canon 1.0\narea cb\npub enum Prio = z_first | a_second | m_third\npub rule f(xs: Set<Prio>) -> List<Prio> because "enum declaration order (#16)" = to_list(xs)`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
       const core = evalCoreRule(src, 'cb', 'f', [
@@ -645,7 +645,7 @@ export function liveCombinatorCheck(c: string): boolean {
       break;
     }
     case 'min_max_of_lazy_fallback': {
-      const src = `canon 0.9\narea cb\nentity M { key id: String }\npub rule f() -> (Int, Int) because "lazy min_of/max_of fallback (C2)" = (min_of([3, 1, 2], 1 div 0), max_of([1, 2], 1 div 0))\npub query q() -> (Int, Int) because "lazy min_of/max_of fallback in StorePort (C2)" { return (min_of([3, 1, 2], 1 div 0), max_of({1, 2}, 1 div 0)) }`;
+      const src = `canon 1.0\narea cb\nentity M { key id: String }\npub rule f() -> (Int, Int) because "lazy min_of/max_of fallback (C2)" = (min_of([3, 1, 2], 1 div 0), max_of([1, 2], 1 div 0))\npub query q() -> (Int, Int) because "lazy min_of/max_of fallback in StorePort (C2)" { return (min_of([3, 1, 2], 1 div 0), max_of({1, 2}, 1 div 0)) }`;
       const res = checkInline(src, 'cb.canon');
       if (!res.program) break;
       const core = evalCoreRule(src, 'cb', 'f', []);

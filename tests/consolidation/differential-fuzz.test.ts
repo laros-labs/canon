@@ -506,7 +506,7 @@ print(json.dumps({"allRejected": all(not ok for ok in res), "res": res}))`,
     }
 
     // Leading-zero & negative-zero decimal map keys rejected by TS zod
-    const decSpec = `canon 0.9\narea dec_lzero\npub type DecMap = Map<Decimal(6, 2), Int>\n`;
+    const decSpec = `canon 1.0\narea dec_lzero\npub type DecMap = Map<Decimal(6, 2), Int>\n`;
     const decChk = checkInlineSpec(decSpec, 'dec_lzero.canon');
     expect(decChk.errors).toEqual([]);
     const decArea = decChk.program!.areas.get('dec_lzero')!;
@@ -625,7 +625,7 @@ console.log(JSON.stringify({ allRejected: res.every(ok => ok === false), res }))
 
   test('4-way Core ≡ TS ≡ Python ≡ Rust seeded rule parity (Edition 2024)', async () => {
     const src = [
-      'canon 0.9',
+      'canon 1.0',
       'area fuzz_quad',
       'pub rule calc(a: Int, b: Int) -> Int because "Deterministic arithmetic." = (a * 3) + (b - 2)',
       'pub rule check_pos(x: Int) -> Bool because "Sign predicate." = x >= 0 and x < 100',

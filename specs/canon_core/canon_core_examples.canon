@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 fragment area canon_core
 
@@ -12,6 +12,8 @@ example "oracle evaluation, liveness, and owns specificity"
   expect action_liveness_verdict(false, false) == dead_action_w412
   expect owns_specificity_score(10, exact_file_pat) > owns_specificity_score(10, glob_pat)
   expect owns_specificity_score(10, glob_pat) > owns_specificity_score(10, dir_prefix_pat)
-  expect supported_header("canon", "0", "8")
-  expect not supported_header("canon", "0", "08")
+  expect supported_header("canon", "1", "0")
+  expect not supported_header("canon", "0", "9")
+  expect not supported_header("canon", "0", "8")
+  expect not supported_header("canon", "1", "00")
 }

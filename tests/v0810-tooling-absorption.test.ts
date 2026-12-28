@@ -44,8 +44,8 @@ function parseDiags(stdout: string): DiagOut[] {
 describe('0.8.10 generic tooling absorption', () => {
   test('canon exports catalogs barrel re-exports (named and star) with signatures and JSDoc', () => {
     const ws = makeWs('exports', {
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n`,
-      'specs/common.canon': `canon 0.8\narea common\n  owns code "src/common/"\nrule ok() -> Bool because "Shared common area." = true\n`,
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n`,
+      'specs/common.canon': `canon 1.0\narea common\n  owns code "src/common/"\nrule ok() -> Bool because "Shared common area." = true\n`,
       'src/common/index.ts': `export { add, hiddenAlias } from './math.ts';\nexport * from './types.ts';\n`,
       'src/common/math.ts': `/** Adds two numbers cleanly. */\nexport function add(a: number, b: number): number {\n  return a + b;\n}\n/** Re-exported arrow helper. */\nexport const hiddenAlias = (x: string): string => x.trim();\nexport const notExportedByBarrel = (): number => 1;\n`,
       'src/common/types.ts': `/** Shared identifier alias. */\nexport type ItemId = string;\n/** Boxed value shape. */\nexport interface Box<T> {\n  readonly value: T;\n}\n`,
@@ -67,15 +67,15 @@ describe('0.8.10 generic tooling absorption', () => {
 
   test('[boundaries].enum_branch_allow permits listed folders while keeping E505 outside and in except', () => {
     expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nenum_branch_allow = [{ enum = "", folders = ["src/"] }]\n`),
+      parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nenum_branch_allow = [{ enum = "", folders = ["src/"] }]\n`),
     ).toThrow(CanonConfigError);
     expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nenum_branch_allow = [{ enum = "ClaimOp", folders = [] }]\n`),
+      parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nenum_branch_allow = [{ enum = "ClaimOp", folders = [] }]\n`),
     ).toThrow(CanonConfigError);
 
     const ws = makeWs('enum-allow', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -87,7 +87,7 @@ enum_branch_allow = [
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/values.canon': `canon 0.8
+      'specs/values.canon': `canon 1.0
 area values
   owns code "src/core/values/"
   owns enum ClaimOp
@@ -109,12 +109,12 @@ enum ClaimOp = assert | retract | challenge
 
   test('[boundaries].allow_imports enforces local_only, allow_packages, allow_dynamic = false, and except', () => {
     expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nallow_imports = [{ folders = [], local_only = true }]\n`),
+      parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nallow_imports = [{ folders = [], local_only = true }]\n`),
     ).toThrow(CanonConfigError);
 
     const ws = makeWs('allow-imp', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -126,7 +126,7 @@ allow_imports = [
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/site.canon': `canon 0.8\narea site\n  owns code "shells/site/src/"\nrule ok() -> Bool because "Site isolation." = true\n`,
+      'specs/site.canon': `canon 1.0\narea site\n  owns code "shells/site/src/"\nrule ok() -> Bool because "Site isolation." = true\n`,
       'shells/site/src/util.ts': `export const x = 1;\n`,
       'shells/site/src/good.ts': `import { h } from 'preact';\nimport { x } from './util.ts';\nexport const ok = () => [h, x];\n`,
       'shells/site/src/dev/ok.ts': `import { readFileSync } from 'node:fs';\nexport const d = (m: string) => [readFileSync, import(m)];\n`,
@@ -151,7 +151,7 @@ allow_imports = [
   test('review fixes: allow_imports tsconfig aliases, Python enum_branch_allow/allow_imports parity, and canon exports edge cases', () => {
     // 1. TS allow_imports with tsconfig path alias resolving inside governed folder
     const aliasWs = makeWs('allow-alias', {
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n[boundaries]\nallow_imports = [{ folders = ["shells/site/src/"], local_only = true, allow_packages = [] }]\n`,
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n[boundaries]\nallow_imports = [{ folders = ["shells/site/src/"], local_only = true, allow_packages = [] }]\n`,
       'tsconfig.json': JSON.stringify({
         compilerOptions: {
           target: 'ES2022',
@@ -162,7 +162,7 @@ allow_imports = [
           paths: { '@site/*': ['shells/site/src/*'], '@core/*': ['src/core/*'] },
         },
       }),
-      'specs/site.canon': `canon 0.8\narea site\n  owns code "shells/site/src/"\nrule ok() -> Bool because "Site isolation with aliases." = true\n`,
+      'specs/site.canon': `canon 1.0\narea site\n  owns code "shells/site/src/"\nrule ok() -> Bool because "Site isolation with aliases." = true\n`,
       'shells/site/src/lib.ts': `export const v = 1;\n`,
       'src/core/priv.ts': `export const p = 2;\n`,
       'shells/site/src/ok_alias.ts': `import { v } from '@site/lib.ts';\nexport const x = v;\n`,
@@ -175,7 +175,7 @@ allow_imports = [
     // 2. Python parity for enum_branch_allow and allow_imports
     const pyWs = makeWs('py-parity', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "python"
 
@@ -183,7 +183,7 @@ target = "python"
 enum_branch_allow = [{ enum = "ClaimOp", area = "values", folders = ["pkg/ranking/"], except = ["pkg/ranking/legacy/"] }]
 allow_imports = [{ folders = ["site/"], local_only = true, allow_packages = ["preact"] }]
 `,
-      'specs/values.canon': `canon 0.8\narea values\n  owns code "pkg/values/"\n  owns enum ClaimOp\nenum ClaimOp = assert | retract | challenge\n`,
+      'specs/values.canon': `canon 1.0\narea values\n  owns code "pkg/values/"\n  owns enum ClaimOp\nenum ClaimOp = assert | retract | challenge\n`,
       'pkg/values/__init__.py': '',
       'pkg/ranking/ok.py': `def rank(op):\n    match op:\n        case "assert": return 1\n        case "retract": return 2\n        case "challenge": return 3\n`,
       'pkg/ranking/legacy/bad.py': `def legacy(op):\n    match op:\n        case "assert": return 1\n        case "retract": return 2\n        case "challenge": return 3\n`,
@@ -218,8 +218,8 @@ allow_imports = [{ folders = ["site/"], local_only = true, allow_packages = ["pr
 
     // 4. refined_alias over String(format: email) preserves format check in TS and Python codegen
     const fmtAliasWs = makeWs('fmt-alias', {
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n`,
-      'specs/mail.canon': `canon 0.8\narea mail\ntype WorkEmail = String(format: email) where self != ""\ntype BadEmail = String(format: email) where self == "not-an-email"\nrule check_mail(e: WorkEmail, b: BadEmail) -> Bool because "Accepts valid work emails." = true\n`,
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n`,
+      'specs/mail.canon': `canon 1.0\narea mail\ntype WorkEmail = String(format: email) where self != ""\ntype BadEmail = String(format: email) where self == "not-an-email"\nrule check_mail(e: WorkEmail, b: BadEmail) -> Bool because "Accepts valid work emails." = true\n`,
     });
     const cgTs = runCli(fmtAliasWs, ['codegen', '--target', 'ts', '--out-dir', 'out/ts']);
     expect(cgTs.status).toBe(0);

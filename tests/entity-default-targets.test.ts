@@ -11,10 +11,10 @@ test('entity defaults agree across generated oracle and app transitions', () => 
   try {
     mkdirSync(join(dir, 'specs'));
     symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
-    writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n');
+    writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n');
     writeFileSync(
       join(dir, 'specs/probe.canon'),
-      `canon 0.8
+      `canon 1.0
 area probe
 rule initial() -> Bool because "Initial." = true
 entity Actor bound 5 { static name: String, var active: Bool = initial(), var merged_into: Actor? = none }

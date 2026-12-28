@@ -9,7 +9,7 @@ interface JsonDiag {
 }
 
 const BASE_TOML = `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -45,7 +45,7 @@ function checkW525Cases(caseName: string): boolean {
       'w525-exact',
       BASE_TOML,
       {
-        'specs/models.canon': `canon 0.8
+        'specs/models.canon': `canon 1.0
 area models
 pub enum FailureCode = authentication | authorization | invalid_request | invalid_response | output_cut | rate_limited | provider_unavailable | transport | unknown
 `,
@@ -79,7 +79,7 @@ export type FailureCode = (
   if (caseName === 'w525_wire_aliases_and_prefix_strip') {
     const toml = `${BASE_TOML}enum_strip_prefix = true\n`;
     const specs = {
-      'specs/wire.canon': `canon 0.8
+      'specs/wire.canon': `canon 1.0
 area wire
   codec with { enum_variants: { k_a: "alpha-wire", k_b: "beta-wire", k_c: "gamma-wire" } }
 pub enum Kind = k_a | k_b | k_c
@@ -103,7 +103,7 @@ export type Stage = 'st_init' | 'st_run' | 'st_done';
     const diags = runWorkspaceCheck(
       'w525-skip-consume',
       BASE_TOML,
-      { 'specs/models.canon': `canon 0.8\narea models\npub enum FailureCode = auth | rate_limited | unknown\n` },
+      { 'specs/models.canon': `canon 1.0\narea models\npub enum FailureCode = auth | rate_limited | unknown\n` },
       {
         'src/use.ts': `import type { FailureCode } from './gen/models.types.canon.ts';
 export type { FailureCode } from './gen/models.types.canon.ts';
@@ -120,7 +120,7 @@ export type { Retryable };
     const diags = runWorkspaceCheck(
       'w525-small-unrel',
       BASE_TOML,
-      { 'specs/priv.canon': `canon 0.8\narea priv\npub enum PrivacyScope = general | private\n` },
+      { 'specs/priv.canon': `canon 1.0\narea priv\npub enum PrivacyScope = general | private\n` },
       { 'src/ui.ts': `export type Visibility = 'general' | 'private';\n` },
     );
     return diags.length === 0;
@@ -130,7 +130,7 @@ export type { Retryable };
     const diags = runWorkspaceCheck(
       'w525-enum',
       BASE_TOML,
-      { 'specs/m.canon': `canon 0.8\narea m\npub enum Mode = fast | safe | off\n` },
+      { 'specs/m.canon': `canon 1.0\narea m\npub enum Mode = fast | safe | off\n` },
       { 'src/mode.ts': `export enum Mode { Fast = 'fast', Safe = 'safe', Off = 'off' }\n` },
     );
     return (
@@ -145,7 +145,7 @@ export type { Retryable };
     const diags = runWorkspaceCheck(
       'w525-omitted',
       `${BASE_TOML}exports = "pub_only"\n`,
-      { 'specs/m.canon': `canon 0.8\narea m\nenum HiddenMode = fast | safe | off\npub enum Live = a | b\n` },
+      { 'specs/m.canon': `canon 1.0\narea m\nenum HiddenMode = fast | safe | off\npub enum Live = a | b\n` },
       { 'src/mode.ts': `export type HiddenMode = 'fast' | 'safe' | 'off';\n` },
     );
     return diags.length === 1 && diags[0]!.code === 'W525' && diags[0]!.message.includes('mark it pub');
@@ -155,7 +155,7 @@ export type { Retryable };
   const diags = runWorkspaceCheck(
     'w525-exempt',
     BASE_TOML,
-    { 'specs/m.canon': `canon 0.8\narea m\npub enum Mode = fast | safe | off\n` },
+    { 'specs/m.canon': `canon 1.0\narea m\npub enum Mode = fast | safe | off\n` },
     {
       'tests/mode.test.ts': `export type Mode = 'fast' | 'safe' | 'off';\nexport const MODES = ['fast', 'safe', 'off'] as const;\n`,
       'src/types.d.ts': `export type Mode = 'fast' | 'safe' | 'off';\n`,
@@ -170,7 +170,7 @@ function checkW526AndSharedCases(caseName: string): boolean {
       'w526-exact',
       BASE_TOML,
       {
-        'specs/metior.canon': `canon 0.8
+        'specs/metior.canon': `canon 1.0
 area metior
 pub enum AggregateOp = count | sum | min | max | mean | latest | trend
 `,
@@ -201,7 +201,7 @@ pub enum AggregateOp = count | sum | min | max | mean | latest | trend
     const diags = runWorkspaceCheck(
       'w526-variants',
       BASE_TOML,
-      { 'specs/s.canon': `canon 0.8\narea s\npub enum Kind = a | b | c\n` },
+      { 'specs/s.canon': `canon 1.0\narea s\npub enum Kind = a | b | c\n` },
       {
         'src/a.ts': `type Value = string;
 const KIND_A: readonly Value[] = ['a', 'b', 'c'];
@@ -218,7 +218,7 @@ const KIND_D = (['a', 'b', 'c']) as const;
     const diags = runWorkspaceCheck(
       'w526-reordered',
       BASE_TOML,
-      { 'specs/s.canon': `canon 0.8\narea s\npub enum Step = first | second | third\n` },
+      { 'specs/s.canon': `canon 1.0\narea s\npub enum Step = first | second | third\n` },
       { 'src/steps.ts': `export const STEPS = ['third', 'first', 'second'] as const;\n` },
     );
     return (
@@ -233,7 +233,7 @@ const KIND_D = (['a', 'b', 'c']) as const;
     const diags = runWorkspaceCheck(
       'w526-nonmatch',
       BASE_TOML,
-      { 'specs/s.canon': `canon 0.8\narea s\npub enum Role = owner | editor | viewer\n` },
+      { 'specs/s.canon': `canon 1.0\narea s\npub enum Role = owner | editor | viewer\n` },
       {
         'src/lists.ts': `const ROLES_DUP = ['owner', 'editor', 'viewer', 'owner'] as const;
 const ROLES_PARTIAL = ['owner', 'editor'] as const;
@@ -248,7 +248,7 @@ const ROLES_SUPER = ['owner', 'editor', 'viewer', 'guest'] as const;
     const diags = runWorkspaceCheck(
       'w526-policy',
       BASE_TOML,
-      { 'specs/v.canon': `canon 0.8\narea v\npub enum VaultRole = owner | editor | viewer\n` },
+      { 'specs/v.canon': `canon 1.0\narea v\npub enum VaultRole = owner | editor | viewer\n` },
       {
         'src/auth.ts': `import type { VaultRole } from './gen/v.types.canon.ts';
 const ALLOWED_ROLES = ['owner', 'editor', 'viewer'] as const;
@@ -273,7 +273,7 @@ contract_allowlist = ["src/a.ts::ALLOWED_DUP|v::VaultRole"]
     const diags = runWorkspaceCheck(
       'dupes-allow',
       toml,
-      { 'specs/v.canon': `canon 0.8\narea v\npub enum VaultRole = owner | editor | viewer\n` },
+      { 'specs/v.canon': `canon 1.0\narea v\npub enum VaultRole = owner | editor | viewer\n` },
       {
         'src/a.ts': `const ALLOWED_DUP = ['owner', 'editor', 'viewer'] as const;
 const OTHER_DUP = ['owner', 'editor', 'viewer'] as const;
@@ -288,8 +288,8 @@ const OTHER_DUP = ['owner', 'editor', 'viewer'] as const;
     'dupes-ambig',
     BASE_TOML,
     {
-      'specs/a.canon': `canon 0.8\narea a\npub enum FirstKind = alpha | beta | gamma\n`,
-      'specs/b.canon': `canon 0.8\narea b\npub enum SecondKind = alpha | beta | gamma\n`,
+      'specs/a.canon': `canon 1.0\narea a\npub enum FirstKind = alpha | beta | gamma\n`,
+      'specs/b.canon': `canon 1.0\narea b\npub enum SecondKind = alpha | beta | gamma\n`,
     },
     { 'src/x.ts': `export type UnrelatedUnion = 'alpha' | 'beta' | 'gamma';\n` },
   );

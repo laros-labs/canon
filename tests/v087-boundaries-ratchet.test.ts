@@ -35,7 +35,7 @@ barrel = "index.ts"
       );
       writeFileSync(
         join(dir, 'specs/coremod.canon'),
-        `canon 0.8
+        `canon 1.0
 area coremod
   owns code "src/coremod/"
 `,
@@ -93,7 +93,7 @@ barrel = "__init__.py"
       );
       writeFileSync(
         join(dir, 'specs/mod.canon'),
-        `canon 0.8
+        `canon 1.0
 area mod
   owns code "pkg/mod/"
 `,
@@ -137,7 +137,7 @@ min_canon_clone_nodes = 10
       // Tall spec > 10 lines + duplicate .canon grids -> W514 + W515 in specs
       writeFileSync(
         join(dir, 'specs/billing.canon'),
-        `canon 0.8
+        `canon 1.0
 area billing
   binds adapter ad = "../adapters/ad.ts"::myAdapter
 enum Kind = alpha | beta | gamma | delta
@@ -312,9 +312,9 @@ near_clone_pct = 80
     expect(findDeny.allow).toBe(false);
     expect(findDeny.code).toBe('SPEC_LOCKED');
 
-    const dummySpec = { path: 'specs/a.canon', content: 'canon 0.8\narea a\n' };
+    const dummySpec = { path: 'specs/a.canon', content: 'canon 1.0\narea a\n' };
     const parsedTask = parseTaskContract(
-      'canon task 0.8\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: ["src/"]\n  }\n}\n',
+      'canon task 1.0\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: ["src/"]\n  }\n}\n',
       '.canon/task.canon',
     );
     expect(parsedTask.ast).not.toBeNull();
@@ -392,7 +392,7 @@ near_clone_pct = 80
       );
       writeFileSync(
         join(dir, 'specs/poly.canon'),
-        `canon 0.8
+        `canon 1.0
 area poly
   binds adapter py_ad for python = "adapters.limits"::Adapter
   binds adapter ts_ad for typescript = "../adapters/payments.memory"::memAdapter
@@ -437,7 +437,7 @@ area poly
       // Missing export causes E501 -> --ratchet-update refuses (exit 2)
       writeFileSync(
         join(dir, 'specs/broken.canon'),
-        'canon 0.8\narea broken\n  binds fn nope() -> Int for typescript = "../src/missing.ts"::nope\n',
+        'canon 1.0\narea broken\n  binds fn nope() -> Int for typescript = "../src/missing.ts"::nope\n',
         'utf8',
       );
       expect(runCanon(dir, ['check', '--ratchet-update']).status).toBe(2);
@@ -464,10 +464,10 @@ area poly
     expect(specUnlockAllow.allow).toBe(true);
 
     const parsedTask = parseTaskContract(
-      'canon task 0.8\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: ["meta/"]\n  }\n}\n',
+      'canon task 1.0\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: ["meta/"]\n  }\n}\n',
       '.canon/task.canon',
     );
-    const dummySpec = { path: 'specs/a.canon', content: 'canon 0.8\narea a\n' };
+    const dummySpec = { path: 'specs/a.canon', content: 'canon 1.0\narea a\n' };
     const dotRatchetOpts = {
       workspaceRoot: '/repo',
       ratchetFile: './meta/budget.json',
@@ -536,7 +536,7 @@ min_canon_clone_nodes = 8
 }`;
       writeFileSync(
         join(dir, 'specs/clones.canon'),
-        `canon 0.8
+        `canon 1.0
 area clones
 ${['a', 'b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
 `,
@@ -577,7 +577,7 @@ ${['a', 'b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
       rmSync(join(dir, 'pkg/clone_1.py'));
       writeFileSync(
         join(dir, 'specs/clones.canon'),
-        `canon 0.8
+        `canon 1.0
 area clones
 ${['b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
 `,
@@ -602,7 +602,7 @@ ${['b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
     try {
       mkdirSync(join(dir, 'specs'), { recursive: true });
       writeFileSync(join(dir, 'canon.toml'), '[project]\nspecs_dir = "specs"\n\n[hook]\nspec_lock_mode = "ask"\n', 'utf8');
-      writeFileSync(join(dir, 'specs/a.canon'), 'canon 0.8\narea a\n', 'utf8');
+      writeFileSync(join(dir, 'specs/a.canon'), 'canon 1.0\narea a\n', 'utf8');
 
       // 1. Antigravity payload editing protected spec/manifest -> force_ask (exit 0)
       const agyAsk = spawnSync(process.execPath, [BIN, 'hook', 'pre-tool', '--format', 'antigravity'], {
@@ -684,7 +684,7 @@ ${['b', 'c', 'd', 'e'].map(n => ruleDecl(`calc_${n}`)).join('\n')}
     const { analyzeTsHygiene } = await import('../src/targets/ts/index.ts');
     const { analyzePythonHygiene } = await import('../src/targets/python/analyzer.ts');
 
-    const specSrc = `canon 0.8
+    const specSrc = `canon 1.0
 area near_mod
   binds adapter mem_ts = "./adapters/mem.mjs"::memAdapter
   binds adapter mem_cts = "./adapters/sub.cjs"::subAdapter

@@ -34,7 +34,7 @@ option = "null"
       );
       writeFileSync(
         join(dir, 'specs/billing.canon'),
-        `canon 0.8
+        `canon 1.0
 area billing
   codec with { enum_variants: { free: "FREE", pro: "PRO" } }
 
@@ -219,7 +219,7 @@ targets = ["typescript", "python"]
       );
       writeFileSync(
         join(dir, 'specs/math_ops.canon'),
-        `canon 0.8
+        `canon 1.0
 area math_ops
   binds fn double_it(x: Int) -> Int for typescript = "../src/ops.ts"::doubleIt
   binds fn double_it(x: Int) -> Int for python = "../py/ops.py"::double_it
@@ -263,7 +263,7 @@ option = "null"
       );
       writeFileSync(
         join(dir, 'specs/base_ref.canon'),
-        `canon 0.8
+        `canon 1.0
 area base_ref
 
 state {
@@ -280,7 +280,7 @@ query read_limit() -> Int
       );
       writeFileSync(
         join(dir, 'specs/app_edge.canon'),
-        `canon 0.8
+        `canon 1.0
 area app_edge
   reads base_ref
   codec with {
@@ -401,7 +401,7 @@ invariant seen_non_neg
       );
       writeFileSync(
         join(dir, 'specs/bytes_area.canon'),
-        `canon 0.8
+        `canon 1.0
 area bytes_area
   codec with { wire: "bytes" }
 
@@ -643,7 +643,7 @@ option = "null"
       // 1. Pure non-stateful area with refined rules & alias chains
       writeFileSync(
         join(dir, 'specs/pure_alias.canon'),
-        `canon 0.8
+        `canon 1.0
 area pure_alias
   binds schema BigRec for typescript = "../src/s.ts"::BigRec with { int: "bigint", wire: "bytes" }
   binds schema BigRec for python = "../src/s.py"::BigRec with { int: "bigint", wire: "bytes" }
@@ -682,7 +682,7 @@ rule echo_paid(t: PaidTier) -> AliasTier
       // Keep codec with partial variants valid separately so BigRec + partial variants are both covered cleanly
       writeFileSync(
         join(dir, 'specs/part_var.canon'),
-        `canon 0.8
+        `canon 1.0
 area part_var
   codec with {
     wire: "bytes",
@@ -715,17 +715,17 @@ action touch(h: OmitHolder, u: AliasU, a: ActionRunResult, im: ImportedStates) -
       );
       writeFileSync(
         join(dir, 'specs/dep_one.canon'),
-        'canon 0.8\narea dep_one\nstate { v1: Int = 10 }\nquery q1() -> Int because "dep1" { return state.v1 }\n',
+        'canon 1.0\narea dep_one\nstate { v1: Int = 10 }\nquery q1() -> Int because "dep1" { return state.v1 }\n',
         'utf8',
       );
       writeFileSync(
         join(dir, 'specs/dep_two.canon'),
-        'canon 0.8\narea dep_two\nstate { v2: Int = 20 }\nquery q2() -> Int because "dep2" { return state.v2 }\n',
+        'canon 1.0\narea dep_two\nstate { v2: Int = 20 }\nquery q2() -> Int because "dep2" { return state.v2 }\n',
         'utf8',
       );
       writeFileSync(
         join(dir, 'specs/atom_host.canon'),
-        `canon 0.8
+        `canon 1.0
 area atom_host
   reads dep_one
   reads dep_two
@@ -898,7 +898,7 @@ sys.stdout.write("FINAL_AUDIT_PY_OK")
       // Verify Python inline record option = "omit" round-trip explicitly
       writeFileSync(
         join(dir, 'specs/py_omit_inline.canon'),
-        `canon 0.8
+        `canon 1.0
 area py_omit_inline
   codec with { option: "omit" }
 record OuterInline { inner: { req: Int, opt: Option<Int> } }
@@ -942,7 +942,7 @@ sys.stdout.write("PY_OMIT_RT_OK")
       // Shared type-defining area with camelCase codec
       writeFileSync(
         join(dir, 'specs/shared_defs.canon'),
-        `canon 0.8
+        `canon 1.0
 area shared_defs
   codec with { field_case: "camel" }
 record Payload { user_id: Int }
@@ -952,7 +952,7 @@ record Payload { user_id: Int }
       // Consumer area importing shared_defs::Payload without specifying codec
       writeFileSync(
         join(dir, 'specs/consumer_app.canon'),
-        `canon 0.8
+        `canon 1.0
 area consumer_app
   imports only shared_defs
 use shared_defs::Payload
@@ -964,7 +964,7 @@ rule req_uid(r: Req) -> Int because "Reads user_id." = r.payload.user_id
       // Area exercising Bug 1 (Unit query requires), Bug 2 (safe int output), Bug 4 (action & query wire args), Bug 5 (decode_action_input rule), Bug 6 (class + class_)
       writeFileSync(
         join(dir, 'specs/edge_ops.canon'),
-        `canon 0.8
+        `canon 1.0
 area edge_ops
   codec with { field_case: "camel", int: "number" }
 
@@ -1139,10 +1139,10 @@ sys.stdout.write("BUGS1TO6_PY_OK")
       const { checkProgram, DEFAULT_CANON_CONFIG, parse } = await import('../src/core/index.ts');
       const { resolveAreaAppCodec, codecForTypeEntry } = await import('../src/core/app-codec.ts');
       const localAst = parse(
-        'canon 0.8\narea iso\n  binds schema Item = "./i.ts"::ItemSchema with { field_case: "camel" }\nrecord Item { item_id: Int }\n',
+        'canon 1.0\narea iso\n  binds schema Item = "./i.ts"::ItemSchema with { field_case: "camel" }\nrecord Item { item_id: Int }\n',
         'specs/iso.canon',
       ).ast!;
-      const otherAst = parse('canon 0.8\narea other\n', 'specs/other.canon').ast!;
+      const otherAst = parse('canon 1.0\narea other\n', 'specs/other.canon').ast!;
       const checked = checkProgram([
         { file: 'specs/iso.canon', ast: localAst },
         { file: 'specs/other.canon', ast: otherAst },

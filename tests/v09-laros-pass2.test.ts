@@ -37,10 +37,10 @@ function compile(files: readonly { readonly file: string; readonly source: strin
 describe('Laros 15-area pass 2 fixes (Bugs 1, 3, 4, 5)', () => {
   test('Bug 1 & Bug 4: hydrate forwards state.imported + full OracleState; ghostWitnesses receives driver & handles', () => {
     const program = compile([
-      { file: 'upstream.canon', source: `canon 0.9\narea upstream\natom Org\n` },
+      { file: 'upstream.canon', source: `canon 1.0\narea upstream\natom Org\n` },
       {
         file: 'svc.canon',
-        source: `canon 0.9
+        source: `canon 1.0
 area svc
 reads upstream
 entity Item {
@@ -57,7 +57,7 @@ action make_item(label: String) -> Item because "create item" {
 `,
       },
     ]);
-    const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[codegen.ts]\nint = "number"\n');
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[codegen.ts]\nint = "number"\n');
     const adapterCode = generateTsAdapterProgram(program, { codec: cfg.codec, codegen: cfg.codegen.ts }).find(f =>
       f.path.includes('svc'),
     )!.content;
@@ -134,7 +134,7 @@ console.log(JSON.stringify({
     const program = compile([
       {
         file: 'wrap_seed.canon',
-        source: `canon 0.9\narea wrap_seed\nstate { var n: Int = 0 }\naction bump() -> Int because "bump" {\n  state.n := state.n + 1\n  return state.n\n}\n`,
+        source: `canon 1.0\narea wrap_seed\nstate { var n: Int = 0 }\naction bump() -> Int because "bump" {\n  state.n := state.n + 1\n  return state.n\n}\n`,
       },
     ]);
     const area = program.areas.get('wrap_seed')!;
@@ -161,7 +161,7 @@ console.log(JSON.stringify({
     const program = compile([
       {
         file: 'reach_ex.canon',
-        source: `canon 0.9
+        source: `canon 1.0
 area reach_ex
 state { var count: Int = 0 }
 pub action inc() -> Int because "increment" {
@@ -219,7 +219,7 @@ example "reach two" because "demo" {
     const program = compile([
       {
         file: 'rc1_seeds.canon',
-        source: `canon 0.9
+        source: `canon 1.0
 area rc1_seeds
 state { var total: Int = 0 }
 pub action add(delta: Int) -> Int because "add" {
@@ -259,14 +259,14 @@ ${shortSteps}
     const program = compile([
       {
         file: 'upstream.canon',
-        source: `canon 0.9
+        source: `canon 1.0
 area upstream
 pub entity Gate { ready: Bool }
 `,
       },
       {
         file: 'downstream.canon',
-        source: `canon 0.9
+        source: `canon 1.0
 area downstream
 reads upstream
 binds adapter live_egress = "./live_egress.ts"::LiveAdapter
@@ -298,7 +298,7 @@ example "given upstream gate" because "cross-area seed" {
       writeFileSync(upPath, generateOracleCode(upArea, program), 'utf8');
       writeFileSync(downPath, generateOracleCode(downArea, program), 'utf8');
       const oracle = (await import(pathToFileURL(downPath).href)) as OracleModuleLike;
-      const cfg = parseCanonConfig('[project]\nspec_version = "0.9"\n[verification]\nfc_runs = 20\nfc_seed = 7\n');
+      const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[verification]\nfc_runs = 20\nfc_seed = 7\n');
       let hydrateCalls = 0;
       let sawReadyImported = false;
       const drvState = { ready: false, synced: false };

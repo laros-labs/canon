@@ -339,7 +339,7 @@ describe('Host Glue Slice A: task selectors, hook G06 self-escalation block, and
 
     const parseTask = (allowCode: string) => {
       const parsed = parseTaskContract(
-        `canon task 0.9\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [${allowCode}]\n  }\n}\n`,
+        `canon task 1.0\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [${allowCode}]\n  }\n}\n`,
         '.canon/task.canon',
       );
       expect(parsed.diagnostics).toEqual([]);
@@ -458,7 +458,7 @@ describe('Host Glue Slice A: codex review regression suite (#1-#12)', () => {
     const baseConfig = parseCanonConfig('[project]\nspec_version = "1.0"\n[code_areas]\nsvc = ["src/base/"]\n');
     const headConfig = parseCanonConfig('[project]\nspec_version = "1.0"\n[code_areas]\nsvc = ["src/base/", "src/escalated/"]\n');
     const task = parseTaskContract(
-      'canon task 0.9\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [owns(svc)]\n  }\n}\n',
+      'canon task 1.0\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [owns(svc)]\n  }\n}\n',
       '.canon/task.canon',
     ).ast!;
     expect(verifyTaskCodeScope(task, ['src/base/a.ts'], program, headConfig, '.canon/task.canon', program, baseConfig)).toHaveLength(0);
@@ -592,7 +592,7 @@ surface = { allow_packages = ["hono"] }
     const { program: sp } = parseAndCheck([spec]);
     const headCfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[code_areas]\nsvc = ["src/head_only/"]\n');
     const task = parseTaskContract(
-      'canon task 0.9\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [owns(svc)]\n  }\n}\n',
+      'canon task 1.0\ntask feature "t" {\n  base: "HEAD"\n  scope {\n    allow_code: [owns(svc)]\n  }\n}\n',
       '.canon/task.canon',
     ).ast!;
     expect(verifyTaskCodeScope(task, ['src/head_only/x.ts'], sp, headCfg, '.canon/task.canon', sp)).toHaveLength(1);

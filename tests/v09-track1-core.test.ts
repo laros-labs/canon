@@ -15,8 +15,8 @@ function checkRaw(source: string, file = 'test_area.canon') {
 }
 
 describe('Canon 0.9 Track 1 core language', () => {
-  test('accepts canon 0.9 header and round-trips named variants + per-type codec via formatter', () => {
-    const src = `canon 0.9
+  test('accepts canon 1.0 header and round-trips named variants + per-type codec via formatter', () => {
+    const src = `canon 1.0
 
 area selector_fmt
 
@@ -67,7 +67,7 @@ example "named variant default fills omitted field"
   });
 
   test('supports mixed unit, positional, and named variants with defaults and generic named unions', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 
 area mixed_unions
 
@@ -106,7 +106,7 @@ example "mixed generic named union evaluates cleanly"
 
   test('reports E221 on missing/unknown fields and E311 on with-update of unions', () => {
     const missingField = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_missing
 type Sel = | by_id { id: String } | none_sel
 rule f() -> Sel because "Missing required field." = by_id {}
@@ -116,7 +116,7 @@ rule f() -> Sel because "Missing required field." = by_id {}
     expect(missingField.some(d => d.code === 'E221')).toBe(true);
 
     const unknownField = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_unknown
 type Sel = | by_id { id: String } | none_sel
 rule f() -> Sel because "Unknown field." = by_id { id: "a", extra: 1 }
@@ -126,7 +126,7 @@ rule f() -> Sel because "Unknown field." = by_id { id: "a", extra: 1 }
     expect(unknownField.some(d => d.code === 'E221')).toBe(true);
 
     const withOnUnion = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_with
 type Sel = | by_id { id: String } | none_sel
 rule f(s: Sel) -> Sel because "Cannot apply with to union." = s with { id: "x" }
@@ -138,7 +138,7 @@ rule f(s: Sel) -> Sel because "Cannot apply with to union." = s with { id: "x" }
 
   test('preserves Maranget exhaustiveness (E302), overlap (E303), and dead arm (E304) with .. and let punning', () => {
     const incomplete = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area mar_inc
 enum Mode = fast | safe
 type Job = | run { mode: Mode, id: Int } | idle
@@ -152,7 +152,7 @@ rule f(j: Job) -> Int because "Missing safe mode." = match j {
     expect(incomplete.some(d => d.code === 'E302')).toBe(true);
 
     const overlap = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area mar_ov
 enum Mode = fast | safe
 type Job = | run { mode: Mode, id: Int } | idle
@@ -170,7 +170,7 @@ rule f(j: Job) -> Int because "Overlapping arms." = match j {
   test('untagged exclusive unions enforce Rules D1-D5, option modes, camelCase, extra_keys, and wire_require_defaults', () => {
     // D1 (kind) + D2 (tuple arity) + D3 (disjoint enum subsets & Int intervals)
     const d123 = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area d123_ok
 enum Tag = alpha | beta | gamma
   subset Left = alpha
@@ -193,7 +193,7 @@ type Valid =
 
     // option: "null" keeps optional key in ReqKeys -> disjoint
     const optNull = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area opt_null_ok
 type U =
   | a { x: Int? }
@@ -207,7 +207,7 @@ type U =
     // option: "omit" / "undefined" / "nullish" drop optional key from ReqKeys -> E312 with witness {}
     for (const mode of ['omit', 'undefined', 'nullish'] as const) {
       const diags = checkRaw(
-        `canon 0.9
+        `canon 1.0
 area opt_${mode}_bad
 type U =
   | a { x: Int? }
@@ -223,7 +223,7 @@ type U =
 
     // field_case: "camel" post-casing collision -> E312
     const camelCollision = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area camel_bad
 type U =
   | v1 { user_id: String }
@@ -236,7 +236,7 @@ type U =
 
     // fields rename collision -> E312
     const fieldsCollision = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area fields_bad
 type U =
   | v1 { a: String }
@@ -249,7 +249,7 @@ type U =
 
     // extra_keys: "strip" rejects one-sided exclusion (E313), passes symmetric exclusion
     const nonStrictBad = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area strip_bad
 type U =
   | base { id: String }
@@ -261,7 +261,7 @@ type U =
     expect(nonStrictBad.some(d => d.code === 'E313')).toBe(true);
 
     const nonStrictSym = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area strip_sym_ok
 type U =
   | left { left_id: String }
@@ -274,7 +274,7 @@ type U =
 
     // D5: recursive shared required key disjointness
     const d5 = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area d5_ok
 enum Kind = k_a | k_b
   subset KA = k_a
@@ -290,7 +290,7 @@ type U =
 
     // wire_require_defaults: false drops defaulted field from ReqKeys -> E312; true keeps it -> ok
     const defFalse = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area def_false
 type U =
   | a { x: Int = 1 }
@@ -302,7 +302,7 @@ type U =
     expect(defFalse.some(d => d.code === 'E312')).toBe(true);
 
     const defTrue = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area def_true
 type U =
   | a { x: Int = 1 }
@@ -316,7 +316,7 @@ type U =
 
   test('validates named-variant field defaults are closed and pure', () => {
     const impureDefault = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_def
 state { count: Int = 0 }
 type U = | a { n: Int = state.count } | b
@@ -329,7 +329,7 @@ type U = | a { n: Int = state.count } | b
   test('covers reviewer regressions: generic named field checks, enum braces, boxed options, bool tags, and comment-safe formatting', () => {
     // 1. Generic named_variant_lit (both hinted and unhinted inference) must catch wrong field types
     const badGenNamed = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_gen_named
 enum Scope = local | global
 type Entry<T> = | empty | tagged { value: T, scope: Scope = local }
@@ -344,7 +344,7 @@ rule g() -> Int because "Wrong scope type (unhinted let)." =
 
     // 2. Braced named pattern on enum member must fail E205
     const enumBracePat = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_enum_brace
 enum Mode = fast | safe
 rule f(m: Mode) -> Int because "Enum rejects named brace pattern." = match m {
@@ -358,7 +358,7 @@ rule f(m: Mode) -> Int because "Enum rejects named brace pattern." = match m {
 
     // 3. Positional call / pattern on named-field variant must fail E205
     const posOnNamed = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bad_pos_on_named
 type Sel = | by_id { id: String } | idle
 rule f() -> Sel because "Positional ctor rejected." = by_id("a")
@@ -372,7 +372,7 @@ rule g(s: Sel) -> String because "Positional pat rejected." = match s {
     expect(posOnNamed.filter(d => d.code === 'E205').length).toBeGreaterThanOrEqual(2);
 
     // 4. Formatter preserves leading comments on record fields when record has codec with { ... }
-    const fmtRecSrc = `canon 0.9
+    const fmtRecSrc = `canon 1.0
 
 area fmt_rec_comments
 
@@ -393,7 +393,7 @@ record Box {
 
     // 5. Boolean variant tags (distinct ok vs Bool payload E312) and intra-variant wire-key collisions
     const boolTagsOk = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area bool_tags_ok
 type Flag = yes | no
   codec with {
@@ -409,7 +409,7 @@ type Flag = yes | no
     expect(boolTagsOk.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     const boolTagsBad = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area bool_tags_bad
 type Flag = yes | flag(Bool)
   codec with {
@@ -424,7 +424,7 @@ type Flag = yes | flag(Bool)
     expect(boolTagsBad.some(d => d.code === 'E312')).toBe(true);
 
     const intraCollision = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area intra_bad
 type U = | v1 { user_id: String, userId: String } | v2 { other: Int }
   codec with { union_style: "untagged_exclusive", field_case: "camel" }
@@ -435,7 +435,7 @@ type U = | v1 { user_id: String, userId: String } | v2 { other: Int }
 
     // 6. Boxed Option (Unit?) stays required even under option: "omit" and is NOT disjoint with another object sharing tag
     const boxedBad = checkRaw(
-      `canon 0.9
+      `canon 1.0
 area boxed_bad
 type U = | opt_u(Unit?) | tagged_obj { tag: String }
   codec with { union_style: "untagged_exclusive" }
@@ -445,7 +445,7 @@ type U = | opt_u(Unit?) | tagged_obj { tag: String }
     expect(boxedBad.some(d => d.code === 'E312')).toBe(true);
 
     const boxedOmitOk = checkSpec(
-      `canon 0.9
+      `canon 1.0
 area boxed_omit_ok
 type U =
   | a { opt_u: Unit? }

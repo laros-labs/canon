@@ -18,7 +18,7 @@ function makeWs(target: 'typescript' | 'python', spec: string): string {
   writeFileSync(
     join(dir, 'canon.toml'),
     `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "${target}"
@@ -33,7 +33,7 @@ afterEach(() => {
   while (TEMP_DIRS.length > 0) rmSync(TEMP_DIRS.pop()!, { recursive: true, force: true });
 });
 
-const SPEC = `canon 0.9
+const SPEC = `canon 1.0
 
 area mixin_where
 

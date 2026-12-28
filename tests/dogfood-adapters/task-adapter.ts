@@ -22,7 +22,7 @@ const ok = (): AdapterResult<undefined, TaskLifecycleError> => ({ ok: true, valu
 const err = (value: TaskLifecycleError): AdapterResult<undefined, TaskLifecycleError> => ({ ok: false, value });
 
 function renderContract(mode: TaskMode, hasRepro: boolean, hasAllowSpec: boolean): string {
-  const lines = [`canon task 0.8`, `task ${mode} "dogfood" {`, `  base: "HEAD"`, `  scope {`];
+  const lines = [`canon task 1.0`, `task ${mode} "dogfood" {`, `  base: "HEAD"`, `  scope {`];
   if (hasAllowSpec) lines.push(`    allow_spec: [+rule canon_core]`);
   lines.push(`    allow_code: ["src/core/"]`, `  }`);
   if (hasRepro) {

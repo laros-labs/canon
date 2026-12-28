@@ -205,8 +205,8 @@ export function liveMultiMemberExit(selectionValid: boolean, allMembersPassed: b
   const cached = exitCache.get(key);
   if (cached !== undefined) return cached;
 
-  const badSpec = `canon 0.9\narea a\nrule broken(x: Int) -> Bool because "Type error." = x\n`;
-  const okSpec = `canon 0.9\narea a\nrule id(x: Int) -> Int because "Id." = x\nexample "id ok" because "Check id." { expect id(1) == 1 }\n`;
+  const badSpec = `canon 1.0\narea a\nrule broken(x: Int) -> Bool because "Type error." = x\n`;
+  const okSpec = `canon 1.0\narea a\nrule id(x: Int) -> Int because "Id." = x\nexample "id ok" because "Check id." { expect id(1) == 1 }\n`;
   const files: Record<string, string> = {
     'canon.toml': `[workspace]\nmembers = ["packages/*"]\n`,
     'packages/a/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,

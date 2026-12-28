@@ -30,7 +30,7 @@ function makeWs(prefix: string, files: Record<string, string>): string {
 describe('0.8.9 Workstream C — canon test UX (per-area fc_runs, progress, hygiene separation)', () => {
   test('parses [verification.areas.<area>].fc_runs, rejects invalid values & runs alias, and resolves precedence', () => {
     const cfg = parseCanonConfig(`[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 
 [verification]
@@ -56,8 +56,8 @@ fc_runs = 10
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'fast', capDefault: 25 })).toBe(25);
     expect(resolveEffectiveFcRuns({ verification: cfg.verification, areaName: 'recall', capDefault: 25 })).toBe(25);
 
-    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[verification.areas.recall]\nruns = 25\n`)).toThrow(CanonConfigError);
-    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[verification.areas.recall]\nfc_runs = 0\n`)).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "1.0"\n[verification.areas.recall]\nruns = 25\n`)).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "1.0"\n[verification.areas.recall]\nfc_runs = 0\n`)).toThrow(CanonConfigError);
   });
 
   test('Python runner scripts enforce cli_runs > adapter fc_runs > area fc_runs > global fc_runs', () => {
@@ -74,7 +74,7 @@ fc_runs = 10
     const longFile = `${Array.from({ length: 45 }, (_, i) => `export const line_${i} = ${i};`).join('\n')}\n`;
     const ws = makeWs('ux-e2e', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -90,7 +90,7 @@ fc_runs = 3
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/slow_area.canon': `canon 0.8
+      'specs/slow_area.canon': `canon 1.0
 area slow_area
   owns code "src/slow/"
   binds adapter mem = "../tests/slow.adapter.ts"::slowAdapter
@@ -119,7 +119,7 @@ example "bump works"
   expect r == 1
 }
 `,
-      'specs/fast_area.canon': `canon 0.8
+      'specs/fast_area.canon': `canon 1.0
 area fast_area
   owns code "src/fast/"
   binds adapter mem = "../tests/fast.adapter.ts"::fastAdapter

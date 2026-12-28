@@ -174,7 +174,7 @@ example "exec" because "Matches Core evaluator." {
   expect compute(payload) == ${expectedScore}
 }`;
 
-  const specSrc = `canon 0.8
+  const specSrc = `canon 1.0
 area ${areaName}
   codec with { field_case: "${cfg.fieldCase}", option: "${cfg.optionMode}", int: "${cfg.intMode}", wire: "${cfg.wireMode}" }
 ${overrideHeader}${decls.join('\n')}

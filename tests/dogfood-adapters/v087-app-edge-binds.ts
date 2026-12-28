@@ -69,10 +69,10 @@ export const liveCrossAreaCodecAndArgs = memoTuple((target: string, caseName: st
           : '  binds schema Payload = "./p.py"::PayloadSchema with { field_case: "camel" }\n';
     const code = emitConsumer(
       [
-        { path: 'specs/defs.canon', content: `canon 0.8\narea defs\n${defsClause}record Payload { user_id: Int }\n` },
+        { path: 'specs/defs.canon', content: `canon 1.0\narea defs\n${defsClause}record Payload { user_id: Int }\n` },
         {
           path: 'specs/consumer.canon',
-          content: `canon 0.8\narea consumer\n  imports only defs\nuse defs::Payload\nrecord Req { payload: Payload }\n`,
+          content: `canon 1.0\narea consumer\n  imports only defs\nuse defs::Payload\nrecord Req { payload: Payload }\n`,
         },
       ],
       'consumer',
@@ -97,7 +97,7 @@ print("OK" if (good.ok and not bad.ok) else "FAIL")`,
     return out === 'OK' ? 'wire_contract_ok' : 'wire_contract_failed';
   }
 
-  const billingSrc = `canon 0.8
+  const billingSrc = `canon 1.0
 area billing
   codec with { field_case: "camel" }
 state {
@@ -179,7 +179,7 @@ else:
 
 export const liveTsAppRuntimeEdge = memoTuple((caseName: string): string => {
   if (caseName === 'unit_query_enforces_requires') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area gate
 state { enabled: Bool = false }
 action enable() because "Enables gate." { state.enabled := true }
@@ -204,7 +204,7 @@ console.log(threw && okAfter !== null && okAfter.result === undefined ? 'OK' : '
   }
 
   if (caseName === 'rule_param_helper_no_shadow') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area okparam
 rule wrap(fn_wrap: Int) -> Int
   because "Returns fn_wrap + 1 without shadowing internal fn_wrap oracle function."
@@ -235,7 +235,7 @@ console.log(wrap(41) === 42 ? 'OK' : 'FAIL');`,
     ) {
       return 'edge_failed';
     }
-    const src = `canon 0.8
+    const src = `canon 1.0
 area tsuffix
 record ActionInput { x: Int }
 `;
@@ -251,7 +251,7 @@ console.log(a.ok && a.value.x === 1 ? 'OK' : 'FAIL');`,
     return out === 'OK' ? 'edge_ok' : 'edge_failed';
   }
 
-  const src = `canon 0.8
+  const src = `canon 1.0
 area safeint
   codec with { int: "number" }
 rule twice_plus_one(n: Int) -> Int
@@ -282,7 +282,7 @@ console.log(twice_plus_one((2 ** 52) - 1) === 9007199254740991 ? 'OK' : 'FAIL');
 
 export const livePyAppCollision = memoTuple((caseName: string): string => {
   if (caseName === 'rule_named_decode_action_input') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area dec_clash
 state { count: Int = 0 }
 action ping(n: Int) -> Int because "Pings." {
@@ -308,7 +308,7 @@ print("OK" if (dec.ok and dec.value.args["n"] == 7 and m.decode_action_input_rul
   }
 
   if (caseName === 'rule_param_helper_no_shadow') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area py_okparam
   codec with { wire: "string" }
 rule wrap(int: Timestamp, str: Timestamp) -> Timestamp
@@ -331,7 +331,7 @@ print("OK" if m.wrap("12345", "67890") == "12345" else "FAIL")`,
   }
 
   if (caseName === 'inline_single_field_record_roundtrip') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area py_rec1
 rule wrap(r: { only_field: Int }) -> { only_field: Int }
   because "Round-trips 1-field inline record."
@@ -349,7 +349,7 @@ print("OK" if m.wrap({"only_field": 7}) == {"only_field": 7} else "FAIL")`,
   }
 
   if (caseName === 'record_option_timestamp_inherits_wire_opts') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area py_optts
   binds schema Event = "./e.py"::Event with { wire: "string" }
 record Event { ts: Option<Timestamp> }
@@ -372,7 +372,7 @@ print("OK" if (good.ok and good.value.ts == "12345" and not bad.ok) else "FAIL")
   }
 
   if (caseName === 'record_fields_class_and_class_underscore') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area py_rec_kw
 record Box { class: Int, class_: Int }
 rule sum_box(b: Box) -> Int
@@ -396,7 +396,7 @@ print("OK" if (d.ok and m.sum_box(d.value) == 7) else "FAIL")`,
   }
 
   if (caseName === 'actions_named_class_and_class_underscore') {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area py_act_kw
 state { total: Int = 0 }
 action class(n: Int) -> Int because "Adds n." {
@@ -430,7 +430,7 @@ print("OK" if (a1.ok and a2.ok and r1.result == 14 and r2.result == 21) else "FA
     return out === 'OK' ? 'py_contract_ok' : 'py_contract_failed';
   }
 
-  const src = `canon 0.8
+  const src = `canon 1.0
 area kw_clash
 state { last: Int = 0 }
 action tag(class: Int, class_: Int) -> Int because "Adds class params." {
