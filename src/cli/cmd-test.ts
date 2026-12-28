@@ -43,6 +43,13 @@ import {
   type WitnessExternEntry,
 } from './witness-loader.ts';
 import { isPythonTargetId, isRustTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
+import {
+  formatPortRunnerSummary,
+  formatPortTestJsonOutput,
+  parsePortProviderFlags,
+  runCliPortScenarios,
+  type PortOpRunReport,
+} from './port-runner.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 export interface CanonTestAreaRunnerHooks {
@@ -85,6 +92,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     concurrency: { type: 'boolean' },
     'replay-witnesses': { type: 'string' },
     'replay-mode': { type: 'string' },
+    'port-provider': { type: 'string', multiple: true },
     'coverage-report': { type: 'boolean' },
     'witness-cache': { type: 'string' },
     'no-witness-cache': { type: 'boolean' },
@@ -204,6 +212,11 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     witnessExternEntries = loadedWitnesses.externEntries ?? [];
   }
 
+  const portProvRes = parsePortProviderFlags(parsed.values['port-provider'] as readonly string[] | undefined, cwd);
+  if (!portProvRes.ok) {
+    console.error(formatCliUsageError('test', portProvRes.error));
+    return 2;
+  }
   const usedExplicitFiles = parsed.positionals.length > 0;
   const sel = loadAndSelectTestSpecs({
     explicitFiles: parsed.positionals,
@@ -517,15 +530,25 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     crashes.push(msg);
   }
 
+  const portRes = runCliPortScenarios({
+    program: checkRes.program,
+    activeAreaNames: localActiveAreaNames,
+    activeTargets,
+    config: cfgRes.config,
+    workspaceRoot: cfgRes.workspaceRoot,
+    providers: portProvRes.providers,
+  });
+  const portReports: readonly PortOpRunReport[] = portRes.reports;
+  allDiags.push(...portRes.diagnostics);
+  totalRuns += portRes.testsRun;
   const emittedDiags = allDiags.filter(shouldEmitTestDiag);
   const covOutcome: CoverageFlagOutcome = coverageFlagOutcome(coverageEnabled, json);
   const coverageReport = covOutcome !== 'skip_report' ? buildCoverageReport(obligationOutcomes) : undefined;
   if (json) {
-    if (covOutcome === 'emit_json_report' && coverageReport !== undefined) {
+    if (portReports.length > 0) console.log(formatPortTestJsonOutput({ diagnostics: emittedDiags, portReports, coverageReport }));
+    else if (covOutcome === 'emit_json_report' && coverageReport !== undefined)
       console.log(serializeCoverageJson({ diagnostics: emittedDiags, coverageReport }).trimEnd());
-    } else {
-      console.log(formatDiagnosticsJson(emittedDiags));
-    }
+    else console.log(formatDiagnosticsJson(emittedDiags));
     for (const c of crashes) console.error(`canon test crash: ${c}`);
   } else {
     if (emittedDiags.length > 0) {
@@ -538,9 +561,10 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
       const concNote = concurrency
         ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
         : '';
+      const portNote = portReports.length > 0 ? `, ${formatPortRunnerSummary(portReports)}` : '';
       const simNote = simulatedWitnessReplay ? ' (simulated — not a live pass)' : '';
       console.log(
-        `canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote}${simNote} ${simulatedWitnessReplay ? 'simulated' : 'ok'}`,
+        `canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote}${portNote}${simNote} ${simulatedWitnessReplay ? 'simulated' : 'ok'}`,
       );
     }
     if (covOutcome === 'emit_human_report' && coverageReport !== undefined) {

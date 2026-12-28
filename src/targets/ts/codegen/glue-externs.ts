@@ -199,8 +199,9 @@ export function emitTsExternsModule(
   lines.push(`export interface ${iface} {`);
   for (const plan of plans) {
     const fnName = toCamel(plan.ownerName);
+    const tp = plan.typeParams.length > 0 ? `<${plan.typeParams.join(', ')}>` : '';
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
-    lines.push(`  readonly ${fnName}: (${params}) => ${tsTypeFor(plan.returnType)};`);
+    lines.push(`  readonly ${fnName}: ${tp}(${params}) => ${tsTypeFor(plan.returnType)};`);
   }
   lines.push('}', '');
 
@@ -210,8 +211,9 @@ export function emitTsExternsModule(
   lines.push(`  const _wrapped: ${iface} = {`);
   for (const { plan, guard: g } of guardPlans) {
     const fnName = toCamel(plan.ownerName);
+    const tp = plan.typeParams.length > 0 ? `<${plan.typeParams.join(', ')}>` : '';
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
-    lines.push(`    ${fnName}(${params}) {`);
+    lines.push(`    ${fnName}${tp}(${params}) {`);
     for (const s of g.steps) {
       if (s.snapshotExpr !== undefined) lines.push(`      const ${s.callArg} = ${s.snapshotExpr};`);
       for (const chk of s.checks) {
