@@ -1,6 +1,8 @@
 import type * as fc from 'fast-check';
+import { codecForType, resolveAreaAppCodec, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { OracleStateLike } from '../../core/adapter-step.ts';
-import type { CodecOptions } from '../../core/config-codec.ts';
+import { resolveWireFieldName, type CodecOptions } from '../../core/config-codec.ts';
+import { buildBindsFnWireCodecPlan, type BindsCodecTransformNode } from '../../core/ir/binds-codec-plan.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
@@ -41,6 +43,8 @@ interface LoadedFnEntry {
   readonly codecOpts: CodecOptions;
   readonly paramTypes: readonly SemType[];
   readonly returnType: SemType;
+  readonly returnTransform?: BindsCodecTransformNode;
+  readonly areaMeta?: AppCodecMeta;
 }
 
 async function runSchemaRuntimeChecks(
@@ -129,6 +133,100 @@ async function runSchemaRuntimeChecks(
   }
 }
 
+function normalizeBindsReturnToCanon(
+  val: unknown,
+  node: BindsCodecTransformNode,
+  codecOpts: CodecOptions,
+  semType?: SemType,
+  areaMeta?: AppCodecMeta,
+): unknown {
+  if (node.kind === 'identity' || val === null || val === undefined) return val;
+  const u = semType !== undefined ? unwrapType(semType) : undefined;
+  switch (node.kind) {
+    case 'enum_map':
+      if (node.bijection.hasOverlap) return val;
+      return typeof val === 'string' && Object.hasOwn(node.bijection.wireToCanon, val) ? node.bijection.wireToCanon[val]! : val;
+    case 'option': {
+      const elemType = u?.kind === 'option' ? u.elem : undefined;
+      if (typeof val === 'object' && 'tag' in val && (val as { tag?: unknown }).tag === 'some' && 'value' in val) {
+        return {
+          ...(val as Record<string, unknown>),
+          value: normalizeBindsReturnToCanon((val as { value: unknown }).value, node.elem, codecOpts, elemType, areaMeta),
+        };
+      }
+      return normalizeBindsReturnToCanon(val, node.elem, codecOpts, elemType, areaMeta);
+    }
+    case 'result':
+      if (typeof val === 'object' && 'ok' in val && 'value' in val) {
+        const isOk = (val as { ok?: unknown }).ok === true;
+        const innerType = u?.kind === 'result' ? (isOk ? u.ok : u.err) : undefined;
+        return {
+          ...(val as Record<string, unknown>),
+          value: normalizeBindsReturnToCanon((val as { value: unknown }).value, isOk ? node.ok : node.err, codecOpts, innerType, areaMeta),
+        };
+      }
+      return val;
+    case 'list': {
+      const elemType = u?.kind === 'list' ? u.elem : undefined;
+      return Array.isArray(val) ? val.map(el => normalizeBindsReturnToCanon(el, node.elem, codecOpts, elemType, areaMeta)) : val;
+    }
+    case 'set': {
+      const elemType = u?.kind === 'set' ? u.elem : undefined;
+      if (val instanceof Set) return new Set([...val].map(el => normalizeBindsReturnToCanon(el, node.elem, codecOpts, elemType, areaMeta)));
+      return Array.isArray(val) ? val.map(el => normalizeBindsReturnToCanon(el, node.elem, codecOpts, elemType, areaMeta)) : val;
+    }
+    case 'tuple':
+      return Array.isArray(val)
+        ? val.map((el, i) =>
+            normalizeBindsReturnToCanon(
+              el,
+              node.elems[i] ?? { kind: 'identity' },
+              codecOpts,
+              u?.kind === 'tuple' ? u.elems[i] : undefined,
+              areaMeta,
+            ),
+          )
+        : val;
+    case 'map': {
+      const keyType = u?.kind === 'map' ? u.key : undefined;
+      const valType = u?.kind === 'map' ? u.value : undefined;
+      if (val instanceof Map) {
+        return new Map(
+          [...val.entries()].map(([k, v]) => [
+            normalizeBindsReturnToCanon(k, node.key, codecOpts, keyType, areaMeta),
+            normalizeBindsReturnToCanon(v, node.value, codecOpts, valType, areaMeta),
+          ]),
+        );
+      }
+      return Array.isArray(val)
+        ? val.map(en =>
+            Array.isArray(en)
+              ? [
+                  normalizeBindsReturnToCanon(en[0], node.key, codecOpts, keyType, areaMeta),
+                  normalizeBindsReturnToCanon(en[1], node.value, codecOpts, valType, areaMeta),
+                ]
+              : en,
+          )
+        : val;
+    }
+    case 'record': {
+      if (typeof val !== 'object' || Array.isArray(val)) return val;
+      const recOpts = u?.kind === 'record' && areaMeta !== undefined ? codecForType(u, areaMeta) : codecOpts;
+      const out: Record<string, unknown> = { ...(val as Record<string, unknown>) };
+      for (const [fn, ft] of Object.entries(node.fields)) {
+        const fieldType = u?.kind === 'record' ? u.fields.get(fn) : undefined;
+        const wk = resolveWireFieldName(fn, recOpts);
+        if (Object.hasOwn(out, wk)) {
+          out[wk] = normalizeBindsReturnToCanon(out[wk], ft, codecOpts, fieldType, areaMeta);
+        } else if (wk !== fn && Object.hasOwn(out, fn)) {
+          out[fn] = normalizeBindsReturnToCanon(out[fn], ft, codecOpts, fieldType, areaMeta);
+        }
+      }
+      return out;
+    }
+  }
+}
+
 export async function loadBoundExternalFns(
   ctx: Pick<AreaRunnerContext, 'area' | 'program' | 'config' | 'workspaceRoot'> & {
     readonly boundModuleCache?: Map<string, Record<string, unknown>>;
@@ -192,12 +290,15 @@ export async function loadBoundExternalFns(
         }
         continue;
       }
+      const areaMeta = resolveAreaAppCodec(ownerArea, config.codec, 'typescript', program, config.codegen.ts);
+      const bindsPlan = buildBindsFnWireCodecPlan(callable, areaMeta);
       loadedMap.set(fnKey, {
         fn: resolvedFn,
         ownerArea,
         codecOpts: resolveEffectiveCodecOptions(config, ownerArea.header, clause),
         paramTypes: callable.params.map(p => p.type),
         returnType: callable.returnType,
+        ...(bindsPlan.returnTransform.kind !== 'identity' ? { returnTransform: bindsPlan.returnTransform, areaMeta } : {}),
       });
     }
   }
@@ -212,7 +313,11 @@ export async function loadBoundExternalFns(
       canonValueToWire(v, entry.paramTypes[i] ?? { kind: 'unit' }, entry.codecOpts, entry.ownerArea, program),
     );
     const rawOut = entry.fn(...wireArgs);
-    return wireToCanonValue(rawOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
+    const normOut =
+      entry.returnTransform !== undefined
+        ? normalizeBindsReturnToCanon(rawOut, entry.returnTransform, entry.codecOpts, entry.returnType, entry.areaMeta)
+        : rawOut;
+    return wireToCanonValue(normOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
   };
   return { callExternalFn, failedFns };
 }

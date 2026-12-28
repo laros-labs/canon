@@ -203,6 +203,7 @@ const exCache = createMemoProbe((key: string): ExampleHygieneVerdict => {
   const zeroStep = zStepS === 'true', overPure = opS === 'true', checkWit = cwS === 'true', zeroMarg = zmS === 'true';
   const stateHdr = stateful || overStep ? `state { n: Int = 0 }\naction inc(d: Int) because "Increment counter." { requires d > 0 state.n := state.n + d }\n` : '';
   const bodyLines: string[] = [];
+  if (stateful) bodyLines.push('given state.n = 0');
   if (overStep) bodyLines.push('step inc(1)', 'step inc(1)', 'step inc(1)');
   else if (!zeroStep && stateful) bodyLines.push('step inc(1)');
   if (overPure) bodyLines.push(...Array.from({ length: 16 }, (_, i) => `expect dbl(${i + 1}) == ${(i + 1) * 2}`));

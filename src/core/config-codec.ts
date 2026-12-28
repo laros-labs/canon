@@ -1,9 +1,23 @@
 import { resolveBytesEncoding } from './canon_core.rules.canon.ts';
 import type { BytesEncoding } from './canon_core.types.canon.ts';
 import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
-import { extractRawCodecOpts, parseAstCodecOpts } from './config-codec-parse.ts';
+import {
+  extractRawCodecOpts,
+  parseAstCodecOpts,
+  validateAreaCodecOptsKeys,
+  validateAstCodecOptsKeys,
+  VALID_CODEC_TOP_LEVEL_KEYS,
+  VALID_CODEC_VARIANT_KEYS,
+} from './config-codec-parse.ts';
 
-export { extractRawCodecOpts, parseAstCodecOpts };
+export {
+  extractRawCodecOpts,
+  parseAstCodecOpts,
+  validateAreaCodecOptsKeys,
+  validateAstCodecOptsKeys,
+  VALID_CODEC_TOP_LEVEL_KEYS,
+  VALID_CODEC_VARIANT_KEYS,
+};
 
 export type CodecFieldCase = 'preserve' | 'camel';
 export type CodecOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';

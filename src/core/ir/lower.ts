@@ -7,6 +7,7 @@ import { lowerActionDecl, lowerCreateFields, lowerLawDecl, lowerQueryDecl } from
 import { lowerExpr, lowerPattern, subLowerContext, type LowerContext } from './lower-expr.ts';
 import { lowerAreaConsts, lowerAreaViews } from './lower-v010.ts';
 import { collectAreaGeneratedTypes, createProgramMonoState, resolveTypeInCtx, type ProgramMonoState } from './monomorphize.ts';
+import { areaHasKeyedEntity } from './store-reach.ts';
 import type {
   IrAction,
   IrArea,
@@ -283,6 +284,7 @@ export function lowerArea(area: AreaEnv, program: ProgramEnv, sharedMono?: Progr
     areaName: area.areaName,
     file: area.file,
     localHandleKinds: getLocalHandleKinds(area),
+    ...(areaHasKeyedEntity(area) ? { isStorePort: true } : {}),
     stateFields,
     rules,
     rulesByName: new Map(rules.map(r => [r.name, r])),

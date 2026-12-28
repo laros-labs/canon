@@ -1,9 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveAreaAppCodec } from '../../core/app-codec.ts';
 import { resolveEffectiveFcRuns, type CanonConfig } from '../../core/config.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, type CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Position, type Span } from '../../core/diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
+import { buildBindsFnWireCodecPlan } from '../../core/ir/binds-codec-plan.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrExampleStmt, IrPreEffect } from '../../core/ir/types.ts';
@@ -125,6 +127,18 @@ export async function runPythonAreaTests(params: {
   writeFileSync(join(outGenDir, oracleFileName), oracleCode, 'utf8');
 
   const irArea = getOrLowerArea(area, program);
+  const pyCfg = config.codegen.python;
+  const pyEnumStripCfg =
+    pyCfg?.enum_strip_prefix === true || (pyCfg?.enum_prefixes !== undefined && Object.keys(pyCfg.enum_prefixes).length > 0)
+      ? {
+          runtime_roots: [] as readonly string[],
+          areas: {} as Readonly<Record<string, string>>,
+          imports: {} as Readonly<Record<string, string>>,
+          ...(pyCfg.enum_strip_prefix !== undefined ? { enum_strip_prefix: pyCfg.enum_strip_prefix } : {}),
+          ...(pyCfg.enum_prefixes !== undefined ? { enum_prefixes: pyCfg.enum_prefixes } : {}),
+        }
+      : undefined;
+  const areaAppCodecMeta = resolveAreaAppCodec(area, config.codec, 'python', program, pyEnumStripCfg);
   let areaCodec: CodecOptions = config.codec;
   const schemas: unknown[] = [];
   const bindsFns: unknown[] = [];
@@ -157,6 +171,7 @@ export async function runPythonAreaTests(params: {
       if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const fnEntry = area.callables.get(clause.name.name);
       if (fnEntry?.kind !== 'binds_fn') continue;
+      const wireCodecPlan = buildBindsFnWireCodecPlan(fnEntry, areaAppCodecMeta);
       bindsFns.push({
         name: fnEntry.name,
         pyName: pyIdent(fnEntry.name),
@@ -166,6 +181,7 @@ export async function runPythonAreaTests(params: {
         exportName: clause.endpoint.exportName.name,
         span: clause.span,
         codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
+        ...(wireCodecPlan.hasAnyTransform ? { wireCodecPlan } : {}),
       });
     } else if (clause.kind === 'binds_adapter' && adapterClauseOverrideArea === undefined) {
       if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;

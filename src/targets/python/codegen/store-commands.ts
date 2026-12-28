@@ -369,7 +369,16 @@ export function emitStoreCommandsPy(
       ...meta.helperTypes.filter(h => h.sem.kind === 'record').map(h => h.pyName),
       ...meta.helperTypes
         .filter(h => h.sem.kind === 'enum' || h.sem.kind === 'lattice' || h.sem.kind === 'subset')
-        .map(h => `${h.pyName}_ORDINAL`),
+        .flatMap(h => {
+          const syms = [`${h.pyName}_ORDINAL`];
+          if (h.sem.kind === 'lattice') {
+            syms.push(`${h.pyName}_MEMBERS`);
+            if (h.sem.members.length > 0) syms.push(`${h.pyName}_BOTTOM`);
+            if (h.sem.joinMatrix !== undefined) syms.push(`${h.pyName}_JOIN`);
+            if (h.sem.meetMatrix !== undefined) syms.push(`${h.pyName}_MEET`);
+          }
+          return syms;
+        }),
     ]),
   ];
   const lines: string[] = [

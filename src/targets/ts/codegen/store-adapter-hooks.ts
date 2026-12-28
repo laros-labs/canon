@@ -141,14 +141,18 @@ export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: strin
     bodyLines.push('}', '');
   }
 
-  bodyLines.push(`export interface ${plan.pascal}AdapterHooks<RawTxAudit = unknown> {`);
-  bodyLines.push(`  readonly store: ${plan.pascal}StorePort;`);
-  bodyLines.push(`  inspectPhysicalRows(): Promise<${plan.pascal}RawRows>;`);
-  bodyLines.push(`  hydrateRows(rows: ${plan.pascal}RawRows): Promise<void>;`);
   const needsGhostWitness = adapterRequiresGhostWitness(
     plan.entities.some(e => e.ghostFields.length > 0),
     plan.ghostStateFields.length > 0,
   );
+  const auditTParam = plan.hasGhostFields ? '<RawTxAudit = unknown>' : '';
+  const auditTArg = plan.hasGhostFields ? '<RawTxAudit>' : '';
+  const projectSig = plan.hasGhostFields ? 'audit?: RawTxAudit' : '';
+
+  bodyLines.push(`export interface ${plan.pascal}AdapterHooks${auditTParam} {`);
+  bodyLines.push(`  readonly store: ${plan.pascal}StorePort;`);
+  bodyLines.push(`  inspectPhysicalRows(): Promise<${plan.pascal}RawRows>;`);
+  bodyLines.push(`  hydrateRows(rows: ${plan.pascal}RawRows): Promise<void>;`);
   if (needsGhostWitness) {
     bodyLines.push(`  readonly ghostWitnesses: ${plan.pascal}GhostWitnesses<RawTxAudit>;`);
   }
@@ -157,11 +161,11 @@ export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: strin
   const topo = topoSortLocalEntities(plan.entities);
   const selfFkEntities = topo.filter(e => e.acyclics.length > 0);
 
-  bodyLines.push(`export interface ${plan.pascal}SpecAdapter<RawTxAudit = unknown> {`);
+  bodyLines.push(`export interface ${plan.pascal}SpecAdapter${auditTParam} {`);
   bodyLines.push(`  readonly store: ${plan.pascal}StorePort;`);
   bodyLines.push(`  hydrate(oracle: ${plan.pascal}OracleState): Promise<${plan.pascal}HandleBijection>;`);
   bodyLines.push(
-    `  project(audit?: RawTxAudit): Promise<{ readonly state: ${plan.pascal}OracleState; readonly bijection: ${plan.pascal}HandleBijection }>;`,
+    `  project(${projectSig}): Promise<{ readonly state: ${plan.pascal}OracleState; readonly bijection: ${plan.pascal}HandleBijection }>;`,
   );
   bodyLines.push('}', '');
 
@@ -193,7 +197,7 @@ export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: strin
   }
 
   bodyLines.push(
-    `export function create${plan.pascal}SpecAdapter<RawTxAudit = unknown>(hooks: ${plan.pascal}AdapterHooks<RawTxAudit>): ${plan.pascal}SpecAdapter<RawTxAudit> {`,
+    `export function create${plan.pascal}SpecAdapter${auditTParam}(hooks: ${plan.pascal}AdapterHooks${auditTArg}): ${plan.pascal}SpecAdapter${auditTArg} {`,
   );
   bodyLines.push('  let _k2h = {');
   for (const e of plan.entities) {
@@ -211,7 +215,7 @@ export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: strin
   bodyLines.push('  });');
   bodyLines.push('  return {');
   bodyLines.push('    store: hooks.store,');
-  bodyLines.push('    async hydrate(oracle) {');
+  bodyLines.push(`    async hydrate(${plan.entities.length === 0 && plan.allStateFields.length === 0 ? '_oracle' : 'oracle'}) {`);
   bodyLines.push('      const k2h = {');
   for (const e of plan.entities) {
     bodyLines.push(`        ${e.name}: new Map<string, EntityHandle<${JSON.stringify(e.name)}>>(),`);
@@ -305,7 +309,7 @@ export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: strin
   bodyLines.push('      return _snapshotBijection();');
   bodyLines.push('    },');
 
-  bodyLines.push('    async project(audit) {');
+  const projectBodyStart = bodyLines.length;
   bodyLines.push('      const raw = await hooks.inspectPhysicalRows();');
   bodyLines.push('      const k2h = {');
   for (const e of plan.entities) {
@@ -375,27 +379,39 @@ export function emitAdapterHooksFile(plan: StoreAreaPlan, storeImportPath: strin
   bodyLines.push('        },');
   bodyLines.push('        bijection: _snapshotBijection(),');
   bodyLines.push('      };');
+  const projectBodyText = bodyLines.slice(projectBodyStart).join('\n');
+  const projectParam = plan.hasGhostFields ? (/\baudit\b/.test(projectBodyText) ? 'audit' : '_audit') : '';
+  bodyLines.splice(projectBodyStart, 0, `    async project(${projectParam}) {`);
   bodyLines.push('    },');
   bodyLines.push('  };');
   bodyLines.push('}');
 
-  const rtValueImports = ['compareStoreValues', 'storeKeyTag'];
-  if (needs.usesBoxedOptRuntime) rtValueImports.push('canonSome', 'canonNone');
-  if (needs.usesResultRuntime) rtValueImports.push('ok', 'err');
-  const rtTypeImports: string[] = [];
-  if (needs.usesCanonOption) rtTypeImports.push('CanonOption');
-  if (needs.usesCanonResult) rtTypeImports.push('CanonResult');
-  if (needs.usesCanonInterval) rtTypeImports.push('CanonInterval');
-  if (plan.usesDecimal && plan.decimalRuntime !== 'metior') rtTypeImports.push('CanonDecimal');
+  const bodyText = bodyLines.join('\n').trimEnd() + '\n';
+  const hasBody = (sym: string): boolean => new RegExp(`\\b${sym}\\b`).test(bodyText);
+  const storeTypeImportsUsed = [...needs.storeTypeImports].filter(hasBody);
+  const rtValueImports = ['compareStoreValues', 'storeKeyTag', 'canonSome', 'canonNone', 'ok', 'err'].filter(sym =>
+    sym === 'ok' || sym === 'err' || sym === 'canonSome' || sym === 'canonNone'
+      ? new RegExp(`\\b${sym}\\(`).test(bodyText)
+      : hasBody(sym),
+  );
+  const rtTypeImports = ['CanonOption', 'CanonResult', 'CanonInterval', 'CanonDecimal'].filter(
+    sym => (sym !== 'CanonDecimal' || (plan.usesDecimal && plan.decimalRuntime !== 'metior')) && hasBody(sym),
+  );
 
   const headerLines: string[] = [
     `// Generated by Canon — ${plan.area.areaName} Adapter Hooks & Oracle Projection (Track 4B, do not edit).`,
-    `import type { ${[...needs.storeTypeImports].join(', ')} } from ${JSON.stringify(storeImportPath)};`,
-    `import { ${rtValueImports.join(', ')}${rtTypeImports.length > 0 ? ', ' + rtTypeImports.map(t => `type ${t}`).join(', ') : ''} } from ${JSON.stringify(runtimeImportPath)};`,
+    ...(storeTypeImportsUsed.length > 0
+      ? [`import type { ${storeTypeImportsUsed.join(', ')} } from ${JSON.stringify(storeImportPath)};`]
+      : []),
+    ...(rtValueImports.length > 0 || rtTypeImports.length > 0
+      ? [
+          `import { ${[...rtValueImports, ...rtTypeImports.map(t => `type ${t}`)].join(', ')} } from ${JSON.stringify(runtimeImportPath)};`,
+        ]
+      : []),
   ];
-  if (plan.usesDecimal && plan.decimalRuntime === 'metior') {
+  if (plan.usesDecimal && plan.decimalRuntime === 'metior' && hasBody('Dec')) {
     headerLines.push("import type { Dec } from '@laros/metior/decimal';");
   }
   headerLines.push('');
-  return headerLines.join('\n') + bodyLines.join('\n').trimEnd() + '\n';
+  return headerLines.join('\n') + bodyText;
 }

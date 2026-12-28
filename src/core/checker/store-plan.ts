@@ -11,6 +11,9 @@ import { formatSemType, unwrapType, type SemType } from '../types.ts';
 import { isOrdScalarType } from './decimal-check.ts';
 import { resolveAccessPathForPredicate, unwrapParensLabels } from './store-plan-match.ts';
 
+import { areaHasKeyedEntity } from '../ir/store-reach.ts';
+
+export { areaHasKeyedEntity };
 export { resolveAccessPathForPredicate } from './store-plan-match.ts';
 
 export function checkAcyclicMaxHops(hops: number): AcyclicCheckVerdict {
@@ -43,15 +46,6 @@ export function isValidKeyType(t: SemType): boolean {
   if (u.kind === 'tuple') return u.elems.length > 0 && u.elems.every(isOrdScalarType);
   if (u.kind === 'record') return u.fields.size > 0 && [...u.fields.values()].every(isOrdScalarType);
   return isOrdScalarType(u);
-}
-
-export function areaHasKeyedEntity(area: AreaEnv): boolean {
-  for (const t of area.types.values()) {
-    if (t.area !== area.areaName) continue;
-    const u = unwrapType(t.semType);
-    if (u.kind === 'entity' && u.keyField !== undefined) return true;
-  }
-  return false;
 }
 
 function validateEntityDeclDecls(decl: EntityDecl, area: AreaEnv, diags: Diagnostic[]): void {

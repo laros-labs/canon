@@ -64,6 +64,9 @@ case "$ARCH_RAW" in
     if [ "$OS" = "darwin" ]; then
       if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
         ARCH="arm64"
+      else
+        echo "canon install: prebuilt Intel macOS (darwin-x64) binaries are no longer published. Install via npm/Bun ('bun install -g @laros/canon' or 'npm install -g @laros/canon')." >&2
+        exit 1
       fi
     fi
     ;;

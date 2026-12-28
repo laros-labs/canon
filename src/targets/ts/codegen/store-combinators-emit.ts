@@ -11,6 +11,22 @@ import { typeKey } from './names.ts';
 import { cloneCmdCtx, vIdent, type CmdCtx } from './store-batch-emit.ts';
 import { pascalIdent, storeTypeToTS, type StoreAreaPlan, type StoreEntityPlan } from './store-types.ts';
 
+/** Emits a self-contained generic lattice `join`/`meet` binary expression for StorePort codegen. */
+export function emitStoreLatticeBinaryStep(
+  lt: Extract<SemType, { kind: 'lattice' }>,
+  kind: 'join' | 'meet',
+  aExpr: string,
+  bExpr: string,
+): string {
+  const memLit = `${JSON.stringify(lt.members)} as const`;
+  const mat = kind === 'join' ? lt.joinMatrix : lt.meetMatrix;
+  if (mat !== undefined) {
+    return `(<T extends string>(_m: readonly T[], _t: readonly (readonly number[])[], _x: T, _y: T): T => _m[_t[_m.indexOf(_x)]![_m.indexOf(_y)]!]!)(${memLit}, ${JSON.stringify(mat)}, ${aExpr}, ${bExpr})`;
+  }
+  const op = kind === 'join' ? '>=' : '<=';
+  return `(<T extends string>(_m: readonly T[], _x: T, _y: T): T => _m.indexOf(_x) ${op} _m.indexOf(_y) ? _x : _y)(${memLit}, ${aExpr}, ${bExpr})`;
+}
+
 /** Emits a comparator function expression respecting Core's `TransactionPlan.enumOrders`. */
 export function txCmpFnExpr(elemType: SemType, ctx: CmdCtx): string {
   return ctx.txPlan.setOrderBasisFor(elemType) === 'enum_order_declaration'
@@ -283,6 +299,31 @@ export function compileStoreBuiltin(
       return `bytesConcat(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)})`;
     case 'bytes_slice':
       return `bytesSlice(${compileExpr(args[0]!, ctx)}, BigInt(${compileExpr(args[1]!, ctx)}), BigInt(${compileExpr(args[2]!, ctx)}))`;
+    case 'join':
+    case 'meet': {
+      const arg0U = unwrapType(args[0]!.type);
+      const lt = arg0U.kind === 'lattice' ? arg0U : resU;
+      const a = compileExpr(args[0]!, ctx);
+      const b = compileExpr(args[1]!, ctx);
+      return lt.kind === 'lattice' ? emitStoreLatticeBinaryStep(lt, name, a, b) : a;
+    }
+    case 'join_of':
+    case 'meet_of': {
+      const colU = unwrapType(args[0]!.type);
+      const candT = colU.kind === 'set' || colU.kind === 'list' ? unwrapType(colU.elem) : resU;
+      const lt = candT.kind === 'lattice' ? candT : resU;
+      const xs = compileExpr(args[0]!, ctx);
+      const df = compileExpr(args[1]!, ctx);
+      if (lt.kind !== 'lattice') return df;
+      const opKind = name === 'join_of' ? 'join' : 'meet';
+      const mat = opKind === 'join' ? lt.joinMatrix : lt.meetMatrix;
+      const memLit = `${JSON.stringify(lt.members)} as const`;
+      if (mat !== undefined) {
+        return `(<T extends string>(_m: readonly T[], _t: readonly (readonly number[])[], _xs: readonly T[], _df: T): T => { if (_xs.length === 0) return _df; let _acc: T = _xs[0]!; for (let _i = 1; _i < _xs.length; _i++) _acc = _m[_t[_m.indexOf(_acc)]![_m.indexOf(_xs[_i]!)]!]!; return _acc; })(${memLit}, ${JSON.stringify(mat)}, ${xs}, ${df})`;
+      }
+      const op = opKind === 'join' ? '>=' : '<=';
+      return `(<T extends string>(_m: readonly T[], _xs: readonly T[], _df: T): T => { if (_xs.length === 0) return _df; let _acc: T = _xs[0]!; for (let _i = 1; _i < _xs.length; _i++) _acc = _m.indexOf(_acc) ${op} _m.indexOf(_xs[_i]!) ? _acc : _xs[_i]!; return _acc; })(${memLit}, ${xs}, ${df})`;
+    }
     case 'declassify':
       return compileExpr(args[0]!, ctx);
     case 'disjoint':

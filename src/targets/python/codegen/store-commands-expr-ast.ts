@@ -265,12 +265,33 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
       }
       return `tuple(${entriesVar}[_sk] for _sk in sorted(${entriesVar}.keys()))`;
     }
+    case 'join_over': {
+      const lt = unwrapType(expr.type);
+      const itVar = nextTmp(ctx, `_${pySafeIdent(expr.item)}`);
+      const subCtx = withVar(ctx, expr.item, itVar);
+      const iterCode = compileExprAsync(lines, pad, expr.iter, ctx);
+      const pyName = lt.kind === 'lattice' ? ctx.helperNameByKey.get(entityKeyStr(lt.area, lt.name)) : undefined;
+      if (lt.kind !== 'lattice' || pyName === undefined || lt.members.length === 0) {
+        return compileExprAsync(lines, pad, expr.body, subCtx);
+      }
+      const accVar = nextTmp(ctx, '_jo');
+      lines.push(`${pad}${accVar} = ${pyName}_BOTTOM`, `${pad}for ${itVar} in _canon_to_list(${iterCode}):`);
+      const bodyCode = compileExprAsync(lines, `${pad}    `, expr.body, subCtx);
+      lines.push(
+        lt.joinMatrix !== undefined
+          ? `${pad}    ${accVar} = ${pyName}_MEMBERS[${pyName}_JOIN[${pyName}_ORDINAL[${accVar}]][${pyName}_ORDINAL[${bodyCode}]]]`
+          : `${pad}    if ${pyName}_ORDINAL[${bodyCode}] > ${pyName}_ORDINAL[${accVar}]: ${accVar} = ${bodyCode}`,
+      );
+      return accVar;
+    }
     case 'combinator':
       return compileCombinatorAsync(lines, pad, expr, ctx, compileExprAsync);
     case 'builtin':
-      return compileBuiltinAsync(lines, pad, expr.name, expr.args, ctx, compileExprAsync, expr.resolvedAccessPath);
+      return compileBuiltinAsync(lines, pad, expr.name, expr.args, ctx, compileExprAsync, expr.resolvedAccessPath, expr.type);
     case 'call':
-      if (expr.target.kind === 'builtin') return compileBuiltinAsync(lines, pad, expr.target.name, expr.args, ctx, compileExprAsync);
+      if (expr.target.kind === 'builtin') {
+        return compileBuiltinAsync(lines, pad, expr.target.name, expr.args, ctx, compileExprAsync, undefined, expr.type);
+      }
       if (expr.target.kind === 'union_variant') {
         const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx));
         const u = unwrapType(expr.type);

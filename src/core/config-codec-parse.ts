@@ -4,6 +4,8 @@
  */
 
 import type { CodecOpts, Expr, FieldInit } from './ast.ts';
+import type { Diagnostic } from './diagnostics.ts';
+import { addDiag, fileForSpan, type AreaEnv } from './env-state.ts';
 import { unwrapParen } from './refinement-atoms.ts';
 import type {
   CodecBytesEncoding,
@@ -23,6 +25,102 @@ import type {
 } from './config-codec.ts';
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export const VALID_CODEC_TOP_LEVEL_KEYS: readonly string[] = [
+  'field_case',
+  'option',
+  'field_options',
+  'int',
+  'wire',
+  'fields',
+  'variants',
+  'members',
+  'enum_variants',
+  'union_style',
+  'tag_field',
+  'content_field',
+  'strip_prefix',
+  'extra_keys',
+  'wire_require_defaults',
+  'decimal',
+  'temporal',
+  'bytes_encoding',
+  'json_schema',
+  'json_schema_recursion',
+];
+const VALID_CODEC_TOP_LEVEL_KEY_SET = new Set(VALID_CODEC_TOP_LEVEL_KEYS);
+
+export const VALID_CODEC_VARIANT_KEYS: readonly string[] = [
+  'tag_field',
+  'tag',
+  'fields',
+  'field_map',
+  'field_options',
+  'field_case',
+  'option',
+  'extra_keys',
+  'temporal',
+  'decimal',
+  'wire',
+];
+const VALID_CODEC_VARIANT_KEY_SET = new Set(VALID_CODEC_VARIANT_KEYS);
+
+/** Emits `E337` diagnostics for unknown top-level or nested `variants.<V>` keys in `codec with { ... }`. */
+export function validateAstCodecOptsKeys(opts: CodecOpts | undefined, area: AreaEnv, diags: Diagnostic[]): void {
+  if (opts === undefined) return;
+  const topList = VALID_CODEC_TOP_LEVEL_KEYS.join(', ');
+  const varList = VALID_CODEC_VARIANT_KEYS.join(', ');
+  for (const f of opts.fields) {
+    const key = f.name.name;
+    if (!VALID_CODEC_TOP_LEVEL_KEY_SET.has(key)) {
+      addDiag(
+        diags,
+        'E337',
+        fileForSpan(area, f.name.span),
+        f.name.span,
+        `Unknown codec option "${key}" in "codec with { ... }". Valid keys: ${topList}.`,
+        { area: area.areaName },
+      );
+      continue;
+    }
+    if (key === 'variants') {
+      const vu = unwrapParen(f.value);
+      if (vu.kind !== 'record_lit') continue;
+      for (const vf of vu.fields) {
+        if (UNSAFE_KEYS.has(vf.name.name)) continue;
+        const inner = unwrapParen(vf.value);
+        if (inner.kind !== 'record_lit') continue;
+        for (const sub of inner.fields) {
+          if (!VALID_CODEC_VARIANT_KEY_SET.has(sub.name.name)) {
+            addDiag(
+              diags,
+              'E337',
+              fileForSpan(area, sub.name.span),
+              sub.name.span,
+              `Unknown variant codec option "${sub.name.name}" in "variants.${vf.name.name}". Valid keys: ${varList}.`,
+              { area: area.areaName },
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+/** Validates every `codec with { ... }` clause in `area` (headers, `binds_*`, types, and views). */
+export function validateAreaCodecOptsKeys(area: AreaEnv, diags: Diagnostic[]): void {
+  for (const cl of area.header.clauses) {
+    validateAstCodecOptsKeys(extractRawCodecOpts(cl), area, diags);
+  }
+  for (const t of area.types.values()) {
+    validateAstCodecOptsKeys(t.codecOpts, area, diags);
+  }
+  if (area.views !== undefined) {
+    for (const v of area.views.values()) {
+      validateAstCodecOptsKeys(v.decl.codecOpts, area, diags);
+    }
+  }
+}
 
 function asStrLit(e: Expr): string | undefined {
   const u = unwrapParen(e);

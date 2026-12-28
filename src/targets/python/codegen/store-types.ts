@@ -510,8 +510,21 @@ export function emitStoreTypesPy(meta: StoreAreaMeta, program: ProgramEnv): stri
       lines.push(
         `${ht.pyName}_MEMBERS: tuple[str, ...] = (${mems}${ht.sem.members.length === 1 ? ',' : ''})`,
         `${ht.pyName}_ORDINAL: dict[str, int] = {${ords}}`,
-        '',
       );
+      if (ht.sem.kind === 'lattice') {
+        if (ht.sem.members.length > 0) {
+          lines.push(`${ht.pyName}_BOTTOM: str = ${JSON.stringify(ht.sem.members[ht.sem.bottomOrdinal ?? 0])}`);
+        }
+        const fmtMat = (mat: readonly (readonly number[])[]): string =>
+          `(${mat.map(row => `(${row.join(', ')}${row.length === 1 ? ',' : ''})`).join(', ')}${mat.length === 1 ? ',' : ''})`;
+        if (ht.sem.joinMatrix !== undefined) {
+          lines.push(`${ht.pyName}_JOIN: tuple[tuple[int, ...], ...] = ${fmtMat(ht.sem.joinMatrix)}`);
+        }
+        if (ht.sem.meetMatrix !== undefined) {
+          lines.push(`${ht.pyName}_MEET: tuple[tuple[int, ...], ...] = ${fmtMat(ht.sem.meetMatrix)}`);
+        }
+      }
+      lines.push('');
     } else if (ht.sem.kind === 'record') {
       lines.push('@dataclass(frozen=True, slots=True)', `class ${ht.pyName}:`);
       if (ht.sem.fields.size === 0) lines.push('    pass');

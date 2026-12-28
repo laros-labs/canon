@@ -176,13 +176,13 @@ jobs:
             artifact: canon-darwin-arm64
             archive: canon-darwin-arm64.tar.gz
             bin: canon
-          - os: macos-15-intel
-            artifact: canon-darwin-x64
-            archive: canon-darwin-x64.tar.gz
-            bin: canon
           - os: windows-latest
             artifact: canon-windows-x64
             archive: canon-windows-x64.zip
+            bin: canon.exe
+          - os: windows-11-arm
+            artifact: canon-windows-arm64
+            archive: canon-windows-arm64.zip
             bin: canon.exe
     steps:
       - uses: actions/checkout@v4

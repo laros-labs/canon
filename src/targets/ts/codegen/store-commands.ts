@@ -50,23 +50,31 @@ function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan, txPlan: T
   const retTs = storeTypeToTS(q.returnType, plan);
   const outTs = q.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(q.errorType, plan)}>` : retTs;
   const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(
-    `async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`,
-  );
+  const body: string[] = [];
   for (const req of q.requires)
-    lines.push(
+    body.push(
       `  if (!(${compileExpr(req, ctx)})) throw new SpecPreconditionError(${JSON.stringify(`Precondition failed in query ${q.name}`)});`,
     );
   for (const pe of q.preEffects) {
     if (pe.kind === 'let_expr') {
       const vn = vIdent(pe.name);
-      lines.push(`  const ${vn} = ${compileExpr(pe.value, ctx)};`);
+      body.push(`  const ${vn} = ${compileExpr(pe.value, ctx)};`);
       vars.set(pe.name, vn);
       varTypes.set(pe.name, pe.type);
-    } else if (pe.kind === 'refuse') lines.push(`  if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
+    } else if (pe.kind === 'refuse') body.push(`  if (${compileExpr(pe.condition, ctx)}) return err(${compileExpr(pe.errorExpr, ctx)});`);
   }
   const retVal = q.returnExpr !== undefined ? compileExpr(q.returnExpr, ctx) : 'undefined';
-  lines.push(`  return ${q.errorType.kind !== 'never' ? `ok(${retVal})` : retVal};`);
+  body.push(`  return ${q.errorType.kind !== 'never' ? `ok(${retVal})` : retVal};`);
+  const qBodyText = body.join('\n');
+  const qHelperParams = q.params.map((p, i) => {
+    const vn = vIdent(p.name);
+    const used = new RegExp(`\\b${vn}\\b`).test(qBodyText);
+    return used ? paramDecls[i]! : `_${paramDecls[i]!}`;
+  });
+  lines.push(
+    `async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${qHelperParams.length > 0 ? ', ' + qHelperParams.join(', ') : ''}): Promise<${outTs}> {`,
+  );
+  lines.push(...body);
   lines.push('}', '');
   if (!isExported) return;
   lines.push(
@@ -94,9 +102,7 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
   const retTs = storeTypeToTS(act.returnType, plan);
   const outTs = act.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(act.errorType, plan)}>` : retTs;
   const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(
-    `export async function ${camelIdent(act.name)}(port: ${plan.pascal}StorePort${sigParams.length > 0 ? ', ' + sigParams.join(', ') : ''}): Promise<${outTs}> {`,
-  );
+  const bodyStart = lines.length;
   lines.push(`  return port.transact(async (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => {`);
   lines.push('    const _batch = new SimultaneousBatchBuilder(tx);');
   for (const req of act.requires)
@@ -227,6 +233,17 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
   const retVal = act.returnExpr !== undefined ? compileExpr(act.returnExpr, ctx) : 'undefined';
   lines.push(`    return ${act.errorType.kind !== 'never' ? `ok(${retVal})` : retVal};`);
   lines.push('  });');
+  const actBodyText = lines.slice(bodyStart).join('\n');
+  const prunedSigParams = sigParams.map((decl, i) => {
+    if (i >= paramDecls.length) return decl;
+    const vn = vIdent(act.params[i]!.name);
+    return new RegExp(`\\b${vn}\\b`).test(actBodyText) ? decl : `_${decl}`;
+  });
+  lines.splice(
+    bodyStart,
+    0,
+    `export async function ${camelIdent(act.name)}(port: ${plan.pascal}StorePort${prunedSigParams.length > 0 ? ', ' + prunedSigParams.join(', ') : ''}): Promise<${outTs}> {`,
+  );
   lines.push('}', '');
 }
 
@@ -241,9 +258,7 @@ function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPl
     return `${vn}: ${storeTypeToTS(p.type, plan)}`;
   });
   const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
-  lines.push(
-    `async function ${camelIdent(rule.name)}(_batch: SimultaneousBatchBuilder${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${storeTypeToTS(rule.returnType, plan)}> {`,
-  );
+  const ruleBodyStart = lines.length;
   if (rule.body.kind === 'expr') lines.push(`  return ${compileExpr(rule.body.expr, ctx)};`);
   else {
     for (const sk of rule.body.skips) {
@@ -275,6 +290,16 @@ function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPl
       lines.push(`  throw new Error(${JSON.stringify(rule.body.otherwise.question ?? 'Unresolved question hole')});`);
     else lines.push('  throw new Error("Non-exhaustive rule");');
   }
+  const ruleBodyText = lines.slice(ruleBodyStart).join('\n');
+  const ruleParams = rule.params.map((p, i) => {
+    const vn = vIdent(p.name);
+    return new RegExp(`\\b${vn}\\b`).test(ruleBodyText) ? paramDecls[i]! : `_${paramDecls[i]!}`;
+  });
+  lines.splice(
+    ruleBodyStart,
+    0,
+    `async function ${camelIdent(rule.name)}(_batch: SimultaneousBatchBuilder${ruleParams.length > 0 ? ', ' + ruleParams.join(', ') : ''}): Promise<${storeTypeToTS(rule.returnType, plan)}> {`,
+  );
   lines.push('}', '');
 }
 
@@ -437,10 +462,13 @@ export function emitStoreCommandsFile(
   for (const a of actions) emitActionFn(bodyLines, a, plan, txPlan);
   const bodyText = bodyLines.join('\n').trimEnd() + '\n';
 
-  const needsBoxedOpt =
-    plan.usesBoxedOption || bodyText.includes('canonSome(') || bodyText.includes('canonNone()') || bodyText.includes('CanonOption<');
+  const hasBody = (sym: string): boolean => new RegExp(`\\b${sym}\\b`).test(bodyText);
+  const storeImportsUsed = [...storeImports].filter(hasBody);
+  for (const extra of ['CanonOption', 'CanonResult']) {
+    if (hasBody(extra)) storeImportsUsed.push(extra);
+  }
   const hasLocalIndexes = plan.entities.some(e => e.indexes.length > 0);
-  const rtImports = [
+  const rtCandidates = [
     'DuplicateEffectWriteError',
     'SpecPreconditionError',
     'SpecUniqueConstraintError',
@@ -451,51 +479,57 @@ export function emitStoreCommandsFile(
     'storeKeyTag',
     'storeValuesEqual',
     ...(hasLocalIndexes ? ['matchesRangeBound'] : []),
+    'canonSome',
+    'canonNone',
+    'parseCanonDecimalLiteral',
+    'addCanonDecimal',
+    'subCanonDecimal',
+    'mulCanonDecimal',
+    'negCanonDecimal',
+    'absCanonDecimal',
+    'divCanonDecimal',
+    'roundCanonDecimal',
+    'fitCanonDecimal',
+    'decimalFromInt',
+    'sumCanonDecimals',
+    'makeCanonDecimal',
+    'bytesEmpty',
+    'bytesHex',
+    'bytesFromHex',
+    'bytesToHex',
+    'bytesConcat',
+    'bytesSlice',
+    'intervalOf',
+    'intervalIsEmpty',
+    'intervalOverlaps',
+    'intervalContainsElem',
+    'intervalContains',
+    'intervalAdjacent',
+    'intervalIntersect',
+    'intervalSpanInt',
+    'intervalSpanTimestamp',
+    'intervalSpanDecimal',
   ];
-  if (needsBoxedOpt) rtImports.push('canonSome', 'canonNone');
-  if (plan.usesDecimal) {
-    rtImports.push(
-      'parseCanonDecimalLiteral',
-      'addCanonDecimal',
-      'subCanonDecimal',
-      'mulCanonDecimal',
-      'negCanonDecimal',
-      'absCanonDecimal',
-      'divCanonDecimal',
-      'roundCanonDecimal',
-      'fitCanonDecimal',
-      'decimalFromInt',
-      'sumCanonDecimals',
-    );
-    if (plan.decimalRuntime === 'builtin') rtImports.push('makeCanonDecimal');
+  const CALL_ONLY_HELPERS = new Set(['ok', 'err', 'canonSome', 'canonNone']);
+  const rtImports = rtCandidates.filter(sym =>
+    CALL_ONLY_HELPERS.has(sym) ? new RegExp(`\\b${sym}\\(`).test(bodyText) : hasBody(sym),
+  );
+  const rtTypeExtras: string[] = [];
+  if (hasBody('RangeBound')) rtTypeExtras.push('type RangeBound');
+  const lines: string[] = [`// Generated by Canon — ${plan.area.areaName} StorePort commands (do not edit).`];
+  if (storeImportsUsed.length > 0) {
+    lines.push(`import type { ${storeImportsUsed.join(', ')} } from ${JSON.stringify(storeImportPath)};`);
   }
-  for (const helper of ['bytesEmpty', 'bytesHex', 'bytesFromHex', 'bytesToHex', 'bytesConcat', 'bytesSlice']) {
-    if (new RegExp(`\\b${helper}\\b`).test(bodyText)) rtImports.push(helper);
+  if (rtImports.length > 0 || rtTypeExtras.length > 0) {
+    lines.push(`import { ${[...rtImports, ...rtTypeExtras].join(', ')} } from ${JSON.stringify(runtimeImportPath)};`);
   }
-  if (plan.usesInterval) {
-    rtImports.push(
-      'intervalOf',
-      'intervalIsEmpty',
-      'intervalOverlaps',
-      'intervalContainsElem',
-      'intervalContains',
-      'intervalAdjacent',
-      'intervalIntersect',
-      'intervalSpanInt',
-      'intervalSpanTimestamp',
-    );
-    if (plan.usesDecimal) rtImports.push('intervalSpanDecimal');
+  if (hasBody('CanonRoundingMode')) lines.push(`import type { CanonRoundingMode } from ${JSON.stringify(runtimeImportPath)};`);
+  if (hasBody('CanonInterval')) lines.push(`import type { CanonInterval } from ${JSON.stringify(runtimeImportPath)};`);
+  if (plan.usesDecimal && plan.decimalRuntime === 'metior' && hasBody('Dec')) {
+    lines.push("import type { Dec } from '@laros/metior/decimal';");
+  } else if (plan.usesDecimal && hasBody('CanonDecimal')) {
+    lines.push(`import type { CanonDecimal } from ${JSON.stringify(runtimeImportPath)};`);
   }
-  const typeImportExtras = needsBoxedOpt ? ', CanonOption, CanonResult' : ', CanonResult';
-  const lines: string[] = [
-    `// Generated by Canon — ${plan.area.areaName} StorePort commands (do not edit).`,
-    `import type { ${[...storeImports].join(', ')}${typeImportExtras} } from ${JSON.stringify(storeImportPath)};`,
-    `import { ${rtImports.join(', ')}${hasLocalIndexes ? ', type RangeBound' : ''} } from ${JSON.stringify(runtimeImportPath)};`,
-  ];
-  if (plan.usesDecimal) lines.push(`import type { CanonRoundingMode } from ${JSON.stringify(runtimeImportPath)};`);
-  if (plan.usesInterval) lines.push(`import type { CanonInterval } from ${JSON.stringify(runtimeImportPath)};`);
-  if (plan.usesDecimal && plan.decimalRuntime === 'metior') lines.push("import type { Dec } from '@laros/metior/decimal';");
-  else if (plan.usesDecimal) lines.push(`import type { CanonDecimal } from ${JSON.stringify(runtimeImportPath)};`);
   lines.push('');
   return lines.join('\n') + bodyText;
 }

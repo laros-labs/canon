@@ -77,10 +77,31 @@ area billing
 - **`*WireSchema` vs `*Codec` & `[codegen.ts]` options**: Use `*WireSchema` to validate raw wire JSON into `app` rules (`z.toJSONSchema()`-safe); use `*Codec` at `store`/domain boundaries. Configure `wire_only = true`, `zod_codecs = "inline" | "split" | "none"`, and `zod_codec_file_suffix` (default `".zod-codec.canon.ts"`). Cross-area modular Zod imports use `[codegen.ts.areas]` & `[codegen.ts.imports]`; generated Zod schemas emit `/* @__PURE__ */` tree-shaking wrappers and deduplicated `_depth_*` recursion helpers.
 - **Python strict wire decoding & `[codegen.python]` options**: Set `[codec] int = "number"` for JSON/Python `int`. Both Python runners and Pydantic `IntEnum` validators reject `bool`, `float`, and `str` for `Int` and numeric enums. Configure `wire_only = true`, `[codegen.python.areas]`, and `[codegen.python.imports]` for cross-area modular Pydantic imports (preserving nominal class identity across areas via same-dir package/script dual imports and cross-dir relative/fallback imports), unreferenced private type pruning, and lazy `TypeAdapter` initialization.
 - **Adapters & handles (`E506` / `E509` / `E510`)**:
-  - Prefer `create<Area>SpecAdapter` (`--features adapter`): `hooks.init(worldSeed, atoms, handles, imported)`, `hooks.hydrate(driver, state, handles)`, `GhostWitnesses<Driver, RawAudit>` receiving `(driver, handles)`, and generic `toSpec<K>`.
-  - `E506` (outcome mismatch) reports before `E509` (created handles). Call `handles.created(kind, realId)` in creation order; bind local entities with `handles.bind(h, realId)` in `hydrate`.
-  - Cross-area `given` examples seed `constructed` `hydrate()` runs without contaminating `s0` `[reachable]` coverage.
-  - Failures shrink to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`; replay via `canon test --replay-witnesses <path>`.
+  - Prefer the generated `create<Area>SpecAdapter` (`--features adapter` in `<area>.adapter.canon.ts`) over hand-written raw `SpecAdapter` boilerplate:
+    ```ts
+    export const liveAdapter = createOrdersSpecAdapter<OrderDriver>({
+      name: 'live_orders',
+      supportsEnvActions: true,
+      async init(_worldSeed, _atoms, handles, imported) {
+        const driver = await buildIsolatedDriver() // unique DB schema/tenant/tx per run
+        await hydrateImportedWorld(driver, handles, imported)
+        return driver
+      },
+      hydrate: (driver, state, handles) => hydratePhysicalRows(driver, state, handles), // bind real IDs via handles.bind(h, id)
+      actions: {
+        place_order: async (driver, args, handles) => (await runPlaceOrder(driver, args, handles)).result,
+      },
+      project: (driver, handles, audit) => projectPhysicalRows(driver, handles, audit), // read real rows back; never mirror spec state
+      teardown: driver => disposeIsolatedDriver(driver),
+    })
+    ```
+  - **Two distinct generated adapter files**:
+    - `<area>.adapter.canon.ts` (`--features adapter`): exports `create<Area>SpecAdapter({ name?, init, hydrate?, actions, queries?, project, teardown?, capabilities?, supportsEnvActions?, ghostWitnesses? })` returning a `canon test` `SpecAdapter`.
+    - `<area>.adapter-hooks.canon.ts` (`--features store`): exports a separate StorePort bijection helper taking `{ store, inspectPhysicalRows(), hydrateRows(rows), ghostWitnesses? }` and returning `{ store, hydrate(oracle), project(audit?) }` (NOT a `canon test` `SpecAdapter`).
+  - **Automatic wire-enum translation (`0.10.0-next2`)**: When `enum_strip_prefix = true` or `enum_variants` renames members, `create<Area>SpecAdapter` translates enums `toWire` on action/query args & `hydrate` and `toDomain` on results & `project` (including nested `Option`, `Result`, collections, and records). For `binds fn`, `canon test` auto-normalizes disjoint **return values** (`wireToCanon`), leaves arguments untouched for host compatibility, and skips translation on overlapping swaps (`hasOverlap === true`).
+  - **Top-level `implies` in `[reachable]` laws**: `unwrapTopImplies` only peels parentheses and `@label:` nodes. Never hide `implies` inside a `let` block (`let x = ...; (x.ok implies x.valid)`) — put `implies` at the top level of `{ ... }`, or factor the helper into a `rule` and use `where` inside `{ for any <quantifiers> where <guard>: <body> }` so antecedent guard-hit coverage is tracked accurately.
+  - **Handles & witnesses**: `E506` (outcome mismatch) reports before `E509` (created handles). Call `handles.created(kind, realId)` in creation order; bind local entities with `handles.bind(h, realId)` in `hydrate`. Cross-area `given` examples seed `constructed` `hydrate()` runs without contaminating `s0` `[reachable]` coverage. Failures shrink to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json`; replay via `canon test --replay-witnesses <path>`.
+  - **Test-retirement checklist**: Retire handmade tests that duplicate `.canon` decision grids, pure transition laws, or Zod/Pydantic/Serde wire schemas once `canon test --coverage-report` confirms coverage. Keep real DB/RLS isolation, migration, crypto, transport/streaming, and UI/integration tests.
 
 ## 4. Working Inside a Locked Repo (`canon task`)
 

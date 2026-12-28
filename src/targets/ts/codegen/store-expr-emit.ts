@@ -13,6 +13,7 @@ import {
   compileStoreBuiltin,
   compileStoreCombinator,
   compileStoreMapOf,
+  emitStoreLatticeBinaryStep,
   findStoreEntityPlan,
   txCmpCallExpr,
   txCmpFnExpr,
@@ -262,6 +263,17 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
         (ap, c) => (ap !== undefined ? compileAccessPathRowsExpr(ap, c) : '[]'),
         (p, area, ent) => findStoreEntityPlan(p, area, ent)?.ent.keyField ?? 'id',
       );
+    case 'join_over': {
+      const iv = vIdent(expr.item);
+      const sub = cloneCmdCtx(ctx, new Map([[expr.item, iv]]), new Map([[expr.item, expr.itemType]]));
+      const lt = unwrapType(expr.type);
+      const bodyCode = compileStoreExpr(expr.body, sub);
+      if (lt.kind !== 'lattice') return bodyCode;
+      const bottom = lt.members[lt.bottomOrdinal ?? 0] ?? lt.members[0] ?? '';
+      const ltUnion = lt.members.map(m => JSON.stringify(m)).join(' | ');
+      const step = emitStoreLatticeBinaryStep(lt, 'join', '_acc', bodyCode);
+      return `(await (async (): Promise<${ltUnion}> => { let _acc: ${ltUnion} = ${JSON.stringify(bottom)}; for (const ${iv} of ${compileStoreExpr(expr.iter, ctx)}) { _acc = ${step}; } return _acc; })())`;
+    }
     case 'combinator':
       return compileStoreCombinator(expr, ctx, nextTemp, intLit, compileStoreExpr);
     case 'builtin':

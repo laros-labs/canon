@@ -13,7 +13,18 @@ $BaseUrl = if ($env:CANON_RELEASE_BASE_URL) {
   "https://github.com/laros-labs/canon/releases/download/v$CleanVer"
 }
 
-$Archive = 'canon-windows-x64.zip'
+$RawArch = try {
+  [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+} catch {
+  if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+}
+$Arch = switch ($RawArch.ToUpperInvariant()) {
+  'ARM64' { 'arm64' }
+  'X64'   { 'x64' }
+  'AMD64' { 'x64' }
+  default { throw "Unsupported Windows architecture '$RawArch'. Supported: x64, arm64." }
+}
+$Archive = "canon-windows-$Arch.zip"
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("canon-install-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 

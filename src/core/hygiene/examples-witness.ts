@@ -13,6 +13,7 @@ import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
 import { attachSpecHygieneRatchetKey } from '../hygiene-ratchet.ts';
 import { canonicalExprKey } from '../ir/egraph-canon.ts';
+import { unwrapType } from '../types.ts';
 import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
 import { verifySingleExample, type SingleExampleTraceResult } from '../runtime/examples.ts';
 
@@ -267,6 +268,12 @@ function checkAreaWitnessRedundancy(
   }
 }
 
+function exampleHasStatefulSetup(ex: IrExample): boolean {
+  return ex.givens.some(
+    g => g.kind === 'state' || g.kind === 'create' || (g.kind === 'typed' && unwrapType(g.type).kind === 'entity'),
+  );
+}
+
 /** Pillar 5 (`W532`/`W533`): detects bloated examples and zero-marginal-coverage redundant witnesses. */
 export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonConfig): readonly Diagnostic[] {
   const bloatMode = effectiveSpecHygieneMode(config.hygiene, 'chk_example_bloat', 'W532');
@@ -296,7 +303,7 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
         const verdict = classifyExampleHygiene(
           lineCount > maxLines,
           stepCount > maxSteps,
-          areaIsStateful,
+          areaIsStateful && exampleHasStatefulSetup(ex),
           stepCount === 0,
           expectCount > PURE_DUMP_EXPECT_CAP,
           false,

@@ -346,6 +346,40 @@ function compileResidualExpr(
   }
 }
 
+/** Returns `z.literal(...)` when `where` is a standalone scalar/enum equality (`self == lit` or `lit == self`). */
+export function tryExtractScalarLiteralZod(
+  where: Expr,
+  baseType: SemType,
+  opts: CodecOptions,
+  meta: AppCodecMeta,
+  enumMemberMap?: ReadonlyMap<string, string>,
+): string | null {
+  const u = unwrapParen(where);
+  if (u.kind !== 'binary' || u.op !== '==') return null;
+  const litExpr = isSelf(u.left) ? unwrapParen(u.right) : isSelf(u.right) ? unwrapParen(u.left) : null;
+  if (litExpr === null) return null;
+  const bt = unwrapType(baseType);
+  if (litExpr.kind === 'string' && (bt.kind === 'string' || (bt.kind === 'refined' && bt.base === 'string'))) {
+    return `z.literal(${JSON.stringify(litExpr.value)})`;
+  }
+  if (litExpr.kind === 'bool' && bt.kind === 'bool') {
+    return `z.literal(${litExpr.value ? 'true' : 'false'})`;
+  }
+  if (litExpr.kind === 'int' && isIntLikeBase(baseType)) {
+    return `z.literal(${formatIntLit(Number(litExpr.value), isBigIntBase(baseType, opts))})`;
+  }
+  if (litExpr.kind === 'ref' && (bt.kind === 'enum' || bt.kind === 'lattice' || bt.kind === 'subset')) {
+    const seg = litExpr.name.segments[litExpr.name.segments.length - 1]?.name ?? '';
+    if (bt.intValues !== undefined && bt.intValues.has(seg)) {
+      return `z.literal(${bt.intValues.get(seg)!})`;
+    }
+    const ownerBase = meta.byAreaName?.get(bt.area) ?? meta.areaCodec;
+    const wire = enumMemberMap?.get(seg) ?? resolveWireMemberName(seg, codecForType(bt, meta, ownerBase));
+    return `z.literal(${JSON.stringify(wire)})`;
+  }
+  return null;
+}
+
 /** Lowers a Canon `where` predicate on a `refined_alias` into Zod 4 structural chains and `.check(...)` callbacks. */
 export function lowerWhereToZodChains(
   where: Expr,

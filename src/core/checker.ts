@@ -17,6 +17,7 @@ import {
 } from './checker/decls.ts';
 import { checkAreaGhostTaint } from './checker/ghost-taint.ts';
 import { checkAreaStorePlan } from './checker/store-plan.ts';
+import { validateAreaCodecOptsKeys } from './config-codec.ts';
 import { checkAreaUntaggedUnions } from './checker/untagged-disjoint.ts';
 import { checkExampleDecl } from './checker/examples.ts';
 import { checkGridDecl } from './checker/grids.ts';
@@ -110,6 +111,7 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     const decisionDiags = checkDecisions(program, diags, collectedMatches);
     diags.push(...decisionDiags);
     for (const area of program.areaOrder) {
+      validateAreaCodecOptsKeys(area, diags);
       checkAreaGhostTaint(area, program, diags);
       checkAreaStorePlan(area, program, diags);
       if (areaHasBlockingErrors(area)) continue;

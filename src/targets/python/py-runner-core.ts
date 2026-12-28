@@ -363,6 +363,59 @@ def _run_binds_schema_checks(oracle_mod, schemas: list, base_codec: dict, seed: 
             except _RunnerDiagError as err: diags.append(_diag(err.code, spec_file, sc["span"], err.message, area)); break
             except Exception as exc: diags.append(_diag("E502", spec_file, sc["span"], f"binds schema '{sc['targetName']}' failed '{sc['exportName']}': {exc} (sample={wire!r})", area)); break
     return ran
+def _apply_wire_to_canon(val, node, codec=None):
+    if not node or node.get("kind") == "identity" or val is None: return val
+    k = node["kind"]
+    if k == "enum_map":
+        bij = node["bijection"]
+        if bij.get("hasOverlap"): return val
+        raw = (val.value if isinstance(val.value, str) else val.name) if isinstance(val, enum.Enum) else val
+        return bij["wireToCanon"].get(raw, raw) if isinstance(raw, str) else val
+    if k == "option":
+        if isinstance(val, dict) and val.get("tag") == "none": return None
+        if isinstance(val, dict) and val.get("tag") == "some": return {**val, "value": _apply_wire_to_canon(val["value"], node["elem"], codec)}
+        return _apply_wire_to_canon(val, node["elem"], codec)
+    if k == "result":
+        if isinstance(val, dict) and "ok" in val:
+            fk = "value" if "value" in val else ("error" if "error" in val else None)
+            if fk is not None: return {**val, fk: _apply_wire_to_canon(val[fk], node["ok"] if val["ok"] else node["err"], codec)}
+        elif hasattr(val, "ok") and not isinstance(val, (bool, int, str, bytes, list, tuple, set, dict)):
+            ok_v = bool(getattr(val, "ok"))
+            pay = _apply_wire_to_canon(getattr(val, "value", None), node["ok"] if ok_v else node["err"], codec)
+            return {"ok": ok_v, "value": pay}
+        return val
+    if k in ("list", "set") and isinstance(val, (list, tuple, set, frozenset)):
+        mapped = [_apply_wire_to_canon(x, node["elem"], codec) for x in val]
+        return type(val)(mapped)
+    if k == "tuple" and isinstance(val, (list, tuple)):
+        return type(val)(_apply_wire_to_canon(x, nt, codec) for x, nt in zip(val, node["elems"]))
+    if k == "map":
+        if isinstance(val, dict): return {_apply_wire_to_canon(mk, node["key"], codec): _apply_wire_to_canon(mv, node["value"], codec) for mk, mv in val.items()}
+        if isinstance(val, (list, tuple)): return type(val)((_apply_wire_to_canon(p[0], node["key"], codec), _apply_wire_to_canon(p[1], node["value"], codec)) for p in val)
+        return val
+    if k == "record":
+        raw_d = val if isinstance(val, dict) else (_extract_dict(val) if ((dataclasses.is_dataclass(val) and not isinstance(val, type)) or hasattr(val, "model_dump")) else None)
+        if isinstance(raw_d, dict):
+            out = dict(raw_d)
+            for fn, fnode in (node.get("fields") or {}).items():
+                wk = _wire_field(fn, codec) if isinstance(codec, dict) else fn
+                if wk in out: out[wk] = _apply_wire_to_canon(out[wk], fnode, codec)
+                elif fn in out: out[fn] = _apply_wire_to_canon(out[fn], fnode, codec)
+            return out
+    return val
+def _collect_overlap_enum_keys(node, out: set):
+    if not node: return
+    k = node.get("kind")
+    if k == "enum_map":
+        bij = node["bijection"]
+        if bij.get("hasOverlap"): out.update(bij["canonToWire"].keys())
+    elif k in ("option", "list", "set"): _collect_overlap_enum_keys(node.get("elem"), out)
+    elif k == "result": _collect_overlap_enum_keys(node.get("ok"), out); _collect_overlap_enum_keys(node.get("err"), out)
+    elif k == "tuple":
+        for el in node.get("elems") or (): _collect_overlap_enum_keys(el, out)
+    elif k == "map": _collect_overlap_enum_keys(node.get("key"), out); _collect_overlap_enum_keys(node.get("value"), out)
+    elif k == "record":
+        for fv in (node.get("fields") or {}).values(): _collect_overlap_enum_keys(fv, out)
 def _load_binds_fns(binds_fns: list, base_codec: dict, oracle_mod, ws: str, spec_file: str, area: str, diags: list) -> dict:
     bound: dict[str, object] = {}
     for bf in binds_fns:
@@ -371,12 +424,22 @@ def _load_binds_fns(binds_fns: list, base_codec: dict, oracle_mod, ws: str, spec
             if not callable(fn): raise _RunnerDiagError("E501", f"binds fn '{bf['name']}' target '{bf['exportName']}' is not callable.")
         except _RunnerDiagError as err: diags.append(_diag(err.code, spec_file, bf["span"], err.message, area)); continue
         eff = {**base_codec, **(bf.get("codec") or {})}
-        def _wrap(raw_fn, pts, rt, cdc):
+        wcp = bf.get("wireCodecPlan")
+        ret_tr = wcp.get("returnTransform") if wcp else None
+        if wcp and wcp.get("hasAnyOverlap") and isinstance(eff.get("enum_variants"), dict):
+            ov_keys: set = set()
+            for p_info in wcp.get("params") or ():
+                _collect_overlap_enum_keys(p_info.get("transform"), ov_keys)
+            _collect_overlap_enum_keys(ret_tr, ov_keys)
+            if ov_keys:
+                eff = {**eff, "enum_variants": {ke: va for ke, va in eff["enum_variants"].items() if ke not in ov_keys}}
+        def _wrap(raw_fn, pts, rt, cdc, rtr):
             def _fn(*args):
                 wa = [_to_wire(a, pt, cdc) for a, pt in zip(args, pts)]
-                return _from_wire(_invoke_maybe_async(raw_fn, *wa), rt, cdc, oracle_mod)
+                raw_ret = _invoke_maybe_async(raw_fn, *wa)
+                return _from_wire(_apply_wire_to_canon(raw_ret, rtr, cdc) if rtr else raw_ret, rt, cdc, oracle_mod)
             return _fn
-        bound[bf["name"]] = _wrap(fn, bf["paramTypes"], bf["returnType"], eff)
+        bound[bf["name"]] = _wrap(fn, bf["paramTypes"], bf["returnType"], eff, ret_tr)
     if callable(setter := getattr(oracle_mod, "set_external_binds_fns", None)): setter(bound)
     return bound
 def _canon_div(a: int, b: int) -> int: q = abs(a) // abs(b); return -q if (a < 0) ^ (b < 0) else q

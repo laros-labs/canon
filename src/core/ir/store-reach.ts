@@ -6,6 +6,8 @@
  * Pure module (zero `node:` / `bun:` / `typescript` imports).
  */
 
+import type { AreaEnv } from '../env-state.ts';
+import { unwrapType } from '../types.ts';
 import type { IrAction, IrArea, IrExpr, IrPreEffect, IrProgram, IrQuery, IrRule } from './types.ts';
 import { visitIrEffectTree, visitIrExpr } from './visit.ts';
 
@@ -19,6 +21,16 @@ export interface StoreReachableCallables {
   readonly rules: readonly StoreReachableRule[];
   readonly queries: readonly IrQuery[];
   readonly stemByKey: ReadonlyMap<string, string>;
+}
+
+/** Returns `true` when `area` declares at least one local keyed `entity` (making it a StorePort area). */
+export function areaHasKeyedEntity(area: AreaEnv): boolean {
+  for (const t of area.types.values()) {
+    if (t.area !== area.areaName) continue;
+    const u = unwrapType(t.semType);
+    if (u.kind === 'entity' && u.keyField !== undefined) return true;
+  }
+  return false;
 }
 
 /** Returns the collision-free StorePort helper stem for `rule` inside `ownerAreaName`. */

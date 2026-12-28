@@ -206,6 +206,7 @@ export function compileBuiltinAsync(
   ctx: CmdCtx,
   compileExpr: ExprCompiler,
   ap?: ResolvedAccessPath,
+  resType?: SemType,
 ): string {
   const c = (e: IrExpr) => compileExpr(lines, pad, e, ctx);
   switch (name) {
@@ -334,6 +335,41 @@ export function compileBuiltinAsync(
       return `_canon_fit_decimal(${c(args[0]!)}, ${c(args[1]!)}, ${c(args[2]!)})`;
     case 'decimal_from_int':
       return `_canon_decimal_from_int(${c(args[0]!)}, ${c(args[1]!)})`;
+    case 'join':
+    case 'meet': {
+      const resU = resType !== undefined ? unwrapType(resType) : { kind: 'never' as const };
+      const arg0U = unwrapType(args[0]!.type);
+      const lt = arg0U.kind === 'lattice' ? arg0U : resU;
+      const a = c(args[0]!);
+      const b = c(args[1]!);
+      if (lt.kind !== 'lattice') return a;
+      const pyName = ctx.helperNameByKey.get(entityKeyStr(lt.area, lt.name));
+      if (pyName === undefined) return a;
+      if ((name === 'join' ? lt.joinMatrix : lt.meetMatrix) !== undefined) {
+        const mat = name === 'join' ? `${pyName}_JOIN` : `${pyName}_MEET`;
+        return `${pyName}_MEMBERS[${mat}[${pyName}_ORDINAL[${a}]][${pyName}_ORDINAL[${b}]]]`;
+      }
+      const op = name === 'join' ? '>=' : '<=';
+      return `(lambda _x, _y: _x if ${pyName}_ORDINAL[_x] ${op} ${pyName}_ORDINAL[_y] else _y)(${a}, ${b})`;
+    }
+    case 'join_of':
+    case 'meet_of': {
+      const resU = resType !== undefined ? unwrapType(resType) : { kind: 'never' as const };
+      const colU = unwrapType(args[0]!.type);
+      const candT = colU.kind === 'set' || colU.kind === 'list' ? unwrapType(colU.elem) : resU;
+      const lt = candT.kind === 'lattice' ? candT : resU;
+      const xs = c(args[0]!);
+      const df = c(args[1]!);
+      if (lt.kind !== 'lattice') return df;
+      const pyName = ctx.helperNameByKey.get(entityKeyStr(lt.area, lt.name));
+      if (pyName === undefined) return df;
+      if ((name === 'join_of' ? lt.joinMatrix : lt.meetMatrix) !== undefined) {
+        const mat = name === 'join_of' ? `${pyName}_JOIN` : `${pyName}_MEET`;
+        return `(lambda _xs: ([_acc := _xs[0]] + [(_acc := ${pyName}_MEMBERS[${mat}[${pyName}_ORDINAL[_acc]][${pyName}_ORDINAL[_x]]]) for _x in _xs[1:]])[-1] if len(_xs) > 0 else (${df}))(_canon_to_list(${xs}))`;
+      }
+      const pickFn = name === 'join_of' ? 'max' : 'min';
+      return `(lambda _xs: ${pickFn}(_xs, key=lambda _x: ${pyName}_ORDINAL[_x]) if len(_xs) > 0 else (${df}))(_canon_to_list(${xs}))`;
+    }
     case 'abs_decimal':
       return `_canon_abs_decimal(${c(args[0]!)})`;
     case 'interval_of': {

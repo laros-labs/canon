@@ -21,7 +21,7 @@ import {
   resolveZodExternalOwners,
   type ZodPeerCatalog,
 } from './codegen/zod-modular.ts';
-import { lowerWhereToZodChains } from './codegen/zod-refinements.ts';
+import { lowerWhereToZodChains, tryExtractScalarLiteralZod } from './codegen/zod-refinements.ts';
 import {
   assertZodWireSchemaPure,
   buildZodMemberConstNames,
@@ -279,12 +279,17 @@ function generateTsZodFiles(
 
     let schemaExpr: string;
     if (td.isAlias && td.aliasWhere !== undefined && td.semType.kind === 'refined_alias') {
-      const lowered = lowerWhereToZodChains(td.aliasWhere, td.semType.base, opts, meta, tsName, enumMemberMap);
-      if (lowered.usesIanaTz) wireState.usesIanaTz = true;
-      if (lowered.usesDecimalCmpStr) wireState.usesDecimalCmpStr = true;
-      if (lowered.omittedCount > 0)
-        wireDeclLines.push(`// Note: ${lowered.omittedCount} unsupported residual refinement clause(s) omitted for ${tsName}.`);
-      schemaExpr = `${emitZodTypeExpr(td.semType.base, wireState, opts, false)}${lowered.chains.join('')}${buildWhereJsonSchemaMetaExpr(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap)}`;
+      const litSchema = tryExtractScalarLiteralZod(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap);
+      if (litSchema !== null) {
+        schemaExpr = `${litSchema}${buildWhereJsonSchemaMetaExpr(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap)}`;
+      } else {
+        const lowered = lowerWhereToZodChains(td.aliasWhere, td.semType.base, opts, meta, tsName, enumMemberMap);
+        if (lowered.usesIanaTz) wireState.usesIanaTz = true;
+        if (lowered.usesDecimalCmpStr) wireState.usesDecimalCmpStr = true;
+        if (lowered.omittedCount > 0)
+          wireDeclLines.push(`// Note: ${lowered.omittedCount} unsupported residual refinement clause(s) omitted for ${tsName}.`);
+        schemaExpr = `${emitZodTypeExpr(td.semType.base, wireState, opts, false)}${lowered.chains.join('')}${buildWhereJsonSchemaMetaExpr(td.aliasWhere, td.semType.base, opts, meta, enumMemberMap)}`;
+      }
     } else {
       schemaExpr = emitZodTypeExpr(td.semType, wireState, opts, !td.isAlias);
     }
