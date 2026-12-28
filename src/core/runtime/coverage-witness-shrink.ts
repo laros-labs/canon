@@ -167,3 +167,14 @@ export async function checkGuardStepNecessityAsync<T>(
   if (!(await hitsGuard(steps))) return false;
   return !(await hitsGuard([...steps.slice(0, guardStepIndex), ...steps.slice(guardStepIndex + 1)]));
 }
+
+/** Preserves version-1 `externProvenance` metadata across witness shrinking/minimization. */
+export function preserveWitnessExternProvenance(
+  original: Pick<CoverageWitnessFile, 'externProvenance'> | undefined,
+  rewritten: CoverageWitnessFile,
+): CoverageWitnessFile {
+  if (rewritten.externProvenance !== undefined || original?.externProvenance === undefined) {
+    return rewritten.version === 1 ? rewritten : { ...rewritten, version: 1 };
+  }
+  return { ...rewritten, version: 1, externProvenance: original.externProvenance };
+}

@@ -7,8 +7,12 @@ import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Po
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { buildBindsFnWireCodecPlan } from '../../core/ir/binds-codec-plan.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { ensureAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { buildExternParamGuardSteps } from '../../core/glue/contract-expr-emit.ts';
+import { isResultSemType } from '../../core/glue/contracts.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import type { IrExampleStmt, IrPreEffect } from '../../core/ir/types.ts';
+import { visitIrExpr } from '../../core/ir/visit.ts';
 import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
 import { verifyExamples } from '../../core/runtime/examples.ts';
 import type { WitnessFileInput } from '../../core/runtime/witness-replay.ts';
@@ -20,6 +24,7 @@ import { PY_RUNNER_ADAPTER_SCRIPT } from './py-runner-adapter.ts';
 import { PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT } from './py-runner-concurrency-helpers.ts';
 import { PY_RUNNER_CONCURRENCY_SCRIPT } from './py-runner-concurrency.ts';
 import { PY_RUNNER_CORE_SCRIPT } from './py-runner-core.ts';
+import { PY_RUNNER_EXTERNS_SCRIPT } from './py-runner-externs.ts';
 import { PY_RUNNER_EXTRA_SCRIPT } from './py-runner-extra.ts';
 import { PY_RUNNER_HELPERS_SCRIPT } from './py-runner-helpers.ts';
 import { PY_RUNNER_WITNESS_SCRIPT } from './py-runner-witness.ts';
@@ -142,7 +147,22 @@ export async function runPythonAreaTests(params: {
   let areaCodec: CodecOptions = config.codec;
   const schemas: unknown[] = [];
   const bindsFns: unknown[] = [];
+  const externFns: unknown[] = [];
   const adapters: unknown[] = [];
+  const areaExternPlans = ensureAreaExternPlans(area, program);
+  const areaHasOkExpectation = (() => {
+    let found = false;
+    for (const law of irArea.laws) {
+      for (const expr of [law.where, law.body]) {
+        if (expr === undefined) continue;
+        visitIrExpr(expr, node => {
+          if (node.kind === 'builtin' && (node.name === 'ok' || node.name === 'is_ok')) found = true;
+          if (node.kind === 'match' && node.arms.some(a => a.pattern.kind === 'ok')) found = true;
+        });
+      }
+    }
+    return found;
+  })();
 
   for (const clause of area.header.clauses) {
     if (clause.kind === 'codec') {
@@ -171,18 +191,65 @@ export async function runPythonAreaTests(params: {
       if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const fnEntry = area.callables.get(clause.name.name);
       if (fnEntry?.kind !== 'binds_fn') continue;
-      const wireCodecPlan = buildBindsFnWireCodecPlan(fnEntry, areaAppCodecMeta);
+      const externPlan = fnEntry.isExternFn === true ? areaExternPlans.get(fnEntry.name) : undefined;
+      const effParams = externPlan !== undefined ? externPlan.params : fnEntry.params;
+      const effReturnType = externPlan !== undefined ? externPlan.returnType : fnEntry.returnType;
+      const wireCodecPlan = buildBindsFnWireCodecPlan(
+        externPlan !== undefined
+          ? {
+              ...fnEntry,
+              params: externPlan.params.map(p => ({ name: p.name, type: p.type, span: fnEntry.span })),
+              returnType: effReturnType,
+            }
+          : fnEntry,
+        areaAppCodecMeta,
+      );
       bindsFns.push({
         name: fnEntry.name,
         pyName: pyIdent(fnEntry.name),
-        paramTypes: fnEntry.params.map(p => serializeSemType(p.type)),
-        returnType: serializeSemType(fnEntry.returnType),
+        paramTypes: effParams.map(p => serializeSemType(p.type)),
+        returnType: serializeSemType(effReturnType),
         modulePath: clause.endpoint.module.value,
         exportName: clause.endpoint.exportName.name,
         span: clause.span,
         codec: parseAstCodecOpts(extractRawCodecOpts(clause)),
         ...(wireCodecPlan.hasAnyTransform ? { wireCodecPlan } : {}),
       });
+      if (externPlan !== undefined) {
+        const pyGuards = buildExternParamGuardSteps(externPlan, 'python', { area, program });
+        const hasGivenOk = irArea.examples.some(ex =>
+          ex.givens.some(g => g.kind === 'given_fn' && g.targetArea === area.areaName && g.fnName === fnEntry.name),
+        );
+        const givenVecs = irArea.examples.flatMap(ex =>
+          ex.givens
+            .filter(
+              (g): g is Extract<typeof g, { kind: 'given_fn' }> =>
+                g.kind === 'given_fn' && g.targetArea === area.areaName && g.fnName === fnEntry.name,
+            )
+            .map(g => ({ args: g.args.map(serializeIrValue), value: serializeIrValue(g.value) })),
+        );
+        externFns.push({
+          name: fnEntry.name,
+          qualifiedName: externPlan.qualifiedName,
+          specFile: fileForSpan(area, externPlan.span),
+          span: externPlan.span,
+          paramNames: externPlan.params.map(p => p.name),
+          paramTypes: externPlan.params.map(p => serializeSemType(p.type)),
+          returnType: serializeSemType(externPlan.returnType),
+          isResultReturn: isResultSemType(externPlan.returnType),
+          hasPositiveExpectation: areaHasOkExpectation || hasGivenOk,
+          knownVectors: givenVecs,
+          ...(pyGuards.unsupportedPredicates.length === 0
+            ? {
+                requiresChecks: pyGuards.requiresChecks,
+                ensuresChecks: pyGuards.ensuresChecks,
+                returnChecks: pyGuards.returnChecks,
+                helpers: pyGuards.helperDefs,
+                usesDecimal: pyGuards.usesDecimal,
+              }
+            : {}),
+        });
+      }
     } else if (clause.kind === 'binds_adapter' && adapterClauseOverrideArea === undefined) {
       if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
       const adName = clause.name.name;
@@ -308,6 +375,7 @@ export async function runPythonAreaTests(params: {
     },
     schemas,
     bindsFns,
+    externFns,
     adapters,
     externalExamples,
     exampleTraces,
@@ -351,7 +419,7 @@ export async function runPythonAreaTests(params: {
   const pyBin = pythonBinOverride ?? resolvePythonTargetConfig(config).python;
   const res = runPythonJson<typeof payload, PyRunnerResponse>(
     workspaceRoot,
-    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_HELPERS_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}\n${PY_RUNNER_CONCURRENCY_SCRIPT}`,
+    `${PY_RUNNER_CORE_SCRIPT}\n${PY_RUNNER_EXTERNS_SCRIPT}\n${PY_RUNNER_HELPERS_SCRIPT}\n${PY_RUNNER_WITNESS_SCRIPT}\n${PY_RUNNER_ADAPTER_SCRIPT}\n${PY_RUNNER_CONCURRENCY_HELPERS_SCRIPT}\n${PY_RUNNER_EXTRA_SCRIPT}\n${PY_RUNNER_CONCURRENCY_SCRIPT}`,
     payload,
     120_000,
     pyBin,

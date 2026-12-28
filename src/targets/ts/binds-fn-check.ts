@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
+import { ensureAreaExternPlans } from '../../core/checker/extern-check.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
@@ -110,7 +111,11 @@ export function checkBindsFnsAndAdapters(ctx: TargetAnalysisContext, ws: TsTarge
           continue;
         }
         if (callable !== undefined && (callable.kind === 'binds_fn' || callable.kind === 'rule' || callable.kind === 'grid')) {
-          const canonParamCount = callable.params.length;
+          const externPlan =
+            callable.kind === 'binds_fn' && callable.isExternFn === true
+              ? ensureAreaExternPlans(area, ctx.program).get(clause.name.name)
+              : undefined;
+          const canonParamCount = externPlan !== undefined ? externPlan.params.length : callable.params.length;
           if (!sigs.some(s => minRequiredParams(s) <= canonParamCount)) {
             const minNeeded = Math.min(...sigs.map(minRequiredParams));
             emitTargetDiag(

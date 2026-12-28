@@ -10,9 +10,12 @@ import { clauseMatchesTarget } from '../../core/target.ts';
 import { fileForSpan, type AreaEnv } from '../../core/env.ts';
 import { UnresolvedHoleError, type StateReaderHooks } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
+import { ensureAreaExternPlans } from '../../core/checker/extern-check.ts';
+import type { ContractSpecPlan } from '../../core/glue/contracts.ts';
 import { exampleUsesExternalBindsFnForTarget } from '../../core/runtime/example-external.ts';
 import { exampleUsesExternalBindsFn, irExprUsesExternalBindsFn, verifySingleExample } from '../../core/runtime/examples.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
+import { checkExternPostContract, checkExternPreContract, runLiveExternProbes, type LiveExternEntry } from './extern-live-runner.ts';
 import {
   canonValueToWire,
   isSchemaValidatorLike,
@@ -43,6 +46,7 @@ interface LoadedFnEntry {
   readonly codecOpts: CodecOptions;
   readonly paramTypes: readonly SemType[];
   readonly returnType: SemType;
+  readonly plan?: ContractSpecPlan;
   readonly returnTransform?: BindsCodecTransformNode;
   readonly areaMeta?: AppCodecMeta;
 }
@@ -232,10 +236,15 @@ export async function loadBoundExternalFns(
     readonly boundModuleCache?: Map<string, Record<string, unknown>>;
   },
   diagnostics: Diagnostic[],
-): Promise<{ readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined; readonly failedFns: ReadonlySet<string> }> {
+): Promise<{
+  readonly callExternalFn: StateReaderHooks['callExternalFn'] | undefined;
+  readonly failedFns: ReadonlySet<string>;
+  readonly loadedExterns: ReadonlyMap<string, LiveExternEntry>;
+}> {
   const { area, program, config, workspaceRoot } = ctx;
   const moduleCache = ctx.boundModuleCache ?? new Map<string, Record<string, unknown>>();
   const loadedMap = new Map<string, LoadedFnEntry>();
+  const loadedExterns = new Map<string, LiveExternEntry>();
   const failedFns = new Set<string>();
 
   for (const ownerArea of program.areaOrder) {
@@ -290,24 +299,59 @@ export async function loadBoundExternalFns(
         }
         continue;
       }
+      const externPlan = callable.isExternFn === true ? ensureAreaExternPlans(ownerArea, program).get(fnName) : undefined;
+      const effParams = externPlan !== undefined ? externPlan.params : callable.params;
+      const effReturnType = externPlan !== undefined ? externPlan.returnType : callable.returnType;
       const areaMeta = resolveAreaAppCodec(ownerArea, config.codec, 'typescript', program, config.codegen.ts);
-      const bindsPlan = buildBindsFnWireCodecPlan(callable, areaMeta);
+      const bindsPlan = buildBindsFnWireCodecPlan(
+        externPlan !== undefined
+          ? {
+              ...callable,
+              params: externPlan.params.map((p, i) => ({ name: p.name, type: p.type, span: callable.span })),
+              returnType: effReturnType,
+            }
+          : callable,
+        areaMeta,
+      );
+      const codecOpts = resolveEffectiveCodecOptions(config, ownerArea.header, clause);
+      const retTransform = bindsPlan.returnTransform.kind !== 'identity' ? bindsPlan.returnTransform : undefined;
       loadedMap.set(fnKey, {
         fn: resolvedFn,
         ownerArea,
-        codecOpts: resolveEffectiveCodecOptions(config, ownerArea.header, clause),
-        paramTypes: callable.params.map(p => p.type),
-        returnType: callable.returnType,
-        ...(bindsPlan.returnTransform.kind !== 'identity' ? { returnTransform: bindsPlan.returnTransform, areaMeta } : {}),
+        codecOpts,
+        paramTypes: effParams.map(p => p.type),
+        returnType: effReturnType,
+        ...(externPlan !== undefined ? { plan: externPlan } : {}),
+        ...(retTransform !== undefined ? { returnTransform: retTransform, areaMeta } : {}),
       });
+      if (externPlan !== undefined) {
+        loadedExterns.set(fnKey, {
+          key: fnKey,
+          fnName,
+          fn: resolvedFn,
+          ownerArea,
+          codecOpts,
+          paramTypes: effParams.map(p => p.type),
+          returnType: effReturnType,
+          plan: externPlan,
+          ...(retTransform !== undefined ? { returnTransform: retTransform, areaMeta } : {}),
+          normalizeReturn: (rawOut: unknown) =>
+            retTransform !== undefined ? normalizeBindsReturnToCanon(rawOut, retTransform, codecOpts, effReturnType, areaMeta) : rawOut,
+        });
+      }
     }
   }
 
-  if (loadedMap.size === 0) return { callExternalFn: undefined, failedFns };
+  if (loadedMap.size === 0) return { callExternalFn: undefined, failedFns, loadedExterns };
   const callExternalFn: StateReaderHooks['callExternalFn'] = (areaName, fnName, argVals) => {
     const entry = loadedMap.get(`${areaName}::${fnName}`);
     if (entry === undefined) {
       throw new Error(`External bound function "${areaName}::${fnName}" is not loaded.`);
+    }
+    if (entry.plan !== undefined) {
+      const irOwner = getOrLowerArea(entry.ownerArea, program);
+      const pre = checkExternPreContract(entry.plan, argVals, entry.ownerArea, irOwner, program);
+      if (!pre.ok) throw new Error(pre.message);
     }
     const wireArgs = argVals.map((v, i) =>
       canonValueToWire(v, entry.paramTypes[i] ?? { kind: 'unit' }, entry.codecOpts, entry.ownerArea, program),
@@ -317,9 +361,15 @@ export async function loadBoundExternalFns(
       entry.returnTransform !== undefined
         ? normalizeBindsReturnToCanon(rawOut, entry.returnTransform, entry.codecOpts, entry.returnType, entry.areaMeta)
         : rawOut;
-    return wireToCanonValue(normOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
+    const canonOut = wireToCanonValue(normOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
+    if (entry.plan !== undefined) {
+      const irOwner = getOrLowerArea(entry.ownerArea, program);
+      const post = checkExternPostContract(entry.plan, argVals, canonOut, entry.ownerArea, irOwner, program);
+      if (!post.ok) throw new Error(post.message);
+    }
+    return canonOut;
   };
-  return { callExternalFn, failedFns };
+  return { callExternalFn, failedFns, loadedExterns };
 }
 
 /** Runs `binds schema` runtime validation, `[pure]` laws (including `binds fn`), and `[any]` hyperproperties. */
@@ -339,7 +389,10 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   const baseState = baseStates[0] ?? oracle.createInitialState();
 
   await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, addTestRun);
-  const { callExternalFn, failedFns } = await loadBoundExternalFns(ctx, diagnostics);
+  const { callExternalFn, failedFns, loadedExterns } = await loadBoundExternalFns(ctx, diagnostics);
+  if (loadedExterns.size > 0) {
+    runLiveExternProbes({ area, program, loadedMap: loadedExterns, diagnostics, addTestRun });
+  }
 
   const hits: Record<string, number> = {};
   const cov: Record<string, LawCoverageObservation> = {};
