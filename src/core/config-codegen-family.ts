@@ -50,16 +50,17 @@ export type TsDecimalRuntime = 'builtin' | 'metior';
 export type TsZodCodecsMode = 'inline' | 'split' | 'none';
 export const DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX = '.zod-codec.canon.ts';
 
-export type TsFeatureName = 'app' | 'zod' | 'store' | 'oracle' | 'adapter';
-export type PyFeatureName = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
-export type RustFeatureName = 'app' | 'serde' | 'store' | 'oracle' | 'adapter';
+export type TsFeatureName = 'app' | 'zod' | 'store' | 'oracle' | 'adapter' | 'port';
+export type PyFeatureName = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter' | 'port';
+export type RustFeatureName = 'app' | 'serde' | 'store' | 'oracle' | 'adapter' | 'port';
 
-export const TS_FEATURE_NAMES: readonly TsFeatureName[] = Object.freeze(['app', 'zod', 'store', 'oracle', 'adapter']);
-export const PY_FEATURE_NAMES: readonly PyFeatureName[] = Object.freeze(['app', 'pydantic', 'store', 'oracle', 'adapter']);
-export const RUST_FEATURE_NAMES: readonly RustFeatureName[] = Object.freeze(['app', 'serde', 'store', 'oracle', 'adapter']);
+export const TS_FEATURE_NAMES: readonly TsFeatureName[] = Object.freeze(['app', 'zod', 'store', 'oracle', 'adapter', 'port']);
+export const PY_FEATURE_NAMES: readonly PyFeatureName[] = Object.freeze(['app', 'pydantic', 'store', 'oracle', 'adapter', 'port']);
+export const RUST_FEATURE_NAMES: readonly RustFeatureName[] = Object.freeze(['app', 'serde', 'store', 'oracle', 'adapter', 'port']);
 
 const FEATURE_TO_TARGET_FEATURE: Readonly<Record<string, TargetFeature>> = Object.freeze({
   app: 'feat_app',
+  port: 'feat_app',
   zod: 'feat_zod',
   pydantic: 'feat_pydantic',
   serde: 'feat_serde',

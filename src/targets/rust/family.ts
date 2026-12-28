@@ -16,8 +16,10 @@ import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
 import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
 import { emitRustExternsModule } from './codegen/glue-externs.ts';
+import { emitRustPortsModule } from './codegen/glue-ports.ts';
 import { generateRustAdapterProgram } from './adapter-emitter.ts';
 import { generateRustAppFiles } from './app-emitter.ts';
 import { planRsFeatureEmission } from './canon_rust.rules.canon.ts';
@@ -29,15 +31,16 @@ import { generateRustStoreFiles } from './store-emitter.ts';
 
 export type { RustFeature, RustFamilyCodegenConfig, RustFamilyCompileOptions } from './codegen/context.ts';
 
-const CANONICAL_RUST_FEATURE_ORDER: readonly RustFeature[] = ['app', 'serde', 'store', 'oracle', 'adapter'];
+const CANONICAL_RUST_FEATURE_ORDER: readonly RustFeature[] = ['app', 'serde', 'store', 'oracle', 'adapter', 'port'];
 
-const RUST_FEATURE_TO_CORE = {
+const RUST_FEATURE_TO_CORE: Readonly<Record<RustFeature, 'feat_app' | 'feat_serde' | 'feat_store' | 'feat_oracle' | 'feat_adapter'>> = {
   app: 'feat_app',
   serde: 'feat_serde',
   store: 'feat_store',
   oracle: 'feat_oracle',
   adapter: 'feat_adapter',
-} as const;
+  port: 'feat_app',
+};
 
 const APP_ONLY_KEYS: readonly string[] = [
   'out_dir',
@@ -290,6 +293,18 @@ export function compileRustFamily(
       path: joinDir(dir, `${stem}.externs.canon.rs`),
       content: emitRustExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
     });
+  }
+
+  const portAreas = areasByFeature.get('port');
+  if (portAreas !== undefined && portAreas.length > 0) {
+    for (const area of program.areaOrder) {
+      if (isExternalArea(area) || !portAreas.some(a => a.areaName === area.areaName)) continue;
+      const portPlans = [...ensureAreaPortPlans(area, program).values()];
+      if (portPlans.length === 0) continue;
+      const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
+      const stem = rsAreaFileStem(area.areaName);
+      pushUnique({ path: joinDir(dir, `${stem}.ports.canon.rs`), content: emitRustPortsModule(area.areaName, portPlans) });
+    }
   }
 
   return files;

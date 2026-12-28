@@ -360,8 +360,17 @@ function classifyRoleInFiles(
       };
     },
     provider_export: () => {
-      const matchesTarget = (s: string, declaredArea: string | null): boolean =>
-        exactGlueTargetSymbolMatches(s, role.target, 'port', declaredArea);
+      const matchesTarget = (s: string, declaredArea: string | null): boolean => {
+        if (exactGlueTargetSymbolMatches(s, role.target, 'port', declaredArea)) return true;
+        if (role.target === null) return false;
+        const parts = role.target.split(/::|\./).filter(p => p.length > 0);
+        if (parts.length > 1) {
+          const qualifierArea = parts.slice(0, -1).join('_').toLowerCase();
+          if (declaredArea === null || declaredArea.toLowerCase().replace(/::|\./g, '_') !== qualifierArea) return false;
+        }
+        const tail = parts[parts.length - 1] ?? '';
+        return s === `guard${tail}Port`;
+      };
       if (hasExportedGeneratedUsage(matchesTarget, false)) {
         return { resolved: { kind: 'role_port', target: role.target }, symbol: 'provider_export', evidence: 'ev_resolved_contract_and_export' };
       }

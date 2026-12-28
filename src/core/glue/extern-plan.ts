@@ -386,7 +386,7 @@ export function checkUnusedPublicExternDecls(params: {
   const diags: Diagnostic[] = [];
   for (const area of program.areaOrder) {
     for (const decl of area.spec.decls) {
-      if (decl.kind !== 'ExternFnDecl') continue;
+      if (decl.kind !== 'ExternFnDecl' && decl.kind !== 'PortDecl') continue;
       const qual = `${area.areaName}::${decl.name.name}`;
       const isPub = decl.isPub === true;
       const verdict: UnusedHostDeclVerdict = classifyUnusedPublicHostDecl(
@@ -397,12 +397,13 @@ export function checkUnusedPublicExternDecls(params: {
         glueConsumers.has(qual) || glueConsumers.has(decl.name.name),
       );
       if (verdict === 'host_decl_warn_w831') {
+        const label = decl.kind === 'PortDecl' ? 'port' : 'extern fn';
         diags.push(
           makeDiagnostic(
             'W831',
             area.file,
             decl.span ?? ZERO_SPAN,
-            `Public extern fn "${qual}" has no consumer in configured spec, package, or owns glue roots.`,
+            `Public ${label} "${qual}" has no consumer in configured spec, package, or owns glue roots.`,
             { severity: 'warning', area: area.areaName },
           ),
         );

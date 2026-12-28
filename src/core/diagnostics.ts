@@ -164,11 +164,13 @@ export type DiagnosticCode =
   | 'E820'
   | 'E821'
   | 'E822'
+  | 'E823'
   | 'E824'
   | 'E825'
   | 'E826'
   | 'E827'
   | 'W829'
+  | 'W830'
   | 'W831';
 
 export interface Diagnostic {

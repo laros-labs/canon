@@ -20,17 +20,19 @@ import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
 import { scopeProgramAreas } from '../../core/target.ts';
 import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
 import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
 import { emitTsExternsModule } from './codegen/glue-externs.ts';
+import { emitTsPortsModule } from './codegen/glue-ports.ts';
 import { tsAdapterEmitter } from './adapter-emitter.ts';
 import { tsAppEmitter } from './app-emitter.ts';
 import { tsOracleEmitter } from './emitter.ts';
 import { tsStoreEmitter } from './store-emitter.ts';
 import { tsZodEmitter } from './zod-emitter.ts';
 
-export type TsFeature = 'app' | 'zod' | 'store' | 'oracle' | 'adapter';
+export type TsFeature = 'app' | 'zod' | 'store' | 'oracle' | 'adapter' | 'port';
 
-const CANONICAL_TS_FEATURE_ORDER: readonly TsFeature[] = ['app', 'zod', 'store', 'oracle', 'adapter'];
+const CANONICAL_TS_FEATURE_ORDER: readonly TsFeature[] = ['app', 'zod', 'store', 'oracle', 'adapter', 'port'];
 
 const TS_FEATURE_TO_CORE: Readonly<Record<TsFeature, TargetFeature>> = {
   app: 'feat_app',
@@ -38,6 +40,7 @@ const TS_FEATURE_TO_CORE: Readonly<Record<TsFeature, TargetFeature>> = {
   store: 'feat_store',
   oracle: 'feat_oracle',
   adapter: 'feat_adapter',
+  port: 'feat_app',
 };
 
 const APP_ONLY_KEYS: readonly string[] = [
@@ -217,13 +220,20 @@ function emitTsFamilyFeatures(
           ...(Object.keys(appCodegen).length > 0 ? { codegen: appCodegen } : {}),
         };
         for (const f of tsAppEmitter.emitProgram!(featureProgram, appOpts)) pushUnique(f);
-        for (const area of featureProgram.areaOrder) {
-          if (isExternalArea(area)) continue;
+  const emitCompanion = (suffix: string, build: (area: ProgramEnv['areaOrder'][number]) => string | null): void => {
+    const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
+    for (const area of featureProgram.areaOrder) {
+      if (isExternalArea(area)) continue;
+      const content = build(area);
+      if (content === null) continue;
+      const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+      pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}${suffix}` : `${area.areaName}${suffix}`, content });
+    }
+  };
+        emitCompanion('.externs.canon.ts', area => {
           const plans = [...getAreaExternPlans(area).values()];
-          if (plans.length === 0) continue;
-          const dir = resolveAreaDir(area.areaName, typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir, rawCodegen?.areas);
-          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.externs.canon.ts` : `${area.areaName}.externs.canon.ts`, content: emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }) });
-        }
+          return plans.length === 0 ? null : emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+        });
         break;
       }
       case 'zod': {
@@ -267,6 +277,17 @@ function emitTsFamilyFeatures(
           ...(Object.keys(adapterCodegen).length > 0 ? { codegen: adapterCodegen } : {}),
         };
         for (const f of tsAdapterEmitter.emitProgram!(featureProgram, adapterOpts)) pushUnique(f);
+        break;
+      }
+      case 'port': {
+        const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
+        for (const area of featureProgram.areaOrder) {
+          if (isExternalArea(area)) continue;
+          const portPlans = [...ensureAreaPortPlans(area, program).values()];
+          if (portPlans.length === 0) continue;
+          const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.ports.canon.ts` : `${area.areaName}.ports.canon.ts`, content: emitTsPortsModule(area.areaName, portPlans) });
+        }
         break;
       }
       case 'oracle': {

@@ -1,6 +1,11 @@
 canon 0.10
 
 area canon_glue_ports
+  binds fn live_port_op_sig(returns_result: Bool, exposes_ghost: Bool) -> String = "../../tests/dogfood-adapters/glue-ports-binds.ts"::liveClassifyPortOpSig
+  binds fn live_port_context(ctx: PortRefContext) -> String = "../../tests/dogfood-adapters/glue-ports-binds.ts"::liveClassifyPortContext
+  binds fn live_runtime_tx_trap(tx_active: Bool) -> String = "../../tests/dogfood-adapters/glue-ports-binds.ts"::liveClassifyRuntimeTxTrap
+  binds fn live_port_meta(ambiguous: Bool, can_synth: Bool, has_handler: Bool) -> String = "../../tests/dogfood-adapters/glue-ports-binds.ts"::liveClassifyPortMeta
+  binds fn live_idem_write(is_idem: Bool, seen: Bool, hash_ok: Bool, frame_ok: Bool) -> String = "../../tests/dogfood-adapters/glue-ports-binds.ts"::liveClassifyIdemWrite
 
 use canon_glue_externs::{ DependencyKind, DependencyPath, ExternReplayMode, ExternReplayVerdict, MAX_FRAME, classify_extern_replay }
 
@@ -337,4 +342,25 @@ example "G12 external fixture, consumer authority and native replay"
   let hit: ReplayObservation = { witness: w, position: 0, expected: 4, observed: 4 }
   let miss = hit with { position: 1, observed: 3 }
   expect first_divergence([hit, miss, miss with { position: 2 }]) == some(miss)
+}
+
+law live_port_sig_parity [pure]
+  because "Live port signature classifier matches spec grid across all boolean combinations."
+{
+  for any returns_result: Bool, exposes_ghost: Bool:
+    (not returns_result implies live_port_op_sig(returns_result, exposes_ghost) == "port_sig_reject_e823") and (returns_result and exposes_ghost implies live_port_op_sig(returns_result, exposes_ghost) == "port_sig_reject_ghost_payload_e320") and (returns_result and not exposes_ghost implies live_port_op_sig(returns_result, exposes_ghost) == "port_sig_ok")
+}
+
+law live_port_isolation_parity [pure]
+  because "Live port context isolation and tx trap match spec grids."
+{
+  for any ctx: PortRefContext, tx_active: Bool:
+    (ctx == ctx_host_glue_or_fake implies live_port_context(ctx) == "port_context_ok") and (ctx != ctx_host_glue_or_fake implies live_port_context(ctx) == "port_context_reject_e822") and (tx_active implies live_runtime_tx_trap(tx_active) == "tx_port_trap_abort_e822") and (not tx_active implies live_runtime_tx_trap(tx_active) == "tx_port_trap_ok")
+}
+
+law live_port_idem_parity [pure]
+  because "Live idempotent write classifier matches spec grid."
+{
+  for any is_idem: Bool, seen: Bool, hash_ok: Bool, frame_ok: Bool:
+    ((not is_idem or not seen) implies live_idem_write(is_idem, seen, hash_ok, frame_ok) == "idem_execute_new") and (is_idem and seen and hash_ok and frame_ok implies live_idem_write(is_idem, seen, hash_ok, frame_ok) == "idem_replay_cached_receipt") and (is_idem and seen and (not hash_ok or not frame_ok) implies live_idem_write(is_idem, seen, hash_ok, frame_ok) == "idem_conflict_payload_mismatch")
 }

@@ -61,6 +61,25 @@ function emitPyNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly Ex
   return out;
 }
 
+/** Shared Python guard-step emitter reused by both `extern fn` and `port` `op` wrappers. */
+export function emitPyGuardStepLines(
+  lines: string[],
+  g: ReturnType<typeof buildExternParamGuardSteps>,
+  raiseExpr: (msg: string) => string,
+): void {
+  for (const s of g.steps) {
+    if (s.snapshotExpr !== undefined) lines.push(`        ${s.callArg} = ${s.snapshotExpr}`);
+    for (const chk of s.checks) {
+      lines.push(`        if not (${chk.cond}):`);
+      lines.push(`            ${raiseExpr(chk.msg)}`);
+    }
+  }
+  for (const chk of g.requiresChecks) {
+    lines.push(`        if not (${chk.cond}):`);
+    lines.push(`            ${raiseExpr(chk.msg)}`);
+  }
+}
+
 /** Emits a host-import-free Python `<Area>Externs` Protocol and guarded wrapper. */
 export function emitPythonExternsModule(
   areaName: string,
@@ -139,17 +158,7 @@ export function emitPythonExternsModule(
   for (const { plan, guard: g } of guardPlans) {
     const params = ['self', ...plan.params.map(p => `${p.name}: ${pyTypeFor(p.type)}`)].join(', ');
     lines.push(`    def ${plan.ownerName}(${params}) -> ${pyTypeFor(plan.returnType)}:`);
-    for (const s of g.steps) {
-      if (s.snapshotExpr !== undefined) lines.push(`        ${s.callArg} = ${s.snapshotExpr}`);
-      for (const chk of s.checks) {
-        lines.push(`        if not (${chk.cond}):`);
-        lines.push(`            raise CanonExternContractError(${JSON.stringify(chk.msg)})`);
-      }
-    }
-    for (const chk of g.requiresChecks) {
-      lines.push(`        if not (${chk.cond}):`);
-      lines.push(`            raise CanonExternContractError(${JSON.stringify(chk.msg)})`);
-    }
+    emitPyGuardStepLines(lines, g, msg => `raise CanonExternContractError(${JSON.stringify(msg)})`);
     lines.push(`        _res = self._raw.${plan.ownerName}(${g.callArgs.join(', ')})`);
     if (plan.returnType.kind === 'result') {
       lines.push('        if not isinstance(_res, dict) or not isinstance(_res.get("ok"), bool):');
