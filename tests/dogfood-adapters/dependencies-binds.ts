@@ -1,9 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type {
-  DepSourceResolution,
-  InheritedDepWinner,
-} from '../../src/cli/canon_cli.types.canon.ts';
+import type { DepSourceResolution, InheritedDepWinner } from '../../src/cli/canon_cli.types.canon.ts';
 import { computeAreaRuntimeCacheKey } from '../../src/cli/check-cache.ts';
 import { loadWorkspaceDependencies } from '../../src/cli/dependencies.ts';
 import { hasDependencyLockInvalidation } from '../../src/cli/generated-lock.ts';
@@ -92,10 +89,7 @@ const manifestCache = createMemoProbe((key: string): DepManifestEntryVerdict => 
 });
 
 /** Calls live `parseDependenciesConfig` on real TOML manifest table values. */
-export function liveValidateDepManifestEntry(
-  kind: DepManifestEntryKind,
-  keyNonEmpty: boolean,
-): DepManifestEntryVerdict {
+export function liveValidateDepManifestEntry(kind: DepManifestEntryKind, keyNonEmpty: boolean): DepManifestEntryVerdict {
   return manifestCache(`${kind}|${keyNonEmpty}`);
 }
 
@@ -197,10 +191,7 @@ export function liveAreaOriginCollision(
 }
 
 /** Calls live TS, Python, and Rust link-mode resolvers and verifies target agreement. */
-export function liveDepCodegenLinkMode(
-  origin: AreaOrigin,
-  hasTargetImportMapping: boolean,
-): DepCodegenLinkMode {
+export function liveDepCodegenLinkMode(origin: AreaOrigin, hasTargetImportMapping: boolean): DepCodegenLinkMode {
   const area = makeAreaEnvStub(origin, 'ext_proto');
   const program = { areas: new Map([['ext_proto', area]]) } as unknown as Parameters<typeof resolvePyAreaLink>[1];
   const imports = hasTargetImportMapping ? { ext_proto: '@laros/protocol/gen' } : undefined;
@@ -291,26 +282,18 @@ const inheritCache = createMemoProbe((key: string): InheritedDepWinner => {
   const inMember = mS === 'true';
   const rootToml = `[workspace]\nmembers = ["packages/*"]\n${inRoot ? '[dependencies]\nproto = { path = "../root-proto" }\n' : ''}`;
   const memberToml = `${extendsActive ? 'extends = "//"\n' : ''}[project]\nspecs_dir = "specs"\n${inMember ? '[dependencies]\nproto = { path = "../member-proto" }\n' : ''}`;
-  return withTempWorkspace(
-    'dep-inh',
-    { 'canon.toml': rootToml, 'packages/a/canon.toml': memberToml },
-    dir => {
-      const res = resolveMemberExtendsConfig(join(dir, 'packages/a/canon.toml'), memberToml);
-      if (!res.ok) throw new Error(res.error);
-      const src = res.config.dependencies?.proto?.source;
-      if (src === '../member-proto') return 'dep_win_member';
-      if (src === '../root-proto') return 'dep_win_root';
-      return 'dep_win_none';
-    },
-  );
+  return withTempWorkspace('dep-inh', { 'canon.toml': rootToml, 'packages/a/canon.toml': memberToml }, dir => {
+    const res = resolveMemberExtendsConfig(join(dir, 'packages/a/canon.toml'), memberToml);
+    if (!res.ok) throw new Error(res.error);
+    const src = res.config.dependencies?.proto?.source;
+    if (src === '../member-proto') return 'dep_win_member';
+    if (src === '../root-proto') return 'dep_win_root';
+    return 'dep_win_none';
+  });
 });
 
 /** Calls live `resolveMemberExtendsConfig` with real root and member manifests. */
-export function liveResolveInheritedDepEntry(
-  extendsActive: boolean,
-  inRoot: boolean,
-  inMember: boolean,
-): InheritedDepWinner {
+export function liveResolveInheritedDepEntry(extendsActive: boolean, inRoot: boolean, inMember: boolean): InheritedDepWinner {
   return inheritCache(`${extendsActive}|${inRoot}|${inMember}`);
 }
 
@@ -335,11 +318,9 @@ const invCache = createMemoProbe((key: string): boolean => {
       if (!before.ok) throw new Error(before.error);
 
       const appFile = toPosixPath(resolve(consumerDir, 'specs/app.canon'));
-      const appAst = parse(
-        `canon 1.0\narea app\nuse proto::{ Msg }\nrule f(m: Msg) -> Int because "Id." = m.id\n`,
-        appFile,
-        { checkFileName: false },
-      ).ast!;
+      const appAst = parse(`canon 1.0\narea app\nuse proto::{ Msg }\nrule f(m: Msg) -> Int because "Id." = m.id\n`, appFile, {
+        checkFileName: false,
+      }).ast!;
       const checked = checkProgram([...before.checkedSpecs, { file: appFile, ast: appAst }], { originByFile: before.originByFile });
       if (!checked.program) throw new Error('checkProgram failed in dep-inv probe');
       const appArea = checked.program.areas.get('app')!;

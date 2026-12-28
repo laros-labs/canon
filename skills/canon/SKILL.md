@@ -84,17 +84,15 @@ area billing
       name: 'live_orders',
       supportsEnvActions: true,
       async init(_worldSeed, _atoms, handles, imported) {
-        const driver = await buildIsolatedDriver() // unique DB schema/tenant/tx per run
-        await hydrateImportedWorld(driver, handles, imported)
-        return driver
+        const driver = await buildIsolatedDriver(); // unique DB schema/tenant/tx per run
+        await hydrateImportedWorld(driver, handles, imported);
+        return driver;
       },
       hydrate: (driver, state, handles) => hydratePhysicalRows(driver, state, handles), // bind real IDs via handles.bind(h, id)
-      actions: {
-        place_order: async (driver, args, handles) => (await runPlaceOrder(driver, args, handles)).result,
-      },
+      actions: { place_order: async (driver, args, handles) => (await runPlaceOrder(driver, args, handles)).result },
       project: (driver, handles, audit) => projectPhysicalRows(driver, handles, audit), // read real rows back; never mirror spec state
       teardown: driver => disposeIsolatedDriver(driver),
-    })
+    });
     ```
   - **Two distinct generated adapter files**:
     - `<area>.adapter.canon.ts` (`--features adapter`): exports `create<Area>SpecAdapter({ name?, init, hydrate?, actions, queries?, project, teardown?, capabilities?, supportsEnvActions?, ghostWitnesses? })` returning a `canon test` `SpecAdapter`.

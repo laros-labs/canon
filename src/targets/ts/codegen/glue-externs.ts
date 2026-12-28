@@ -10,7 +10,11 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
-import { buildTsDecimalAndSetHelpers, collectExternReferencedNamedTypes, type CollectedNamedTypes } from '../../../core/glue/extern-types.ts';
+import {
+  buildTsDecimalAndSetHelpers,
+  collectExternReferencedNamedTypes,
+  type CollectedNamedTypes,
+} from '../../../core/glue/extern-types.ts';
 import type { SemType } from '../../../core/types.ts';
 
 const TS_TYPE_TABLE: ExternTypeTable = {
@@ -35,7 +39,11 @@ const TS_TYPE_TABLE: ExternTypeTable = {
 const tsTypeFor = (t: SemType): string => formatExternTargetType(t, TS_TYPE_TABLE);
 
 function toPascal(snake: string): string {
-  return snake.split('_').filter(s => s.length > 0).map(s => s[0]!.toUpperCase() + s.slice(1)).join('');
+  return snake
+    .split('_')
+    .filter(s => s.length > 0)
+    .map(s => s[0]!.toUpperCase() + s.slice(1))
+    .join('');
 }
 
 function toCamel(snake: string): string {
@@ -142,10 +150,7 @@ export function emitTsExternsModule(
   options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): string {
   const iface = `${toPascal(areaName)}Externs`;
-  const guardPlans = plans.map(plan => ({
-    plan,
-    guard: buildExternParamGuardSteps(plan, 'ts', options),
-  }));
+  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'ts', options) }));
   const ruleLines = emitExternAwareRuleLines({
     areaName,
     rules: externRules,
@@ -217,7 +222,9 @@ export function emitTsExternsModule(
     lines.push(`      const _res = raw.${fnName}(${g.callArgs.join(', ')});`);
     if (plan.returnType.kind === 'result') {
       lines.push('      if (_res === null || typeof _res !== "object" || typeof (_res as { ok?: unknown }).ok !== "boolean") {');
-      lines.push(`        throw new CanonExternContractError(${JSON.stringify(`E506: extern fn ${plan.qualifiedName} returned invalid Result shape.`)});`);
+      lines.push(
+        `        throw new CanonExternContractError(${JSON.stringify(`E506: extern fn ${plan.qualifiedName} returned invalid Result shape.`)});`,
+      );
       lines.push('      }');
     }
     for (const chk of [...g.returnChecks, ...g.ensuresChecks]) {

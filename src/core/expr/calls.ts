@@ -117,7 +117,11 @@ function checkCallableInvocation(
     return { kind: 'error' };
   }
 
-  if ((entry.kind === 'rule' || (entry.kind === 'binds_fn' && entry.isExternFn === true)) && entry.typeParams !== undefined && entry.typeParams.length > 0) {
+  if (
+    (entry.kind === 'rule' || (entry.kind === 'binds_fn' && entry.isExternFn === true)) &&
+    entry.typeParams !== undefined &&
+    entry.typeParams.length > 0
+  ) {
     const argTypes: SemType[] = [];
     for (let i = 0; i < args.length; i++) {
       const pType = entry.params[i]!.type;
@@ -241,8 +245,7 @@ export function synthCallExpr(expr: Extract<Expr, { kind: 'call' }>, ctx: CheckC
     const vArea = segs.length === 2 ? ctx.program.areas.get(segs[0]!.name) : ctx.area;
     const rawNm = segs.length === 2 ? segs[1]!.name : segs[0]!.name;
     const vInfo =
-      vArea?.views?.get(rawNm) ??
-      (rawNm.startsWith('project_') ? vArea?.views?.get(rawNm.slice('project_'.length)) : undefined);
+      vArea?.views?.get(rawNm) ?? (rawNm.startsWith('project_') ? vArea?.views?.get(rawNm.slice('project_'.length)) : undefined);
     if (vArea !== undefined && vInfo !== undefined) {
       for (const a of expr.args) ops.synthExpr(a, ctx);
       const tEntry = vArea.types.get(vInfo.name);

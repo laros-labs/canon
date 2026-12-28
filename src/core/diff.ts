@@ -85,24 +85,12 @@ export function diffPrograms(
       });
     }
     for (const glueDiff of diffAreaGlueHeaders(areaName, baseArea, headArea)) {
-      const change =
-        glueDiff.kind === 'glue_diff_added'
-          ? 'added'
-          : glueDiff.kind === 'glue_diff_removed'
-            ? 'removed'
-            : 'modified';
+      const change = glueDiff.kind === 'glue_diff_added' ? 'added' : glueDiff.kind === 'glue_diff_removed' ? 'removed' : 'modified';
       const detail =
         glueDiff.kind === 'glue_diff_roles_changed'
           ? `${glueDiff.normalizedPath} (${glueDiff.baseRoles.map(formatCanonicalGlueRole).join(', ')} -> ${glueDiff.headRoles.map(formatCanonicalGlueRole).join(', ')})`
           : glueDiff.normalizedPath;
-      changedSymbols.push({
-        area: areaName,
-        kind: 'owns_glue',
-        name: detail,
-        change,
-        old_decisions: [],
-        new_decisions: [],
-      });
+      changedSymbols.push({ area: areaName, kind: 'owns_glue', name: detail, change, old_decisions: [], new_decisions: [] });
     }
     const baseMap = baseArea !== undefined ? indexAreaDecls(baseArea) : new Map<string, IndexedDecl>();
     const headMap = headArea !== undefined ? indexAreaDecls(headArea) : new Map<string, IndexedDecl>();

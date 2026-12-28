@@ -24,7 +24,12 @@ function checkSpec(src: string, file = 'preset_demo.canon') {
   }
   const c = checkProgram([{ file, ast: p.ast }]);
   if (!c.program || c.diagnostics.some(d => d.severity === 'error')) {
-    throw new Error(`Check failed: ${c.diagnostics.filter(d => d.severity === 'error').map(d => `${d.code}: ${d.message}`).join('; ')}`);
+    throw new Error(
+      `Check failed: ${c.diagnostics
+        .filter(d => d.severity === 'error')
+        .map(d => `${d.code}: ${d.message}`)
+        .join('; ')}`,
+    );
   }
   return c.program;
 }
@@ -53,10 +58,7 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
 
       // Omitted defaults: zero W538
       writeFileSync(join(dir, 'canon.toml'), `[project]\n`);
-      const cleanRaw = execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'check', '--json'], {
-        cwd: dir,
-        encoding: 'utf8',
-      });
+      const cleanRaw = execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'check', '--json'], { cwd: dir, encoding: 'utf8' });
       const cleanDiags = JSON.parse(cleanRaw) as { code: string }[];
       expect(cleanDiags.filter(d => d.code === 'W538')).toEqual([]);
 
@@ -65,10 +67,7 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
         join(dir, 'canon.toml'),
         `[project]\nlocales = ["en", "ca"]\n\n[targets.python]\ntest_runner = "pytest"\n\n[verification]\nalloy_solver = "sat4j"\nz3_timeout_ms = 5000\n`,
       );
-      const warnRaw = execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'check', '--json'], {
-        cwd: dir,
-        encoding: 'utf8',
-      });
+      const warnRaw = execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'check', '--json'], { cwd: dir, encoding: 'utf8' });
       const warnDiags = JSON.parse(warnRaw) as { code: string; message: string }[];
       const w538 = warnDiags.filter(d => d.code === 'W538');
       expect(w538.length).toBeGreaterThanOrEqual(4);
@@ -85,14 +84,30 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
   test('[hygiene].preset strict enables E518 across TS, Python, and Rust when unused_pub is omitted, and respects overrides', () => {
     const src = `canon 1.0\n\narea preset_demo\n\npub rule unused_helper(x: Int) -> Int\n  because "Unused pub rule for preset strictness check."\n  = x + 1\n`;
     const program = checkSpec(src);
-    const strictCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "strict"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);
-    const omittedCfg = parseCanonConfig(`[project]\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);
-    const noneCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "none"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);
-    const progCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "progressive"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);
-    const fullCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);
-    const overrideCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "strict"\nspec_strictness = "standard"\ncode_strictness = "standard"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\nunused_pub = "warn"\n`);
-    expect(() => parseCanonConfig(`[project]\n[hygiene]\npreset = "standard"\n`)).toThrow(/Expected "hygiene\.preset" to be "none", "progressive", "full", or "strict"\./);
-    expect(() => parseCanonConfig(`[project]\n[hygiene]\npreset = "recommended"\n`)).toThrow(/Expected "hygiene\.preset" to be "none", "progressive", "full", or "strict"\./);
+    const strictCfg = parseCanonConfig(
+      `[project]\n[hygiene]\npreset = "strict"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`,
+    );
+    const omittedCfg = parseCanonConfig(
+      `[project]\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`,
+    );
+    const noneCfg = parseCanonConfig(
+      `[project]\n[hygiene]\npreset = "none"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`,
+    );
+    const progCfg = parseCanonConfig(
+      `[project]\n[hygiene]\npreset = "progressive"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`,
+    );
+    const fullCfg = parseCanonConfig(
+      `[project]\n[hygiene]\npreset = "full"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`,
+    );
+    const overrideCfg = parseCanonConfig(
+      `[project]\n[hygiene]\npreset = "strict"\nspec_strictness = "standard"\ncode_strictness = "standard"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\nunused_pub = "warn"\n`,
+    );
+    expect(() => parseCanonConfig(`[project]\n[hygiene]\npreset = "standard"\n`)).toThrow(
+      /Expected "hygiene\.preset" to be "none", "progressive", "full", or "strict"\./,
+    );
+    expect(() => parseCanonConfig(`[project]\n[hygiene]\npreset = "recommended"\n`)).toThrow(
+      /Expected "hygiene\.preset" to be "none", "progressive", "full", or "strict"\./,
+    );
     expect(noneCfg.hygiene.clone_mode).toBe('off');
     expect(omittedCfg.hygiene.clone_mode).toBe('progressive');
     expect(progCfg.hygiene.clone_mode).toBe('progressive');

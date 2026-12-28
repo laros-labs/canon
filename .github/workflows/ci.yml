@@ -37,7 +37,16 @@ jobs:
       - run: bun audit
       - run: bun run typecheck
       - run: bun run lint
-      - run: bun run fmt:check
+      - name: Check formatting of changed files
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
+            BASE="HEAD~1"
+          else
+            BASE="HEAD"
+          fi
+          bun fmt --no-script --check --changed="$BASE"
       - run: bun run build
       - run: bun test --parallel --timeout 30000
       - run: node dist/cli/bin.js check

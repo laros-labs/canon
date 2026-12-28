@@ -1,11 +1,6 @@
 import { posix as pathPosix } from 'node:path';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
-import {
-  extractRawCodecOpts,
-  mergeCodecOptions,
-  parseAstCodecOpts,
-  resolveWireMemberName,
-} from '../../core/config-codec.ts';
+import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName } from '../../core/config-codec.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
@@ -84,7 +79,10 @@ type RustAstItem = ReturnType<typeof collectRustItemsRecursive>[number]['item'];
 type RustBoundClause = {
   readonly forTarget?: { readonly name: string };
   readonly endpoint: { readonly module: { readonly value: string }; readonly exportName: { readonly name: string } };
-  readonly span: { readonly start: { readonly line: number; readonly col: number }; readonly end: { readonly line: number; readonly col: number } };
+  readonly span: {
+    readonly start: { readonly line: number; readonly col: number };
+    readonly end: { readonly line: number; readonly col: number };
+  };
 };
 type AreaHeaderClause = TargetAnalysisContext['program']['areaOrder'][number]['header']['clauses'][number];
 type AreaEnvEntry = TargetAnalysisContext['program']['areaOrder'][number];
@@ -102,10 +100,27 @@ function resolveRustBoundItem<T extends Extract<RustAstItem, { readonly name: st
   const target = findRustFile(byPath, clause.endpoint.module.value, area.file);
   const expName = clause.endpoint.exportName.name;
   const found = target
-    ? collectRustItemsRecursive(target.ast.items).map(x => x.item).find((it): it is T => matchKind(it) && it.name === expName)
+    ? collectRustItemsRecursive(target.ast.items)
+        .map(x => x.item)
+        .find((it): it is T => matchKind(it) && it.name === expName)
     : undefined;
   if (!target || !found) {
-    diags.push(makeRsDiag('E501', target?.path ?? clause.endpoint.module.value, { start: 0, end: 0, line: clause.span.start.line, col: clause.span.start.col, endLine: clause.span.end.line, endCol: clause.span.end.col }, `Missing bound Rust ${label} "${expName}" in "${clause.endpoint.module.value}".`, { area: area.areaName }));
+    diags.push(
+      makeRsDiag(
+        'E501',
+        target?.path ?? clause.endpoint.module.value,
+        {
+          start: 0,
+          end: 0,
+          line: clause.span.start.line,
+          col: clause.span.start.col,
+          endLine: clause.span.end.line,
+          endCol: clause.span.end.col,
+        },
+        `Missing bound Rust ${label} "${expName}" in "${clause.endpoint.module.value}".`,
+        { area: area.areaName },
+      ),
+    );
     return undefined;
   }
   return { target, found, expName };
@@ -121,9 +136,18 @@ function checkRustBindsFn(
   if (!res) return;
   const { target, found: foundFn, expName: fnName } = res;
   const callable = area.callables.get(clause.name.name);
-  const expectedParams = callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? foundFn.params.length);
+  const expectedParams =
+    callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? foundFn.params.length);
   if (foundFn.params.length !== expectedParams) {
-    diags.push(makeRsDiag('E502', target.path, foundFn.span, `Bound Rust fn "${fnName}" has ${foundFn.params.length} param(s), expected ${expectedParams} for "${clause.name.name}".`, { area: area.areaName }));
+    diags.push(
+      makeRsDiag(
+        'E502',
+        target.path,
+        foundFn.span,
+        `Bound Rust fn "${fnName}" has ${foundFn.params.length} param(s), expected ${expectedParams} for "${clause.name.name}".`,
+        { area: area.areaName },
+      ),
+    );
   }
 }
 
@@ -135,7 +159,14 @@ function checkRustBindsSchema(
   areaCodec: ReturnType<typeof parseAstCodecOpts>,
   diags: Diagnostic[],
 ): void {
-  const res = resolveRustBoundItem<RsStructDecl | RsEnumDecl>(byPath, area, clause, 'schema', (it): it is RsStructDecl | RsEnumDecl => it.kind === 'struct' || it.kind === 'enum', diags);
+  const res = resolveRustBoundItem<RsStructDecl | RsEnumDecl>(
+    byPath,
+    area,
+    clause,
+    'schema',
+    (it): it is RsStructDecl | RsEnumDecl => it.kind === 'struct' || it.kind === 'enum',
+    diags,
+  );
   if (!res) return;
   const { target, found, expName } = res;
   const entry = area.types.get(clause.target.name.name);
@@ -145,9 +176,17 @@ function checkRustBindsSchema(
   const actual = new Set(getRustSchemaMembers(found));
   const missing = expected.filter(m => !actual.has(m));
   if (missing.length > 0 && found.kind === 'enum') {
-    diags.push(makeRsDiag('E502', target.path, found.span, `Bound Rust enum "${expName}" is missing variant(s): ${missing.join(', ')}.`, { area: area.areaName }));
+    diags.push(
+      makeRsDiag('E502', target.path, found.span, `Bound Rust enum "${expName}" is missing variant(s): ${missing.join(', ')}.`, {
+        area: area.areaName,
+      }),
+    );
   } else if (missing.length > 0 && found.kind === 'struct' && found.structKind === 'named') {
-    diags.push(makeRsDiag('E502', target.path, found.span, `Bound Rust struct "${expName}" is missing field(s): ${missing.join(', ')}.`, { area: area.areaName }));
+    diags.push(
+      makeRsDiag('E502', target.path, found.span, `Bound Rust struct "${expName}" is missing field(s): ${missing.join(', ')}.`, {
+        area: area.areaName,
+      }),
+    );
   }
 }
 
@@ -159,22 +198,35 @@ function checkRustBindsAdapter(
   clause: Extract<AreaHeaderClause, { readonly kind: 'binds_adapter' }>,
   diags: Diagnostic[],
 ): void {
-  const res = resolveRustBoundItem<RsFnDecl | RsTraitDecl | RsStructDecl>(byPath, area, clause, 'adapter', (it): it is RsFnDecl | RsTraitDecl | RsStructDecl => it.kind === 'fn' || it.kind === 'trait' || it.kind === 'struct', diags);
+  const res = resolveRustBoundItem<RsFnDecl | RsTraitDecl | RsStructDecl>(
+    byPath,
+    area,
+    clause,
+    'adapter',
+    (it): it is RsFnDecl | RsTraitDecl | RsStructDecl => it.kind === 'fn' || it.kind === 'trait' || it.kind === 'struct',
+    diags,
+  );
   if (!res) return;
   const { target, found, expName } = res;
   const anyLaws = irArea.laws.filter(l => l.mode === 'any' && l.adapters.includes(clause.name.name));
   const needsProject =
-    hasMultiCreate || anyLaws.some(l => !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body));
+    hasMultiCreate ||
+    anyLaws.some(l => !l.hasStepQuantifier || irExprUsesTemporalOrStateRefs(l.where) || irExprUsesTemporalOrStateRefs(l.body));
   if (needsProject && !hasRustAstMember(target, 'project')) {
-    diags.push(makeRsDiag('E510', target.path, found.span, `Bound Rust adapter "${expName}" requires a "project" capability for "${clause.name.name}".`, { area: area.areaName }));
+    diags.push(
+      makeRsDiag(
+        'E510',
+        target.path,
+        found.span,
+        `Bound Rust adapter "${expName}" requires a "project" capability for "${clause.name.name}".`,
+        { area: area.areaName },
+      ),
+    );
   }
 }
 
 /** `E501` / `E502` / `E510`: validates `binds fn`, `binds schema`, and `binds adapter` for Rust targets using shared Core codec & adapter helpers. */
-export function checkRustBinds(
-  ctx: TargetAnalysisContext,
-  parsed: readonly ParsedRustFile[],
-): Diagnostic[] {
+export function checkRustBinds(ctx: TargetAnalysisContext, parsed: readonly ParsedRustFile[]): Diagnostic[] {
   const diags: Diagnostic[] = [];
   const byPath = new Map(parsed.map(f => [f.path, f]));
   const manifestCodec = ctx.config.codec;
@@ -237,13 +289,25 @@ export function checkRustEnumBranching(
         for (const oe of ownedEnums) {
           const isOwnerArea = fileArea === oe.area;
           const inAllowScope = allowRules.some(
-            r => r.enum === oe.name && (r.area === undefined || r.area === oe.area) && matchesAnyFolder(file.path, r.folders) && !matchesAnyFolder(file.path, r.except),
+            r =>
+              r.enum === oe.name &&
+              (r.area === undefined || r.area === oe.area) &&
+              matchesAnyFolder(file.path, r.folders) &&
+              !matchesAnyFolder(file.path, r.except),
           );
           const matchedMembers = [...variantRefs].filter(v => oe.members.has(v));
           const mentionsEnum = enumHints.has(oe.name);
           const matchesOwnedEnum = matchedMembers.length >= 2 && (mentionsEnum || matchedMembers.length === oe.members.size);
           if (rsEnumMatchBoundaryPolicy(isOwnerArea, inAllowScope, m.hasWildcard, matchesOwnedEnum) === 'enum_branch_e505') {
-            diags.push(makeRsDiag('E505', file.path, m.span, `Branching on foreign owned enum "${oe.area}::${oe.name}" in "${file.path}" (matched ${matchedMembers.length} variants: ${matchedMembers.join(', ')}).`, { area: oe.area, hint: `Delegate branching into "${oe.area}" or add an [[boundaries.enum_branch_allow]] rule.` }));
+            diags.push(
+              makeRsDiag(
+                'E505',
+                file.path,
+                m.span,
+                `Branching on foreign owned enum "${oe.area}::${oe.name}" in "${file.path}" (matched ${matchedMembers.length} variants: ${matchedMembers.join(', ')}).`,
+                { area: oe.area, hint: `Delegate branching into "${oe.area}" or add an [[boundaries.enum_branch_allow]] rule.` },
+              ),
+            );
           }
         }
       }
@@ -253,11 +317,7 @@ export function checkRustEnumBranching(
 }
 
 /** `E516`: detects module dependency cycles, exempting `#[cfg(test)]` modules. */
-export function checkRustCycles(
-  ctx: TargetAnalysisContext,
-  parsed: readonly ParsedRustFile[],
-  fileSet: ReadonlySet<string>,
-): Diagnostic[] {
+export function checkRustCycles(ctx: TargetAnalysisContext, parsed: readonly ParsedRustFile[], fileSet: ReadonlySet<string>): Diagnostic[] {
   const b = ctx.config.boundaries;
   const active = b.no_cycles === true || b.no_cycles_rule !== undefined;
   if (!active) return [];
@@ -299,7 +359,14 @@ export function checkRustCycles(
         const key = [...cycle].sort().join('>');
         if (!reported.has(key) && rsModCyclePolicy(true, false, active) === 'error_e516') {
           reported.add(key);
-          diags.push(makeRsDiag('E516', node, { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 }, `Module dependency cycle detected: ${cycle.join(' -> ')}.`));
+          diags.push(
+            makeRsDiag(
+              'E516',
+              node,
+              { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 },
+              `Module dependency cycle detected: ${cycle.join(' -> ')}.`,
+            ),
+          );
         }
       } else if (st === undefined) {
         dfs(next);
@@ -322,11 +389,8 @@ export function checkRustBarrels(
   fileSet: ReadonlySet<string>,
 ): Diagnostic[] {
   const b = ctx.config.boundaries;
-  const rules = b.barrel_rules && b.barrel_rules.length > 0
-    ? b.barrel_rules
-    : b.barrel
-      ? [{ file: b.barrel, folders: [], except: [] }]
-      : [];
+  const rules =
+    b.barrel_rules && b.barrel_rules.length > 0 ? b.barrel_rules : b.barrel ? [{ file: b.barrel, folders: [], except: [] }] : [];
   if (rules.length === 0) return [];
   const diags: Diagnostic[] = [];
 
@@ -346,7 +410,9 @@ export function checkRustBarrels(
           const fileName = target.includes('/') ? target.slice(target.lastIndexOf('/') + 1) : target;
           const viaRoot = fileName === r.file || fileName === 'mod.rs' || fileName === 'lib.rs';
           if (rsBarrelEntryPolicy('cross_area_src', viaRoot, true) === 'error_e517') {
-            diags.push(makeRsDiag('E517', file.path, u.span, `Deep import "${u.fullPath}" bypasses barrel "${r.file}" in "${targetDir || '.'}".`));
+            diags.push(
+              makeRsDiag('E517', file.path, u.span, `Deep import "${u.fullPath}" bypasses barrel "${r.file}" in "${targetDir || '.'}".`),
+            );
           }
         }
       }
@@ -361,7 +427,8 @@ export function checkRustUnusedPub(
   parsed: readonly ParsedRustFile[],
   sortedAreas: readonly { readonly name: string; readonly patterns: readonly string[] }[],
 ): Diagnostic[] {
-  const rsCfg = (ctx.config.codegen as Record<string, unknown> | undefined)?.rust as { unused_pub?: string; unused_pub_ignore_areas?: readonly string[] } | undefined;
+  const rsCfg = (ctx.config.codegen as Record<string, unknown> | undefined)?.rust as
+    { unused_pub?: string; unused_pub_ignore_areas?: readonly string[] } | undefined;
   const rawMode = rsCfg?.unused_pub ?? 'off';
   const mode: RsUnusedPubMode = rawMode === 'error' ? 'rs_unused_error' : rawMode === 'warn' ? 'rs_unused_warn' : 'rs_unused_off';
   if (mode === 'rs_unused_off') return [];
@@ -371,7 +438,10 @@ export function checkRustUnusedPub(
   for (const file of parsed) {
     for (const ref of collectIdentRefs(file.ast.tokens)) {
       let s = refsByName.get(ref.name);
-      if (!s) { s = new Set(); refsByName.set(ref.name, s); }
+      if (!s) {
+        s = new Set();
+        refsByName.set(ref.name, s);
+      }
       s.add(file.path);
     }
   }
@@ -393,7 +463,12 @@ export function checkRustUnusedPub(
       const verdict = rsUnusedPubPolicy(mode, pubKind, areaIgnored, hasExternal);
       if (verdict !== 'rs_pub_ok') {
         const severity = verdict === 'rs_pub_err_e518' ? 'error' : 'warning';
-        diags.push(makeRsDiag('E518', file.path, item.span, `Public Rust ${item.kind} "${item.name}" has no cross-file callers.`, { severity, ...(area ? { area } : {}) }));
+        diags.push(
+          makeRsDiag('E518', file.path, item.span, `Public Rust ${item.kind} "${item.name}" has no cross-file callers.`, {
+            severity,
+            ...(area ? { area } : {}),
+          }),
+        );
       }
     }
   }
@@ -421,7 +496,14 @@ export function checkRustExtendedBoundaries(
       !(glueIndex !== undefined && isPathOwnedOrGlue(glueIndex, file.path));
     const verdict = rsExtendedBoundaryPolicy(true, unclaimedOwned, false, false);
     if (verdict === 'rs_ext_unowned_e519') {
-      diags.push(makeRsDiag('E519', file.path, { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 }, `File "${file.path}" is in [boundaries.require_owned] but not owned by any area.`));
+      diags.push(
+        makeRsDiag(
+          'E519',
+          file.path,
+          { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 },
+          `File "${file.path}" is in [boundaries.require_owned] but not owned by any area.`,
+        ),
+      );
     }
   }
   return diags;

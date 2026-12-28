@@ -356,7 +356,18 @@ describe('Canon 0.9.1 one-way read-only [dependencies] E2E', () => {
           writeFileSync(tsDriver, `${tsImports}${tsBody}`, 'utf8');
           const tsc = spawnSync(
             resolveTscBin(),
-            ['--noEmit', '--strict', '--target', 'ES2023', '--module', 'ESNext', '--moduleResolution', 'bundler', '--allowImportingTsExtensions', tsDriver],
+            [
+              '--noEmit',
+              '--strict',
+              '--target',
+              'ES2023',
+              '--module',
+              'ESNext',
+              '--moduleResolution',
+              'bundler',
+              '--allowImportingTsExtensions',
+              tsDriver,
+            ],
             { cwd: dir, encoding: 'utf8' },
           );
           expect(tsc.status, tsc.stdout + tsc.stderr).toBe(0);

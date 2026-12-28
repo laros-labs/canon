@@ -415,9 +415,7 @@ export function applyHygieneRatchet(diags: readonly Diagnostic[], baseline: Hygi
         const parts = baseKey.split('|');
         if (parts.length === 3 && parts[1]!.includes('::') && !parts[2]!.includes('::')) {
           const prefix = `${parts[0]}|${parts[1]}|`;
-          const matchedBase = [...baselineSpecHygiene].find(
-            bk => bk.startsWith(prefix) && !bk.slice(prefix.length).includes('::'),
-          );
+          const matchedBase = [...baselineSpecHygiene].find(bk => bk.startsWith(prefix) && !bk.slice(prefix.length).includes('::'));
           if (matchedBase !== undefined) {
             seenSpecHygiene.add(matchedBase);
             out.push(d);

@@ -58,11 +58,14 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     code_islands,
     test_hygiene,
   } = config.hygiene;
-  const hasAnyCodegen =
-    config.codegen.ts !== undefined || config.codegen.python !== undefined || config.codegen.rust !== undefined;
+  const hasAnyCodegen = config.codegen.ts !== undefined || config.codegen.python !== undefined || config.codegen.rust !== undefined;
   const preset = resolveEffectiveHygienePreset(config.hygiene, hasAnyCodegen);
   const unusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.ts !== undefined, config.codegen.ts?.unused_pub);
-  const pythonUnusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.python !== undefined, config.codegen.python?.unused_pub);
+  const pythonUnusedPub = resolvePresetUnusedPubMode(
+    config.hygiene,
+    config.codegen.python !== undefined,
+    config.codegen.python?.unused_pub,
+  );
   const rustUnusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.rust !== undefined, config.codegen.rust?.unused_pub);
   const explicitActiveClones =
     hasExplicitCloneConfig === true &&
@@ -122,10 +125,7 @@ export async function runTargetAnalysisChecks(params: {
   const runBoundaries = needsTargetBoundaryCheck(program, config);
   const runHygiene = needsTargetHygieneCheck(config, skipHygiene === true);
   const autoHostClones =
-    hasHost &&
-    config.hygiene.preset !== 'none' &&
-    config.hygiene.clone_mode !== 'off' &&
-    config.hygiene.min_clone_nodes !== 0;
+    hasHost && config.hygiene.preset !== 'none' && config.hygiene.clone_mode !== 'off' && config.hygiene.min_clone_nodes !== 0;
   const effectiveRunHygiene = skipHygiene !== true && (runHygiene || autoHostClones);
   const diagnostics: Diagnostic[] = [];
   const targetStats = { hits: 0, total: 0 };

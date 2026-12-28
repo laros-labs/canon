@@ -34,12 +34,12 @@ pub view PublicAccount of Account for (viewer: String) codec with {
 }
 ```
 
-| Clause | Purpose |
-| --- | --- |
-| `keep f [as wire_f]` | Copies `f` verbatim to the output (optionally renaming its wire key with `as`). |
-| `drop f` | Removes `f` from the view output; any read of `f` fails static taint checking (`E343`). |
-| `redact f when G => a else b` | Exposes `f` inside `then` only when guard `G` holds; shorthand `redact f when G` desugars to `Option<T>`. |
-| `compute c: T [because "..."] = expr` | Derives a new output field from `keep` fields, guard-dominated branches, or explicit `declassify(...)`. |
+| Clause                                | Purpose                                                                                                   |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `keep f [as wire_f]`                  | Copies `f` verbatim to the output (optionally renaming its wire key with `as`).                           |
+| `drop f`                              | Removes `f` from the view output; any read of `f` fails static taint checking (`E343`).                   |
+| `redact f when G => a else b`         | Exposes `f` inside `then` only when guard `G` holds; shorthand `redact f when G` desugars to `Option<T>`. |
+| `compute c: T [because "..."] = expr` | Derives a new output field from `keep` fields, guard-dominated branches, or explicit `declassify(...)`.   |
 
 ## Static Taint Rules and `declassify`
 

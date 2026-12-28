@@ -86,8 +86,7 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
       const inGoverned = matchesAny(normPath, require_owned, false);
       const isTestOrGen = inTestPatterns || isGeneratedHygieneExempt(normPath, sf.text, ctx.config, codegenDirs, lockMap);
       const hasOwner =
-        findOwningArea(normPath, ownedFolders.entries) !== undefined ||
-        (glueIndex !== undefined && isPathOwnedOrGlue(glueIndex, normPath));
+        findOwningArea(normPath, ownedFolders.entries) !== undefined || (glueIndex !== undefined && isPathOwnedOrGlue(glueIndex, normPath));
       if (requireOwnedVerdict(inGoverned, isTestOrGen, hasOwner)) {
         addDiagWithDedup(
           seen,
@@ -206,7 +205,14 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
         }
         if (workspace_packages !== undefined && workspacePkgs.length > 0) {
           const isTestFile = inTestPatterns || TEST_FILENAME_RE.test(normPath);
-          const violation = evaluateWorkspacePackageViolation(normPath, cleanSpec, targetPath, isTestFile, workspace_packages, workspacePkgs);
+          const violation = evaluateWorkspacePackageViolation(
+            normPath,
+            cleanSpec,
+            targetPath,
+            isTestFile,
+            workspace_packages,
+            workspacePkgs,
+          );
           if (violation !== null) {
             const detail =
               violation.reason === 'dev_dep_in_prod'

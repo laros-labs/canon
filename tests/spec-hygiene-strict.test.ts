@@ -20,10 +20,10 @@ const ROOT = resolve(import.meta.dirname, '..');
 const BIN = join(ROOT, 'src', 'cli', 'bin.ts');
 
 function runHygiene(files: Readonly<Record<string, string>>, toml = ''): readonly Diagnostic[] {
-  const cfg: CanonConfig = toml.trim().length > 0 ? parseCanonConfig(toml) : {
-    ...DEFAULT_CANON_CONFIG,
-    hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, spec_strictness: 'warn' },
-  };
+  const cfg: CanonConfig =
+    toml.trim().length > 0
+      ? parseCanonConfig(toml)
+      : { ...DEFAULT_CANON_CONFIG, hygiene: { ...DEFAULT_CANON_CONFIG.hygiene, spec_strictness: 'warn' } };
   const inputs: CheckedFileInput[] = Object.entries(files).map(([file, src]) => {
     const res = parse(src, file, { checkFileName: false });
     if (res.ast === null || res.diagnostics.some(d => d.severity === 'error')) {
@@ -381,17 +381,18 @@ law dup_comm [pure] because "Genuine algebraic property." {
 `;
     withTemp(
       'cli',
-      {
-        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "strict"\n`,
-        'specs/off.canon': offender,
-      },
+      { 'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "strict"\n`, 'specs/off.canon': offender },
       dir => {
         const strictRes = runCanon(['check', '--no-cache', '--json'], dir);
         expect(strictRes.status, strictRes.stdout + strictRes.stderr).toBe(1);
         const parsed = JSON.parse(strictRes.stdout) as Diagnostic[];
         expect(parsed.some(d => d.code === 'W528' && d.severity === 'error')).toBe(true);
 
-        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "warn"\ndeny = ["W528"]\n`, 'utf8');
+        writeFileSync(
+          join(dir, 'canon.toml'),
+          `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "warn"\ndeny = ["W528"]\n`,
+          'utf8',
+        );
         const denyRes = runCanon(['check', '--no-cache', '--json'], dir);
         expect(denyRes.status).toBe(1);
         expect((JSON.parse(denyRes.stdout) as Diagnostic[]).some(d => d.code === 'W528' && d.severity === 'error')).toBe(true);
@@ -405,7 +406,11 @@ law dup_comm [pure] because "Genuine algebraic property." {
         const steady = runCanon(['check', '--no-cache', '--ratchet'], dir);
         expect(steady.status, steady.stdout + steady.stderr).toBe(0);
 
-        writeFileSync(join(dir, 'specs/off.canon'), `${offender}\nlaw dup_echo_2 [pure] because "New regression." { for any x: Int: dup(x) == x + x }\n`, 'utf8');
+        writeFileSync(
+          join(dir, 'specs/off.canon'),
+          `${offender}\nlaw dup_echo_2 [pure] because "New regression." { for any x: Int: dup(x) == x + x }\n`,
+          'utf8',
+        );
         const regressed = runCanon(['check', '--no-cache', '--ratchet'], dir);
         expect(regressed.status, regressed.stdout + regressed.stderr).toBe(1);
 

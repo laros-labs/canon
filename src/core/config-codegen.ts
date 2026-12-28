@@ -114,11 +114,7 @@ export function parseManifestCodegenConfig(raw: TomlValue | undefined): CodegenC
   const ts = codegenT.ts !== undefined ? parseTsFamilyCodegenConfig(codegenT.ts) : undefined;
   const python = codegenT.python !== undefined ? parsePythonFamilyCodegenConfig(codegenT.python) : undefined;
   const rust = codegenT.rust !== undefined ? parseRustFamilyCodegenConfig(codegenT.rust) : undefined;
-  return {
-    ...(ts !== undefined ? { ts } : {}),
-    ...(python !== undefined ? { python } : {}),
-    ...(rust !== undefined ? { rust } : {}),
-  };
+  return { ...(ts !== undefined ? { ts } : {}), ...(python !== undefined ? { python } : {}), ...(rust !== undefined ? { rust } : {}) };
 }
 
 /** Computes wire enum variant overrides by stripping an explicit prefix or an unambiguous common `prefix_`. */

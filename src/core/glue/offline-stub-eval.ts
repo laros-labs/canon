@@ -91,20 +91,34 @@ export class OfflineStubDiagError extends EvalAbortError {
 
 function inferCanonValueTypeArg(val: CanonValue): string {
   switch (val.kind) {
-    case 'int': return 'Int';
-    case 'string': return 'String';
-    case 'bool': return 'Bool';
-    case 'bytes': return 'Bytes';
-    case 'decimal': return `Decimal(${val.scale})`;
-    case 'unit': return 'Unit';
-    case 'enum': return val.name;
-    case 'union': return val.typeName;
-    case 'record': return val.typeName ?? 'Record';
-    case 'list': return val.elements.length > 0 ? `List<${inferCanonValueTypeArg(val.elements[0]!)}>` : 'List';
-    case 'set': return val.elements.length > 0 ? `Set<${inferCanonValueTypeArg(val.elements[0]!)}>` : 'Set';
-    case 'option': return val.value !== null ? `Option<${inferCanonValueTypeArg(val.value)}>` : 'Option';
-    case 'tuple': return `(${val.elements.map(inferCanonValueTypeArg).join(',')})`;
-    default: return val.kind;
+    case 'int':
+      return 'Int';
+    case 'string':
+      return 'String';
+    case 'bool':
+      return 'Bool';
+    case 'bytes':
+      return 'Bytes';
+    case 'decimal':
+      return `Decimal(${val.scale})`;
+    case 'unit':
+      return 'Unit';
+    case 'enum':
+      return val.name;
+    case 'union':
+      return val.typeName;
+    case 'record':
+      return val.typeName ?? 'Record';
+    case 'list':
+      return val.elements.length > 0 ? `List<${inferCanonValueTypeArg(val.elements[0]!)}>` : 'List';
+    case 'set':
+      return val.elements.length > 0 ? `Set<${inferCanonValueTypeArg(val.elements[0]!)}>` : 'Set';
+    case 'option':
+      return val.value !== null ? `Option<${inferCanonValueTypeArg(val.value)}>` : 'Option';
+    case 'tuple':
+      return `(${val.elements.map(inferCanonValueTypeArg).join(',')})`;
+    default:
+      return val.kind;
   }
 }
 
@@ -169,10 +183,7 @@ function plainJsonToCanonValue(val: unknown): CanonValue {
         ? { kind: 'result', ok: true, value: plainJsonToCanonValue(rec.value) }
         : { kind: 'result', ok: false, value: plainJsonToCanonValue(rec.error) };
     }
-    return {
-      kind: 'record',
-      fields: Object.entries(rec).map(([name, v]) => ({ name, value: plainJsonToCanonValue(v) })),
-    };
+    return { kind: 'record', fields: Object.entries(rec).map(([name, v]) => ({ name, value: plainJsonToCanonValue(v) })) };
   }
   return { kind: 'string', value: String(val) };
 }
@@ -278,13 +289,7 @@ export function buildExampleOfflineExternDispatcher(
           ok = false;
         }
       }
-      return {
-        qualifiedName: st.qualifiedName,
-        typeArgs: st.typeArgs,
-        args: st.args,
-        answer: st.answerPlain,
-        answerSatisfiesContract: ok,
-      };
+      return { qualifiedName: st.qualifiedName, typeArgs: st.typeArgs, args: st.args, answer: st.answerPlain, answerSatisfiesContract: ok };
     });
 
     let callTypeArgs = inferCallTypeArgs(plan, args);

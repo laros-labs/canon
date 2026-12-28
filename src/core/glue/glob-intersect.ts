@@ -96,15 +96,10 @@ function segmentCharsIntersect(a: string, b: string): boolean {
  * Returns true if two normalized path/glob entries share any concrete file path.
  * Slash-less basename globs (e.g. `*.ts`) match at any depth, consistent with `src/core/paths.ts`.
  */
-export function ownershipPatternsOverlap(a: {
-  readonly segments: readonly string[];
-  readonly isAbsolute: boolean;
-  readonly isGlob: boolean;
-}, b: {
-  readonly segments: readonly string[];
-  readonly isAbsolute: boolean;
-  readonly isGlob: boolean;
-}): boolean {
+export function ownershipPatternsOverlap(
+  a: { readonly segments: readonly string[]; readonly isAbsolute: boolean; readonly isGlob: boolean },
+  b: { readonly segments: readonly string[]; readonly isAbsolute: boolean; readonly isGlob: boolean },
+): boolean {
   if (a.isAbsolute !== b.isAbsolute) return false;
   if (!a.isGlob && !b.isGlob) return pathsOverlap(a.segments, b.segments);
   const expand = (e: { readonly segments: readonly string[]; readonly isGlob: boolean }): readonly string[] => {

@@ -3,12 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import {
-  checkProgram,
-  parse,
-  parseCanonConfig,
-  type CheckedFileInput,
-} from '../src/core/index.ts';
+import { checkProgram, parse, parseCanonConfig, type CheckedFileInput } from '../src/core/index.ts';
 import { computeTargetHygieneCacheKey } from '../src/cli/check-cache.ts';
 import { analyzePythonHygiene } from '../src/targets/python/analyzer.ts';
 import { analyzeRustHygiene } from '../src/targets/rust/hygiene.ts';
@@ -41,7 +36,12 @@ function checkSpecs(specs: Readonly<Record<string, string>>) {
   });
   const checked = checkProgram(inputs);
   if (checked.program === null || checked.diagnostics.some(d => d.severity === 'error')) {
-    throw new Error(`Check failed: ${checked.diagnostics.filter(d => d.severity === 'error').map(d => `${d.code}: ${d.message}`).join('; ')}`);
+    throw new Error(
+      `Check failed: ${checked.diagnostics
+        .filter(d => d.severity === 'error')
+        .map(d => `${d.code}: ${d.message}`)
+        .join('; ')}`,
+    );
   }
   return checked.program;
 }
@@ -81,8 +81,12 @@ describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
       },
     );
 
-    const pS1 = checkSpecs({ 'specs/s.canon': `canon 1.0\narea s\n  binds schema Foo = "../src/s.ts"::FooSchema\npub record Foo { id: String }\n` });
-    const pS2 = checkSpecs({ 'specs/s.canon': `canon 1.0\narea s\n  binds schema Foo = "../src/s.ts"::BarSchema\npub record Foo { id: String }\n` });
+    const pS1 = checkSpecs({
+      'specs/s.canon': `canon 1.0\narea s\n  binds schema Foo = "../src/s.ts"::FooSchema\npub record Foo { id: String }\n`,
+    });
+    const pS2 = checkSpecs({
+      'specs/s.canon': `canon 1.0\narea s\n  binds schema Foo = "../src/s.ts"::BarSchema\npub record Foo { id: String }\n`,
+    });
     const sf = [{ path: 'src/s.ts', content: 'export const FooSchema = 1, BarSchema = 2;\n' }];
     expect(computeTargetHygieneCacheKey('ts', cfg, sf, pS1, '/virtual')).not.toBe(
       computeTargetHygieneCacheKey('ts', cfg, sf, pS2, '/virtual'),
@@ -99,7 +103,9 @@ pub rule gate_amt(ctx: OrderCtx) -> Int because "Return amount tier." = if ctx.a
 pub rule can_transfer(src: Account, dst: Account) -> Bool because "Allow transfer between distinct accounts." = src.id != dst.id and src.balance > 0 and dst.balance >= 0
 pub rule tied_fields(src: Account, dst: Account) -> Bool because "Allow verified source and premium destination." = src.id != dst.id and src.balance > 0 and dst.balance > 0 and src.balance != 5 and dst.balance != 9
 `;
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 6\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n`);
+    const cfg = parseCanonConfig(
+      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 6\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
+    );
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/core_t.canon': spec }),
       config: cfg,
@@ -162,7 +168,10 @@ export function strIgnore(x: Invoice): string { const note = '// @ts-ignore not 
         { path: 'src/def.ts', content: `export default function myDef() { return 1; }\n` },
         { path: 'src/b.ts', content: `export function nsMember() { return 2; }\n` },
         { path: 'src/mid.ts', content: `export * as bNs from './b.ts';\n` },
-        { path: 'src/index.ts', content: `import myDef from './def.ts';\nimport { bNs } from './mid.ts';\nexport const out = [myDef(), bNs.nsMember()];\n` },
+        {
+          path: 'src/index.ts',
+          content: `import myDef from './def.ts';\nimport { bNs } from './mid.ts';\nexport const out = [myDef(), bNs.nsMember()];\n`,
+        },
         { path: 'src/leaf.ts', content: `function localDead() { return 3; }\nexport { localDead };\n` },
         {
           path: 'tests/ts_n.test.ts',
@@ -216,7 +225,9 @@ law calc_if [pure] because "Direct conditional calc law." {
   for any x: Int: if x >= 0 then calc(x) == x + 1 else calc(x) == x
 }
 `;
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[codegen.python]\nfeatures = ["app", "pydantic"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 6\ntest_patterns = ["tests/**"]\n`);
+    const cfg = parseCanonConfig(
+      `[project]\nspecs_dir = "specs"\n[codegen.python]\nfeatures = ["app", "pydantic"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 6\ntest_patterns = ["tests/**"]\n`,
+    );
     withTemp('py-neon', {}, dir => {
       const diags = analyzePythonHygiene({
         program: checkSpecs({ 'specs/orders.canon': spec }),
@@ -231,13 +242,21 @@ law calc_if [pure] because "Direct conditional calc law." {
           { path: 'src/live_pkg/__init__.py', content: `from .live_leaf import live_fn\n` },
           { path: 'src/live_pkg/live_leaf.py', content: `def live_fn():\n    return 2\n` },
           { path: 'src/app.py', content: `import src.live_pkg\ndef run():\n    return src.live_pkg.live_fn()\n` },
-          { path: 'src/orders.py', content: `import json\nfrom src.gen import orders_canon\ndef p1(x):\n    return orders_canon.can_export(x)\ndef p2(x):\n    return orders_canon.can_export(x)\ndef load_fwd(raw: str) -> "OrderModel":\n    data = json.loads(raw)\n    return data\ndef g1(items):\n    return bool(x for x in items if x > 0)\ndef g2(items):\n    return any(x > 0 for x in items)\ndef alpha_a(alpha, zebra):\n    return alpha == 1 and zebra == 2\ndef alpha_b(zebra, alpha):\n    return zebra == 2 and alpha == 1\n` },
-          { path: 'tests/test_py_n.py', content: `from decimal import Decimal\nfrom pytest import raises\nfrom src.calc import calc\ndef test_raises_direct():\n    with raises(ValueError):\n        int("nope")\ndef test_dec_recite():\n    res = calc(Decimal("1"))\n    assert res == Decimal("2")\ndef test_big_kw_recite():\n    v1 = 1\n    v2 = 2\n    v3 = 3\n    v4 = 4\n    v5 = 5\n    v6 = 6\n    v7 = 7\n    v8 = 8\n    v9 = 9\n    v10 = 10\n    v11 = 11\n    v12 = 12\n    v13 = 13\n    v14 = 14\n    v15 = 15\n    assert v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15 == 120\n    assert calc(x=1) == 2\n` },
+          {
+            path: 'src/orders.py',
+            content: `import json\nfrom src.gen import orders_canon\ndef p1(x):\n    return orders_canon.can_export(x)\ndef p2(x):\n    return orders_canon.can_export(x)\ndef load_fwd(raw: str) -> "OrderModel":\n    data = json.loads(raw)\n    return data\ndef g1(items):\n    return bool(x for x in items if x > 0)\ndef g2(items):\n    return any(x > 0 for x in items)\ndef alpha_a(alpha, zebra):\n    return alpha == 1 and zebra == 2\ndef alpha_b(zebra, alpha):\n    return zebra == 2 and alpha == 1\n`,
+          },
+          {
+            path: 'tests/test_py_n.py',
+            content: `from decimal import Decimal\nfrom pytest import raises\nfrom src.calc import calc\ndef test_raises_direct():\n    with raises(ValueError):\n        int("nope")\ndef test_dec_recite():\n    res = calc(Decimal("1"))\n    assert res == Decimal("2")\ndef test_big_kw_recite():\n    v1 = 1\n    v2 = 2\n    v3 = 3\n    v4 = 4\n    v5 = 5\n    v6 = 6\n    v7 = 7\n    v8 = 8\n    v9 = 9\n    v10 = 10\n    v11 = 11\n    v12 = 12\n    v13 = 13\n    v14 = 14\n    v15 = 15\n    assert v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15 == 120\n    assert calc(x=1) == 2\n`,
+          },
         ],
       });
       expect(diags.some(d => d.code === 'W535' && d.file.includes('ext_models.py'))).toBe(false);
       expect(diags.filter(d => d.code === 'W535' && d.file.includes('calc.py')).length).toBeGreaterThanOrEqual(1);
-      expect(diags.filter(d => d.code === 'W535' && d.file.includes('orders.py') && d.message.includes('passthrough')).length).toBeGreaterThanOrEqual(2);
+      expect(
+        diags.filter(d => d.code === 'W535' && d.file.includes('orders.py') && d.message.includes('passthrough')).length,
+      ).toBeGreaterThanOrEqual(2);
       expect(diags.some(d => d.code === 'W535' && d.message.includes('load_fwd'))).toBe(true);
       expect(diags.some(d => d.code === 'W518' && d.message.includes('unused_pub_r'))).toBe(true);
       expect(diags.some(d => d.code === 'W536' && d.message.includes('dead_fn'))).toBe(true);
@@ -264,16 +283,27 @@ law weak_ineq [pure] because "Weak inequality law must not trigger recitation." 
   for any x: Int: calc(x) > x
 }
 `;
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[codegen.rust]\nfeatures = ["app", "serde"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 4\ngenerated_type_clones = "error"\ngenerated_member_clones = "error"\ncontract_allowlist = ["src/orders.rs::AllowedDupStatus|orders::Status"]\ntest_patterns = ["tests/**"]\n`);
+    const cfg = parseCanonConfig(
+      `[project]\nspecs_dir = "specs"\n[codegen.rust]\nfeatures = ["app", "serde"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 4\ngenerated_type_clones = "error"\ngenerated_member_clones = "error"\ncontract_allowlist = ["src/orders.rs::AllowedDupStatus|orders::Status"]\ntest_patterns = ["tests/**"]\n`,
+    );
     const diags = analyzeRustHygiene({
       program: checkSpecs({ 'specs/orders.canon': spec }),
       config: cfg,
       workspaceRoot: '/virtual/neon-rs-n',
       files: [
-        { path: 'src/gen/orders.canon.rs', content: `pub enum Status { Pending, Active, Closed }\npub const STATUS_MEMBERS: &[&str] = &["pending", "active", "closed"];\n` },
-        { path: 'src/calc.rs', content: `use crate::gen::orders::can_export;\npub fn calc(x: i64) -> i64 { if can_export(&x) { 1 } else { 0 } }\n` },
+        {
+          path: 'src/gen/orders.canon.rs',
+          content: `pub enum Status { Pending, Active, Closed }\npub const STATUS_MEMBERS: &[&str] = &["pending", "active", "closed"];\n`,
+        },
+        {
+          path: 'src/calc.rs',
+          content: `use crate::gen::orders::can_export;\npub fn calc(x: i64) -> i64 { if can_export(&x) { 1 } else { 0 } }\n`,
+        },
         { path: 'src/evil.rs', content: `pub fn calc(ctx: &OrderCtx) -> bool { ctx.active && ctx.total > 0 }\n` },
-        { path: 'src/other.rs', content: `use crate::orders::tricky_let;\npub fn tricky() { let status = 200; let _ = status; let _ = tricky_let; }\n` },
+        {
+          path: 'src/other.rs',
+          content: `use crate::orders::tricky_let;\npub fn tricky() { let status = 200; let _ = status; let _ = tricky_let; }\n`,
+        },
         { path: 'src/dead_barrel.rs', content: `pub use crate::orders::dead_barrel_target;\n` },
         {
           path: 'src/orders.rs',

@@ -24,11 +24,7 @@ function compileAreas(areas: Record<string, string>) {
 }
 
 function makeConfig(overrides?: Partial<CanonConfig>): CanonConfig {
-  return {
-    ...DEFAULT_CONFIG,
-    project: { ...DEFAULT_CONFIG.project, target: 'rust' },
-    ...overrides,
-  };
+  return { ...DEFAULT_CONFIG, project: { ...DEFAULT_CONFIG.project, target: 'rust' }, ...overrides };
 }
 
 describe('rustTargetPlugin identity and config validation', () => {
@@ -87,12 +83,7 @@ describe('analyzeRustBoundaries: E501, E502, E504, E505, E511, E512, E513, E516,
       { path: 'src/billing/mod.rs', content: 'pub mod invoice;' },
       { path: 'src/billing/invoice.rs', content: 'pub fn charge() {}' },
     ];
-    const config = makeConfig({
-      boundaries: {
-        ...DEFAULT_CONFIG.boundaries,
-        siblings_isolated: ['src/'],
-      },
-    });
+    const config = makeConfig({ boundaries: { ...DEFAULT_CONFIG.boundaries, siblings_isolated: ['src/'] } });
     const diags = analyzeRustBoundaries({ program, config, workspaceRoot: '', files });
     expect(diags.some(d => d.code === 'E504' && d.file === 'src/auth/mod.rs')).toBe(true);
     expect(diags.some(d => d.code === 'E511' && d.file === 'src/auth/mod.rs')).toBe(true);
@@ -139,10 +130,7 @@ describe('analyzeRustBoundaries: E501, E502, E504, E505, E511, E512, E513, E516,
   test('flags E512 only_in crates via use and Cargo.toml dependencies', () => {
     const program = compileAreas({ app: `  owns code "src/"` });
     const config = makeConfig({
-      boundaries: {
-        ...DEFAULT_CONFIG.boundaries,
-        only_in: [{ packages: ['reqwest'], folders: ['src/http/'] }],
-      },
+      boundaries: { ...DEFAULT_CONFIG.boundaries, only_in: [{ packages: ['reqwest'], folders: ['src/http/'] }] },
     });
     const files = [
       { path: 'src/domain/svc.rs', content: 'use reqwest::Client;' },
@@ -161,10 +149,7 @@ describe('analyzeRustBoundaries: E501, E502, E504, E505, E511, E512, E513, E516,
   test('flags E513 banned_calls only when not lexically shadowed', () => {
     const program = compileAreas({ app: `  owns code "src/"` });
     const config = makeConfig({
-      boundaries: {
-        ...DEFAULT_CONFIG.boundaries,
-        banned_calls: [{ folders: ['src/'], patterns: ['eval', 'std::fs::*'] }],
-      },
+      boundaries: { ...DEFAULT_CONFIG.boundaries, banned_calls: [{ folders: ['src/'], patterns: ['eval', 'std::fs::*'] }] },
     });
     const files = [
       {
@@ -191,12 +176,7 @@ describe('analyzeRustBoundaries: E501, E502, E504, E505, E511, E512, E513, E516,
 
   test('flags E516 module cycles while exempting #[cfg(test)] modules', () => {
     const program = compileAreas({ app: `  owns code "src/"` });
-    const config = makeConfig({
-      boundaries: {
-        ...DEFAULT_CONFIG.boundaries,
-        no_cycles: true,
-      },
-    });
+    const config = makeConfig({ boundaries: { ...DEFAULT_CONFIG.boundaries, no_cycles: true } });
     const files = [
       { path: 'src/lib.rs', content: 'mod a; mod b;' },
       { path: 'src/a.rs', content: 'use crate::b::B;' },
@@ -209,13 +189,8 @@ describe('analyzeRustBoundaries: E501, E502, E504, E505, E511, E512, E513, E516,
   test('flags E517 barrel bypass and E518 unused_pub', () => {
     const program = compileAreas({ app: `  owns code "src/"` });
     const config = makeConfig({
-      boundaries: {
-        ...DEFAULT_CONFIG.boundaries,
-        barrel: 'mod.rs',
-      },
-      codegen: {
-        rust: { unused_pub: 'warn' },
-      } as unknown as CanonConfig['codegen'],
+      boundaries: { ...DEFAULT_CONFIG.boundaries, barrel: 'mod.rs' },
+      codegen: { rust: { unused_pub: 'warn' } } as unknown as CanonConfig['codegen'],
     });
     const files = [
       { path: 'src/lib.rs', content: 'pub mod core; pub mod api;' },
@@ -233,9 +208,7 @@ describe('analyzeRustBoundaries: E501, E502, E504, E505, E511, E512, E513, E516,
 describe('analyzeRustHygiene, analyzeRustReuse, and analyzeRustCodeSurface', () => {
   test('flags W514 line caps while exempting .canon.rs and target/', () => {
     const program = compileAreas({ app: `  owns code "src/"` });
-    const config = makeConfig({
-      hygiene: { ...DEFAULT_CONFIG.hygiene, max_code_lines: 5 },
-    });
+    const config = makeConfig({ hygiene: { ...DEFAULT_CONFIG.hygiene, max_code_lines: 5 } });
     const longBody = Array.from({ length: 10 }, (_, i) => `pub fn f${i}() {}`).join('\n');
     const files = [
       { path: 'src/big.rs', content: longBody },
@@ -254,15 +227,11 @@ describe('analyzeRustHygiene, analyzeRustReuse, and analyzeRustCodeSurface', () 
       { path: 'src/a.rs', content: bodyA },
       { path: 'src/b.rs', content: bodyB },
     ];
-    const config = makeConfig({
-      hygiene: { ...DEFAULT_CONFIG.hygiene, min_clone_nodes: 12, clone_allowlist: [] },
-    });
+    const config = makeConfig({ hygiene: { ...DEFAULT_CONFIG.hygiene, min_clone_nodes: 12, clone_allowlist: [] } });
     const diags = analyzeRustHygiene({ program, config, workspaceRoot: '', files });
     expect(diags.some(d => d.code === 'W515')).toBe(true);
 
-    const allowedConfig = makeConfig({
-      hygiene: { ...DEFAULT_CONFIG.hygiene, min_clone_nodes: 12, clone_allowlist: ['clone_a|clone_b'] },
-    });
+    const allowedConfig = makeConfig({ hygiene: { ...DEFAULT_CONFIG.hygiene, min_clone_nodes: 12, clone_allowlist: ['clone_a|clone_b'] } });
     const allowedDiags = analyzeRustHygiene({ program, config: allowedConfig, workspaceRoot: '', files });
     expect(allowedDiags.some(d => d.code === 'W515')).toBe(false);
   });

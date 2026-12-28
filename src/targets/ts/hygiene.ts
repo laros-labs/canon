@@ -54,10 +54,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<s
     isCodeFile: normPath => TS_FILE_RE.test(normPath),
     measureBranchDepth: file => (file.sf !== null ? measureTsBranchDepth(file.sf) : 0),
     parseFiles: files =>
-      files.map(file => ({
-        ...file,
-        sf: TS_FILE_RE.test(file.normPath) ? sourceCache.get(file.normPath, file.content) : null,
-      })),
+      files.map(file => ({ ...file, sf: TS_FILE_RE.test(file.normPath) ? sourceCache.get(file.normPath, file.content) : null })),
     extract: (files, floorMinNodes, c) => {
       const skeletons: FunctionSkeleton[] = [];
       const subBlocks: SubBlockCloneSkeleton[] = [];

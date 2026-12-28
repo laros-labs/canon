@@ -14,13 +14,7 @@ import type { SemType } from '../types.ts';
 import { FAKE_SCHEDULE_STEP_KIND_MEMBERS } from './canon_glue_ports.types.canon.ts';
 import type { PortOpPlan, PortPlan } from './port-plan.ts';
 
-export const EXPLICIT_IDEM_KEY_NAMES: readonly string[] = Object.freeze([
-  'idempotency_key',
-  'operation_id',
-  'op_key',
-  'key',
-  'request_id',
-]);
+export const EXPLICIT_IDEM_KEY_NAMES: readonly string[] = Object.freeze(['idempotency_key', 'operation_id', 'op_key', 'key', 'request_id']);
 
 /** Single shared Core transition policy consumed by TS, Python, and Rust fake port emitters. */
 export const FAKE_TRANSITION_POLICY = Object.freeze({
@@ -124,11 +118,7 @@ export function buildRenderedPortOps(
     isIdempotent: op.isIdempotent,
     isResultReturn: unwrapRefinedAlias(op.contract.returnType).kind === 'result',
     idempotencyKey: resolveIdempotencyKeyPlan(op),
-    params: op.contract.params.map(p => ({
-      name: p.name,
-      type: formatExternTargetType(p.type, typeTable),
-      semType: p.type,
-    })),
+    params: op.contract.params.map(p => ({ name: p.name, type: formatExternTargetType(p.type, typeTable), semType: p.type })),
     returnType: formatExternTargetType(op.contract.returnType, typeTable),
     returnSemType: op.contract.returnType,
     guards: buildExternParamGuardSteps(op.contract, dialect, context),
@@ -148,10 +138,7 @@ export function collectRenderedPortPlans(
   readonly usesDecimal: boolean;
   readonly usesTypedEq: boolean;
 } {
-  const renderedByPlan = plans.map(plan => ({
-    plan,
-    ops: buildRenderedPortOps(plan, dialect, typeTable, context),
-  }));
+  const renderedByPlan = plans.map(plan => ({ plan, ops: buildRenderedPortOps(plan, dialect, typeTable, context) }));
   const helpers = new Map<string, import('./contract-expr-emit.ts').PureHelperDef>();
   let usesDecimal = false;
   let usesTypedEq = false;
@@ -168,11 +155,7 @@ export function collectRenderedPortPlans(
   return { renderedByPlan, helpers: [...helpers.values()], usesDecimal, usesTypedEq };
 }
 
-export function formatIdempotencyKeyExpr(
-  keyPlan: IdempotencyKeyPlan,
-  wrap: (expr: string) => string,
-  emptyLit: string,
-): string {
+export function formatIdempotencyKeyExpr(keyPlan: IdempotencyKeyPlan, wrap: (expr: string) => string, emptyLit: string): string {
   if ((keyPlan.mode === 'param' || keyPlan.mode === 'first_scalar') && keyPlan.paramName !== undefined) {
     return wrap(keyPlan.paramName);
   }

@@ -5,11 +5,7 @@
 
 import ts from 'typescript';
 import { toPosixPath } from '../../core/paths.ts';
-import {
-  inferContractDeclaredArea,
-  isGeneratedContractPath,
-  type ContractResolutionEnv,
-} from './glue-contracts.ts';
+import { inferContractDeclaredArea, isGeneratedContractPath, type ContractResolutionEnv } from './glue-contracts.ts';
 
 export { inferContractDeclaredArea, isGeneratedContractPath, type ContractResolutionEnv };
 
@@ -405,13 +401,7 @@ export function analyzeFileGlueEvidence(filePath: string, sf: ts.SourceFile, env
     traceExportRoot(anon);
   }
 
-  return {
-    filePath,
-    bindings,
-    exportedUsages: [...usageMap.values()],
-    anyTypeUsage,
-    anyRuntimeUsage,
-  };
+  return { filePath, bindings, exportedUsages: [...usageMap.values()], anyTypeUsage, anyRuntimeUsage };
 }
 
 export function glueTargetTailName(target: string | null): string {

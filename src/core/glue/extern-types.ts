@@ -81,12 +81,7 @@ export function collectExternReferencedNamedTypes(
   }
   for (const t of extraTypes) walk(t);
 
-  return {
-    enums: [...enums.values()],
-    subsets: [...subsets.values()],
-    records: [...records.values()],
-    unions: [...unions.values()],
-  };
+  return { enums: [...enums.values()], subsets: [...subsets.values()], records: [...records.values()], unions: [...unions.values()] };
 }
 
 /** Unwraps `refined_alias` wrappers to expose the underlying structural `SemType`. */
@@ -139,9 +134,7 @@ export function inferSimpleExprType(
       return unwrapped.kind === 'tuple' ? unwrapped.elems[expr.index] : undefined;
     }
     case 'unary':
-      return expr.op === 'not'
-        ? { kind: 'bool' }
-        : inferSimpleExprType(expr.operand, typeEnv, area, program, selfType);
+      return expr.op === 'not' ? { kind: 'bool' } : inferSimpleExprType(expr.operand, typeEnv, area, program, selfType);
     case 'binary': {
       if (
         expr.op === 'and' ||
@@ -158,7 +151,10 @@ export function inferSimpleExprType(
       }
       const lt = inferSimpleExprType(expr.left, typeEnv, area, program, selfType);
       const rt = inferSimpleExprType(expr.right, typeEnv, area, program, selfType);
-      if ((lt !== undefined && unwrapRefinedAlias(lt).kind === 'decimal') || (rt !== undefined && unwrapRefinedAlias(rt).kind === 'decimal')) {
+      if (
+        (lt !== undefined && unwrapRefinedAlias(lt).kind === 'decimal') ||
+        (rt !== undefined && unwrapRefinedAlias(rt).kind === 'decimal')
+      ) {
         return { kind: 'decimal', precision: 18, scale: 6 };
       }
       return lt ?? rt;
@@ -348,7 +344,7 @@ export function buildRsDecimalHelpers(): readonly string[] {
     '#[allow(dead_code)]',
     'fn _canon_dec_parse(s: &str) -> (i128, u32) {',
     '    let t = s.trim();',
-    '    let (neg, u) = if let Some(r) = t.strip_prefix(\'-\') { (true, r) } else if let Some(r) = t.strip_prefix(\'+\') { (false, r) } else { (false, t) };',
+    "    let (neg, u) = if let Some(r) = t.strip_prefix('-') { (true, r) } else if let Some(r) = t.strip_prefix('+') { (false, r) } else { (false, t) };",
     '    let (ip, fp) = match u.split_once(\'.\') { Some((a, b)) => (a, b), None => (u, "") };',
     '    let mut digits = String::with_capacity(ip.len() + fp.len());',
     '    digits.push_str(ip);',
@@ -361,7 +357,7 @@ export function buildRsDecimalHelpers(): readonly string[] {
     '    let neg = m < 0;',
     '    let mut raw = m.unsigned_abs().to_string();',
     '    let su = s as usize;',
-    '    while raw.len() <= su { raw.insert(0, \'0\'); }',
+    "    while raw.len() <= su { raw.insert(0, '0'); }",
     '    let out = if su == 0 { raw } else { let split = raw.len() - su; format!("{}.{}", &raw[..split], &raw[split..]) };',
     '    if neg && m != 0 { format!("-{}", out) } else { out }',
     '}',

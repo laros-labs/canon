@@ -397,7 +397,10 @@ export function evaluateTaskBashTool(
     if (isOutsideWorkspacePath(raw, options.workspaceRoot, options.canonicalizePath)) return false;
     const rel = normalizeRelativeToRoot(raw, options.workspaceRoot, options.canonicalizePath);
     if (isSelfProtected(rel) && taskUnlocked) return false;
-    return verifyTaskCodeScope(ctx.contract!, [rel], headProgram, ctx.config, ctx.taskFile, baseProgram, ctx.baseConfig, ctx.resolveRealPath).length > 0;
+    return (
+      verifyTaskCodeScope(ctx.contract!, [rel], headProgram, ctx.config, ctx.taskFile, baseProgram, ctx.baseConfig, ctx.resolveRealPath)
+        .length > 0
+    );
   };
   const codeHit = findBashProtectedWriteTarget(command, {
     isProtected: isOutsideCodeScope,

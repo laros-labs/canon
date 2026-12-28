@@ -41,10 +41,7 @@ export function parseTaskContract(source: string, file = '.canon/task.canon'): T
           c.advance();
           verSpan = makeSpan(canonKw.span.start, minTok.span.end);
           if (major !== '1' || minor !== '0') {
-            c.err(
-              verSpan,
-              `Unsupported task contract version "canon task ${major}.${minor}"; expected "canon task 1.0".`,
-            );
+            c.err(verSpan, `Unsupported task contract version "canon task ${major}.${minor}"; expected "canon task 1.0".`);
           }
         }
       }

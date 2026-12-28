@@ -76,14 +76,21 @@ pub view GatedSpeakerView of RawSpeakerActor for (role: ViewerRole) because "Pro
     const program = checkSources([{ file: 'specs/speakers.canon', source: spec }]);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-r2-b2-'));
     try {
-      const tsCfg = parseCanonConfig(`[project]\ngen_dir = "gen"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "gen"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nunused_pub = "error"\ncaller_roots = ["src"]\n`);
+      const tsCfg = parseCanonConfig(
+        `[project]\ngen_dir = "gen"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "gen"\nfile_suffix = ".canon.ts"\nsplit = ["types", "rules"]\nunused_pub = "error"\ncaller_roots = ["src"]\n`,
+      );
       const tsDiags: import('../src/core/diagnostics.ts').Diagnostic[] = [];
       analyzeUnusedPubCallers(
         {
           program,
           config: tsCfg,
           workspaceRoot: ws,
-          files: [{ path: 'src/use.ts', content: `import { projectGatedSpeakerView } from '../gen/speakers.types.canon.ts';\nexport const p = projectGatedSpeakerView;\n` }],
+          files: [
+            {
+              path: 'src/use.ts',
+              content: `import { projectGatedSpeakerView } from '../gen/speakers.types.canon.ts';\nexport const p = projectGatedSpeakerView;\n`,
+            },
+          ],
         },
         [],
         null,
@@ -97,7 +104,17 @@ pub view GatedSpeakerView of RawSpeakerActor for (role: ViewerRole) because "Pro
 
       const pyCfg = parseCanonConfig(`[project]\n[codegen.python]\nfeatures = ["app"]\nunused_pub = "error"\n`);
       const pyE518 = analyzePythonContractHygiene(
-        { program, config: pyCfg, workspaceRoot: ws, files: [{ path: 'src/use.py', content: `from gen.speakers_contract import project_gated_speaker_view\nP = project_gated_speaker_view\n` }] },
+        {
+          program,
+          config: pyCfg,
+          workspaceRoot: ws,
+          files: [
+            {
+              path: 'src/use.py',
+              content: `from gen.speakers_contract import project_gated_speaker_view\nP = project_gated_speaker_view\n`,
+            },
+          ],
+        },
         [{ path: 'src/use.py', content: `from gen.speakers_contract import project_gated_speaker_view\nP = project_gated_speaker_view\n` }],
       ).filter(d => d.code === 'E518');
       expect(pyE518.some(d => d.message.includes('DeadType'))).toBe(true);
@@ -105,12 +122,19 @@ pub view GatedSpeakerView of RawSpeakerActor for (role: ViewerRole) because "Pro
         expect(pyE518.some(d => d.message.includes(keep))).toBe(false);
       }
 
-      const rsCfg = parseCanonConfig(`[project]\ngen_dir = "gen"\n[codegen.rust]\nfeatures = ["app"]\nout_dir = "gen"\nunused_pub = "error"\n`);
+      const rsCfg = parseCanonConfig(
+        `[project]\ngen_dir = "gen"\n[codegen.rust]\nfeatures = ["app"]\nout_dir = "gen"\nunused_pub = "error"\n`,
+      );
       const rsE518 = analyzeRustHygiene({
         program,
         config: rsCfg,
         workspaceRoot: ws,
-        files: [{ path: 'src/use.rs', content: `use crate::r#gen::speakers::project_gated_speaker_view;\npub fn f() { let _ = project_gated_speaker_view; }\n` }],
+        files: [
+          {
+            path: 'src/use.rs',
+            content: `use crate::r#gen::speakers::project_gated_speaker_view;\npub fn f() { let _ = project_gated_speaker_view; }\n`,
+          },
+        ],
       }).filter(d => d.code === 'E518');
       expect(rsE518.some(d => d.message.includes('DeadType'))).toBe(true);
       for (const keep of ['GatedSpeakerView', 'RawSpeakerActor', 'ViewerRole', 'BadgeInfo', 'ChildView']) {
@@ -157,8 +181,19 @@ pub view GatedSpeakerView of RawSpeaker for (is_admin: Bool)
       execFileSync(
         'bunx',
         [
-          'tsc', '--noEmit', '--strict', '--noUnusedLocals', '--declaration', '--skipLibCheck',
-          '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--allowImportingTsExtensions',
+          'tsc',
+          '--noEmit',
+          '--strict',
+          '--noUnusedLocals',
+          '--declaration',
+          '--skipLibCheck',
+          '--target',
+          'ES2022',
+          '--module',
+          'ESNext',
+          '--moduleResolution',
+          'Bundler',
+          '--allowImportingTsExtensions',
           ...emitted.filter(f => f.path.endsWith('.ts')).map(f => join(dir, f.path)),
         ],
         { cwd: ROOT, stdio: 'pipe' },

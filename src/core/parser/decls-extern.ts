@@ -95,12 +95,5 @@ export function parseGivenFnStmt(p: ParserCursor, gStart: GivenStmt['span']['sta
   p.expectPunct(')');
   p.expectPunct('=');
   const value = parseExpr(p, true);
-  return {
-    kind: 'given_fn',
-    target,
-    ...(typeArgs !== undefined ? { typeArgs } : {}),
-    args,
-    value,
-    span: makeSpan(gStart, value.span.end),
-  };
+  return { kind: 'given_fn', target, ...(typeArgs !== undefined ? { typeArgs } : {}), args, value, span: makeSpan(gStart, value.span.end) };
 }

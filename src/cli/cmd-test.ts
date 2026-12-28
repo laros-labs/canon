@@ -187,7 +187,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
           ? 'replay_recorded_response'
           : null;
   if (replayMode === null) {
-    console.error(formatCliUsageError('test', `"--replay-mode" must be exact_live, cross_target, or recorded_response (got "${rawReplayMode}")`));
+    console.error(
+      formatCliUsageError('test', `"--replay-mode" must be exact_live, cross_target, or recorded_response (got "${rawReplayMode}")`),
+    );
     return 2;
   }
   if (typeof parsed.values['replay-witnesses'] === 'string') {
@@ -301,13 +303,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     const reachable = [...fnSet];
     for (const targetId of activeTargets) {
       allDiags.push(
-        ...checkLiveExternBindings({
-          area: areaEnv,
-          targetId,
-          targetActive: true,
-          isDraft: draft,
-          reachableExternNames: reachable,
-        }),
+        ...checkLiveExternBindings({ area: areaEnv, targetId, targetActive: true, isDraft: draft, reachableExternNames: reachable }),
       );
     }
   }
@@ -339,14 +335,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
         targetId: activeTargets[0] ?? 'typescript',
         specVersion: cfgRes.config.project.spec_version ?? '1.0',
         ...(cfgRes.config.codec !== undefined ? { codecTag: JSON.stringify(cfgRes.config.codec) } : {}),
-        ...(process.env.CANON_EXTERN_PROVIDER_ID !== undefined
-          ? { explicitProviderId: process.env.CANON_EXTERN_PROVIDER_ID }
-          : {}),
+        ...(process.env.CANON_EXTERN_PROVIDER_ID !== undefined ? { explicitProviderId: process.env.CANON_EXTERN_PROVIDER_ID } : {}),
       });
-      const provRes = validateWitnessExternProvenanceEntries(witnessExternEntries, {
-        mode: replayMode,
-        currentProvenance,
-      });
+      const provRes = validateWitnessExternProvenanceEntries(witnessExternEntries, { mode: replayMode, currentProvenance });
       witnessAreaDiags.push(...provRes.diags);
       if (provRes.simulated) simulatedWitnessReplay = true;
       if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && provRes.diags.length === 0) {
@@ -548,7 +539,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
         ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
         : '';
       const simNote = simulatedWitnessReplay ? ' (simulated — not a live pass)' : '';
-      console.log(`canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote}${simNote} ${simulatedWitnessReplay ? 'simulated' : 'ok'}`);
+      console.log(
+        `canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote}${simNote} ${simulatedWitnessReplay ? 'simulated' : 'ok'}`,
+      );
     }
     if (covOutcome === 'emit_human_report' && coverageReport !== undefined) {
       console.log(formatCoverageReportHuman(coverageReport));

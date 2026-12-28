@@ -25,7 +25,13 @@ function compileRustFiles(sources: Readonly<Record<string, string>>, features: r
   const mods: string[] = [];
   for (const f of emitted) {
     const base = f.path.split('/').pop()!;
-    const modName = base === '_runtime.canon.rs' ? '_runtime' : base.replace(/\.serde\.canon\.rs$/, '_serde').replace(/\.store\.canon\.rs$/, '_store').replace(/\.canon\.rs$/, '');
+    const modName =
+      base === '_runtime.canon.rs'
+        ? '_runtime'
+        : base
+            .replace(/\.serde\.canon\.rs$/, '_serde')
+            .replace(/\.store\.canon\.rs$/, '_store')
+            .replace(/\.canon\.rs$/, '');
     files.push({ path: `${modName}.rs`, content: f.content });
     mods.push(`mod ${modName};`);
   }
@@ -202,14 +208,7 @@ action ping(note: Option<String>) because "Omit option param." {
   state.n := state.n + 1
 }
 `;
-    const { files, mods } = compileRustFiles(
-      {
-        'ext_types.canon': extSpec,
-        'env_dup.canon': useSpec,
-        'env_omit.canon': omitSpec,
-      },
-      ['app'],
-    );
+    const { files, mods } = compileRustFiles({ 'ext_types.canon': extSpec, 'env_dup.canon': useSpec, 'env_omit.canon': omitSpec }, ['app']);
     const mainRs = `${mods.join('\n')}
 fn main() {
   // 1. Conflicting args + input rejected

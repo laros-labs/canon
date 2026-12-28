@@ -276,7 +276,9 @@ export function emitInMemoryStoreFile(
     lines.push('        async readState() { return { ...curState }; },');
   }
 
-  lines.push(`        async applyMutationBatch(${plan.entities.length === 0 && plan.physicalStateFields.length === 0 ? '_batch' : 'batch'}) {`);
+  lines.push(
+    `        async applyMutationBatch(${plan.entities.length === 0 && plan.physicalStateFields.length === 0 ? '_batch' : 'batch'}) {`,
+  );
   for (const e of plan.entities) {
     lines.push(`          next_${e.name}.clear();`);
     lines.push(`          for (const [k, v] of tbl_${e.name}) next_${e.name}.set(k, { ...v });`);
@@ -318,36 +320,36 @@ export function emitInMemoryStoreFile(
   lines.push('        },');
   lines.push('      };');
   lines.push(
-        '      const _txSym = Symbol.for("canon.activeTxContext");',
-        '      const _txGlob = globalThis as Record<symbol, { run<X>(f: () => X): X; enter(): void; exit(): void; isActive(): boolean } | undefined>;',
-        '      let _txCtx = _txGlob[_txSym];',
-        '      if (_txCtx === undefined) {',
-        '        let _als: { getStore(): { depth: number } | undefined; run<X>(s: { depth: number }, f: () => X): X } | undefined;',
-        '        try {',
-        '          const _bm = (globalThis as { process?: { getBuiltinModule?: (m: string) => unknown } }).process?.getBuiltinModule;',
-        '          const _ah = _bm ? (_bm("node:async_hooks") as { AsyncLocalStorage?: new () => { getStore(): { depth: number } | undefined; run<X>(s: { depth: number }, f: () => X): X } }) : undefined;',
-        '          if (_ah?.AsyncLocalStorage) _als = new _ah.AsyncLocalStorage();',
-        '        } catch { _als = undefined; }',
-        '        let _fbDepth = 0;',
-        '        _txCtx = {',
-        '          run<X>(f: () => X): X {',
-        '            if (_als) return _als.run({ depth: (_als.getStore()?.depth ?? 0) + 1 }, f);',
-        '            _fbDepth += 1;',
-        '            try {',
-        '              const _r = f();',
-        '              if (_r instanceof Promise) return _r.finally(() => { if (_fbDepth > 0) _fbDepth -= 1; }) as X;',
-        '              if (_fbDepth > 0) _fbDepth -= 1;',
-        '              return _r;',
-        '            } catch (_e) { if (_fbDepth > 0) _fbDepth -= 1; throw _e; }',
-        '          },',
-        '          enter() { const s = _als?.getStore(); if (s) s.depth += 1; else _fbDepth += 1; },',
-        '          exit() { const s = _als?.getStore(); if (s) { if (s.depth > 0) s.depth -= 1; } else if (_fbDepth > 0) _fbDepth -= 1; },',
-        '          isActive() { return ((_als?.getStore()?.depth ?? 0) > 0) || _fbDepth > 0; },',
-        '        };',
-        '        _txGlob[_txSym] = _txCtx;',
-        '      }',
-        '      const result = await _txCtx.run(() => fn(tx));',
-      );
+    '      const _txSym = Symbol.for("canon.activeTxContext");',
+    '      const _txGlob = globalThis as Record<symbol, { run<X>(f: () => X): X; enter(): void; exit(): void; isActive(): boolean } | undefined>;',
+    '      let _txCtx = _txGlob[_txSym];',
+    '      if (_txCtx === undefined) {',
+    '        let _als: { getStore(): { depth: number } | undefined; run<X>(s: { depth: number }, f: () => X): X } | undefined;',
+    '        try {',
+    '          const _bm = (globalThis as { process?: { getBuiltinModule?: (m: string) => unknown } }).process?.getBuiltinModule;',
+    '          const _ah = _bm ? (_bm("node:async_hooks") as { AsyncLocalStorage?: new () => { getStore(): { depth: number } | undefined; run<X>(s: { depth: number }, f: () => X): X } }) : undefined;',
+    '          if (_ah?.AsyncLocalStorage) _als = new _ah.AsyncLocalStorage();',
+    '        } catch { _als = undefined; }',
+    '        let _fbDepth = 0;',
+    '        _txCtx = {',
+    '          run<X>(f: () => X): X {',
+    '            if (_als) return _als.run({ depth: (_als.getStore()?.depth ?? 0) + 1 }, f);',
+    '            _fbDepth += 1;',
+    '            try {',
+    '              const _r = f();',
+    '              if (_r instanceof Promise) return _r.finally(() => { if (_fbDepth > 0) _fbDepth -= 1; }) as X;',
+    '              if (_fbDepth > 0) _fbDepth -= 1;',
+    '              return _r;',
+    '            } catch (_e) { if (_fbDepth > 0) _fbDepth -= 1; throw _e; }',
+    '          },',
+    '          enter() { const s = _als?.getStore(); if (s) s.depth += 1; else _fbDepth += 1; },',
+    '          exit() { const s = _als?.getStore(); if (s) { if (s.depth > 0) s.depth -= 1; } else if (_fbDepth > 0) _fbDepth -= 1; },',
+    '          isActive() { return ((_als?.getStore()?.depth ?? 0) > 0) || _fbDepth > 0; },',
+    '        };',
+    '        _txGlob[_txSym] = _txCtx;',
+    '      }',
+    '      const result = await _txCtx.run(() => fn(tx));',
+  );
   lines.push('      if (committed) {');
   for (const e of plan.entities) {
     lines.push(`        this._${e.name} = next_${e.name};`);

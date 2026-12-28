@@ -322,20 +322,11 @@ function resolveEffectiveHygieneMode(
 ): SpecHygieneMode {
   if (hygiene.preset === 'none' && override === undefined) return 'hygiene_off';
   const inDeny = hygiene.deny?.includes(code) === true;
-  return resolveSpecHygieneMode(
-    toSpecStrictnessProfile(strictness),
-    override !== undefined,
-    toSpecHygieneMode(override),
-    inDeny,
-  );
+  return resolveSpecHygieneMode(toSpecStrictnessProfile(strictness), override !== undefined, toSpecHygieneMode(override), inDeny);
 }
 
 /** Resolves effective mode for a semantic spec hygiene check via the spec-defined `resolve_spec_hygiene_mode` grid. */
-export function effectiveSpecHygieneMode(
-  hygiene: HygieneConfig,
-  kind: SpecHygieneCheckKind,
-  code: DiagnosticCode,
-): SpecHygieneMode {
+export function effectiveSpecHygieneMode(hygiene: HygieneConfig, kind: SpecHygieneCheckKind, code: DiagnosticCode): SpecHygieneMode {
   return resolveEffectiveHygieneMode(hygiene, hygiene.spec_strictness, overrideForSpecHygieneCheck(hygiene, kind), code);
 }
 
@@ -353,11 +344,7 @@ function overrideForCodeHygieneCheck(hygiene: HygieneConfig, kind: CodeHygieneCh
 }
 
 /** Resolves effective mode for a semantic code hygiene check (`W534`–`W537`) via `resolve_spec_hygiene_mode`. */
-export function effectiveCodeHygieneMode(
-  hygiene: HygieneConfig,
-  kind: CodeHygieneCheckKind,
-  code: DiagnosticCode,
-): SpecHygieneMode {
+export function effectiveCodeHygieneMode(hygiene: HygieneConfig, kind: CodeHygieneCheckKind, code: DiagnosticCode): SpecHygieneMode {
   return resolveEffectiveHygieneMode(hygiene, hygiene.code_strictness, overrideForCodeHygieneCheck(hygiene, kind), code);
 }
 
@@ -377,12 +364,7 @@ export function hasAnyCodeHygieneEnabled(hygiene: HygieneConfig): boolean {
 }
 
 /** Checks whether a semantic code hygiene finding matches `[hygiene].code_hygiene_allowlist`. */
-export function isCodeHygieneAllowlisted(
-  allowlist: readonly string[] | undefined,
-  file: string,
-  symbol: string,
-  code: string,
-): boolean {
+export function isCodeHygieneAllowlisted(allowlist: readonly string[] | undefined, file: string, symbol: string, code: string): boolean {
   if (allowlist === undefined || allowlist.length === 0) return false;
   const normFile = toPosixPath(file);
   for (const raw of allowlist) {
@@ -475,8 +457,7 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     hygT.min_clone_nodes !== undefined ||
     hygT.near_clone_pct !== undefined;
   const hasExplicitCloneConfig =
-    (hasExplicitBaseCloneKey && cloneMode !== 'off' && minCloneNodes !== 0) ||
-    (pipelineClones !== undefined && pipelineClones !== 'off');
+    (hasExplicitBaseCloneKey && cloneMode !== 'off' && minCloneNodes !== 0) || (pipelineClones !== undefined && pipelineClones !== 'off');
   const lawRecitation = readOptionalCloneMode(hygT.law_recitation, 'hygiene.law_recitation');
   const specIslands = readOptionalCloneMode(hygT.spec_islands, 'hygiene.spec_islands');
   const domainOpacity = readOptionalCloneMode(hygT.domain_opacity, 'hygiene.domain_opacity');
@@ -489,7 +470,9 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
   for (let i = 0; i < deny.length; i++) {
     const entry = deny[i]!;
     if (!DIAG_CODE_RE.test(entry)) {
-      throw new CanonConfigError(`Invalid "hygiene.deny[${i}] = ${JSON.stringify(entry)}": expected diagnostic code matching /^[WE]\\d{3}$/.`);
+      throw new CanonConfigError(
+        `Invalid "hygiene.deny[${i}] = ${JSON.stringify(entry)}": expected diagnostic code matching /^[WE]\\d{3}$/.`,
+      );
     }
   }
   const specHygieneAllowlist = asStringArray(hygT.spec_hygiene_allowlist, 'hygiene.spec_hygiene_allowlist', []);

@@ -36,7 +36,7 @@ export function collectDiskPackageJsonFiles(workspaceRoot: string, extraRoots?: 
   if (rootRaw !== null) {
     try {
       const rootPkg = JSON.parse(rootRaw) as { workspaces?: string[] | { packages?: string[] } };
-      const ws = Array.isArray(rootPkg.workspaces) ? rootPkg.workspaces : rootPkg.workspaces?.packages ?? [];
+      const ws = Array.isArray(rootPkg.workspaces) ? rootPkg.workspaces : (rootPkg.workspaces?.packages ?? []);
       for (const pat of ws) {
         const clean = toPosixPath(pat).replace(/^\.\//, '');
         const base = clean.split('*')[0]?.replace(/\/$/, '');

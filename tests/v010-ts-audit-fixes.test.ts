@@ -32,10 +32,7 @@ pub rule ge_bytes(x: Bytes, y: Bytes) -> Bool because "Unsigned byte order." = x
 `;
     const checked = checkProgram([{ file: 'specs/bp.canon', ast: parse(spec, 'specs/bp.canon', { checkFileName: false }).ast! }]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
-    const files = tsFamilyEmitter.emitProgram!(checked.program!, {
-      codec: { bytes_encoding: 'raw' },
-      codegen: { features: ['app'] },
-    });
+    const files = tsFamilyEmitter.emitProgram!(checked.program!, { codec: { bytes_encoding: 'raw' }, codegen: { features: ['app'] } });
     const content = files.map(f => f.content).join('\n');
     expect(content).toContain('cmpBytes(v_x, v_y) < 0');
     expect(content).toContain('cmpBytes(v_x, v_y) <= 0');
@@ -324,14 +321,8 @@ pub view MapOnlyView of Wrap for (is_admin: Bool) because "Calls cross-area chil
           extMap: [['k1', { item_id: 'i1', secret: 's-ext' }]],
           extTup: ['w1', { item_id: 'i1', secret: 's-ext' }],
         },
-        mapOnly: {
-          id: 'w1',
-          extMap: [['k1', { item_id: 'i1', secret: 's-ext' }]],
-        },
-        isoMapOnly: {
-          id: 'w1',
-          extMap: [['k1', { item_id: 'i1', secret: 's-ext' }]],
-        },
+        mapOnly: { id: 'w1', extMap: [['k1', { item_id: 'i1', secret: 's-ext' }]] },
+        isoMapOnly: { id: 'w1', extMap: [['k1', { item_id: 'i1', secret: 's-ext' }]] },
       });
     });
   });
@@ -359,9 +350,7 @@ pub view PubAcct of Acct for (is_admin: Bool) because "2-safety helper." {
     expect(helper).not.toContain('fnProjectPubAcct');
 
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, {
-        codegen: { features: ['app'], function_case: 'camel' },
-      });
+      const files = tsFamilyEmitter.emitProgram!(checked.program!, { codegen: { features: ['app'], function_case: 'camel' } });
       for (const f of files) writeFileSync(join(dir, f.path), f.content, 'utf8');
       const typesCode = files.find(f => f.path === 'cs.types.gen.ts')!.content;
       expect(typesCode).toContain('export function projectPubAcct(');
@@ -442,7 +431,9 @@ pub query read_raw(b: RawBlob) -> Packet {
       expect(typesCode).toContain('readonly payload: Uint8Array;');
       expect(typesCode).toContain('readonly opt_payload: Uint8Array | null;');
       expect(typesCode).toContain('readonly items: readonly (Uint8Array)[];');
-      expect(typesCode).toContain('export type OpenPacket = { readonly payload: Uint8Array; readonly opt_blob: Uint8Array | null } & { readonly [key: string]: Uint8Array };');
+      expect(typesCode).toContain(
+        'export type OpenPacket = { readonly payload: Uint8Array; readonly opt_blob: Uint8Array | null } & { readonly [key: string]: Uint8Array };',
+      );
       expect(transCode).toContain('readonly blob: Uint8Array;');
       expect(rulesCode).toContain('export function echo_list(xs: readonly (Uint8Array)[]): (Uint8Array | null)');
       expect(rulesCode).toContain('export function pick_raw(flag: boolean): Uint8Array');
@@ -484,9 +475,7 @@ pub action append_tag() {
     const checked = checkProgram([{ file: 'specs/bstore.canon', ast: parse(spec, 'specs/bstore.canon', { checkFileName: false }).ast! }]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, {
-        codegen: { features: ['store'] },
-      });
+      const files = tsFamilyEmitter.emitProgram!(checked.program!, { codegen: { features: ['store'] } });
       for (const f of files) writeFileSync(join(dir, f.path), f.content, 'utf8');
       const inmem = files.find(f => f.path === 'bstore.inmemory.canon.ts')!.content;
       expect(inmem).toContain('bytesEmpty()');

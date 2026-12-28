@@ -134,104 +134,105 @@ function isGeneratedExempt(
  */
 export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Diagnostic[] {
   const manifestCodec: CodecOptions = ctx.config.codec;
-  const areas = ctx.program.areaOrder.filter(a => !isExternalArea(a)).map(area => {
-    const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
-    const irArea = getOrLowerArea(area, ctx.program);
-    const hasMultiCreate = findMultiCreateAction(area, ctx.program) !== null;
-    const ownsCodePatterns: string[] = [];
-    const ownsGluePatterns: string[] = [];
-    const importsCodeAreas: string[] = [];
-    const bindsSchemas: Record<string, unknown>[] = [];
-    const bindsFns: Record<string, unknown>[] = [];
-    const bindsAdapters: Record<string, unknown>[] = [];
+  const areas = ctx.program.areaOrder
+    .filter(a => !isExternalArea(a))
+    .map(area => {
+      const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
+      const irArea = getOrLowerArea(area, ctx.program);
+      const hasMultiCreate = findMultiCreateAction(area, ctx.program) !== null;
+      const ownsCodePatterns: string[] = [];
+      const ownsGluePatterns: string[] = [];
+      const importsCodeAreas: string[] = [];
+      const bindsSchemas: Record<string, unknown>[] = [];
+      const bindsFns: Record<string, unknown>[] = [];
+      const bindsAdapters: Record<string, unknown>[] = [];
 
-    for (const clause of area.header.clauses) {
-      if (clause.kind === 'owns_code') {
-        for (const p of clause.paths) ownsCodePatterns.push(p.value);
-      } else if (clause.kind === 'owns_glue') {
-        for (const p of clause.paths) ownsGluePatterns.push(p.value);
-      } else if (clause.kind === 'imports_code') {
-        for (const a of clause.areas) importsCodeAreas.push(a.name);
-      } else if (clause.kind === 'binds_schema') {
-        if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
-        const entry = area.types.get(clause.target.name.name);
-        const unwrapped = entry !== undefined ? unwrapType(entry.semType) : undefined;
-        const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
-        bindsSchemas.push({
-          name: clause.target.name.name,
-          modulePath: clause.endpoint.module.value,
-          exportName: clause.endpoint.exportName.name,
-          kind: unwrapped?.kind ?? 'unknown',
-          expectedNames: unwrapped !== undefined ? schemaExpectedMemberNames(unwrapped) : [],
-          isRefined: entry !== undefined && (entry.semType.kind === 'refined' || entry.semType.kind === 'refined_alias'),
-          refinedFields: unwrapped !== undefined ? schemaRefinedFields(unwrapped) : [],
-          codecFieldCase: merged.field_case ?? 'preserve',
-          codecVariants: merged.enum_variants ?? {},
-          codecRename: merged.fields ?? {},
-          line: clause.span.start.line,
-          col: clause.span.start.col,
-        });
-      } else if (clause.kind === 'binds_fn') {
-        if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
-        const callable = area.callables.get(clause.name.name);
-        const paramCount = callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? 0);
-        bindsFns.push({
-          name: clause.name.name,
-          modulePath: clause.endpoint.module.value,
-          exportName: clause.endpoint.exportName.name,
-          paramCount,
-          line: clause.span.start.line,
-          col: clause.span.start.col,
-        });
-      } else if (clause.kind === 'binds_adapter') {
-        if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
-        const anyLaws = irArea.laws.filter(l => l.mode === 'any' && l.adapters.includes(clause.name.name));
-        bindsAdapters.push({
-          name: clause.name.name,
-          modulePath: clause.endpoint.module.value,
-          exportName: clause.endpoint.exportName.name,
-          needsProject:
-            hasMultiCreate || anyLaws.some(l => !l.hasStepQuantifier || usesTemporalOrState(l.where) || usesTemporalOrState(l.body)),
-          needsHydrate: anyLaws.length > 0,
-          line: clause.span.start.line,
-          col: clause.span.start.col,
-        });
+      for (const clause of area.header.clauses) {
+        if (clause.kind === 'owns_code') {
+          for (const p of clause.paths) ownsCodePatterns.push(p.value);
+        } else if (clause.kind === 'owns_glue') {
+          for (const p of clause.paths) ownsGluePatterns.push(p.value);
+        } else if (clause.kind === 'imports_code') {
+          for (const a of clause.areas) importsCodeAreas.push(a.name);
+        } else if (clause.kind === 'binds_schema') {
+          if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
+          const entry = area.types.get(clause.target.name.name);
+          const unwrapped = entry !== undefined ? unwrapType(entry.semType) : undefined;
+          const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
+          bindsSchemas.push({
+            name: clause.target.name.name,
+            modulePath: clause.endpoint.module.value,
+            exportName: clause.endpoint.exportName.name,
+            kind: unwrapped?.kind ?? 'unknown',
+            expectedNames: unwrapped !== undefined ? schemaExpectedMemberNames(unwrapped) : [],
+            isRefined: entry !== undefined && (entry.semType.kind === 'refined' || entry.semType.kind === 'refined_alias'),
+            refinedFields: unwrapped !== undefined ? schemaRefinedFields(unwrapped) : [],
+            codecFieldCase: merged.field_case ?? 'preserve',
+            codecVariants: merged.enum_variants ?? {},
+            codecRename: merged.fields ?? {},
+            line: clause.span.start.line,
+            col: clause.span.start.col,
+          });
+        } else if (clause.kind === 'binds_fn') {
+          if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
+          const callable = area.callables.get(clause.name.name);
+          const paramCount = callable !== undefined && 'params' in callable ? callable.params.length : (clause.sig?.params.length ?? 0);
+          bindsFns.push({
+            name: clause.name.name,
+            modulePath: clause.endpoint.module.value,
+            exportName: clause.endpoint.exportName.name,
+            paramCount,
+            line: clause.span.start.line,
+            col: clause.span.start.col,
+          });
+        } else if (clause.kind === 'binds_adapter') {
+          if (!clauseMatchesTarget(clause.forTarget?.name, 'python')) continue;
+          const anyLaws = irArea.laws.filter(l => l.mode === 'any' && l.adapters.includes(clause.name.name));
+          bindsAdapters.push({
+            name: clause.name.name,
+            modulePath: clause.endpoint.module.value,
+            exportName: clause.endpoint.exportName.name,
+            needsProject:
+              hasMultiCreate || anyLaws.some(l => !l.hasStepQuantifier || usesTemporalOrState(l.where) || usesTemporalOrState(l.body)),
+            needsHydrate: anyLaws.length > 0,
+            line: clause.span.start.line,
+            col: clause.span.start.col,
+          });
+        }
       }
-    }
 
-    const ownsEnums: { readonly name: string; readonly members: readonly string[] }[] = [];
-    for (const enumName of area.ownsEnums) {
-      const t = area.types.get(enumName);
-      if (t !== undefined && t.semType.kind === 'enum') {
-        const sc = area.header.clauses.find(
-          c => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'python'),
-        );
-        const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(sc)));
-        ownsEnums.push({ name: enumName, members: t.semType.members.map(m => resolveWireMemberName(m, merged)) });
+      const ownsEnums: { readonly name: string; readonly members: readonly string[] }[] = [];
+      for (const enumName of area.ownsEnums) {
+        const t = area.types.get(enumName);
+        if (t !== undefined && t.semType.kind === 'enum') {
+          const sc = area.header.clauses.find(
+            c => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'python'),
+          );
+          const merged = mergeCodecOptions(manifestCodec, areaCodec, parseAstCodecOpts(extractRawCodecOpts(sc)));
+          ownsEnums.push({ name: enumName, members: t.semType.members.map(m => resolveWireMemberName(m, merged)) });
+        }
       }
-    }
-    const sortedPatterns = sortPatterns([...ownsCodePatterns, ...(ctx.config.code_areas[area.areaName] ?? [])]);
-    return {
-      areaName: area.areaName,
-      file: toPosixPath(area.file),
-      ownsCodePatterns: sortedPatterns,
-      ownsGluePatterns: sortPatterns(ownsGluePatterns),
-      ownsEnums,
-      importsAreas: area.importsOnly !== null ? [...area.importsOnly] : [],
-      importsCodeAreas,
-      codeFolders: sortedPatterns,
-      bindsSchemas,
-      bindsFns,
-      bindsAdapters,
-    };
-  });
+      const sortedPatterns = sortPatterns([...ownsCodePatterns, ...(ctx.config.code_areas[area.areaName] ?? [])]);
+      return {
+        areaName: area.areaName,
+        file: toPosixPath(area.file),
+        ownsCodePatterns: sortedPatterns,
+        ownsGluePatterns: sortPatterns(ownsGluePatterns),
+        ownsEnums,
+        importsAreas: area.importsOnly !== null ? [...area.importsOnly] : [],
+        importsCodeAreas,
+        codeFolders: sortedPatterns,
+        bindsSchemas,
+        bindsFns,
+        bindsAdapters,
+      };
+    });
 
   const codeAreas: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(ctx.config.code_areas)) codeAreas[k] = sortPatterns(v);
 
   const genDirs = collectCodegenOutputDirs(ctx.config);
-  const lockMap =
-    (ctx.config.boundaries.require_owned?.length ?? 0) > 0 ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
+  const lockMap = (ctx.config.boundaries.require_owned?.length ?? 0) > 0 ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const exemptGenFiles =
     (ctx.config.boundaries.require_owned?.length ?? 0) > 0
       ? ctx.files.filter(f => isGeneratedExempt(f.path, f.content, genDirs, lockMap)).map(f => toPosixPath(f.path))

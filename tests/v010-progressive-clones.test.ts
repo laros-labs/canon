@@ -2,11 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  buildProgressiveCloneLadder,
-  isLowEntropyTemplateSkeleton,
-  scanClonesProgressive,
-} from '../src/core/clone-groups.ts';
+import { buildProgressiveCloneLadder, isLowEntropyTemplateSkeleton, scanClonesProgressive } from '../src/core/clone-groups.ts';
 import { DEFAULT_HYGIENE_CONFIG, parseCanonConfig } from '../src/core/config.ts';
 import { checkProgram, parse } from '../src/core/index.ts';
 import { analyzePythonHygiene } from '../src/targets/python/analyzer.ts';
@@ -77,9 +73,17 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
   });
 
   test('low-entropy string-array templates are filtered from near-clone false positives', () => {
-    const templateShingles = new Map<string, number>([['STR', 24], ['ARR', 1]]);
+    const templateShingles = new Map<string, number>([
+      ['STR', 24],
+      ['ARR', 1],
+    ]);
     expect(isLowEntropyTemplateSkeleton(templateShingles)).toBe(true);
-    const logicShingles = new Map<string, number>([['BIN_+', 4], ['BIN_-', 4], ['BIN_*', 4], ['VAR', 4]]);
+    const logicShingles = new Map<string, number>([
+      ['BIN_+', 4],
+      ['BIN_-', 4],
+      ['BIN_*', 4],
+      ['VAR', 4],
+    ]);
     expect(isLowEntropyTemplateSkeleton(logicShingles)).toBe(false);
 
     const res = scanClonesProgressive(
@@ -106,12 +110,20 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
       const targets = [
         { name: 'ts', run: analyzeTsHygiene, big: tsBig, mid: tsMid, clean: [{ path: 'src/ok.ts', content: 'export const ok = 1;\n' }] },
         { name: 'py', run: analyzePythonHygiene, big: pyBig, mid: pyMid, clean: [{ path: 'src/ok.py', content: 'ok = 1\n' }] },
-        { name: 'rs', run: analyzeRustHygiene, big: rsBig, mid: rsMid, clean: [{ path: 'src/ok.rs', content: 'pub fn ok() -> i64 { 1 }\n' }] },
+        {
+          name: 'rs',
+          run: analyzeRustHygiene,
+          big: rsBig,
+          mid: rsMid,
+          clean: [{ path: 'src/ok.rs', content: 'pub fn ok() -> i64 { 1 }\n' }],
+        },
       ] as const;
 
       for (const t of targets) {
         // 1. Both big (80+) and mid (50+) present -> fires ONLY tier >= 80 first
-        const bothW515 = t.run({ program, config: defaultCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] }).filter(d => d.code === 'W515');
+        const bothW515 = t
+          .run({ program, config: defaultCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] })
+          .filter(d => d.code === 'W515');
         expect(bothW515.length).toBeGreaterThanOrEqual(1);
         expect(bothW515.every(d => d.message.includes('tier >= 80'))).toBe(true);
         expect(bothW515.some(d => d.message.includes('big'))).toBe(true);
@@ -131,11 +143,17 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
         expect(allW515.some(d => d.message.includes('mid'))).toBe(true);
 
         // 5. clone_mode = "off" and min_clone_nodes = 0 disable W515
-        expect(t.run({ program, config: offCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] }).filter(d => d.code === 'W515')).toEqual([]);
-        expect(t.run({ program, config: zeroCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] }).filter(d => d.code === 'W515')).toEqual([]);
+        expect(t.run({ program, config: offCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] }).filter(d => d.code === 'W515')).toEqual(
+          [],
+        );
+        expect(t.run({ program, config: zeroCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] }).filter(d => d.code === 'W515')).toEqual(
+          [],
+        );
 
         // 6. Custom clone_steps + near_clone_pct = 100 (exact-only) flags exact big pair at tier >= 120
-        const customW515 = t.run({ program, config: customStepsCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] }).filter(d => d.code === 'W515');
+        const customW515 = t
+          .run({ program, config: customStepsCfg, workspaceRoot: ws, files: [...t.big, ...t.mid] })
+          .filter(d => d.code === 'W515');
         expect(customW515.length).toBeGreaterThanOrEqual(1);
         expect(customW515.every(d => d.message.includes('tier >= 120'))).toBe(true);
       }
@@ -168,7 +186,7 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
         const files = [
           { path: `src/huge.${ext}`, content: mkLines(850, lang) },
           { path: `src/medium.${ext}`, content: mkLines(650, lang) },
-          ...((lang === 'ts' ? tsBig : lang === 'py' ? pyBig : rsBig)),
+          ...(lang === 'ts' ? tsBig : lang === 'py' ? pyBig : rsBig),
         ];
 
         // preset = "none" suppresses ALL hygiene checks
@@ -226,7 +244,9 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
     expect(progW532).toHaveLength(1);
     expect(progW532[0]!.message).toContain('huge ex');
 
-    const fullW532 = analyzeCanonSpecHygiene(checked.program!, fullCfg, contents).filter(d => d.code === 'W532' && d.message.includes('lines'));
+    const fullW532 = analyzeCanonSpecHygiene(checked.program!, fullCfg, contents).filter(
+      d => d.code === 'W532' && d.message.includes('lines'),
+    );
     expect(fullW532.length).toBeGreaterThanOrEqual(2);
 
     // W529 shadow-twin bands [95, 85, 70]: 100% twin (exact fields) suppresses 80% twin under progressive
@@ -239,18 +259,22 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
     ].join('\n\n');
     const tp = parse(twinSrc, 'twin_band.canon', { checkFileName: false });
     const tc = checkProgram([{ file: 'twin_band.canon', ast: tp.ast! }]);
-    const progTwins = analyzeCanonSpecHygiene(tc.program!, progCfg, new Map([['twin_band.canon', twinSrc]]))
-      .filter(d => d.code === 'W529' && d.message.includes('shadow twin'));
+    const progTwins = analyzeCanonSpecHygiene(tc.program!, progCfg, new Map([['twin_band.canon', twinSrc]])).filter(
+      d => d.code === 'W529' && d.message.includes('shadow twin'),
+    );
     expect(progTwins.some(d => d.message.includes('ExactTwin'))).toBe(true);
     expect(progTwins.some(d => d.message.includes('PartialTwin'))).toBe(false);
-    const fullTwins = analyzeCanonSpecHygiene(tc.program!, fullCfg, new Map([['twin_band.canon', twinSrc]]))
-      .filter(d => d.code === 'W529' && d.message.includes('shadow twin'));
+    const fullTwins = analyzeCanonSpecHygiene(tc.program!, fullCfg, new Map([['twin_band.canon', twinSrc]])).filter(
+      d => d.code === 'W529' && d.message.includes('shadow twin'),
+    );
     expect(fullTwins.some(d => d.message.includes('ExactTwin'))).toBe(true);
     expect(fullTwins.some(d => d.message.includes('PartialTwin'))).toBe(true);
 
     // W531 LGG group bands [6, 4, 3]: 6-law group suppresses 3-law group under progressive
     const mkLaws = (prefix: string, vals: string[]) =>
-      vals.map(v => `law ${prefix}_${v} [pure] because "Checks ${v}." {\n  for any x: Int: (${prefix}_fn(${v}) >= 0) implies (x == x)\n}`).join('\n\n');
+      vals
+        .map(v => `law ${prefix}_${v} [pure] because "Checks ${v}." {\n  for any x: Int: (${prefix}_fn(${v}) >= 0) implies (x == x)\n}`)
+        .join('\n\n');
     const lggSrc = [
       'canon 1.0',
       'area lgg_band',
@@ -275,10 +299,42 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
     // W536 code twin bands [95, 88, 80]
     const mkFields = (names: string[]) => new Map(names.map(n => [n, 'string']));
     const recs = [
-      { file: 'src/a.ts', name: 'Order', line: 1, endLine: 10, kind: 'interface' as const, fields: mkFields(['a', 'b', 'c', 'd', 'e']), baseNames: [] },
-      { file: 'src/a.ts', name: 'Order_v2', line: 12, endLine: 20, kind: 'interface' as const, fields: mkFields(['a', 'b', 'c', 'd', 'e']), baseNames: [] },
-      { file: 'src/b.ts', name: 'Invoice', line: 1, endLine: 10, kind: 'interface' as const, fields: mkFields(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']), baseNames: [] },
-      { file: 'src/b.ts', name: 'BillDto', line: 12, endLine: 20, kind: 'interface' as const, fields: mkFields(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'x7']), baseNames: [] },
+      {
+        file: 'src/a.ts',
+        name: 'Order',
+        line: 1,
+        endLine: 10,
+        kind: 'interface' as const,
+        fields: mkFields(['a', 'b', 'c', 'd', 'e']),
+        baseNames: [],
+      },
+      {
+        file: 'src/a.ts',
+        name: 'Order_v2',
+        line: 12,
+        endLine: 20,
+        kind: 'interface' as const,
+        fields: mkFields(['a', 'b', 'c', 'd', 'e']),
+        baseNames: [],
+      },
+      {
+        file: 'src/b.ts',
+        name: 'Invoice',
+        line: 1,
+        endLine: 10,
+        kind: 'interface' as const,
+        fields: mkFields(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']),
+        baseNames: [],
+      },
+      {
+        file: 'src/b.ts',
+        name: 'BillDto',
+        line: 12,
+        endLine: 20,
+        kind: 'interface' as const,
+        fields: mkFields(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'x7']),
+        baseNames: [],
+      },
     ];
     const progCodeTwins = findCodeRecordAndRevisionTwins(recs, checked.program!, progCfg);
     const fullCodeTwins = findCodeRecordAndRevisionTwins(recs, checked.program!, fullCfg);

@@ -135,9 +135,7 @@ export function canonicalStubValueKey(value: unknown): string {
     return `set:[${items.join(',')}]`;
   }
   if (value instanceof Map) {
-    const entries = [...value.entries()]
-      .map(([k, v]) => `${canonicalStubValueKey(k)}=>${canonicalStubValueKey(v)}`)
-      .sort();
+    const entries = [...value.entries()].map(([k, v]) => `${canonicalStubValueKey(k)}=>${canonicalStubValueKey(v)}`).sort();
     return `map:{${entries.join(',')}}`;
   }
   if (Array.isArray(value)) {
@@ -169,8 +167,7 @@ export function evaluateOfflineExternStub(params: {
 }): { readonly verdict: OfflineExternStubVerdict; readonly answer?: unknown; readonly diagnostic: Diagnostic | null } {
   const callKey = `${params.qualifiedName}<${params.typeArgs.join(',')}>(${params.args.map(canonicalStubValueKey).join(',')})`;
   const hits = params.stubs.filter(
-    s =>
-      `${s.qualifiedName}<${s.typeArgs.join(',')}>(${s.args.map(canonicalStubValueKey).join(',')})` === callKey,
+    s => `${s.qualifiedName}<${s.typeArgs.join(',')}>(${s.args.map(canonicalStubValueKey).join(',')})` === callKey,
   );
   const distinctAnswers = new Set(hits.map(h => canonicalStubValueKey(h.answer)));
   const hasContradiction = distinctAnswers.size > 1;
@@ -180,12 +177,7 @@ export function evaluateOfflineExternStub(params: {
   if (verdict === 'stub_match_ok') {
     return { verdict, answer: hits[0]!.answer, diagnostic: null };
   }
-  const code =
-    verdict === 'stub_reject_contradiction_e824'
-      ? 'E824'
-      : verdict === 'stub_reject_missing_e820'
-        ? 'E820'
-        : 'E506';
+  const code = verdict === 'stub_reject_contradiction_e824' ? 'E824' : verdict === 'stub_reject_missing_e820' ? 'E820' : 'E506';
   const msg =
     verdict === 'stub_reject_contradiction_e824'
       ? `Contradictory duplicate "given fn" stubs for "${params.qualifiedName}".`
@@ -272,7 +264,12 @@ export function computeExternProvenance(params: {
       } else if (decl.kind === 'TypeDecl') {
         const defDesc =
           decl.def.kind === 'union'
-            ? decl.def.variants.map(v => `${v.name.name}(${(v.namedFields ?? []).map(f => `${f.name.name}:${formatTypeExpr(f.type)}`).join(',')}|${v.payload.map(t => formatTypeExpr(t)).join(',')})`).join('|')
+            ? decl.def.variants
+                .map(
+                  v =>
+                    `${v.name.name}(${(v.namedFields ?? []).map(f => `${f.name.name}:${formatTypeExpr(f.type)}`).join(',')}|${v.payload.map(t => formatTypeExpr(t)).join(',')})`,
+                )
+                .join('|')
             : decl.def.kind === 'alias'
               ? `${formatTypeExpr(decl.def.base)}${decl.def.where !== undefined ? ` where ${formatExpr(decl.def.where)}` : ''}`
               : decl.def.kind;
@@ -295,12 +292,7 @@ export function computeExternProvenance(params: {
       : providerEntries.length > 0
         ? stableHashHex(providerEntries.join('\n'))
         : `canon-no-externs:${targetId}`;
-  return {
-    contractRevision: specVersion,
-    semanticProfile,
-    target: targetId,
-    providerIdentity,
-  };
+  return { contractRevision: specVersion, semanticProfile, target: targetId, providerIdentity };
 }
 
 /** Evaluates replay compatibility against recorded `ExternProvenance` (`classifyExternReplay`). */

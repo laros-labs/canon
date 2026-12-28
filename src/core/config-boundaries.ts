@@ -241,9 +241,7 @@ function parseGlueRolesConfig(raw: TomlValue | undefined): GlueRolesBoundaryConf
     const rolePath = `boundaries.glue_roles.${key}`;
     const roleTbl = asTable(val, rolePath);
     assertKnownKeys(roleTbl, ALLOWED_GLUE_ROLE_RULE_KEYS, rolePath);
-    out[key as GlueRoleConfigKey] = {
-      allow_packages: asNonEmptyStringArray(roleTbl.allow_packages, `${rolePath}.allow_packages`, []),
-    };
+    out[key as GlueRoleConfigKey] = { allow_packages: asNonEmptyStringArray(roleTbl.allow_packages, `${rolePath}.allow_packages`, []) };
   }
   return out;
 }

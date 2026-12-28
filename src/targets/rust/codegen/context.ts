@@ -245,7 +245,10 @@ export interface RsCompileContext {
   readonly areaPrefix: string;
   readonly intType: 'i64' | 'i128';
   readonly usedNames: Set<string>;
-  readonly anonRecords?: ReadonlyMap<string, { readonly key: string; readonly name: string; readonly fields: readonly { readonly name: string; readonly type: SemType }[] }>;
+  readonly anonRecords?: ReadonlyMap<
+    string,
+    { readonly key: string; readonly name: string; readonly fields: readonly { readonly name: string; readonly type: SemType }[] }
+  >;
   readonly entityTables?: ReadonlyMap<string, { readonly field: string; readonly rowType: string }>;
   /** Fielded `atom` lookup tables stored on `<Area>State` (`atom_<name>: BTreeMap<String, <Atom>Row>`). */
   readonly atomFieldTables?: ReadonlyMap<string, { readonly field: string; readonly rowType: string }>;
@@ -276,14 +279,8 @@ export function rsVis(ctx: RsCompileContext, isPub: boolean): string {
 }
 
 /** Builds a collision-free member/variant -> Rust identifier map preserving declaration (or int-enum) order. */
-export function rsBuildVariantMap(
-  members: readonly string[],
-  intValues?: ReadonlyMap<string, number>,
-): ReadonlyMap<string, string> {
-  const ordered =
-    intValues !== undefined
-      ? [...members].sort((a, b) => (intValues.get(a) ?? 0) - (intValues.get(b) ?? 0))
-      : [...members];
+export function rsBuildVariantMap(members: readonly string[], intValues?: ReadonlyMap<string, number>): ReadonlyMap<string, string> {
+  const ordered = intValues !== undefined ? [...members].sort((a, b) => (intValues.get(a) ?? 0) - (intValues.get(b) ?? 0)) : [...members];
   const used = new Set<string>();
   const map = new Map<string, string>();
   for (const m of ordered) {
@@ -303,11 +300,6 @@ export function rsBuildVariantMap(
 }
 
 /** Looks up the disambiguated Rust variant/member name for an enum, subset, lattice, or union. */
-export function rsLookupVariantName(
-  ctx: RsCompileContext,
-  areaName: string,
-  typeName: string,
-  memberOrVariant: string,
-): string {
+export function rsLookupVariantName(ctx: RsCompileContext, areaName: string, typeName: string, memberOrVariant: string): string {
   return ctx.variantNameByKey?.get(typeKey(areaName, typeName))?.get(memberOrVariant) ?? rsPascalName(memberOrVariant);
 }

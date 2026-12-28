@@ -98,7 +98,12 @@ export function exampleUsesBoundSchema(
   targetFilter?: string,
 ): boolean {
   for (const g of irEx.givens) {
-    if (g.kind !== 'create' && g.kind !== 'given_fn' && collectBoundSchemaTargets(g.type, program, fallbackProgram, targetFilter).length > 0) return true;
+    if (
+      g.kind !== 'create' &&
+      g.kind !== 'given_fn' &&
+      collectBoundSchemaTargets(g.type, program, fallbackProgram, targetFilter).length > 0
+    )
+      return true;
   }
   for (const st of irEx.stmts) {
     if (st.kind === 'let' && collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram, targetFilter).length > 0) {
@@ -374,7 +379,8 @@ export function irExprUsesExternalBindsFn(
       node.kind === 'call' &&
       node.target.kind === 'binds_fn' &&
       program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name)?.kind === 'binds_fn' &&
-      (program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name) as { readonly isExternFn?: boolean }).isExternFn !== true &&
+      (program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name) as { readonly isExternFn?: boolean })
+        .isExternFn !== true &&
       (targetKeys === undefined || targetKeys.has(`${node.target.area ?? owner.areaName}::${node.target.name}`)),
     visited,
   );

@@ -109,10 +109,7 @@ function readFamilyOptions(options?: PyFamilyCompileOptions | Readonly<Record<st
   return options as PyFamilyCompileOptions;
 }
 
-function collectPyFeatureAreas(
-  program: ProgramEnv,
-  opts: PyFamilyCompileOptions,
-): ReadonlyMap<PyFeature, Set<string>> {
+function collectPyFeatureAreas(program: ProgramEnv, opts: PyFamilyCompileOptions): ReadonlyMap<PyFeature, Set<string>> {
   const defaultFeatures = normalizePyFeatures(opts.features);
   const areaOverrides = normalizePyAreaFeatures(opts.area_features);
   const areasByFeature = new Map<PyFeature, Set<string>>();
@@ -184,7 +181,11 @@ function emitPythonFamilyFeatures(
           const dir = opts.areas?.[area.areaName] ?? defaultDir;
           files.push({
             path: joinDir(dir, pyModuleName(area.areaName).replace(/_oracle_gen$/, '_contract.py')),
-            content: generatePythonAppCode({ area, program: featureProgram, ...(passedAppOpts !== undefined ? { options: passedAppOpts } : {}) }),
+            content: generatePythonAppCode({
+              area,
+              program: featureProgram,
+              ...(passedAppOpts !== undefined ? { options: passedAppOpts } : {}),
+            }),
           });
         }
         break;
@@ -260,7 +261,9 @@ function emitPythonFamilyFeatures(
       '_externs_canon.py',
       area => {
         const plans = [...getAreaExternPlans(area).values()];
-        return plans.length === 0 ? null : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+        return plans.length === 0
+          ? null
+          : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
       },
     );
   }

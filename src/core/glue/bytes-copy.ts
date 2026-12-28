@@ -43,7 +43,9 @@ export function tsDeepCopyBytesExpr(t: SemType, valueExpr: string): string {
       if (t.namedVariants !== undefined) {
         for (const [vName, fields] of t.namedVariants.entries()) {
           if (!fields.some(f => typeContainsBytes(f.type))) continue;
-          const copied = fields.map(f => `${JSON.stringify(f.name)}: ${tsDeepCopyBytesExpr(f.type, `_u[${JSON.stringify(f.name)}]`) }`).join(', ');
+          const copied = fields
+            .map(f => `${JSON.stringify(f.name)}: ${tsDeepCopyBytesExpr(f.type, `_u[${JSON.stringify(f.name)}]`)}`)
+            .join(', ');
           arms.push(`(_u.tag === ${JSON.stringify(vName)} || _u.kind === ${JSON.stringify(vName)}) ? { ..._u, ${copied} }`);
         }
       }
@@ -111,15 +113,15 @@ export function rsDeepCopyBytesExpr(t: SemType, valueExpr: string, byRef = false
         braces: boolean,
       ): string => {
         if (items.length === 0) {
-          return braces
-            ? `${t.name}::${vName} {} => ${t.name}::${vName} {}`
-            : `${t.name}::${vName} => ${t.name}::${vName}`;
+          return braces ? `${t.name}::${vName} {} => ${t.name}::${vName} {}` : `${t.name}::${vName} => ${t.name}::${vName}`;
         }
         const pats = items.map(it => it.bind).join(', ');
-        const vals = items.map(it => {
-          const expr = rsDeepCopyBytesExpr(it.type, it.bind, true);
-          return it.label !== undefined ? `${it.label}: ${expr}` : expr;
-        }).join(', ');
+        const vals = items
+          .map(it => {
+            const expr = rsDeepCopyBytesExpr(it.type, it.bind, true);
+            return it.label !== undefined ? `${it.label}: ${expr}` : expr;
+          })
+          .join(', ');
         const open = braces ? ' { ' : '(';
         const close = braces ? ' }' : ')';
         return `${t.name}::${vName}${open}${pats}${close} => ${t.name}::${vName}${open}${vals}${close}`;
@@ -129,14 +131,32 @@ export function rsDeepCopyBytesExpr(t: SemType, valueExpr: string, byRef = false
       for (const [v, ts] of t.variants.entries()) {
         const nf = named.get(v);
         if (nf !== undefined) {
-          arms.push(renderArm(v, nf.map((f: { readonly name: string; readonly type: SemType }) => ({ bind: f.name, type: f.type, label: f.name })), true));
+          arms.push(
+            renderArm(
+              v,
+              nf.map((f: { readonly name: string; readonly type: SemType }) => ({ bind: f.name, type: f.type, label: f.name })),
+              true,
+            ),
+          );
         } else {
-          arms.push(renderArm(v, ts.map((at, i) => ({ bind: `_a${i}`, type: at })), false));
+          arms.push(
+            renderArm(
+              v,
+              ts.map((at, i) => ({ bind: `_a${i}`, type: at })),
+              false,
+            ),
+          );
         }
       }
       for (const [v, nf] of named.entries()) {
         if (t.variants.has(v)) continue;
-        arms.push(renderArm(v, nf.map((f: { readonly name: string; readonly type: SemType }) => ({ bind: f.name, type: f.type, label: f.name })), true));
+        arms.push(
+          renderArm(
+            v,
+            nf.map((f: { readonly name: string; readonly type: SemType }) => ({ bind: f.name, type: f.type, label: f.name })),
+            true,
+          ),
+        );
       }
       return arms.length > 0 ? `match &(${valueExpr}) { ${arms.join(', ')} }` : `(${valueExpr}).clone()`;
     }

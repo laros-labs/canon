@@ -282,9 +282,7 @@ export function evaluateExternCallSite(
   const reason = hasContractCycle
     ? `contract cycle involving extern fn "${externName}"`
     : `extern fn "${externName}" cannot be called inside an extern contract predicate`;
-  return makeDiagnostic('E824', file, span, `Invalid extern contract: ${reason}.`, {
-    ...(area !== undefined ? { area } : {}),
-  });
+  return makeDiagnostic('E824', file, span, `Invalid extern contract: ${reason}.`, { ...(area !== undefined ? { area } : {}) });
 }
 
 /** Validates a `requires`/`ensures` predicate via `classifyContractPredicateScope` (`E822` / `E824`). */
@@ -323,13 +321,9 @@ export function validateContractPredicate(params: {
     if (check.verdict === 'contract_pred_reject_e822') {
       const chain = [...check.path.helpers, check.path.terminal].join(' -> ');
       diags.push(
-        makeDiagnostic(
-          'E822',
-          plan.file,
-          pred.span,
-          `Contract on "${plan.qualifiedName}" references forbidden port path: ${chain}.`,
-          { area: plan.area },
-        ),
+        makeDiagnostic('E822', plan.file, pred.span, `Contract on "${plan.qualifiedName}" references forbidden port path: ${chain}.`, {
+          area: plan.area,
+        }),
       );
       return diags;
     }

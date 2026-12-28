@@ -2,13 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  checkProgram,
-  parse,
-  parseCanonConfig,
-  type CanonConfig,
-  type CheckedFileInput,
-} from '../src/core/index.ts';
+import { checkProgram, parse, parseCanonConfig, type CanonConfig, type CheckedFileInput } from '../src/core/index.ts';
 import { analyzePythonHygiene } from '../src/targets/python/analyzer.ts';
 import { analyzeRustHygiene } from '../src/targets/rust/hygiene.ts';
 
@@ -32,7 +26,10 @@ function checkSpecs(specs: Readonly<Record<string, string>>) {
   const checked = checkProgram(inputs);
   if (checked.program === null || checked.diagnostics.some(d => d.severity === 'error')) {
     throw new Error(
-      `Check failed: ${checked.diagnostics.filter(d => d.severity === 'error').map(d => `${d.code}: ${d.message}`).join('; ')}`,
+      `Check failed: ${checked.diagnostics
+        .filter(d => d.severity === 'error')
+        .map(d => `${d.code}: ${d.message}`)
+        .join('; ')}`,
     );
   }
   return checked.program;
@@ -73,17 +70,17 @@ test_patterns = ["tests/**"]
 `);
     const diags = withTempDir('py', workspaceRoot =>
       analyzePythonHygiene({
-      program,
-      config,
-      workspaceRoot,
-      files: [
-        {
-          path: 'src/gen/orders_canon.py',
-          content: `from enum import Enum\nclass Status(Enum):\n    PENDING = "pending"\n    ACTIVE = "active"\n    CLOSED = "closed"\nSTATUS_MEMBERS = ("pending", "active", "closed")\ndef can_export(ctx, limit): return True\ndef unused_helper(x): return x + 2\n`,
-        },
-        {
-          path: 'src/orders.py',
-          content: `
+        program,
+        config,
+        workspaceRoot,
+        files: [
+          {
+            path: 'src/gen/orders_canon.py',
+            content: `from enum import Enum\nclass Status(Enum):\n    PENDING = "pending"\n    ACTIVE = "active"\n    CLOSED = "closed"\nSTATUS_MEMBERS = ("pending", "active", "closed")\ndef can_export(ctx, limit): return True\ndef unused_helper(x): return x + 2\n`,
+          },
+          {
+            path: 'src/orders.py',
+            content: `
 import json
 from enum import Enum
 from dataclasses import dataclass
@@ -128,10 +125,10 @@ class OrderDtoV2:
 def dead_helper(x: int) -> int:
     return x + 1
 `,
-        },
-        {
-          path: 'src/orders_adapter.py',
-          content: `
+          },
+          {
+            path: 'src/orders_adapter.py',
+            content: `
 from src.gen.orders_canon import can_export
 
 class OrdersAdapter:
@@ -141,14 +138,11 @@ class OrdersAdapter:
         except Exception:
             pass
 `,
-        },
-        {
-          path: 'src/calc.py',
-          content: `def add_one(x: int) -> int:\n    return x + 1\n`,
-        },
-        {
-          path: 'tests/test_orders.py',
-          content: `
+          },
+          { path: 'src/calc.py', content: `def add_one(x: int) -> int:\n    return x + 1\n` },
+          {
+            path: 'tests/test_orders.py',
+            content: `
 from src.calc import add_one
 
 def test_vacuous():
@@ -172,9 +166,10 @@ def test_unrolled_3():
     b = a * 4
     assert b == 132
 `,
-        },
-      ],
-    }));
+          },
+        ],
+      }),
+    );
     const byCode = new Map<string, number>();
     for (const d of diags) byCode.set(d.code, (byCode.get(d.code) ?? 0) + 1);
     expect(byCode.get('E518') ?? 0).toBeGreaterThanOrEqual(1);
@@ -275,10 +270,7 @@ impl OrdersAdapter {
 }
 `,
         },
-        {
-          path: 'src/calc.rs',
-          content: `pub fn add_one(x: i64) -> i64 { x + 1 }\n`,
-        },
+        { path: 'src/calc.rs', content: `pub fn add_one(x: i64) -> i64 { x + 1 }\n` },
         {
           path: 'tests/orders_test.rs',
           content: `

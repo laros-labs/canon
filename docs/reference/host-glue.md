@@ -90,14 +90,14 @@ pub port ObjectStorage because "The host owns external storage calls and retries
 
 Every `owns glue` entry must declare at least one role. Multiple roles on the same path must be listed explicitly on one `owns glue` entry, and every role requires its own structural and behavioral evidence.
 
-| Role | Minimum structural evidence | Separate behavioral evidence |
-| --- | --- | --- |
-| `store` | Generated store types and exported implementation or factory | Read and commit against a real test transaction |
-| `externs` | Resolved exports named in live bindings | Known answers, laws, and provenance checks |
-| `port(P)` | Generated port contract and compatible exported provider | Success, domain error, and declared retry behavior |
-| `component(C)` | Resolved reference to generated machine or typed driver | Drive events through publication and verify delivered intents |
-| `surface` | Consumed generated request/response contract at route boundary | Invalid input rejected and authorized outputs only |
-| `ffi` | Generated envelope codec and bridge entry points | Native invocation, malformed-response handling, and cleanup |
+| Role           | Minimum structural evidence                                    | Separate behavioral evidence                                  |
+| -------------- | -------------------------------------------------------------- | ------------------------------------------------------------- |
+| `store`        | Generated store types and exported implementation or factory   | Read and commit against a real test transaction               |
+| `externs`      | Resolved exports named in live bindings                        | Known answers, laws, and provenance checks                    |
+| `port(P)`      | Generated port contract and compatible exported provider       | Success, domain error, and declared retry behavior            |
+| `component(C)` | Resolved reference to generated machine or typed driver        | Drive events through publication and verify delivered intents |
+| `surface`      | Consumed generated request/response contract at route boundary | Invalid input rejected and authorized outputs only            |
+| `ffi`          | Generated envelope codec and bridge entry points               | Native invocation, malformed-response handling, and cleanup   |
 
 Configure role-specific package grants and glue hygiene budgets in `canon.toml`:
 
@@ -125,12 +125,12 @@ Role grants never override an explicit ban. Role-restricted packages imported ou
 
 Task contracts reuse the same normalized ownership index in the pre-tool hook, `canon task context`, and `canon task verify`:
 
-| Selector | Admitted paths (evaluated against locked baseline) |
-| --- | --- |
-| `owns(area)` | Only `owns code` paths for `area` (never `owns glue`) |
-| `owns_glue(area)` | Any `owns glue` path for `area` when all roles on that path are authorized |
-| `owns_glue(area, role)` | Glue paths for `area` carrying `role`, provided all roles on a shared path are authorized |
-| `owns_all(area)` | Both `owns code` and `owns glue` paths for `area` (shared glue paths still require all roles authorized) |
+| Selector                | Admitted paths (evaluated against locked baseline)                                                       |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `owns(area)`            | Only `owns code` paths for `area` (never `owns glue`)                                                    |
+| `owns_glue(area)`       | Any `owns glue` path for `area` when all roles on that path are authorized                               |
+| `owns_glue(area, role)` | Glue paths for `area` carrying `role`, provided all roles on a shared path are authorized                |
+| `owns_all(area)`        | Both `owns code` and `owns glue` paths for `area` (shared glue paths still require all roles authorized) |
 
 Editing an ownership declaration in the working tree cannot grant new write access during the same task because selectors always evaluate against the locked baseline.
 
@@ -138,11 +138,11 @@ Editing an ownership declaration in the working tree cannot grant new write acce
 
 Pure generated app modules remain free of provider and host-package imports. Request port artifacts explicitly with `--features port` (or `features = [..., "port"]` in `canon.toml`).
 
-| Target | `extern fn` contract | `port` contract (`--features port`) |
-| --- | --- | --- |
+| Target     | `extern fn` contract                                      | `port` contract (`--features port`)                                         |
+| ---------- | --------------------------------------------------------- | --------------------------------------------------------------------------- |
 | TypeScript | Typed `<Area>Externs` dictionary injected at construction | `<area>.ports.canon.ts`: promise interface, guards, codecs, and seeded fake |
-| Python | Typed `<Area>Externs` protocol injected at construction | `<area>_ports_canon.py`: async `Protocol`, guards, codecs, and seeded fake |
-| Rust | Runtime-independent `<Area>Externs` trait | `<area>.ports.canon.rs`: runtime-independent trait, guards, and seeded fake |
+| Python     | Typed `<Area>Externs` protocol injected at construction   | `<area>_ports_canon.py`: async `Protocol`, guards, codecs, and seeded fake  |
+| Rust       | Runtime-independent `<Area>Externs` trait                 | `<area>.ports.canon.rs`: runtime-independent trait, guards, and seeded fake |
 
 Generated fakes provide deterministic scripted schedules covering six step kinds: `ok`, `domain_err`, `transient_transport_err`, `lost_ack_after_commit`, `duplicate_delivery`, and `reordered_completion`. Where a signature cannot synthesize a valid business result automatically, an explicit fake handler or fixture is required (`W830`).
 
@@ -150,30 +150,30 @@ Generated fakes provide deterministic scripted schedules covering six step kinds
 
 Provenance records separate the shared semantic profile from target-specific binary identity so compatible implementations can share conformance checks while exact replay stays strict.
 
-| Replay mode | Required behavior |
-| --- | --- |
-| Exact live replay | Verify the recorded target, provider identity and revision, semantic profile and dataset digest before running. Report mismatch explicitly; never silently substitute a newer dataset. |
-| Cross-target conformance | Require a compatible semantic profile. Re-execute each native provider and report the first divergent observation alongside provider identity. |
-| Recorded-response replay | Use only approved, validated fixture values. Label the run simulated, fail closed on missing responses, and never emit a live pass. |
+| Replay mode              | Required behavior                                                                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exact live replay        | Verify the recorded target, provider identity and revision, semantic profile and dataset digest before running. Report mismatch explicitly; never silently substitute a newer dataset. |
+| Cross-target conformance | Require a compatible semantic profile. Re-execute each native provider and report the first divergent observation alongside provider identity.                                         |
+| Recorded-response replay | Use only approved, validated fixture values. Label the run simulated, fail closed on missing responses, and never emit a live pass.                                                    |
 
 ## Diagnostics and Gate #10
 
-| Code | Trigger |
-| --- | --- |
-| `E231` | A constant initializer depends on an extern, including through a helper |
+| Code   | Trigger                                                                                                    |
+| ------ | ---------------------------------------------------------------------------------------------------------- |
+| `E231` | A constant initializer depends on an extern, including through a helper                                    |
 | `E320` | A public port payload exposes ghost or storage-only fields, including fields inherited through composition |
-| `E506` | A stub or live result violates a contract, or input validation fails before dispatch |
-| `E820` | Offline `canon check` example reaches an unstubbed `extern fn` call |
-| `E821` | Active non-draft target is missing a required live `extern fn` binding |
+| `E506` | A stub or live result violates a contract, or input validation fails before dispatch                       |
+| `E820` | Offline `canon check` example reaches an unstubbed `extern fn` call                                        |
+| `E821` | Active non-draft target is missing a required live `extern fn` binding                                     |
 | `E822` | A `port` enters a forbidden pure, contract, or transactional context (static or instrumented runtime trap) |
-| `E823` | A `port` `op` does not return a typed `Result<T, E>` |
-| `E824` | Contract predicate has invalid scope, binder, cycle, or contradictory stub |
-| `E825` | Conflicting physical ownership (cross-area overlap, code-vs-glue overlap, or overlapping glue entries) |
-| `E826` | Missing or insufficient structural evidence for a declared glue role |
-| `E827` | Role-specific package boundary violation |
-| `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth` |
-| `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler |
-| `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots |
+| `E823` | A `port` `op` does not return a typed `Result<T, E>`                                                       |
+| `E824` | Contract predicate has invalid scope, binder, cycle, or contradictory stub                                 |
+| `E825` | Conflicting physical ownership (cross-area overlap, code-vs-glue overlap, or overlapping glue entries)     |
+| `E826` | Missing or insufficient structural evidence for a declared glue role                                       |
+| `E827` | Role-specific package boundary violation                                                                   |
+| `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth`                                              |
+| `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler                        |
+| `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots                   |
 
 > **Deferred:** `E828` (FFI read limit exceeded or non-progressing turn) is reserved for the deferred Rust FFI store bridge.
 

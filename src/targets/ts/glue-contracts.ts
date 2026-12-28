@@ -126,7 +126,10 @@ export function inferContractDeclaredArea(normPath: string, env: ContractResolut
   const suffixes = collectConfiguredTsSuffixes(env.config);
   const rawStem = stripGeneratedSuffix(segments[segments.length - 1]!, suffixes);
   const stemLower = rawStem.toLowerCase();
-  const stemTrimmed = stemLower.replace(/(?:[._-](?:ports?|store|zod(?:-codec)?|codecs?|adapter|types?|rules?|transitions?|machine|contracts?|schemas?))+$/i, '');
+  const stemTrimmed = stemLower.replace(
+    /(?:[._-](?:ports?|store|zod(?:-codec)?|codecs?|adapter|types?|rules?|transitions?|machine|contracts?|schemas?))+$/i,
+    '',
+  );
 
   const knownAreas = new Map<string, string>();
   for (const areaName of env.program.areas.keys()) {

@@ -1,8 +1,4 @@
-import {
-  autoBarrelImportAllowed,
-  layerImportAllowed,
-  workspacePkgImportAllowed,
-} from '../targets/canon_targets.rules.canon.ts';
+import { autoBarrelImportAllowed, layerImportAllowed, workspacePkgImportAllowed } from '../targets/canon_targets.rules.canon.ts';
 import type { CanonConfig } from './config.ts';
 import { asStringArray, asTable, assertKnownKeys, validateBarrelFilename } from './config-sections.ts';
 import type { ProgramEnv } from './env.ts';
@@ -62,7 +58,9 @@ function asNonEmptyList(raw: TomlValue | undefined, path: string, def: string[])
 export function parseLayersConfig(raw: TomlValue | undefined): readonly LayerBoundaryRule[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    throw new CanonConfigError('Expected "boundaries.layers" to be an array of folder strings, string stacks, or { folders, except? } tables.');
+    throw new CanonConfigError(
+      'Expected "boundaries.layers" to be an array of folder strings, string stacks, or { folders, except? } tables.',
+    );
   }
   if (raw.length === 0) return [];
   if (raw.every(item => typeof item === 'string')) {
@@ -85,10 +83,7 @@ export function parseLayersConfig(raw: TomlValue | undefined): readonly LayerBou
       if (folders.length === 0) {
         throw new CanonConfigError(`${itemPath}.folders must not be empty`);
       }
-      return {
-        folders,
-        except: asNonEmptyList(t.except, `${itemPath}.except`, []),
-      };
+      return { folders, except: asNonEmptyList(t.except, `${itemPath}.except`, []) };
     }
     throw new CanonConfigError(`Expected "${itemPath}" to be a folder string array or table with { folders, except? }.`);
   });
@@ -260,10 +255,7 @@ export function parseWorkspacePackagesFromFiles(
 }
 
 /** Finds the workspace package whose `dir` most specifically contains `filePath`. */
-export function findOwningWorkspacePackage(
-  filePath: string,
-  packages: readonly WorkspacePackageInfo[],
-): WorkspacePackageInfo | undefined {
+export function findOwningWorkspacePackage(filePath: string, packages: readonly WorkspacePackageInfo[]): WorkspacePackageInfo | undefined {
   let best: WorkspacePackageInfo | undefined;
   let bestLen = -1;
   for (const pkg of packages) {

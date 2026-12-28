@@ -39,7 +39,9 @@ function runCheckJson(ws: string): { readonly status: number | null; readonly di
   return { status: res.status, diagnostics };
 }
 
-function dummyProgram(areaSrc = 'canon 1.0\n\narea core\n  owns code "src/core/"\n'): NonNullable<ReturnType<typeof resolveProgram>['program']> {
+function dummyProgram(
+  areaSrc = 'canon 1.0\n\narea core\n  owns code "src/core/"\n',
+): NonNullable<ReturnType<typeof resolveProgram>['program']> {
   const parsed = parse(areaSrc, 'specs/core.canon');
   expect(parsed.diagnostics).toEqual([]);
   const resolved = resolveProgram([parsed.ast!]);
@@ -182,12 +184,7 @@ layers = ["src/l0/", "src/l1/"]
 barrel = ["packages/ui/src/*/"]
 auto_barrel = "index.ts"
 `);
-    expect(cfg.boundaries.forbid_imports?.[0]).toEqual({
-      folders: ['src/a/'],
-      targets: [],
-      packages: ['lodash'],
-      except: [],
-    });
+    expect(cfg.boundaries.forbid_imports?.[0]).toEqual({ folders: ['src/a/'], targets: [], packages: ['lodash'], except: [] });
     expect(cfg.boundaries.enum_branch_allow?.[0]).toEqual({
       enum: 'Stage',
       area: 'core',
@@ -258,8 +255,12 @@ area filing
     const program = dummyProgram();
     const files = [{ path: 'packages/a/src/index.ts', content: 'export const a = 1;\n' }];
 
-    const cfg1 = parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nlayers = ["src/a/", "src/b/"]\nworkspace_packages = true\n`);
-    const cfg2 = parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nlayers = ["src/b/", "src/a/"]\nworkspace_packages = true\n`);
+    const cfg1 = parseCanonConfig(
+      `[project]\nspec_version = "1.0"\n[boundaries]\nlayers = ["src/a/", "src/b/"]\nworkspace_packages = true\n`,
+    );
+    const cfg2 = parseCanonConfig(
+      `[project]\nspec_version = "1.0"\n[boundaries]\nlayers = ["src/b/", "src/a/"]\nworkspace_packages = true\n`,
+    );
 
     const k1 = computeTargetBoundariesCacheKey('typescript', cfg1, ws, files, program);
     const k2 = computeTargetBoundariesCacheKey('typescript', cfg2, ws, files, program);
@@ -305,11 +306,12 @@ workspace_packages = true
     });
 
     const res1 = runCheckJson(wsRootAndDeep);
-    expect(res1.diagnostics.filter(d => d.code === 'E522').map(d => d.file).sort()).toEqual([
-      'modules/group/sub/other/src/bad.ts',
-      'src/bad-root-dev.ts',
-      'src/bad-root-undeclared.ts',
-    ]);
+    expect(
+      res1.diagnostics
+        .filter(d => d.code === 'E522')
+        .map(d => d.file)
+        .sort(),
+    ).toEqual(['modules/group/sub/other/src/bad.ts', 'src/bad-root-dev.ts', 'src/bad-root-undeclared.ts']);
 
     const wsNested = makeWs('nested-barrel', {
       'canon.toml': `[project]
