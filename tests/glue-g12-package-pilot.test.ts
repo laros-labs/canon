@@ -431,6 +431,7 @@ if (needs_heavy_freight(1000000) !== true) throw new Error('expected true');
         'specs/unit_defs.canon': PURE_PKG_SPEC,
         'specs/unit_host.canon': HOST_PKG_SPEC_V1,
         'specs/shipment_app.canon': CONSUMER_SPEC,
+        'gen/extern-profiles.json': JSON.stringify({ unit_host: provV1 }),
       });
       execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
       execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
@@ -438,8 +439,9 @@ if (needs_heavy_freight(1000000) !== true) throw new Error('expected true');
       execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'ignore' });
       execFileSync('git', ['commit', '-m', 'base'], { cwd: repo, stdio: 'ignore' });
 
+      // 3a. Dataset-only change with UNCHANGED .canon specs surfaces provider_profile_changes & affected_witnesses!
       writeFiles(repo, {
-        'specs/unit_host.canon': HOST_PKG_SPEC_V2,
+        'gen/extern-profiles.json': JSON.stringify({ unit_host: provV2 }),
         'gen/witnesses/shipment_app.failure.witness.json': JSON.stringify({
           version: 1,
           kind: 'failure',
@@ -453,6 +455,45 @@ if (needs_heavy_freight(1000000) !== true) throw new Error('expected true');
           externProvenance: provV1,
         }),
       });
+      const dsDiffRes = runCli(['diff', 'HEAD', '--json'], repo);
+      expect(dsDiffRes.stderr).toBe('');
+      expect(dsDiffRes.status).toBe(0);
+      const dsParsed = JSON.parse(dsDiffRes.stdout) as {
+        changed_symbols: { area: string; kind: string; name: string; change: string }[];
+        provider_profile_changes?: { key: string; changed_fields: string[]; exact_replay_compatible: boolean }[];
+        affected_witnesses?: { area: string; obligationId?: string; reason: string }[];
+      };
+      expect(dsParsed.changed_symbols).toEqual([]);
+      expect(
+        dsParsed.provider_profile_changes?.some(
+          p =>
+            p.key === 'unit_host' &&
+            p.changed_fields.includes('datasetDigest') &&
+            p.changed_fields.includes('datasetRevision') &&
+            p.exact_replay_compatible === false,
+        ),
+      ).toBe(true);
+      expect(dsParsed.affected_witnesses?.some(w => w.area === 'shipment_app' && w.obligationId === 'ob-cli-1')).toBe(true);
+
+      // 3b. Removed/replaced provider profile marks affected witnesses incompatible instead of silently skipping.
+      const removedReport = diffPrograms(baseProg, baseProg, 'v1', {
+        baseExternProfiles: { unit_host: provV1 },
+        headExternProfiles: {},
+        witnesses: [
+          {
+            area: 'shipment_app',
+            path: 'gen/witnesses/shipment_app.failure.witness.json',
+            obligationId: 'ob-removed-1',
+            externProvenance: provV1,
+          },
+        ],
+      });
+      expect(
+        removedReport.affected_witnesses?.some(w => w.obligationId === 'ob-removed-1' && w.reason.includes('removed or replaced')),
+      ).toBe(true);
+
+      // 3c. Contract edit also surfaces changed extern_fn + affected witness.
+      writeFiles(repo, { 'specs/unit_host.canon': HOST_PKG_SPEC_V2 });
       const diffRes = runCli(['diff', 'HEAD', '--json'], repo);
       expect(diffRes.stderr).toBe('');
       expect(diffRes.status).toBe(0);

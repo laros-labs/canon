@@ -16,6 +16,9 @@ import { dirname, join } from 'node:path';
 import { checkProgram, parse } from '../../src/core/index.ts';
 import { ensureAreaExternPlans } from '../../src/core/checker/extern-check.ts';
 import { buildAreaPortPlans } from '../../src/core/checker/port-check.ts';
+import { evalIrExpr } from '../../src/core/eval/ir-exec.ts';
+import { getOrLowerArea } from '../../src/core/ir/lower.ts';
+import type { CanonValue } from '../../src/core/eval/values.ts';
 import { checkView2SafetyPair } from '../../src/core/runtime/view-safety.ts';
 import { canonicalProbeKey } from '../../src/core/glue/extern-probes.ts';
 import { compileTsFamily } from '../../src/targets/ts/family.ts';
@@ -127,16 +130,28 @@ const port = guardNotificationPortPort({
 });
 
 const runWorld = async (w) => {
-  // Execute the real generated InMemoryG8GlueStorePort (ghost fields erased) + generated project_AccountView.
+  // Populate a REAL non-empty InMemoryG8GlueStorePort record with distinct secret values (ghost field erased by StorePort).
   const store = new InMemoryG8GlueStorePort();
-  const snap = await store.snapshot();
+  await store.transact(async tx => {
+    await tx.applyMutationBatch({
+      Account: {
+        deletes: [],
+        updates: [],
+        creates: [{ id: w.id, display_name: w.display_name, tier: BigInt(w.tier), ssn_secret: w.ssn_secret }],
+      },
+    });
+  });
+  const rows = await store.transact(async tx => tx.getAccountByKey([w.id]));
+  const stored = rows[0];
+  if (!stored) throw new Error("Expected populated Account record in InMemoryG8GlueStorePort");
+  // Pass the REAL stored row plus the world's DISTINCT internal_audit_token into generated project_AccountView.
   const rawProj = project_AccountView(
     {
-      id: w.id,
-      display_name: w.display_name,
-      tier: Number(w.tier),
-      ssn_secret: w.ssn_secret,
-      internal_audit_token: 0,
+      id: stored.id,
+      display_name: stored.display_name,
+      tier: Number(stored.tier),
+      ssn_secret: stored.ssn_secret,
+      internal_audit_token: Number(w.internal_audit_token),
     },
     "guest",
   );
@@ -149,7 +164,8 @@ const runWorld = async (w) => {
   const argErr = capturedArgs[capturedArgs.length - 1];
   const surfacedErr = leakError ? "Provider failed for token=" + w.internal_audit_token : (resErr.ok ? "" : resErr.error);
   return {
-    ghostErased: !JSON.stringify(snap).includes("internal_audit_token"),
+    storedRowPresent: stored.id === w.id,
+    ghostErased: !("internal_audit_token" in stored),
     proj: { ...proj, tier: String(proj.tier) },
     summary,
     resOk,
@@ -193,9 +209,63 @@ describe('Release Gate #8 (Extended): Glue disclosure & two-world non-interferen
       const w1: AccountWorld = { id: 'acc-1', display_name: 'Ada', tier: 2, ssn_secret: '111-11-1111', internal_audit_token: 41 };
       const w2: AccountWorld = { id: 'acc-1', display_name: 'Ada', tier: 2, ssn_secret: '999-99-9999', internal_audit_token: 9999 };
 
-      // 1. Passing control: real generated StorePort + real generated project_AccountView + externs + port.
+      // 1. Passing control: real Core IR view projection AND real generated StorePort + project_AccountView + externs + port.
+      const coreIrArea = getOrLowerArea(area, program);
+      const accountViewIr = (coreIrArea.views ?? []).find(v => v.name === 'AccountView')!;
+      expect(accountViewIr).toBeDefined();
+      const evalCoreView = (w: AccountWorld): Record<string, unknown> => {
+        const fieldList: readonly { readonly name: string; readonly value: CanonValue }[] = [
+          { name: 'id', value: { kind: 'string', value: w.id } },
+          { name: 'display_name', value: { kind: 'string', value: w.display_name } },
+          { name: 'tier', value: { kind: 'int', value: BigInt(w.tier) } },
+          { name: 'ssn_secret', value: { kind: 'string', value: w.ssn_secret } },
+          { name: 'internal_audit_token', value: { kind: 'int', value: BigInt(w.internal_audit_token) } },
+        ];
+        const selfVal: CanonValue = { kind: 'record', typeName: 'Account', fields: fieldList };
+        const fieldMap = new Map(fieldList.map(f => [f.name, f.value] as const));
+        const env = new Map<string, CanonValue>([
+          ['self', selfVal],
+          ['role', { kind: 'enum', area: 'g8_glue', name: 'Role', member: 'guest', ordinal: 0 }],
+        ]);
+        const out: Record<string, unknown> = {};
+        const unwrap = (v: CanonValue): unknown => {
+          if (v.kind === 'option') return v.value === null ? null : unwrap(v.value);
+          if (v.kind === 'int') return String(v.value);
+          if ('value' in v) return v.value;
+          return v;
+        };
+        for (const cl of accountViewIr.clauses) {
+          if (cl.kind === 'drop') continue;
+          if (cl.kind === 'keep') {
+            out[cl.wireName] = unwrap(fieldMap.get(cl.field)!);
+          } else if (cl.kind === 'redact') {
+            const cond = evalIrExpr(cl.whenExpr, env, coreIrArea, area, program, selfVal, 0);
+            const chosen = cond.kind === 'bool' && cond.value ? cl.thenExpr : cl.elseExpr;
+            out[cl.wireName] = unwrap(evalIrExpr(chosen, env, coreIrArea, area, program, selfVal, 0));
+          } else if (cl.kind === 'compute') {
+            out[cl.wireName] = unwrap(evalIrExpr(cl.expr, env, coreIrArea, area, program, selfVal, 0));
+          }
+        }
+        return out;
+      };
+      const core1 = evalCoreView(w1);
+      const core2 = evalCoreView(w2);
+      expect(checkView2SafetyPair('AccountView', core1, core2)).toBeNull();
+      expect(core1).toEqual(core2);
+
       const clean = runGeneratedDisclosureHarness(dir, appFile!.path, storeFile!.path, w1, w2);
+      expect(clean.o1.storedRowPresent).toBe(true);
+      expect(clean.o2.storedRowPresent).toBe(true);
       expect(clean.o1.ghostErased).toBe(true);
+      expect(clean.o2.ghostErased).toBe(true);
+      // Verify Core IR projection ≡ generated TS project_AccountView output (normalizing optional null/undefined).
+      const normView = (v: Record<string, unknown>) =>
+        Object.fromEntries(
+          Object.entries(v)
+            .filter(([, val]) => val !== undefined && val !== null)
+            .map(([k, val]) => [k, val]),
+        );
+      expect(normView(core1)).toEqual(normView(clean.o1.proj as Record<string, unknown>));
       expect(
         checkView2SafetyPair('AccountView', clean.o1.proj as Record<string, unknown>, clean.o2.proj as Record<string, unknown>),
       ).toBeNull();

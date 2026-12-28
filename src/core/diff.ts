@@ -143,7 +143,9 @@ function collectAffectedWitnesses(
       const direct = headProfiles[w.area];
       const byProvider = Object.values(headProfiles).find(p => p.providerIdentity === w.externProvenance?.providerIdentity);
       const current = direct ?? byProvider;
-      if (current !== undefined) {
+      if (current === undefined) {
+        reasons.push(`provider profile "${w.externProvenance.providerIdentity}" was removed or replaced (exact_live_replay incompatible)`);
+      } else {
         const replay = evaluateExternReplay({
           mode: 'replay_exact_live',
           recorded: w.externProvenance,

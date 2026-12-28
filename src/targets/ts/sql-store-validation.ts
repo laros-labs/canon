@@ -138,7 +138,8 @@ export function validateMutationBatchForAttempt(
         return { ok: false, message: `MutationBatch op[${i}] targets unknown state field "${op.field}" in area "${plan.areaName}".` };
       }
     } else if (op.op === 'upsert_row') {
-      if (!plan.entitiesByName.has(op.entity)) {
+      const entity = plan.entitiesByName.get(op.entity);
+      if (entity === undefined) {
         return { ok: false, message: `MutationBatch op[${i}] targets unknown entity "${op.entity}" in area "${plan.areaName}".` };
       }
       if (!Number.isInteger(op.handleId)) {
@@ -147,6 +148,28 @@ export function validateMutationBatchForAttempt(
       const expectedKeyId = wireKeyId(op.key);
       if (op.keyId !== expectedKeyId) {
         return { ok: false, message: `MutationBatch op[${i}] keyId "${op.keyId}" does not match canonical keyId "${expectedKeyId}".` };
+      }
+      const allowedFields = new Set(entity.physicalFields);
+      const seenFields = new Set<string>();
+      for (const [fieldName] of op.fields) {
+        if (!allowedFields.has(fieldName)) {
+          return {
+            ok: false,
+            message: `MutationBatch op[${i}] writes unknown or non-physical field "${fieldName}" on entity "${op.entity}".`,
+          };
+        }
+        if (seenFields.has(fieldName)) {
+          return { ok: false, message: `MutationBatch op[${i}] writes duplicate field "${fieldName}" on entity "${op.entity}".` };
+        }
+        seenFields.add(fieldName);
+      }
+      for (const requiredField of entity.physicalFields) {
+        if (!seenFields.has(requiredField)) {
+          return {
+            ok: false,
+            message: `MutationBatch op[${i}] omits required physical field "${requiredField}" on entity "${op.entity}".`,
+          };
+        }
       }
     } else if (op.op === 'delete_row') {
       if (!plan.entitiesByName.has(op.entity)) {

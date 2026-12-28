@@ -16,6 +16,7 @@ import {
   type DiffWitnessInput,
   type SourceFileInput,
 } from '../core/index.ts';
+import { parseExternProvenance, type ExternProvenance } from '../core/glue/extern-plan.ts';
 import {
   cliExitCodeNumber,
   formatCliDiagnosticsHuman,
@@ -140,6 +141,39 @@ function loadDiffWitnesses(workspaceRoot: string, genDir: string): readonly Diff
   return out;
 }
 
+function parseExternProfilesJson(raw: string, label: string): Record<string, ExternProvenance> | undefined {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const out: Record<string, ExternProvenance> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      out[k] = parseExternProvenance(v, `${label}#${k}`);
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+function loadDiffExternProfiles(
+  workspaceRoot: string,
+  ref: string,
+  genDir: string,
+): {
+  readonly baseExternProfiles?: Readonly<Record<string, ExternProvenance>>;
+  readonly headExternProfiles?: Readonly<Record<string, ExternProvenance>>;
+} {
+  const relPath = `${genDir}/extern-profiles.json`;
+  const gitRes = runGit(workspaceRoot, ['show', `${ref}:${relPath}`]);
+  const baseExternProfiles = gitRes.ok ? parseExternProfilesJson(gitRes.stdout, `${ref}:${relPath}`) : undefined;
+  const fullHead = resolve(workspaceRoot, relPath);
+  const headExternProfiles = existsSync(fullHead) ? parseExternProfilesJson(readFileSync(fullHead, 'utf8'), relPath) : undefined;
+  return {
+    ...(baseExternProfiles !== undefined ? { baseExternProfiles } : {}),
+    ...(headExternProfiles !== undefined ? { headExternProfiles } : {}),
+  };
+}
+
 /** Runs `canon diff` comparing HEAD specs and code surface against `<base_ref>`. */
 export async function runDiff(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
@@ -208,7 +242,13 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const baseChecked = checkInMemorySpecs([...baseSpecs, ...depSourceFiles], baseCheckOpts);
   const headChecked = checkInMemorySpecs([...headFiles, ...depSourceFiles], headCheckOpts);
   const witnesses = loadDiffWitnesses(workspaceRoot, cfgRes.config.project.gen_dir);
-  const report = diffPrograms(baseChecked.program, headChecked.program, ref, witnesses.length > 0 ? { witnesses } : undefined);
+  const profiles = loadDiffExternProfiles(workspaceRoot, ref, cfgRes.config.project.gen_dir);
+  const diffOpts = {
+    ...(witnesses.length > 0 ? { witnesses } : {}),
+    ...(profiles.baseExternProfiles !== undefined ? { baseExternProfiles: profiles.baseExternProfiles } : {}),
+    ...(profiles.headExternProfiles !== undefined ? { headExternProfiles: profiles.headExternProfiles } : {}),
+  };
+  const report = diffPrograms(baseChecked.program, headChecked.program, ref, Object.keys(diffOpts).length > 0 ? diffOpts : undefined);
 
   const baselineErrors: Diagnostic[] = [];
   const baseDiagSet = new Set<Diagnostic>();
