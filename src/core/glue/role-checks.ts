@@ -66,15 +66,79 @@ export interface TargetGlueFileImports {
   readonly bannedPackages: readonly string[];
 }
 
-/** Checks whether a package specifier matches a configured package pattern (subpath & wildcard aware). */
-export function packageMatchesRule(specifier: string, pattern: string): boolean {
-  const normSpec = specifier.replace(/^node:/, '');
-  const normPat = pattern.replace(/^node:/, '');
-  if (!normPat.includes('*')) {
-    return normSpec === normPat || normSpec.startsWith(`${normPat}/`);
+const NODE_BUILTIN_ROOTS = new Set([
+  'assert',
+  'async_hooks',
+  'buffer',
+  'child_process',
+  'cluster',
+  'console',
+  'constants',
+  'crypto',
+  'dgram',
+  'diagnostics_channel',
+  'dns',
+  'domain',
+  'events',
+  'fs',
+  'http',
+  'http2',
+  'https',
+  'inspector',
+  'module',
+  'net',
+  'os',
+  'path',
+  'perf_hooks',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'repl',
+  'sqlite',
+  'stream',
+  'string_decoder',
+  'sys',
+  'test',
+  'timers',
+  'tls',
+  'trace_events',
+  'tty',
+  'url',
+  'util',
+  'v8',
+  'vm',
+  'wasi',
+  'worker_threads',
+  'zlib',
+]);
+
+function matchRawPackagePattern(specifier: string, pattern: string): boolean {
+  if (!pattern.includes('*')) {
+    return specifier === pattern || specifier.startsWith(`${pattern}/`);
   }
-  const escaped = normPat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*');
-  return new RegExp(`^${escaped}$`).test(normSpec);
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*');
+  return new RegExp(`^${escaped}$`).test(specifier);
+}
+
+/** Checks whether a package specifier matches a configured package pattern (subpath, wildcard, and `node:` builtin aware). */
+export function packageMatchesRule(specifier: string, pattern: string): boolean {
+  if (matchRawPackagePattern(specifier, pattern)) {
+    return true;
+  }
+  const specBare = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
+  const specRoot = specBare.split('/')[0] ?? specBare;
+  const isSpecNodeBuiltin = specifier.startsWith('node:') || NODE_BUILTIN_ROOTS.has(specBare) || NODE_BUILTIN_ROOTS.has(specRoot);
+  if (!isSpecNodeBuiltin) {
+    return false;
+  }
+  const patBare = pattern.startsWith('node:') ? pattern.slice(5) : pattern;
+  const patRoot = patBare.split('/')[0] ?? patBare;
+  const isPatNodeBuiltin = pattern.startsWith('node:') || NODE_BUILTIN_ROOTS.has(patBare) || NODE_BUILTIN_ROOTS.has(patRoot);
+  if (!isPatNodeBuiltin) {
+    return false;
+  }
+  return matchRawPackagePattern(specBare, patBare);
 }
 
 /** Collects active `forbid_imports` packages applying to `filePath` (shared across targets). */

@@ -299,6 +299,13 @@ export function buildGlueOwnershipIndex(
   return { entries, codeByArea, glueByArea, aliases, ...(resolveRealPath !== undefined ? { resolveRealPath } : {}) };
 }
 
+function isStrictCodePrefixCarveOut(a: GlueOwnershipEntry, b: GlueOwnershipEntry): boolean {
+  if (a.isGlue || b.isGlue || a.isGlob || b.isGlob) return false;
+  if (a.isAbsolute !== b.isAbsolute) return false;
+  if (a.segments.length === 0 || b.segments.length === 0) return false;
+  return a.segments.length !== b.segments.length && pathsOverlap(a.segments, b.segments);
+}
+
 /** Checks ownership path safety (`E825`), role validity (`E826`), and disjointness (`E825`). */
 export function checkGlueOwnershipDiagnostics(index: GlueOwnershipIndex): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
@@ -332,6 +339,7 @@ export function checkGlueOwnershipDiagnostics(index: GlueOwnershipIndex): readon
       const b = index.entries[j]!;
       const overlap = ownershipPatternsOverlap(a, b);
       if (!overlap) continue;
+      if (isStrictCodePrefixCarveOut(a, b)) continue;
       const sameArea = a.area === b.area;
       const verdict = classifyOwnershipOverlap(sameArea, a.isGlue, b.isGlue, overlap);
       if (verdict === 'ownership_reject_e825') {
@@ -389,11 +397,24 @@ export function matchGlueOwnershipForPath(index: GlueOwnershipIndex, filePath: s
     }
   }
 
-  const owningArea = glueEntries[0]?.area ?? codeEntries[0]?.area;
+  let resolvedCodeEntries = codeEntries;
+  if (codeEntries.length > 1) {
+    let bestSpecificity = -1;
+    for (const ce of codeEntries) {
+      const spec = ce.isGlob ? ce.rawPath.replace(/[*?[\]]/g, '').length : ce.segments.length * 1000 + ce.rawPath.length;
+      if (spec > bestSpecificity) bestSpecificity = spec;
+    }
+    resolvedCodeEntries = codeEntries.filter(ce => {
+      const spec = ce.isGlob ? ce.rawPath.replace(/[*?[\]]/g, '').length : ce.segments.length * 1000 + ce.rawPath.length;
+      return spec === bestSpecificity;
+    });
+  }
+
+  const owningArea = glueEntries[0]?.area ?? resolvedCodeEntries[0]?.area;
   return {
-    codeEntries,
+    codeEntries: resolvedCodeEntries,
     glueEntries,
-    isCode: codeEntries.length > 0,
+    isCode: resolvedCodeEntries.length > 0,
     isGlue: glueEntries.length > 0,
     ...(owningArea !== undefined ? { owningArea } : {}),
     roles,

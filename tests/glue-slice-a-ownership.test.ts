@@ -17,6 +17,7 @@ import { evaluateTaskEditTool } from '../src/core/hook-task.ts';
 import {
   buildGlueOwnershipIndex,
   checkGlueOwnershipDiagnostics,
+  matchGlueOwnershipForPath,
   normalizeGluePathInfo,
   normalizeGluePathSegments,
   ownershipPatternsOverlap,
@@ -25,6 +26,7 @@ import {
   evaluateGluePackageImport,
   measurePythonBranchDepth,
   measureRustBranchDepth,
+  packageMatchesRule,
   parsePythonImportedPackages,
 } from '../src/core/glue/role-checks.ts';
 import { computeTargetHygieneCacheKey } from '../src/cli/check-cache.ts';
@@ -907,5 +909,108 @@ storage = "src/custom_gen/storage"
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
+  });
+
+  test('packageMatchesRule does not turn node:* into catch-all * for non-builtin imports (E522 regression)', () => {
+    for (const thirdParty of ['zod', 'decimal.js', 'temporal-polyfill', 'lit', 'echarts', 'bun:sqlite', '@laros/canon']) {
+      expect(packageMatchesRule(thirdParty, 'node:*')).toBe(false);
+    }
+    expect(packageMatchesRule('node:fs', 'node:*')).toBe(true);
+    expect(packageMatchesRule('fs', 'node:*')).toBe(true);
+    expect(packageMatchesRule('fs/promises', 'node:*')).toBe(true);
+    expect(packageMatchesRule('node:fs/promises', 'fs')).toBe(true);
+    expect(packageMatchesRule('node:fs', 'zod')).toBe(false);
+    expect(packageMatchesRule('node:crypto', 'crypto')).toBe(true);
+    expect(packageMatchesRule('crypto-js', 'node:crypto')).toBe(false);
+
+    const parsed = parseAndCheck([
+      { path: 'specs/pure_dom.canon', content: 'canon 1.0\narea pure_dom\n  owns code "src/pure_dom/"\npub type Id = Int\n' },
+    ]);
+    const config = parseCanonConfig(`
+[project]
+spec_version = "1.0"
+
+[boundaries]
+forbid_imports = [{ folders = ["src/"], packages = ["node:*"] }]
+`);
+    const glueIndex = buildGlueOwnershipIndex(parsed.program, config);
+    for (const pkg of ['zod', 'decimal.js', 'lit']) {
+      expect(
+        evaluateGluePackageImport({
+          importChain: [pkg],
+          explicitlyBannedPackages: ['node:*'],
+          glueRoles: config.boundaries.glue_roles,
+          filePath: 'src/pure_dom/index.ts',
+          index: glueIndex,
+        }).verdict,
+      ).toBe('pkg_import_ok');
+    }
+    for (const pkg of ['fs', 'node:fs/promises']) {
+      expect(
+        evaluateGluePackageImport({
+          importChain: [pkg],
+          explicitlyBannedPackages: ['node:*'],
+          glueRoles: config.boundaries.glue_roles,
+          filePath: 'src/pure_dom/index.ts',
+          index: glueIndex,
+        }).verdict,
+      ).toBe('pkg_import_reject_explicit_ban');
+    }
+  });
+
+  test('allows strict longest-prefix owns code / [code_areas] carve-outs while keeping exact and glue overlaps E825', () => {
+    const parsed = parseAndCheck([
+      { path: 'specs/flow.canon', content: 'canon 1.0\narea flow\n  owns code "src/core/flow/"\npub type F = Int\n' },
+      { path: 'specs/egress.canon', content: 'canon 1.0\narea egress\n  owns code "src/core/security/egress/"\npub type E = Int\n' },
+      {
+        path: 'specs/models.canon',
+        content: 'canon 1.0\narea models\n  owns code "src/core/security/egress/providers/"\npub type M = Int\n',
+      },
+      { path: 'specs/server.canon', content: 'canon 1.0\narea server\n  owns code "shells/server/app/"\npub type S = Int\n' },
+      {
+        path: 'specs/door.canon',
+        content:
+          'canon 1.0\narea door\n  owns code "shells/server/app/services/door/", "shells/server/app/controllers/door_controller.ts", "shells/server/app/middleware/bearer_middleware.ts"\npub type D = Int\n',
+      },
+    ]);
+    const config = parseCanonConfig(`
+[project]
+spec_version = "1.0"
+
+[code_areas]
+core_kernel = ["src/core/"]
+server = ["shells/server/"]
+`);
+    const idx = buildGlueOwnershipIndex(parsed.program, config);
+    expect(checkGlueOwnershipDiagnostics(idx).filter(d => d.code === 'E825')).toEqual([]);
+
+    expect(matchGlueOwnershipForPath(idx, 'src/core/flow/x.ts').codeEntries.map(e => e.area)).toEqual(['flow']);
+    expect(matchGlueOwnershipForPath(idx, 'src/core/security/egress/providers/openai.ts').codeEntries.map(e => e.area)).toEqual(['models']);
+    expect(matchGlueOwnershipForPath(idx, 'src/core/security/egress/filter.ts').codeEntries.map(e => e.area)).toEqual(['egress']);
+    expect(matchGlueOwnershipForPath(idx, 'src/core/bus/event.ts').codeEntries.map(e => e.area)).toEqual(['core_kernel']);
+    expect(matchGlueOwnershipForPath(idx, 'shells/server/app/services/door/route.ts').codeEntries.map(e => e.area)).toEqual(['door']);
+    expect(matchGlueOwnershipForPath(idx, 'shells/server/app/controllers/door_controller.ts').codeEntries.map(e => e.area)).toEqual([
+      'door',
+    ]);
+    expect(matchGlueOwnershipForPath(idx, 'shells/server/app/controllers/other_controller.ts').codeEntries.map(e => e.area)).toEqual([
+      'server',
+    ]);
+    expect(matchGlueOwnershipForPath(idx, 'shells/server/app/middleware/bearer_middleware.ts').codeEntries.map(e => e.area)).toEqual([
+      'door',
+    ]);
+
+    // Exact cross-area owns code overlap still emits E825.
+    const dup = parseAndCheck([
+      { path: 'dup_a.canon', content: 'canon 1.0\narea dup_a\n  owns code "src/dup/"\n' },
+      { path: 'dup_b.canon', content: 'canon 1.0\narea dup_b\n  owns code "src/dup/"\n' },
+    ]);
+    expect(checkGlueOwnershipDiagnostics(buildGlueOwnershipIndex(dup.program)).some(d => d.code === 'E825')).toBe(true);
+
+    // Nested owns glue vs owns code (even strict child) still emits E825.
+    const glueNested = parseAndCheck([
+      { path: 'p_code.canon', content: 'canon 1.0\narea p_code\n  owns code "src/core/"\n' },
+      { path: 'c_glue.canon', content: 'canon 1.0\narea c_glue\n  owns glue "src/core/store/" implements store\n' },
+    ]);
+    expect(glueNested.diagnostics.some(d => d.code === 'E825')).toBe(true);
   });
 });
