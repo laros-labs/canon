@@ -29,7 +29,7 @@ export interface DiffProgramOptions {
   readonly headCodec?: CodecOptions | ManifestCodecConfig;
 }
 
-function stableJson(v: unknown): string {
+export function stableJson(v: unknown): string {
   if (v === null || typeof v !== 'object') return JSON.stringify(v);
   if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
   const rec = v as Readonly<Record<string, unknown>>;

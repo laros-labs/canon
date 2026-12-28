@@ -169,6 +169,7 @@ export type DiagnosticCode =
   | 'E825'
   | 'E826'
   | 'E827'
+  | 'E828'
   | 'W829'
   | 'W830'
   | 'W831';

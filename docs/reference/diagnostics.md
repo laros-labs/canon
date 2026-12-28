@@ -184,19 +184,19 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 
 ## Host glue and ports (Canon 1.0)
 
-| Code   | Meaning                                                                                   |
-| ------ | ----------------------------------------------------------------------------------------- |
-| `E820` | Offline example reaches an unstubbed `extern fn` call                                     |
-| `E821` | Missing required live target binding for a reachable `extern fn`                          |
-| `E822` | `port` referenced from a forbidden pure, contract, or transactional context               |
-| `E823` | `port` `op` does not return a typed `Result<T, E>`                                        |
-| `E824` | Contract predicate has invalid scope, binder, cycle, or contradictory stub                |
-| `E825` | Conflicting physical ownership (cross-area or same-area code-vs-glue overlap)             |
-| `E826` | Missing or insufficient structural evidence for a declared glue role                      |
-| `E827` | Role-specific package boundary violation                                                  |
-| `E828` | Reserved for deferred Rust FFI store bridge (read limit exceeded or non-progressing turn) |
-| `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth`                             |
-| `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler       |
-| `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots  |
+| Code   | Meaning                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------- |
+| `E820` | Offline example reaches an unstubbed `extern fn` call                                    |
+| `E821` | Missing required live target binding for a reachable `extern fn`                         |
+| `E822` | `port` referenced from a forbidden pure, contract, or transactional context              |
+| `E823` | `port` `op` does not return a typed `Result<T, E>`                                       |
+| `E824` | Contract predicate has invalid scope, binder, cycle, or contradictory stub               |
+| `E825` | Conflicting physical ownership (cross-area or same-area code-vs-glue overlap)            |
+| `E826` | Missing or insufficient structural evidence for a declared glue role                     |
+| `E827` | Role-specific package boundary violation                                                 |
+| `E828` | Demand-driven snapshot store driver read limit exceeded or non-progressing turn          |
+| `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth`                            |
+| `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler      |
+| `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots |
 
 See [Host Glue and Ports](./host-glue.md) for details and Gate #10 host conformance.
