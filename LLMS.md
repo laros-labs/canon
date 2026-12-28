@@ -76,7 +76,10 @@ max_parallel_slots = 2
 [boundaries]
 siblings_isolated = ["src/packs/"]
 no_cycles = true
-barrel = "index.ts"
+barrel = "index.ts"                  # or glob shorthand: ["packages/ui/src/*/"]
+# auto_barrel = "index.ts"           # or { file = "index.ts", roots = ["packages/"], except = [] }
+# layers = ["src/core/", "src/app/"] # or [["a/", "b/"], ["x/", "y/"]] or [{ folders = [...], except = [...] }]
+# workspace_packages = true          # or { roots = ["packages/"], except = [] }
 banned_calls = [{ folders = ["src/domain/"], patterns = ["Date.now", "Math.random"] }]
 
 [hygiene]

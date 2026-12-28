@@ -1,5 +1,20 @@
+import {
+  parseAutoBarrelConfig,
+  parseLayersConfig,
+  parseWorkspacePackagesConfig,
+  type AutoBarrelBoundaryConfig,
+  type LayerBoundaryRule,
+  type WorkspacePackagesBoundaryConfig,
+} from './config-boundaries-ergonomics.ts';
 import { asStringArray, asTable, assertKnownKeys, parseRuleArray, readTomlScalar, validateBarrelFilename } from './config-sections.ts';
 import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
+
+export type {
+  AutoBarrelBoundaryConfig,
+  LayerBoundaryRule,
+  WorkspacePackageInfo,
+  WorkspacePackagesBoundaryConfig,
+} from './config-boundaries-ergonomics.ts';
 
 export interface OnlyInBoundaryRule {
   readonly packages: readonly string[];
@@ -77,6 +92,9 @@ export interface BoundariesConfig {
   readonly no_cycles_rule?: NoCyclesBoundaryRule;
   readonly barrel?: string;
   readonly barrel_rules?: readonly BarrelBoundaryRule[];
+  readonly layers?: readonly LayerBoundaryRule[];
+  readonly workspace_packages?: WorkspacePackagesBoundaryConfig;
+  readonly auto_barrel?: AutoBarrelBoundaryConfig;
 }
 
 /** Returns true when any boundary policy in `[boundaries]` requires target analysis. */
@@ -96,7 +114,10 @@ export function hasConfiguredBoundaries(b: BoundariesConfig): boolean {
     b.no_cycles === true ||
     b.no_cycles_rule !== undefined ||
     b.barrel !== undefined ||
-    (b.barrel_rules?.length ?? 0) > 0
+    (b.barrel_rules?.length ?? 0) > 0 ||
+    (b.layers?.length ?? 0) > 0 ||
+    b.workspace_packages !== undefined ||
+    b.auto_barrel !== undefined
   );
 }
 
@@ -132,6 +153,9 @@ const ALLOWED_BOUNDARIES_KEYS = new Set([
   'glue_roles',
   'no_cycles',
   'barrel',
+  'layers',
+  'workspace_packages',
+  'auto_barrel',
 ]);
 const ALLOWED_GLUE_ROLE_NAMES = new Set<GlueRoleConfigKey>(['store', 'externs', 'ffi', 'surface', 'port', 'component']);
 const ALLOWED_GLUE_ROLE_RULE_KEYS = new Set(['allow_packages']);
@@ -196,10 +220,16 @@ function parseBarrelConfig(raw: TomlValue | undefined): { barrel?: string; barre
   }
   if (Array.isArray(raw)) {
     if (raw.length === 0) throw new CanonConfigError('Expected "boundaries.barrel" array to be non-empty.');
+    if (raw.every(item => typeof item === 'string')) {
+      const folders = asNonEmptyStringArray(raw, 'boundaries.barrel', []);
+      return { barrel: 'index.ts', barrel_rules: [{ file: 'index.ts', folders, except: [] }] };
+    }
     const rules = raw.map((item, i) => mapOne(item, `boundaries.barrel[${i}]`));
     return { barrel: rules[0]!.file, barrel_rules: rules };
   }
-  throw new CanonConfigError('Expected "boundaries.barrel" to be a filename string, inline table, or array of inline tables.');
+  throw new CanonConfigError(
+    'Expected "boundaries.barrel" to be a filename string, array of folder/glob strings, inline table, or array of inline tables.',
+  );
 }
 
 function parseGlueRolesConfig(raw: TomlValue | undefined): GlueRolesBoundaryConfig {
@@ -223,6 +253,9 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
   assertKnownKeys(bndT, ALLOWED_BOUNDARIES_KEYS, 'boundaries');
   const ncCfg = parseNoCyclesConfig(bndT.no_cycles);
   const barrelCfg = parseBarrelConfig(bndT.barrel);
+  const layers = parseLayersConfig(bndT.layers);
+  const workspacePackages = parseWorkspacePackagesConfig(bndT.workspace_packages);
+  const autoBarrel = parseAutoBarrelConfig(bndT.auto_barrel);
   const glueRoles = parseGlueRolesConfig(bndT.glue_roles);
   return {
     siblings_isolated: asNonEmptyStringArray(bndT.siblings_isolated, 'boundaries.siblings_isolated', []),
@@ -297,5 +330,8 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
     ...(ncCfg.no_cycles_rule !== undefined ? { no_cycles_rule: ncCfg.no_cycles_rule } : {}),
     ...(barrelCfg.barrel !== undefined ? { barrel: barrelCfg.barrel } : {}),
     ...(barrelCfg.barrel_rules !== undefined ? { barrel_rules: barrelCfg.barrel_rules } : {}),
+    ...(layers.length > 0 ? { layers } : {}),
+    ...(workspacePackages !== undefined ? { workspace_packages: workspacePackages } : {}),
+    ...(autoBarrel !== undefined ? { auto_barrel: autoBarrel } : {}),
   };
 }

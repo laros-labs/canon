@@ -1,5 +1,6 @@
 import { posix as pathPosix } from 'node:path';
 import type ts from 'typescript';
+import { evaluateAutoBarrelViolation, matchesAutoBarrelRoots } from '../../core/config-boundaries-ergonomics.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import { topoSortDag } from '../../core/resolver/topo.ts';
@@ -49,7 +50,8 @@ export function checkImportCyclesAndBarrels(ctx: TargetAnalysisContext, ws: TsTa
   const barrelRules =
     ctx.config.boundaries.barrel_rules ??
     (ctx.config.boundaries.barrel !== undefined ? [{ file: ctx.config.boundaries.barrel, folders: [], except: [] }] : []);
-  if (ncRule === undefined && barrelRules.length === 0) return diags;
+  const autoBarrel = ctx.config.boundaries.auto_barrel;
+  if (ncRule === undefined && barrelRules.length === 0 && autoBarrel === undefined) return diags;
 
   const testPatterns = ctx.config.hygiene.test_patterns;
   const barrelRuleDirs = barrelRules.map(rule => {
@@ -63,6 +65,16 @@ export function checkImportCyclesAndBarrels(ctx: TargetAnalysisContext, ws: TsTa
     }
     return { rule, dirs };
   });
+  const autoBarrelDirs = new Set<string>();
+  if (autoBarrel !== undefined) {
+    for (const normPath of ws.sourceFiles.keys()) {
+      const dir = pathPosix.dirname(normPath);
+      if (dir === '.' || dir === '' || pathPosix.basename(normPath) !== autoBarrel.file) continue;
+      if (matchesAutoBarrelRoots(dir, autoBarrel.roots)) {
+        autoBarrelDirs.add(dir);
+      }
+    }
+  }
 
   const inCycleScope = (fp: string): boolean => {
     if (ncRule === undefined) return false;
@@ -72,6 +84,7 @@ export function checkImportCyclesAndBarrels(ctx: TargetAnalysisContext, ws: TsTa
   };
 
   const adj = new Map<string, ImportEdge[]>();
+  const flaggedBarrelTargets = new Set<string>();
   const sortedFiles = [...ws.sourceFiles.keys()].sort(compareCodePoints);
 
   for (const normPath of sortedFiles) {
@@ -90,26 +103,50 @@ export function checkImportCyclesAndBarrels(ctx: TargetAnalysisContext, ws: TsTa
         edges.push({ target: targetFile, node });
       }
 
-      if (barrelRuleDirs.length > 0) {
-        const ancestors = ancestorDirsOuterToInner(targetFile);
-        for (const { rule, dirs } of barrelRuleDirs) {
-          if (dirs.size === 0) continue;
-          const impExcept = matchesAnyScope(normPath, rule.except);
-          for (const dir of ancestors) {
-            const dirInFolders = dirs.has(dir);
-            const isSameDir = normPath.startsWith(`${dir}/`);
-            const expectedBarrel = `${dir}/${rule.file}`;
-            const isBarrelTarget = targetFile === expectedBarrel;
-            if (scopedBarrelApplies(dirInFolders, impExcept, isTestImporter, isSameDir, isBarrelTarget)) {
-              addDiagWithDedup(
-                seen,
-                diags,
-                'E517',
-                normPath,
-                spanFromTsNode(sf, node),
-                `Import "${targetFile}" bypasses barrel "${expectedBarrel}" from "${normPath}".`,
-              );
-              break;
+      if (barrelRuleDirs.length > 0 || autoBarrelDirs.size > 0) {
+        const edgeKey = `${normPath}\0${targetFile}`;
+        if (!flaggedBarrelTargets.has(edgeKey)) {
+          const ancestors = ancestorDirsOuterToInner(targetFile);
+          let flagged = false;
+          for (const { rule, dirs } of barrelRuleDirs) {
+            if (flagged || dirs.size === 0) continue;
+            const impExcept = matchesAnyScope(normPath, rule.except);
+            for (const dir of ancestors) {
+              const dirInFolders = dirs.has(dir);
+              const isSameDir = normPath.startsWith(`${dir}/`);
+              const expectedBarrel = `${dir}/${rule.file}`;
+              const isBarrelTarget = targetFile === expectedBarrel;
+              if (scopedBarrelApplies(dirInFolders, impExcept, isTestImporter, isSameDir, isBarrelTarget)) {
+                flaggedBarrelTargets.add(edgeKey);
+                flagged = true;
+                addDiagWithDedup(
+                  seen,
+                  diags,
+                  'E517',
+                  normPath,
+                  spanFromTsNode(sf, node),
+                  `Import "${targetFile}" bypasses barrel "${expectedBarrel}" from "${normPath}".`,
+                );
+                break;
+              }
+            }
+          }
+          if (!flagged && autoBarrel !== undefined && autoBarrelDirs.size > 0) {
+            for (const dir of ancestors) {
+              if (!autoBarrelDirs.has(dir)) continue;
+              if (evaluateAutoBarrelViolation(normPath, targetFile, dir, autoBarrel.file, autoBarrel, isTestImporter)) {
+                flaggedBarrelTargets.add(edgeKey);
+                const expectedBarrel = `${dir}/${autoBarrel.file}`;
+                addDiagWithDedup(
+                  seen,
+                  diags,
+                  'E517',
+                  normPath,
+                  spanFromTsNode(sf, node),
+                  `Import "${targetFile}" bypasses barrel "${expectedBarrel}" from "${normPath}".`,
+                );
+                break;
+              }
             }
           }
         }

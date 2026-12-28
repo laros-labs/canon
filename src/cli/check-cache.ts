@@ -26,6 +26,7 @@ import {
 } from '../core/index.ts';
 
 import { getSpanFile } from '../core/span-files.ts';
+import { resolveEnumBranchAllowFolders } from '../core/config-boundaries-ergonomics.ts';
 import { collectExtraBoundaryCacheInputs, serializeSpecBoundarySurface } from './check-cache-surface.ts';
 import { depMutationInvalidatesConsumer } from './canon_cli.rules.canon.ts';
 import type { DepDigestInput } from './dependencies.ts';
@@ -429,11 +430,25 @@ export function computeTargetBoundariesCacheKey(
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   const lockText = existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
   const extraInputs = collectExtraBoundaryCacheInputs(workspaceRoot, config, program, targetId, tsCfgPaths);
+  const wsPkgInputs: string[] = [];
+  if (config.boundaries.workspace_packages !== undefined) {
+    const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot, config.boundaries.workspace_packages.roots);
+    for (const [rel, raw] of [...pkgFiles.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      wsPkgInputs.push(`ws_pkg:${rel}:${raw}`);
+    }
+  }
+  const derivedEnumBranchFolders = (config.boundaries.enum_branch_allow ?? []).map(rule => ({
+    enum: rule.enum,
+    area: rule.area ?? null,
+    resolved: resolveEnumBranchAllowFolders(rule, program, config),
+    except: rule.except,
+  }));
   const parts = [
     VERSION,
     targetId.trim().toLowerCase(),
     JSON.stringify({
       boundaries: config.boundaries,
+      derivedEnumBranchFolders,
       codegen: config.codegen,
       code_areas: config.code_areas,
       targets: config.targets,
@@ -444,6 +459,7 @@ export function computeTargetBoundariesCacheKey(
     hashDepDigestInputs(depDigestInputs),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
+    ...wsPkgInputs,
     ...extraInputs,
     serializeSpecBoundarySurface(program, config),
   ];

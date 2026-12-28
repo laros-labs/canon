@@ -1,5 +1,10 @@
 import { posix } from 'node:path';
 import ts from 'typescript';
+import {
+  evaluateLayerViolation,
+  evaluateWorkspacePackageViolation,
+  parseWorkspacePackagesFromFiles,
+} from '../../core/config-boundaries-ergonomics.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import type { Diagnostic, Span } from '../../core/diagnostics.ts';
 import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
@@ -16,6 +21,7 @@ import {
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { collectModuleSpecifiers, findOwningArea, matchesPackagePattern, type OwnedFoldersInfo } from './import-boundaries.ts';
 import { addDiagWithDedup, spanFromTsNode, type TsTargetWorkspace } from './ts-program.ts';
+import { collectDiskPackageJsonFiles } from './workspace-pkg-files.ts';
 
 const TEST_FRAMEWORK_IMPORTS = new Set(['bun:test', 'vitest', 'node:test', '@jest/globals']);
 const TEST_FILENAME_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
@@ -40,7 +46,8 @@ export interface ExtendedBoundaryInput {
 
 /**
  * Checks extended `[boundaries]` rules: `require_owned` (`E519`), `require_extensions` (`E520`),
- * `test_location_strict` (`E521`), and `forbid_imports` (`E522`).
+ * `test_location_strict` (`E521`), `forbid_imports` / `allow_imports` / `layers` /
+ * `workspace_packages` (`E522`).
  */
 export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen, diags }: ExtendedBoundaryInput): void {
   const {
@@ -49,13 +56,17 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
     test_location_strict = false,
     forbid_imports = [],
     allow_imports = [],
+    layers = [],
+    workspace_packages,
   } = ctx.config.boundaries;
   if (
     require_owned.length === 0 &&
     require_extensions.length === 0 &&
     !test_location_strict &&
     forbid_imports.length === 0 &&
-    allow_imports.length === 0
+    allow_imports.length === 0 &&
+    layers.length === 0 &&
+    workspace_packages === undefined
   ) {
     return;
   }
@@ -63,6 +74,10 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
   const testPatterns = ctx.config.hygiene.test_patterns;
   const codegenDirs = require_owned.length > 0 ? collectCodegenOutputDirs(ctx.config) : [];
   const lockMap = require_owned.length > 0 ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
+  const workspacePkgs =
+    workspace_packages !== undefined
+      ? parseWorkspacePackagesFromFiles(collectDiskPackageJsonFiles(ctx.workspaceRoot, workspace_packages.roots), workspace_packages.roots)
+      : [];
 
   for (const [normPath, sf] of ws.sourceFiles.entries()) {
     const inTestPatterns = matchesAny(normPath, testPatterns, true);
@@ -105,7 +120,16 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
     const activeAllowRules = allow_imports.filter(rule =>
       boundaryRuleApplies(matchesAny(normPath, rule.folders, false), matchesAny(normPath, rule.except, false)),
     );
-    if (!test_location_strict && activeExtRules.length === 0 && activeForbidRules.length === 0 && activeAllowRules.length === 0) continue;
+    if (
+      !test_location_strict &&
+      activeExtRules.length === 0 &&
+      activeForbidRules.length === 0 &&
+      activeAllowRules.length === 0 &&
+      layers.length === 0 &&
+      workspacePkgs.length === 0
+    ) {
+      continue;
+    }
 
     if (activeAllowRules.some(r => !r.allow_dynamic)) {
       const scanDyn = (node: ts.Node): void => {
@@ -163,10 +187,41 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
         }
       }
 
-      if (activeForbidRules.length > 0 || activeAllowRules.length > 0) {
+      if (activeForbidRules.length > 0 || activeAllowRules.length > 0 || layers.length > 0 || workspacePkgs.length > 0) {
         const resolvedRel = ws.resolveModule(normPath, cleanSpec);
         const fallbackRel = resolvedRel === null && isRelative ? toPosixPath(posix.join(posix.dirname(normPath), cleanSpec)) : null;
         const targetPath = resolvedRel ?? fallbackRel;
+        if (layers.length > 0 && targetPath !== null) {
+          const violation = evaluateLayerViolation(normPath, targetPath, layers);
+          if (violation !== null) {
+            addDiagWithDedup(
+              seen,
+              diags,
+              'E522',
+              normPath,
+              span,
+              `Layer violation: "${normPath}" (${violation.rule.folders[violation.srcIdx]}) cannot import higher layer "${targetPath}" (${violation.rule.folders[violation.dstIdx]}).`,
+            );
+          }
+        }
+        if (workspace_packages !== undefined && workspacePkgs.length > 0) {
+          const isTestFile = inTestPatterns || TEST_FILENAME_RE.test(normPath);
+          const violation = evaluateWorkspacePackageViolation(normPath, cleanSpec, targetPath, isTestFile, workspace_packages, workspacePkgs);
+          if (violation !== null) {
+            const detail =
+              violation.reason === 'dev_dep_in_prod'
+                ? `"${violation.toPkg.pkgName}" is only in devDependencies`
+                : `"${violation.toPkg.pkgName}" is not declared in dependencies`;
+            addDiagWithDedup(
+              seen,
+              diags,
+              'E522',
+              normPath,
+              span,
+              `Workspace package boundary violation: "${violation.fromPkg.pkgName}" cannot import "${specifier}" (${detail}).`,
+            );
+          }
+        }
         for (const rule of activeForbidRules) {
           const pkgHit = rule.packages.some(pkg => matchesPackagePattern(cleanSpec, pkg));
           const targetHit = targetPath !== null && rule.targets.some(t => matchesOwnedPathPattern(targetPath, t));

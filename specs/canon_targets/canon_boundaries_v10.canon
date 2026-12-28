@@ -1,0 +1,48 @@
+canon 1.0
+
+fragment area canon_targets
+
+pub rule layer_import_allowed(src_idx: Int, dst_idx: Int, exempted: Bool) -> Bool
+  because "Ordered [boundaries].layers allows same-layer and upward imports (dst_idx <= src_idx) and rejects downward imports (dst_idx > src_idx) unless exempted with E522."
+  = exempted or dst_idx <= src_idx
+
+pub grid workspace_pkg_import_allowed(same_pkg: Bool, in_deps: Bool, is_test_file: Bool, in_dev_deps: Bool, exempted: Bool) -> Bool
+  because "Workspace package boundaries allow same-package imports, declared dependencies, devDependencies in test files, and exempted imports; undeclared cross-workspace imports fail with E522."
+{
+  | same_pkg | in_deps | is_test_file | in_dev_deps | exempted | => allowed |
+  | true     | _       | _            | _           | _        | => true    |
+  | false    | true    | _            | _           | _        | => true    |
+  | false    | false   | _            | _           | true     | => true    |
+  | false    | false   | true         | true        | false    | => true    |
+  | false    | false   | true         | false       | false    | => false   |
+  | false    | false   | false        | _           | false    | => false   |
+}
+
+pub grid auto_barrel_import_allowed(caller_inside_folder: Bool, imports_barrel_file: Bool, exempted: Bool) -> Bool
+  because "Auto-barrel boundaries require callers outside a barrel folder to import via its barrel file unless exempted; deep outsider imports fail with E517."
+{
+  | caller_inside_folder | imports_barrel_file | exempted | => allowed |
+  | true                 | _                   | _        | => true    |
+  | false                | true                | _        | => true    |
+  | false                | false               | true     | => true    |
+  | false                | false               | false    | => false   |
+}
+
+example "boundaries ergonomics decision rules"
+  because "Verify ordered layer, workspace package dependency, and auto-barrel allow/deny outcomes."
+{
+  expect layer_import_allowed(0, 0, false)
+  expect layer_import_allowed(2, 1, false)
+  expect not layer_import_allowed(1, 2, false)
+  expect layer_import_allowed(1, 2, true)
+  expect workspace_pkg_import_allowed(true, false, false, false, false)
+  expect workspace_pkg_import_allowed(false, true, false, false, false)
+  expect workspace_pkg_import_allowed(false, false, false, false, true)
+  expect workspace_pkg_import_allowed(false, false, true, true, false)
+  expect not workspace_pkg_import_allowed(false, false, true, false, false)
+  expect not workspace_pkg_import_allowed(false, false, false, true, false)
+  expect auto_barrel_import_allowed(true, false, false)
+  expect auto_barrel_import_allowed(false, true, false)
+  expect auto_barrel_import_allowed(false, false, true)
+  expect not auto_barrel_import_allowed(false, false, false)
+}
