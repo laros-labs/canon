@@ -327,6 +327,24 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
         });
         break;
 
+      case 'ExternFnDecl': {
+        const typeParams = extractTypeParams(area, decl.typeParams, `extern fn "${decl.name.name}"`, diags);
+        addCallable(decl.name.name, {
+          kind: 'binds_fn',
+          area: area.areaName,
+          name: decl.name.name,
+          isExternFn: true,
+          ...(decl.isPub === true ? { isPub: true } : {}),
+          ...(typeParams !== undefined ? { typeParams } : {}),
+          params: [],
+          returnType: { kind: 'error' },
+          purity: 'pure',
+          external: true,
+          span: decl.name.span,
+        });
+        break;
+      }
+
       case 'StateDecl':
       case 'AssumeDecl':
       case 'InvariantDecl':

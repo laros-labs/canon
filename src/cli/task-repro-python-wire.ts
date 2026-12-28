@@ -209,7 +209,7 @@ export function collectExampleSchemaTargets(irEx: IrExample, program: ProgramEnv
       }
     }
   };
-  for (const g of irEx.givens) if (g.kind !== 'create') addType(g.type);
+  for (const g of irEx.givens) if (g.kind !== 'create' && g.kind !== 'given_fn') addType(g.type);
   for (const st of irEx.stmts) {
     if (st.kind === 'let') addType(st.declaredType ?? st.type);
     else if (st.kind === 'step' && st.bind !== undefined) addType(st.bind.type);

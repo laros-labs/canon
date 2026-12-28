@@ -42,6 +42,8 @@ export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly na
       return { kind: 'entity', name: decl.name.name };
     case 'ConstDecl':
       return { kind: 'const', name: decl.name.name };
+    case 'ExternFnDecl':
+      return { kind: 'extern_fn', name: decl.name.name };
     case 'MixinDecl':
       return { kind: 'mixin', name: decl.name.name };
     case 'ViewDecl':

@@ -1,0 +1,359 @@
+/**
+ * Pure type-analysis helpers for Host Glue Slice B codegen:
+ * - Collects transitively referenced named `Enum`, `Record`, and `Union` types from extern signatures.
+ * - Detects `Decimal` and `Set` types in expressions for exact numeric/set-equality lowering.
+ * - Produces compact TS runtime equality shape descriptors for nested `Set` / `Decimal` values.
+ *
+ * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
+ */
+
+import type { Expr } from '../ast.ts';
+import type { AreaEnv, ProgramEnv } from '../env.ts';
+import type { SemType } from '../types.ts';
+import type { ContractSpecPlan } from './contracts.ts';
+
+export interface CollectedNamedTypes {
+  readonly enums: readonly Extract<SemType, { kind: 'enum' }>[];
+  readonly subsets: readonly Extract<SemType, { kind: 'subset' }>[];
+  readonly records: readonly Extract<SemType, { kind: 'record' }>[];
+  readonly unions: readonly Extract<SemType, { kind: 'union' }>[];
+}
+
+/** Collects all transitively referenced named types across `plans` (and optional `extraTypes`). */
+export function collectExternReferencedNamedTypes(
+  plans: readonly ContractSpecPlan[],
+  extraTypes: readonly SemType[] = [],
+): CollectedNamedTypes {
+  const enums = new Map<string, Extract<SemType, { kind: 'enum' }>>();
+  const subsets = new Map<string, Extract<SemType, { kind: 'subset' }>>();
+  const records = new Map<string, Extract<SemType, { kind: 'record' }>>();
+  const unions = new Map<string, Extract<SemType, { kind: 'union' }>>();
+  const seen = new Set<SemType>();
+
+  const walk = (t: SemType): void => {
+    if (seen.has(t)) return;
+    seen.add(t);
+    switch (t.kind) {
+      case 'enum':
+        if (!enums.has(t.name)) enums.set(t.name, t);
+        return;
+      case 'subset':
+        if (!subsets.has(t.name)) subsets.set(t.name, t);
+        return;
+      case 'record':
+        if (t.name !== undefined && !records.has(t.name)) records.set(t.name, t);
+        for (const ft of t.fields.values()) walk(ft);
+        return;
+      case 'union':
+        if (!unions.has(t.name)) unions.set(t.name, t);
+        for (const args of t.variants.values()) for (const a of args) walk(a);
+        if (t.namedVariants !== undefined) {
+          for (const fields of t.namedVariants.values()) for (const f of fields) walk(f.type);
+        }
+        return;
+      case 'option':
+      case 'list':
+      case 'set':
+        walk(t.elem);
+        return;
+      case 'map':
+        walk(t.key);
+        walk(t.value);
+        return;
+      case 'result':
+        walk(t.ok);
+        walk(t.err);
+        return;
+      case 'tuple':
+        for (const el of t.elems) walk(el);
+        return;
+      case 'refined_alias':
+        walk(t.base);
+        return;
+      default:
+        return;
+    }
+  };
+
+  for (const p of plans) {
+    for (const pr of p.params) walk(pr.type);
+    walk(p.returnType);
+  }
+  for (const t of extraTypes) walk(t);
+
+  return {
+    enums: [...enums.values()],
+    subsets: [...subsets.values()],
+    records: [...records.values()],
+    unions: [...unions.values()],
+  };
+}
+
+/** Unwraps `refined_alias` wrappers to expose the underlying structural `SemType`. */
+export function unwrapRefinedAlias(t: SemType): SemType {
+  let cur = t;
+  const seen = new Set<SemType>();
+  while (cur.kind === 'refined_alias' && !seen.has(cur)) {
+    seen.add(cur);
+    cur = cur.base;
+  }
+  return cur;
+}
+
+/** Resolves the best-effort `SemType` of a contract/rule expression inside `typeEnv`. */
+export function inferSimpleExprType(
+  expr: Expr,
+  typeEnv: ReadonlyMap<string, SemType> | undefined,
+  area?: AreaEnv,
+  program?: ProgramEnv,
+  selfType?: SemType,
+): SemType | undefined {
+  switch (expr.kind) {
+    case 'bool':
+      return { kind: 'bool' };
+    case 'int':
+      return { kind: 'int' };
+    case 'decimal':
+      return { kind: 'decimal', precision: 18, scale: 6 };
+    case 'string':
+      return { kind: 'string' };
+    case 'self':
+      return selfType;
+    case 'paren':
+      return inferSimpleExprType(expr.inner, typeEnv, area, program, selfType);
+    case 'ref': {
+      const segs = expr.name.segments;
+      const last = segs[segs.length - 1]?.name ?? '';
+      return typeEnv?.get(last);
+    }
+    case 'field': {
+      const targetT = inferSimpleExprType(expr.target, typeEnv, area, program, selfType);
+      if (targetT === undefined) return undefined;
+      const unwrapped = unwrapRefinedAlias(targetT);
+      return unwrapped.kind === 'record' ? unwrapped.fields.get(expr.field.name) : undefined;
+    }
+    case 'tuple_proj': {
+      const targetT = inferSimpleExprType(expr.target, typeEnv, area, program, selfType);
+      if (targetT === undefined) return undefined;
+      const unwrapped = unwrapRefinedAlias(targetT);
+      return unwrapped.kind === 'tuple' ? unwrapped.elems[expr.index] : undefined;
+    }
+    case 'unary':
+      return expr.op === 'not'
+        ? { kind: 'bool' }
+        : inferSimpleExprType(expr.operand, typeEnv, area, program, selfType);
+    case 'binary': {
+      if (
+        expr.op === 'and' ||
+        expr.op === 'or' ||
+        expr.op === 'implies' ||
+        expr.op === '==' ||
+        expr.op === '!=' ||
+        expr.op === '<' ||
+        expr.op === '<=' ||
+        expr.op === '>' ||
+        expr.op === '>='
+      ) {
+        return { kind: 'bool' };
+      }
+      const lt = inferSimpleExprType(expr.left, typeEnv, area, program, selfType);
+      const rt = inferSimpleExprType(expr.right, typeEnv, area, program, selfType);
+      if ((lt !== undefined && unwrapRefinedAlias(lt).kind === 'decimal') || (rt !== undefined && unwrapRefinedAlias(rt).kind === 'decimal')) {
+        return { kind: 'decimal', precision: 18, scale: 6 };
+      }
+      return lt ?? rt;
+    }
+    case 'builtin': {
+      if (expr.name === 'abs' || expr.name === 'min' || expr.name === 'max') {
+        const a0 = expr.args[0];
+        return a0 !== undefined ? inferSimpleExprType(a0, typeEnv, area, program, selfType) : undefined;
+      }
+      return undefined;
+    }
+    case 'call': {
+      if (expr.callee.kind !== 'ref' || area === undefined) return undefined;
+      const segs = expr.callee.name.segments;
+      const nm = segs[segs.length - 1]?.name ?? '';
+      if (segs.length > 1 && program !== undefined) {
+        const other = program.areas.get(segs[0]!.name);
+        const c = other?.callables.get(nm);
+        return c !== undefined && 'returnType' in c ? c.returnType : undefined;
+      }
+      const c = area.callables.get(nm) ?? area.importedCallables.get(nm);
+      if (c !== undefined && 'returnType' in c) return c.returnType;
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function isDecimalSemType(t: SemType | undefined): boolean {
+  return t !== undefined && unwrapRefinedAlias(t).kind === 'decimal';
+}
+
+export function typeNeedsTypedEq(t: SemType | undefined, seen = new Set<SemType>()): boolean {
+  if (t === undefined || seen.has(t)) return false;
+  seen.add(t);
+  const u = unwrapRefinedAlias(t);
+  switch (u.kind) {
+    case 'set':
+    case 'decimal':
+      return true;
+    case 'option':
+    case 'list':
+      return typeNeedsTypedEq(u.elem, seen);
+    case 'map':
+      return typeNeedsTypedEq(u.key, seen) || typeNeedsTypedEq(u.value, seen);
+    case 'result':
+      return typeNeedsTypedEq(u.ok, seen) || typeNeedsTypedEq(u.err, seen);
+    case 'tuple':
+      return u.elems.some(e => typeNeedsTypedEq(e, seen));
+    case 'record':
+      return [...u.fields.values()].some(ft => typeNeedsTypedEq(ft, seen));
+    default:
+      return false;
+  }
+}
+
+/** Emits a compact JS descriptor literal for `_canonEqTyped(a, b, desc)` (null when plain `_canonEq` suffices). */
+export function tsEqShapeLiteral(t: SemType | undefined, seen = new Set<SemType>()): string | null {
+  if (t === undefined || !typeNeedsTypedEq(t) || seen.has(t)) return null;
+  seen.add(t);
+  const u = unwrapRefinedAlias(t);
+  switch (u.kind) {
+    case 'set': {
+      const inner = tsEqShapeLiteral(u.elem, seen);
+      return inner !== null ? `{ k: "set", e: ${inner} }` : '"set"';
+    }
+    case 'decimal':
+      return '"dec"';
+    case 'option': {
+      const inner = tsEqShapeLiteral(u.elem, seen);
+      return inner !== null ? `{ k: "opt", e: ${inner} }` : null;
+    }
+    case 'list': {
+      const inner = tsEqShapeLiteral(u.elem, seen);
+      return inner !== null ? `{ k: "list", e: ${inner} }` : null;
+    }
+    case 'map': {
+      const ks = tsEqShapeLiteral(u.key, seen);
+      const vs = tsEqShapeLiteral(u.value, seen);
+      return `{ k: "map", ek: ${ks ?? 'null'}, ev: ${vs ?? 'null'} }`;
+    }
+    case 'result': {
+      const okS = tsEqShapeLiteral(u.ok, seen);
+      const errS = tsEqShapeLiteral(u.err, seen);
+      return `{ k: "res", ok: ${okS ?? 'null'}, err: ${errS ?? 'null'} }`;
+    }
+    case 'tuple':
+      return `{ k: "tup", es: [${u.elems.map(el => tsEqShapeLiteral(el, seen) ?? 'null').join(', ')}] }`;
+    case 'record': {
+      const entries = [...u.fields.entries()].map(([k, v]) => `${JSON.stringify(k)}: ${tsEqShapeLiteral(v, seen) ?? 'null'}`);
+      return `{ k: "rec", fs: { ${entries.join(', ')} } }`;
+    }
+    default:
+      return null;
+  }
+}
+
+/** Shared helper returning the compact TS `Decimal` + `Set` runtime block (included when needed). */
+export function buildTsDecimalAndSetHelpers(): readonly string[] {
+  return [
+    'function _decParse(s: string): { m: bigint; s: number } {',
+    '  const t = s.trim();',
+    '  const neg = t.startsWith("-");',
+    '  const u = (neg || t.startsWith("+")) ? t.slice(1) : t;',
+    '  const dot = u.indexOf(".");',
+    '  const intPart = dot === -1 ? u : u.slice(0, dot);',
+    '  const fracPart = dot === -1 ? "" : u.slice(dot + 1);',
+    '  const digits = (intPart + fracPart) || "0";',
+    '  const m = BigInt(digits);',
+    '  return { m: neg ? -m : m, s: fracPart.length };',
+    '}',
+    'function _decFmt(m: bigint, s: number): string {',
+    '  const neg = m < 0n;',
+    '  const abs = neg ? -m : m;',
+    '  const raw = abs.toString().padStart(s + 1, "0");',
+    '  const out = s === 0 ? raw : `${raw.slice(0, raw.length - s)}.${raw.slice(raw.length - s)}`;',
+    '  return neg && abs !== 0n ? `-${out}` : out;',
+    '}',
+    'function _decAlign(a: string, b: string): [bigint, bigint, number] {',
+    '  const pa = _decParse(a); const pb = _decParse(b);',
+    '  const s = Math.max(pa.s, pb.s);',
+    '  return [pa.m * (10n ** BigInt(s - pa.s)), pb.m * (10n ** BigInt(s - pb.s)), s];',
+    '}',
+    'function _decCmp(a: string, b: string): number { const [x, y] = _decAlign(a, b); return x < y ? -1 : x > y ? 1 : 0; }',
+    'function _decAdd(a: string, b: string): string { const [x, y, s] = _decAlign(a, b); return _decFmt(x + y, s); }',
+    'function _decSub(a: string, b: string): string { const [x, y, s] = _decAlign(a, b); return _decFmt(x - y, s); }',
+    'function _decMul(a: string, b: string): string { const pa = _decParse(a); const pb = _decParse(b); return _decFmt(pa.m * pb.m, pa.s + pb.s); }',
+    'function _decDiv(a: string, b: string): string { const pa = _decParse(a); const pb = _decParse(b); const s = Math.max(pa.s, pb.s, 6); const num = pa.m * (10n ** BigInt(pb.s + s)); return _decFmt(num / pb.m, s); }',
+    'function _canonSetEq(a: unknown, b: unknown, elemShape: unknown = null): boolean {',
+    '  if (a instanceof Set && b instanceof Set) return _canonEq(a, b);',
+    '  if (!Array.isArray(a) || !Array.isArray(b)) return false;',
+    '  const eq = (x: unknown, y: unknown) => elemShape === null ? _canonEq(x, y) : _canonEqTyped(x, y, elemShape);',
+    '  const ua = a.filter((v, i) => a.findIndex(w => eq(v, w)) === i);',
+    '  const ub = b.filter((v, i) => b.findIndex(w => eq(v, w)) === i);',
+    '  return ua.length === ub.length && ua.every(x => ub.some(y => eq(x, y)));',
+    '}',
+    'function _canonEqTyped(a: unknown, b: unknown, shape: unknown): boolean {',
+    '  if (shape === null || shape === undefined) return _canonEq(a, b);',
+    '  if (shape === "set") return _canonSetEq(a, b, null);',
+    '  if (shape === "dec") return typeof a === "string" && typeof b === "string" && _decCmp(a, b) === 0;',
+    '  if (typeof shape === "object") {',
+    '    const sh = shape as Record<string, unknown>;',
+    '    if (sh.k === "set") return _canonSetEq(a, b, sh.e ?? null);',
+    '    if (sh.k === "opt") return a === null && b === null ? true : a !== null && b !== null && _canonEqTyped(a, b, sh.e);',
+    '    if (sh.k === "list") return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => _canonEqTyped(v, b[i], sh.e));',
+    '    if (sh.k === "tup") { const es = sh.es as unknown[]; return Array.isArray(a) && Array.isArray(b) && a.length === b.length && es.every((e, i) => _canonEqTyped(a[i], b[i], e)); }',
+    '    if (sh.k === "rec") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const fs = sh.fs as Record<string, unknown>; const ks = Object.keys(fs); return ks.every(k => _canonEqTyped((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], fs[k])); }',
+    '    if (sh.k === "res") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const ra = a as { ok: boolean; value?: unknown; error?: unknown }; const rb = b as { ok: boolean; value?: unknown; error?: unknown }; return ra.ok === rb.ok && (ra.ok ? _canonEqTyped(ra.value, rb.value, sh.ok) : _canonEqTyped(ra.error, rb.error, sh.err)); }',
+    '    if (sh.k === "map") { if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false; const be = [...b.entries()]; return [...a.entries()].every(([ka, va]) => be.some(([kb, vb]) => _canonEqTyped(ka, kb, sh.ek) && _canonEqTyped(va, vb, sh.ev))); }',
+    '  }',
+    '  return _canonEq(a, b);',
+    '}',
+  ];
+}
+
+/** Shared helper returning the compact Rust `Decimal` (exact `i128` scaled) runtime block. */
+export function buildRsDecimalHelpers(): readonly string[] {
+  return [
+    '#[allow(dead_code)]',
+    'fn _canon_dec_parse(s: &str) -> (i128, u32) {',
+    '    let t = s.trim();',
+    '    let (neg, u) = if let Some(r) = t.strip_prefix(\'-\') { (true, r) } else if let Some(r) = t.strip_prefix(\'+\') { (false, r) } else { (false, t) };',
+    '    let (ip, fp) = match u.split_once(\'.\') { Some((a, b)) => (a, b), None => (u, "") };',
+    '    let mut digits = String::with_capacity(ip.len() + fp.len());',
+    '    digits.push_str(ip);',
+    '    digits.push_str(fp);',
+    '    let m = if digits.is_empty() { 0i128 } else { digits.parse::<i128>().unwrap_or(0) };',
+    '    (if neg { -m } else { m }, fp.len() as u32)',
+    '}',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_fmt(m: i128, s: u32) -> String {',
+    '    let neg = m < 0;',
+    '    let mut raw = m.unsigned_abs().to_string();',
+    '    let su = s as usize;',
+    '    while raw.len() <= su { raw.insert(0, \'0\'); }',
+    '    let out = if su == 0 { raw } else { let split = raw.len() - su; format!("{}.{}", &raw[..split], &raw[split..]) };',
+    '    if neg && m != 0 { format!("-{}", out) } else { out }',
+    '}',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_align(a: &str, b: &str) -> (i128, i128, u32) {',
+    '    let (am, as_) = _canon_dec_parse(a);',
+    '    let (bm, bs) = _canon_dec_parse(b);',
+    '    let s = as_.max(bs);',
+    '    (am * 10i128.pow(s - as_), bm * 10i128.pow(s - bs), s)',
+    '}',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_cmp(a: &str, b: &str) -> std::cmp::Ordering { let (x, y, _) = _canon_dec_align(a, b); x.cmp(&y) }',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_add(a: &str, b: &str) -> String { let (x, y, s) = _canon_dec_align(a, b); _canon_dec_fmt(x + y, s) }',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_sub(a: &str, b: &str) -> String { let (x, y, s) = _canon_dec_align(a, b); _canon_dec_fmt(x - y, s) }',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_mul(a: &str, b: &str) -> String { let (am, as_) = _canon_dec_parse(a); let (bm, bs) = _canon_dec_parse(b); _canon_dec_fmt(am * bm, as_ + bs) }',
+    '#[allow(dead_code)]',
+    'fn _canon_dec_div(a: &str, b: &str) -> String { let (am, as_) = _canon_dec_parse(a); let (bm, bs) = _canon_dec_parse(b); let s = as_.max(bs).max(6); _canon_dec_fmt((am * 10i128.pow(bs + s)) / bm, s) }',
+  ];
+}

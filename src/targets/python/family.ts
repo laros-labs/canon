@@ -14,6 +14,9 @@ import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/o
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { TargetFeature } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
+import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
+import { emitPythonExternsModule } from './codegen/glue-externs.ts';
 import { generatePythonAdapterProgram } from './adapter-emitter.ts';
 import { generatePythonAppCode } from './app-emitter.ts';
 import { pyModuleName } from './codegen/context.ts';
@@ -235,6 +238,20 @@ function emitPythonFamilyFeatures(
         files.push(...generatePythonAdapterProgram(featureProgram, adapterOpts));
         break;
       }
+    }
+  }
+  const appAreas = areasByFeature.get('app');
+  if (appAreas !== undefined && appAreas.size > 0) {
+    for (const area of program.areaOrder) {
+      if (isExternalArea(area) || !appAreas.has(area.areaName)) continue;
+      const plans = [...getAreaExternPlans(area).values()];
+      if (plans.length === 0) continue;
+      const dir = opts.areas?.[area.areaName] ?? opts.out_dir ?? defaultDir;
+      const baseMod = pyModuleName(area.areaName).replace(/_oracle_gen$/, '');
+      files.push({
+        path: joinDir(dir, `${baseMod}_externs_canon.py`),
+        content: emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
+      });
     }
   }
   return files;

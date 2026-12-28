@@ -7,12 +7,15 @@ import {
   formatCoverageReportHuman,
   formatDiagnosticsJson,
   isExternalArea,
+  makeDiagnostic,
   resolveWorkspaceTargets,
   serializeCoverageJson,
   type Diagnostic,
   type ObligationOutcome,
   type WitnessFileInput,
 } from '../core/index.ts';
+import { getAreaRequiredExterns } from '../core/checker/extern-check.ts';
+import { checkLiveExternBindings, computeExternProvenance } from '../core/glue/extern-plan.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
@@ -31,7 +34,13 @@ import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { executeRustAreasTestRun } from './test-rust.ts';
 import { loadAndSelectTestSpecs } from './test-selection.ts';
-import { collectWitnessFiles, validateLoadedWitnesses } from './witness-loader.ts';
+import {
+  collectWitnessFiles,
+  extractValidatedRecordedFixtures,
+  validateLoadedWitnesses,
+  validateWitnessExternProvenanceEntries,
+  type WitnessExternEntry,
+} from './witness-loader.ts';
 import { isPythonTargetId, isRustTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
@@ -74,6 +83,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     seed: { type: 'string' },
     concurrency: { type: 'boolean' },
     'replay-witnesses': { type: 'string' },
+    'replay-mode': { type: 'string' },
     'coverage-report': { type: 'boolean' },
     'witness-cache': { type: 'string' },
     'no-witness-cache': { type: 'boolean' },
@@ -163,7 +173,22 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   }
 
   let witnesses: readonly WitnessFileInput[] = [];
+  let witnessExternEntries: readonly WitnessExternEntry[] = [];
+  let simulatedWitnessReplay = false;
   let replayWitnessDir: string | undefined;
+  const rawReplayMode = typeof parsed.values['replay-mode'] === 'string' ? parsed.values['replay-mode'].trim().toLowerCase() : undefined;
+  const replayMode =
+    rawReplayMode === undefined || rawReplayMode === 'exact_live'
+      ? 'replay_exact_live'
+      : rawReplayMode === 'cross_target' || rawReplayMode === 'semantic_compat'
+        ? 'replay_cross_target'
+        : rawReplayMode === 'recorded_response'
+          ? 'replay_recorded_response'
+          : null;
+  if (replayMode === null) {
+    console.error(formatCliUsageError('test', `"--replay-mode" must be exact_live, cross_target, or recorded_response (got "${rawReplayMode}")`));
+    return 2;
+  }
   if (typeof parsed.values['replay-witnesses'] === 'string') {
     const witnessDir = resolve(cwd, parsed.values['replay-witnesses']);
     replayWitnessDir = witnessDir;
@@ -173,6 +198,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
       return 2;
     }
     witnesses = loadedWitnesses.witnesses;
+    witnessExternEntries = loadedWitnesses.externEntries ?? [];
   }
 
   const usedExplicitFiles = parsed.positionals.length > 0;
@@ -248,6 +274,43 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     allDiags.push(d);
   }
 
+  // #3: Compute reachable externs from tested area(s) via the real transitive call graph (including cross-area deps).
+  const reachableByOwnerArea = new Map<string, Set<string>>();
+  for (const areaName of localActiveAreaNames) {
+    const areaEnv = checkRes.program.areas.get(areaName);
+    if (areaEnv === undefined) continue;
+    for (const keys of getAreaRequiredExterns(areaEnv).values()) {
+      for (const qual of keys) {
+        const sep = qual.indexOf('::');
+        if (sep === -1) continue;
+        const ownerArea = qual.slice(0, sep);
+        const fnName = qual.slice(sep + 2);
+        let set = reachableByOwnerArea.get(ownerArea);
+        if (set === undefined) {
+          set = new Set<string>();
+          reachableByOwnerArea.set(ownerArea, set);
+        }
+        set.add(fnName);
+      }
+    }
+  }
+  for (const [ownerArea, fnSet] of reachableByOwnerArea) {
+    const areaEnv = checkRes.program.areas.get(ownerArea);
+    if (areaEnv === undefined || fnSet.size === 0) continue;
+    const reachable = [...fnSet];
+    for (const targetId of activeTargets) {
+      allDiags.push(
+        ...checkLiveExternBindings({
+          area: areaEnv,
+          targetId,
+          targetActive: true,
+          isDraft: draft,
+          reachableExternNames: reachable,
+        }),
+      );
+    }
+  }
+
   if (allDiags.some(d => d.severity === 'error')) {
     const outDiags = allDiags.filter(shouldEmitTestDiag);
     if (json) console.log(formatDiagnosticsJson(outDiags));
@@ -258,6 +321,68 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   if (replayWitnessDir !== undefined) {
     const knownAreas = new Set<string>([...checkRes.program.areas.keys(), ...sel.allKnownAreaNames]);
     const witnessAreaDiags = validateLoadedWitnesses(witnesses, knownAreas, activeAreaNames, replayWitnessDir);
+    if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && witnessExternEntries.length < witnesses.length) {
+      witnessAreaDiags.push(
+        makeDiagnostic(
+          'E506',
+          replayWitnessDir,
+          { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
+          'Recorded-response replay requires externProvenance and validated fixture entries on every witness when extern fn(s) are reachable.',
+        ),
+      );
+    }
+    if (witnessExternEntries.length > 0) {
+      const currentProvenance = computeExternProvenance({
+        program: checkRes.program,
+        activeAreas: localActiveAreaNames,
+        targetId: activeTargets[0] ?? 'typescript',
+        specVersion: cfgRes.config.project.spec_version ?? '1.0',
+        ...(cfgRes.config.codec !== undefined ? { codecTag: JSON.stringify(cfgRes.config.codec) } : {}),
+        ...(process.env.CANON_EXTERN_PROVIDER_ID !== undefined
+          ? { explicitProviderId: process.env.CANON_EXTERN_PROVIDER_ID }
+          : {}),
+      });
+      const provRes = validateWitnessExternProvenanceEntries(witnessExternEntries, {
+        mode: replayMode,
+        currentProvenance,
+      });
+      witnessAreaDiags.push(...provRes.diags);
+      if (provRes.simulated) simulatedWitnessReplay = true;
+      if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && provRes.diags.length === 0) {
+        const fixtureMap = extractValidatedRecordedFixtures(witnessExternEntries);
+        if (fixtureMap.size === 0) {
+          witnessAreaDiags.push(
+            makeDiagnostic(
+              'E506',
+              replayWitnessDir,
+              { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
+              'Recorded-response replay extracted zero validated fixture entries (failing closed).',
+            ),
+          );
+        } else {
+          // Verify every reachable extern fn has at least one validated fixture key (qualified or bare).
+          for (const [ownerArea, fnNames] of reachableByOwnerArea) {
+            for (const fnName of fnNames) {
+              const qual = `${ownerArea}::${fnName}`;
+              const matched = [...fixtureMap.keys()].some(
+                k => k === qual || k === fnName || k.startsWith(`${qual}(`) || k.startsWith(`${fnName}(`),
+              );
+              if (!matched) {
+                witnessAreaDiags.push(
+                  makeDiagnostic(
+                    'E506',
+                    replayWitnessDir,
+                    { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
+                    `Recorded-response replay missing validated fixture entry for reachable extern fn "${qual}" (failing closed).`,
+                    { area: ownerArea },
+                  ),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
     if (witnessAreaDiags.length > 0) {
       allDiags.push(...witnessAreaDiags);
       const outDiags = allDiags.filter(shouldEmitTestDiag);
@@ -418,7 +543,8 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
       const concNote = concurrency
         ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
         : '';
-      console.log(`canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote} ok`);
+      const simNote = simulatedWitnessReplay ? ' (simulated — not a live pass)' : '';
+      console.log(`canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote}${simNote} ${simulatedWitnessReplay ? 'simulated' : 'ok'}`);
     }
     if (covOutcome === 'emit_human_report' && coverageReport !== undefined) {
       console.log(formatCoverageReportHuman(coverageReport));

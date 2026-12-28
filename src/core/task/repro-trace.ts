@@ -210,7 +210,7 @@ export function buildCanonicalTraceFromExample(
       pool.live.set(res.instance.id, res.instance.fields);
       pool.nextId = res.instance.id + 1;
       env.set(g.name, { kind: 'handle', entityKind: res.instance.entityKind, id: res.instance.id });
-    } else {
+    } else if (g.kind !== 'given_fn') {
       try {
         env.set(g.name, evalIrExpr(g.value, env, irArea, area, program, undefined, 0, hooks));
       } catch (err) {

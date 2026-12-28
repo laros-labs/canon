@@ -108,6 +108,9 @@ export type CallableEntry =
       readonly kind: 'binds_fn';
       readonly area: string;
       readonly name: string;
+      readonly isExternFn?: boolean;
+      readonly isPub?: boolean;
+      readonly typeParams?: readonly string[];
       params: readonly ParamInfo[];
       returnType: SemType;
       readonly purity: 'pure';

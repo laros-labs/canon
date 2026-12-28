@@ -101,6 +101,7 @@ function collectFocusContext(
     const irEx = ir.examples.find(e => e.name === entry.exampleName);
     if (irEx === undefined) continue;
     for (const g of irEx.givens) {
+      if (g.kind === 'given_fn') continue;
       if (g.kind === 'create') {
         explicitRefs.add(`${g.entityArea}::${g.entityName}`);
         collectDomainTypeKeys(g.entityType, focusKeys, focusNames);

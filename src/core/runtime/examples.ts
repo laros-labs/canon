@@ -6,6 +6,7 @@ import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExample } from '../ir/types.ts';
 import { evaluateRuntimeAssumes } from './assumes.ts';
 import { exampleUsesExternalBindsFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn } from './example-external.ts';
+import { buildExampleOfflineExternDispatcher, OfflineStubDiagError } from '../glue/offline-stub-eval.ts';
 import { applyExampleGivens } from './example-given.ts';
 import { advanceExampleTemporalMemory, checkInitialExampleLaws, checkStepExampleLaws, initExampleTemporalMemory } from './example-laws.ts';
 import { validateImportedRuntimeStates } from './imported-seed.ts';
@@ -83,12 +84,13 @@ export function verifySingleExample(
   initialState?: RuntimeState,
   options?: VerifyExampleOptions,
 ): SingleExampleTraceResult {
-  const callExt = options?.callExternalFn;
+  const exFile = fileForSpan(area, ex.span);
+  const callExt =
+    options?.callExternalFn ?? buildExampleOfflineExternDispatcher(ex, exFile, irArea, area, program, diags);
   if (callExt === undefined && exampleUsesExternalBindsFn(ex, irArea, program)) {
     warnSkippedExample(diags, area, ex);
     return { ok: false, skippedW411: true, hasCustomSetup: false, executedActions: [], reachableStates: [] };
   }
-  const exFile = fileForSpan(area, ex.span);
   const diagsBefore = diags.length;
   const init = initialState === undefined ? createRuntimeInitialState(area, program) : { state: initialState };
   if ('error' in init) {
@@ -107,6 +109,9 @@ export function verifySingleExample(
     rStates: readonly RuntimeState[] = [],
     vStates: readonly RuntimeState[] = [],
   ): SingleExampleTraceResult => {
+    if (err instanceof OfflineStubDiagError) {
+      return { ok: false, skippedW411: false, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [] };
+    }
     if (isExternalCallAbort(err)) {
       warnSkippedExample(diags, area, ex);
       return { ok: false, skippedW411: true, hasCustomSetup, executedActions: [], reachableStates: [], validStates: [] };

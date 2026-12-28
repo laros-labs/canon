@@ -15,7 +15,7 @@ import {
 } from './formatter/type_decls.ts';
 import { compareCodePoints } from './tokens.ts';
 
-import { formatExpr, formatTypeExpr } from './formatter/expr.ts';
+import { formatExpr, formatParams, formatTypeExpr } from './formatter/expr.ts';
 export { formatExpr };
 
 function formatDeclBody(decl: Decl, cc: CommentCursor): string {
@@ -34,6 +34,16 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
       return formatEntityDecl(decl, cc);
     case 'ConstDecl':
       return `const ${decl.name.name}: ${formatTypeExpr(decl.type)}${decl.because !== undefined ? ` because ${JSON.stringify(decl.because.value)}` : ''} = ${formatExpr(decl.value)}`;
+    case 'ExternFnDecl': {
+      const tp = decl.typeParams !== undefined && decl.typeParams.length > 0 ? `<${decl.typeParams.map(t => t.name).join(', ')}>` : '';
+      const head = `extern fn ${decl.name.name}${tp}(${formatParams(decl.params)}) -> ${formatTypeExpr(decl.returnType)}`;
+      const contractLines = formatContractClauses(decl.contracts, '  ', cc);
+      const decSuffix =
+        decl.decisions !== undefined && decl.decisions.length > 0
+          ? ` [${decl.decisions.map(d => JSON.stringify(d.value)).join(', ')}]`
+          : '';
+      return [head, ...contractLines, `  because ${JSON.stringify(decl.because.value)}${decSuffix}`].join('\n');
+    }
     case 'MixinDecl': {
       const mixLines = (decl.mixins ?? []).map(m => `  ...${formatTypeExpr(m.target)}`);
       const fLines = decl.fields.map(
@@ -87,6 +97,20 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
 function formatDecl(decl: Decl, cc: CommentCursor): string {
   const body = formatDeclBody(decl, cc);
   return 'isPub' in decl && decl.isPub === true ? `pub ${body}` : body;
+}
+
+export function formatContractClauses(
+  clauses: readonly Extract<Decl, { kind: 'ExternFnDecl' }>['contracts'][number][],
+  indent: string,
+  cc?: CommentCursor,
+): readonly string[] {
+  return clauses.map(cl => {
+    if (cl.kind === 'requires') {
+      return `${indent}requires ${formatExpr(cl.expr, indent, cc)}`;
+    }
+    const binderPrefix = cl.binder !== undefined ? `${cl.binder.name} => ` : '';
+    return `${indent}ensures ${binderPrefix}${formatExpr(cl.expr, indent, cc)}`;
+  });
 }
 
 export function formatDeclWithoutComments(decl: Decl): string {

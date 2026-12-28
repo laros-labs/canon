@@ -15,6 +15,9 @@ import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/o
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
+import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
+import { emitRustExternsModule } from './codegen/glue-externs.ts';
 import { generateRustAdapterProgram } from './adapter-emitter.ts';
 import { generateRustAppFiles } from './app-emitter.ts';
 import { planRsFeatureEmission } from './canon_rust.rules.canon.ts';
@@ -274,6 +277,18 @@ export function compileRustFamily(
     pushUnique({
       path: joinDir(resolved.outDir, '_runtime.canon.rs'),
       content: generateRustRuntimeFile(allRuntimeHelpers, skipShake),
+    });
+  }
+
+  for (const area of areasByFeature.get('app') ?? []) {
+    if (isExternalArea(area)) continue;
+    const plans = [...getAreaExternPlans(area).values()];
+    if (plans.length === 0) continue;
+    const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
+    const stem = rsAreaFileStem(area.areaName);
+    pushUnique({
+      path: joinDir(dir, `${stem}.externs.canon.rs`),
+      content: emitRustExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
     });
   }
 

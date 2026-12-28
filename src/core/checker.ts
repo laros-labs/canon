@@ -4,6 +4,7 @@ import { checkActionDecl, checkEffectDeclWithBody } from './checker/actions.ts';
 import { checkAreaAlloySubset } from './checker/alloy-subset.ts';
 import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
 import { checkAreaConsts } from './checker/const-eval.ts';
+import { checkAreaExterns } from './checker/extern-check.ts';
 import { checkAreaViews } from './checker/views-check.ts';
 import {
   checkAssumeDecl,
@@ -90,6 +91,9 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     }
     for (const area of program.areaOrder) {
       checkAreaViews(area, program, (te, ds) => resolveTypeExpr(area, program, te, ds), diags);
+    }
+    for (const area of program.areaOrder) {
+      checkAreaExterns(area, program, diags);
     }
     // Pass 2: check all other declarations across every area.
     for (const area of program.areaOrder) {
@@ -199,6 +203,7 @@ function checkDecl(decl: Decl, area: AreaEnv, program: ProgramEnv, diags: Diagno
     case 'ConstDecl':
     case 'MixinDecl':
     case 'ViewDecl':
+    case 'ExternFnDecl':
       break;
     case 'StateDecl':
       checkStateDecl(decl, area, program, diags, onMatchExpr);

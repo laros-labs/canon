@@ -127,6 +127,7 @@ export type Decl =
   | MixinDecl
   | ViewDecl
   | ConstDecl
+  | ExternFnDecl
   | TypeDecl
   | AtomDecl
   | EntityDecl
@@ -142,6 +143,27 @@ export type Decl =
   | LawDecl
   | SweepDecl
   | ExampleDecl;
+
+export interface ContractClause {
+  readonly kind: 'requires' | 'ensures';
+  readonly binder?: IdentNode;
+  readonly expr: Expr;
+  readonly span: Span;
+}
+
+export interface ExternFnDecl {
+  readonly kind: 'ExternFnDecl';
+  readonly isPub?: boolean;
+  readonly name: IdentNode;
+  readonly typeParams?: readonly IdentNode[];
+  readonly params: readonly Param[];
+  readonly returnType: TypeExpr;
+  readonly contracts: readonly ContractClause[];
+  readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
+  readonly span: Span;
+}
 
 export interface ConstDecl {
   readonly kind: 'ConstDecl';

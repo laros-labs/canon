@@ -135,6 +135,34 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
       });
       vars.set(g.name.name, t);
       givens.push({ kind: 'typed', name: g.name.name, type: t, ...(fields !== undefined ? { fields } : {}), span: g.span });
+    } else if (g.kind === 'given_fn') {
+      const segs = g.target.segments;
+      const targetArea = segs.length >= 2 ? segs[0]!.name : area.areaName;
+      const fnName = segs[segs.length - 1]!.name;
+      const target = segs.map(s => s.name).join('::');
+      const formatTypeArg = (t: import('../ast.ts').TypeExpr): string => {
+        if (t.kind === 'named') {
+          const base = t.ref.name.name;
+          return t.typeArgs.length > 0 ? `${base}<${t.typeArgs.map(formatTypeArg).join(',')}>` : base;
+        }
+        if (t.kind === 'tuple') return `(${t.elems.map(formatTypeArg).join(',')})`;
+        if (t.kind === 'inline_record') return `{${t.fields.map(f => `${f.name.name}:${formatTypeArg(f.type)}`).join(',')}}`;
+        return t.kind;
+      };
+      const typeArgs = (g.typeArgs ?? []).map(formatTypeArg);
+      const extEntry = program.areas.get(targetArea)?.callables.get(fnName);
+      const paramHints = extEntry !== undefined ? extEntry.params.map(p => p.type) : [];
+      const retHint = extEntry !== undefined && 'returnType' in extEntry ? extEntry.returnType : undefined;
+      givens.push({
+        kind: 'given_fn',
+        target,
+        targetArea,
+        fnName,
+        typeArgs,
+        args: g.args.map((a, i) => lowerExpr(a, gCtx, paramHints[i])),
+        value: lowerExpr(g.value, gCtx, retHint),
+        span: g.span,
+      });
     } else if (g.kind === 'state') {
       const targetArea = g.area !== undefined ? program.areas.get(g.area.name) : area;
       const sf = targetArea?.stateFields.get(g.field.name);

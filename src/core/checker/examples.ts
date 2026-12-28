@@ -73,6 +73,8 @@ export function checkExampleDecl(
         }
       }
       bindLocal(ctx, g.name, rawT, 'Given binding');
+    } else if (g.kind === 'given_fn') {
+      continue;
     } else if (g.value.kind === 'CreateExpr') {
       if (g.value.when !== undefined) {
         diag(ctx, 'E205', g.value.when.span, `"given create" cannot use a "when" clause; seed concrete instances directly.`);

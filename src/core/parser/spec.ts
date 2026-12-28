@@ -14,6 +14,7 @@ import {
   parseStateDecl,
   parseTypeDecl,
 } from './decls-types.ts';
+import { parseExternFnDecl } from './decls-extern.ts';
 import { parseConstDecl, parseMixinDecl, parseViewDecl } from './decls-v010.ts';
 import { parseAreaHeader, parseUseDecl, parseVersionHeader } from './header.ts';
 import type { ParserCursor } from './state.ts';
@@ -144,6 +145,9 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
   }
   if (tok.kind === 'ident' && tok.text === 'view') {
     return parseViewDecl(p);
+  }
+  if (tok.kind === 'ident' && tok.text === 'extern' && p.atKw('fn', 1)) {
+    return parseExternFnDecl(p);
   }
   if (tok.kind !== 'kw') {
     p.errorAt('E101', tok.span, `Expected top-level declaration, got ${p.describeToken(tok)}.`);

@@ -23,6 +23,7 @@ import type {
   IrQuery,
   IrRule,
 } from '../ir/types.ts';
+import type { ExternProvenance } from '../glue/extern-plan.ts';
 import type { SemType } from '../types.ts';
 import { type CanonicalTrace } from './witness-replay.ts';
 
@@ -51,6 +52,7 @@ export interface CoverageWitnessFile {
   readonly guardStepIndex?: number;
   readonly minimalityVerified?: boolean;
   readonly inputsFingerprint?: string;
+  readonly externProvenance?: ExternProvenance;
 }
 
 interface FingerprintContext {
