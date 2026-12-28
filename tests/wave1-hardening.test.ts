@@ -63,7 +63,7 @@ function runStrictTsc(paths: readonly string[]): void {
 
 describe('Unit 6A — assume enforcement, world solver & atom-in-atom', () => {
   test('atom-in-atom two-pass initialization works when Outer precedes Inner', async () => {
-    const res = checkSrc(`canon 0.8
+    const res = checkSrc(`canon 1.0
 area atom_ref
 state { ready: Bool = true }
 atom Outer bound 2 {
@@ -98,7 +98,7 @@ rule outer_flag(o: Outer) -> Bool because "Reads nested atom field." = state.rea
   }, 30_000);
 
   test('TS oracle $checkAssumes, $solveInitialAtomWorld, and arbValidWorld satisfy non-default assumes and reject unsat assumes', async () => {
-    const satSpec = checkSrc(`canon 0.8
+    const satSpec = checkSrc(`canon 1.0
 area world_sat
 atom Slot bound 3 {
   code: Int
@@ -112,7 +112,7 @@ assume distinct_positive because "Every slot must have a positive unique code an
     expect(satSpec.diagnostics).toEqual([]);
     const satCode = generateOracleCode(satSpec.program.areas.get('world_sat')!, satSpec.program);
 
-    const unsatSpec = checkSrc(`canon 0.8
+    const unsatSpec = checkSrc(`canon 1.0
 area world_unsat
 state { ok: Bool = true }
 atom Slot bound 2 {
@@ -161,7 +161,7 @@ assume impossible because "Cannot be satisfied." {
 
   test('runtime example checks local and imported atom assumes (E401 on violation)', () => {
     const coreAst = parse(
-      `canon 0.8
+      `canon 1.0
 area core_atoms
 atom Key bound 2 {
   val: Int
@@ -173,7 +173,7 @@ assume positive_keys because "Keys must be positive." {
       'core_atoms.canon',
     ).ast!;
     const appBadAst = parse(
-      `canon 0.8
+      `canon 1.0
 area app_bad
 use core_atoms::Key
 example "violates imported assume" because "Negative key violates core assume." {
@@ -184,7 +184,7 @@ example "violates imported assume" because "Negative key violates core assume." 
       'app_bad.canon',
     ).ast!;
     const appGoodAst = parse(
-      `canon 0.8
+      `canon 1.0
 area app_good
 use core_atoms::Key
 example "satisfies imported assume" because "Default solved world has positive keys." {
@@ -211,7 +211,7 @@ example "satisfies imported assume" because "Default solved world has positive k
 
 describe('Unit 6B — example invariants/laws, pure/any codegen, permutations & BFS', () => {
   test('examples enforce invariants, [reachable] temporal state laws, and step laws (E401)', () => {
-    const badInit = checkSrc(`canon 0.8
+    const badInit = checkSrc(`canon 1.0
 area ex_init
 state { count: Int = -1 }
 invariant non_neg because "Count must stay non-negative." { state.count >= 0 }
@@ -221,7 +221,7 @@ example "bad initial state" because "Fails invariant at S0." {
 `);
     expect(badInit.diagnostics.some(d => d.code === 'E401' && d.message.includes('non_neg'))).toBe(true);
 
-    const badStepInv = checkSrc(`canon 0.8
+    const badStepInv = checkSrc(`canon 1.0
 area ex_step_inv
 state { count: Int = 1 }
 invariant non_neg because "Count must stay non-negative." { state.count >= 0 }
@@ -235,7 +235,7 @@ example "violates invariant on step" because "Step violates non_neg." {
 `);
     expect(badStepInv.diagnostics.some(d => d.code === 'E401' && d.message.includes('non_neg'))).toBe(true);
 
-    const badStepLaw = checkSrc(`canon 0.8
+    const badStepLaw = checkSrc(`canon 1.0
 area ex_step_law
 state { count: Int = 0, locked: Bool = false }
 action inc() because "Increments count." {
@@ -252,7 +252,7 @@ example "violates step law" because "inc adds 2 instead of 1." {
 `);
     expect(badStepLaw.diagnostics.some(d => d.code === 'E401' && d.message.includes('step_by_one'))).toBe(true);
 
-    const temporalSpec = checkSrc(`canon 0.8
+    const temporalSpec = checkSrc(`canon 1.0
 area ex_temporal
 state { ok: Bool = false }
 action flip(v: Bool) because "Sets ok." {
@@ -269,7 +269,7 @@ example "violates once law" because "Turning ok false after true violates sticky
 `);
     expect(temporalSpec.diagnostics.some(d => d.code === 'E401' && d.message.includes('sticky_ok'))).toBe(true);
 
-    const goodSpec = checkSrc(`canon 0.8
+    const goodSpec = checkSrc(`canon 1.0
 area ex_good
 state { count: Int = 0 }
 invariant non_neg because "Non-negative count." { state.count >= 0 }
@@ -296,7 +296,7 @@ example "valid trace" because "Satisfies invariant and step law." {
   });
 
   test('codegen emits checkPureLaws, checkAnyLaws, optional options on checkInitialLaws/checkStepLaws, and exact permutations', async () => {
-    const res = checkSrc(`canon 0.8
+    const res = checkSrc(`canon 1.0
 area cg_6b
 binds fn ext_pure(x: Int) -> Int = "./ext.ts"::extPure
 
@@ -367,7 +367,7 @@ law perm_transposition [reachable] because "True on cyclic shifts and reverse, f
   }, 30_000);
 
   test('dead-actions BFS explores non-empty map candidates and depth up to 16', () => {
-    const res = checkSrc(`canon 0.8
+    const res = checkSrc(`canon 1.0
 area bfs_6b
 enum Key = k1 | k2
 state { count: Int = 0 }
@@ -404,7 +404,7 @@ int = "number"
     expect(resolveWireFieldName('user_id', { field_case: 'camel', fields: { user_id: 'uid' } })).toBe('uid');
 
     const parsed = parse(
-      `canon 0.8
+      `canon 1.0
 area codec_ast
   binds schema Item = "./item.ts"::ItemSchema with {
     field_case: "camel",
@@ -451,7 +451,7 @@ option = "omit"
 `);
     expect(cfg.codec.option).toBe('omit');
 
-    const src = `canon 0.8
+    const src = `canon 1.0
 area codec_ergonomics
   binds schema Item = "src/s.ts"::ItemSchema with {
     option: "omit",
@@ -508,7 +508,7 @@ record Item { required_id: String, note: Option<String> }
   });
 
   test('deep Zod binds schema checks field_case, lattice/subset, union, nested types & W503', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area binds_deep
   binds schema Tier = "src/schemas.ts"::TierSchema
   binds schema SubMode = "src/schemas.ts"::SubModeSchema
@@ -605,7 +605,7 @@ export const PayloadSchema = z.strictObject({
   });
 
   test('binds fn & binds adapter check E501, E502 signatures/methods, and E510 missing project', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area binds_fn_ad
   binds fn hash_pair(a: String, b: Int) -> Int = "src/impl.ts"::hashPair
   binds fn bad_fn(a: Int) -> Int = "src/impl.ts"::notAFn
@@ -659,8 +659,8 @@ export const pgAdapter = {
     expect(diagsBadAdapter.some(d => d.code === 'E502' && d.message.includes('pgAdapter') && d.message.includes('step'))).toBe(true);
   });
 
-  test('Lane 1 + Lane 2 integration: area-level canon 0.8 codec with { field_case: "camel" } governs binds schema', () => {
-    const spec = `canon 0.8
+  test('Lane 1 + Lane 2 integration: area-level canon 1.0 codec with { field_case: "camel" } governs binds schema', () => {
+    const spec = `canon 1.0
 area codec_area
   codec with {
     field_case: "camel",

@@ -19,7 +19,7 @@ function runSrcCli(args: readonly string[], cwd: string) {
 describe('Track T8 — Structural Mixins, Numeric Enums, & Direct JSON Schema Draft 2020-12 Emitter', () => {
   test('structural record mixins (...MixIn) flatten local/transitive/generic/variant mixins, conjoin where, format cleanly, and reject E331–E333', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t8_mixin
 pub record IdMix {
   id: Int
@@ -53,17 +53,17 @@ pub type Event = created {
     const auditTy = area.types.get('Audit')!.semType;
     expect(auditTy.kind === 'record' ? [...auditTy.fields.keys()] : []).toEqual(['id', 'created_at', 'actor']);
 
-    const nonRec = checkInlineSpec(`canon 0.9\narea t8_e331\nenum E = a | b\nrecord R { ...E, x: Int }\n`, 't8_e331.canon');
+    const nonRec = checkInlineSpec(`canon 1.0\narea t8_e331\nenum E = a | b\nrecord R { ...E, x: Int }\n`, 't8_e331.canon');
     expect(nonRec.errors.some(d => d.code === 'E331')).toBe(true);
 
-    const cyc = checkInlineSpec(`canon 0.9\narea t8_e332\nrecord A { ...B }\nrecord B { ...A }\n`, 't8_e332.canon');
+    const cyc = checkInlineSpec(`canon 1.0\narea t8_e332\nrecord A { ...B }\nrecord B { ...A }\n`, 't8_e332.canon');
     expect(cyc.errors.some(d => d.code === 'E332')).toBe(true);
 
-    const dup = checkInlineSpec(`canon 0.9\narea t8_e333\nrecord M { x: Int }\nrecord R { ...M, x: String }\n`, 't8_e333.canon');
+    const dup = checkInlineSpec(`canon 1.0\narea t8_e333\nrecord M { x: Int }\nrecord R { ...M, x: String }\n`, 't8_e333.canon');
     expect(dup.errors.some(d => d.code === 'E333')).toBe(true);
 
     const varWhere = checkInlineSpec(
-      `canon 0.9\narea t8_vw\nrecord W { id: Int } where self.id > 0\ntype U = v { ...W, note: String } | empty\n`,
+      `canon 1.0\narea t8_vw\nrecord W { id: Int } where self.id > 0\ntype U = v { ...W, note: String } | empty\n`,
       't8_vw.canon',
     );
     expect(varWhere.errors.some(d => d.code === 'E331')).toBe(true);
@@ -71,7 +71,7 @@ pub type Event = created {
 
   test('typed numeric enums (enum Name: Int) enforce value_of, intValue Ord, E334–E337, and WirePlan disjointness', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t8_numenum
 pub enum Bits: Int = b_64 = 64 | b_256 = 256 | b_128 = 128
   subset HighBits = b_256 | b_128
@@ -89,30 +89,30 @@ example "value_of and intValue ordering" because "b_128 < b_256 despite declarat
     const subTy = area.types.get('HighBits')!.semType;
     expect(subTy.kind === 'subset' ? subTy.intValues?.get('b_256') : undefined).toBe(256);
 
-    const e334 = checkInlineSpec(`canon 0.9\narea t8_e334\nenum S = a = 1 | b = 2\n`, 't8_e334.canon');
+    const e334 = checkInlineSpec(`canon 1.0\narea t8_e334\nenum S = a = 1 | b = 2\n`, 't8_e334.canon');
     expect(e334.errors.some(d => d.code === 'E334')).toBe(true);
 
-    const e335 = checkInlineSpec(`canon 0.9\narea t8_e335\nenum N: Int = a = 1 | b\n`, 't8_e335.canon');
+    const e335 = checkInlineSpec(`canon 1.0\narea t8_e335\nenum N: Int = a = 1 | b\n`, 't8_e335.canon');
     expect(e335.errors.some(d => d.code === 'E335')).toBe(true);
 
-    const e336 = checkInlineSpec(`canon 0.9\narea t8_e336\nenum N: Int = a = 8 | b = 8\n`, 't8_e336.canon');
+    const e336 = checkInlineSpec(`canon 1.0\narea t8_e336\nenum N: Int = a = 8 | b = 8\n`, 't8_e336.canon');
     expect(e336.errors.some(d => d.code === 'E336')).toBe(true);
 
     const e337 = checkInlineSpec(
-      `canon 0.9\narea t8_e337\nenum N: Int = p_1 = 1 | p_2 = 2 codec with { strip_prefix: "p_" }\n`,
+      `canon 1.0\narea t8_e337\nenum N: Int = p_1 = 1 | p_2 = 2 codec with { strip_prefix: "p_" }\n`,
       't8_e337.canon',
     );
     expect(e337.errors.some(d => d.code === 'E337')).toBe(true);
 
     const e337Var = checkInlineSpec(
-      `canon 0.9\narea t8_e337v\nenum N: Int = p_1 = 1 | p_2 = 2 codec with { enum_variants: { p_1: "one" } }\n`,
+      `canon 1.0\narea t8_e337v\nenum N: Int = p_1 = 1 | p_2 = 2 codec with { enum_variants: { p_1: "one" } }\n`,
       't8_e337v.canon',
     );
     expect(e337Var.errors.some(d => d.code === 'E337')).toBe(true);
 
     // WirePlan distinguishes numeric enum vs overlapping numeric enum subsets (E312)
     const overlap = checkInlineSpec(
-      `canon 0.9\narea t8_wp\nenum A: Int = a1 = 1 | a2 = 2\nenum B: Int = b2 = 2 | b3 = 3\npub type U = left(A) | right(B) codec with { union_style: "untagged_exclusive" }\n`,
+      `canon 1.0\narea t8_wp\nenum A: Int = a1 = 1 | a2 = 2\nenum B: Int = b2 = 2 | b3 = 3\npub type U = left(A) | right(B) codec with { union_style: "untagged_exclusive" }\n`,
       't8_wp.canon',
     );
     const wp = resolveWirePlan(overlap.program!.areas.get('t8_wp')!, overlap.program!);
@@ -121,7 +121,7 @@ example "value_of and intValue ordering" because "b_128 < b_256 despite declarat
 
   test('direct JSON Schema Draft 2020-12 emitter lowers numeric enums, ..rest, rec depth unroll vs cyclic_ref', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t8_js
 pub enum Bits: Int = b_64 = 64 | b_256 = 256 | b_128 = 128
 pub type SafeKey = String(pattern: "^[a-z_]+$")
@@ -160,7 +160,7 @@ pub rec record Node depth 3 {
 
   test('predicate lowering handles grid, list_all, list_any, list_count, not list_any, implies, and strict E338 / best_effort x-meta', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t8_pred
 pub enum Level = low | high
 pub grid allow_pair(a: Level, b: Bool) -> Bool because "Grid check." {
@@ -198,7 +198,7 @@ pub record PredRec {
 
     // Under option: "omit", `flag != none implies note != none` lowers to `dependentRequired`
     const omitDepSrc = `
-canon 0.9
+canon 1.0
 area t8_dep_omit
   codec with { option: "omit" }
 pub record DepOmit { flag: Option<String>, note: Option<String> }
@@ -213,7 +213,7 @@ pub record DepOmit { flag: Option<String>, note: Option<String> }
 
     // Residual handling: best_effort emits x-canon-residual-refinements; strict throws E338
     const resSrc = `
-canon 0.9
+canon 1.0
 area t8_res
 pub record WithRes {
   a: Int
@@ -231,7 +231,7 @@ pub record WithRes {
 
     // Sequential priority-match lowering negates earlier arm guards before fallback wildcard arm
     const seqSrc = `
-canon 0.9
+canon 1.0
 area t8_seq
 pub enum Level = low | high
 pub record SeqRec { a: Level, b: Bool } where match by priority self.a { | low => not self.b | _ => true }
@@ -243,7 +243,7 @@ pub record SeqRec { a: Level, b: Bool } where match by priority self.a { | low =
 
     // Set<T> size(...) lowers to minItems/maxItems with zero residuals even under strict mode
     const sizeSrc = `
-canon 0.9
+canon 1.0
 area t8_size
 pub type NonEmptySet = Set<String> where size(self) >= 1
 pub record Batch { commitments: Set<String> } where size(self.commitments) >= 16
@@ -262,7 +262,7 @@ pub record Batch { commitments: Set<String> } where size(self.commitments) >= 16
 
     // Option<Enum> equality/inequality with some(lit) lowers cleanly under strict mode + camel/omit/enum_variants
     const optSrc = `
-canon 0.9
+canon 1.0
 area t8_opt_some
   codec with { field_case: "camel", option: "omit" }
 pub enum Stance = stance_proposed | stance_accepted
@@ -284,7 +284,7 @@ pub record NotProposed { stance: Option<Stance> }
 
     // size(self.<restField>) adjusts parent minProperties/maxProperties; standalone Map<K,V> uses [K, V] 2-tuples
     const restMapSrc = `
-canon 0.9
+canon 1.0
 area t8_rest_map
 pub record Ext {
   id: String
@@ -311,7 +311,7 @@ pub type NonEmptyMap = Map<String, Int> where size(self) >= 1 and size(self) <= 
 
     // Multiple conjoined implies clauses (including via mixin) and multiple contains clauses stay atomically paired
     const coupledSrc = `
-canon 0.9
+canon 1.0
 area t8_coupled
   codec with { field_case: "camel", option: "omit" }
 pub enum Stance = stance_proposed | stance_accepted
@@ -379,7 +379,7 @@ pub record MultiImplies {
       {
         'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\n`,
         'specs/cli_js.canon': `
-canon 0.9
+canon 1.0
 area cli_js
 pub enum Code: Int = c_ok = 200 | c_err = 500
 pub record Reply { code: Code, msg: String(pattern: "^[A-Za-z ]+$") }
@@ -403,7 +403,7 @@ pub record Reply { code: Code, msg: String(pattern: "^[A-Za-z ]+$") }
 
   test('TS app + Zod + tsc --strict: mixins (flat interface + conjoined where) and numeric enums (zero enum keyword, Int values, Ord)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t8_ts
 pub record Stamp {
   created_at: String
@@ -483,7 +483,7 @@ console.log(JSON.stringify({
 
   test('Python app + Pydantic v2: defaulted mixin + required local field and numeric IntEnum (rejects bool)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area t8_py
 pub record Meta {
   note: Option<String>
@@ -545,7 +545,7 @@ print(json.dumps({
 
   test('Gate G7 parity: numeric enum defaults, ownerFallback isolation, and untagged union defaults (TS + Python)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area g7_par
 pub enum Size: Int = s_64 = 64 | s_256 = 256
 pub record Cfg {

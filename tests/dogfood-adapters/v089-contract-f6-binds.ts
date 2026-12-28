@@ -17,7 +17,7 @@ function parseDiags(stdout: string): JsonDiag[] {
 
 function checkConfigModes(): boolean {
   const specs = {
-    'specs/m.canon': `canon 0.8\narea m\npub enum Mode = fast | safe | turbo\n`,
+    'specs/m.canon': `canon 1.0\narea m\npub enum Mode = fast | safe | turbo\n`,
     'src/app.ts': `export type Mode = 'fast' | 'safe' | 'turbo';
 export const MODES = ['fast', 'safe', 'turbo'] as const;
 export const UNRELATED_ORDER = ['turbo', 'fast', 'safe'] as const;
@@ -25,7 +25,7 @@ export const COINCIDING_LIST = ['fast', 'safe', 'turbo'] as const;
 `,
   };
   const makeToml = (typeMode: string, memberMode: string) => `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -69,7 +69,7 @@ function checkBoundarySafety(): boolean {
     'f6-bounds',
     {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -83,7 +83,7 @@ runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types"]
 `,
-      'specs/b.canon': `canon 0.8\narea b\npub enum Role = owner | editor | viewer\n`,
+      'specs/b.canon': `canon 1.0\narea b\npub enum Role = owner | editor | viewer\n`,
       'src/a/x.ts': `export type Role = 'owner' | 'editor' | 'viewer';\nexport const ROLES = ['owner', 'editor', 'viewer'] as const;\n`,
     },
     dir => {
@@ -105,7 +105,7 @@ split = ["types"]
     'f6-forbid-bounds',
     {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -119,7 +119,7 @@ runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types"]
 `,
-      'specs/m.canon': `canon 0.8\narea m\npub enum Role = owner | editor | viewer\n`,
+      'specs/m.canon': `canon 1.0\narea m\npub enum Role = owner | editor | viewer\n`,
       'src/ui/x.ts': `export type Role = 'owner' | 'editor' | 'viewer';\n`,
     },
     dir => {
@@ -135,7 +135,7 @@ split = ["types"]
     'f6-forbid-pkg-bounds',
     {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -152,7 +152,7 @@ split = ["types"]
 [codegen.ts.imports]
 m = "@gen"
 `,
-      'specs/m.canon': `canon 0.8\narea m\npub enum Role = owner | editor | viewer\n`,
+      'specs/m.canon': `canon 1.0\narea m\npub enum Role = owner | editor | viewer\n`,
       'src/ui/x.ts': `export type Role = 'owner' | 'editor' | 'viewer';\n`,
     },
     dir => {
@@ -173,7 +173,7 @@ function checkRatchetLifecycle(): boolean {
     'f6-ratchet',
     {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -184,7 +184,7 @@ runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types"]
 `,
-      'specs/m.canon': `canon 0.8\narea m\npub enum Mode = fast | safe | off\n`,
+      'specs/m.canon': `canon 1.0\narea m\npub enum Mode = fast | safe | off\n`,
       'src/app.ts': `export type Mode = 'fast' | 'safe' | 'off';\n`,
     },
     dir => {
@@ -226,7 +226,7 @@ function checkTestIsolation(): boolean {
     'f6-test-iso',
     {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -237,7 +237,7 @@ runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types"]
 `,
-      'specs/m.canon': `canon 0.8\narea m\npub enum Mode = fast | safe | off\n`,
+      'specs/m.canon': `canon 1.0\narea m\npub enum Mode = fast | safe | off\n`,
       'src/app.ts': `export type Mode = 'fast' | 'safe' | 'off';\nexport const MODES = ['fast', 'safe', 'off'] as const;\n`,
     },
     dir => {
@@ -252,7 +252,7 @@ split = ["types"]
 
 function checkWarmCacheInvalidation(): boolean {
   const makeToml = (outDir: string) => `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -268,7 +268,7 @@ exports = "pub_only"
     'f6-cache',
     {
       'canon.toml': makeToml('src/gen'),
-      'specs/m.canon': `canon 0.8\narea m\nenum Mode = fast | safe | off\npub enum Anchor = x | y\n`,
+      'specs/m.canon': `canon 1.0\narea m\nenum Mode = fast | safe | off\npub enum Anchor = x | y\n`,
       'src/app.ts': `export const x = 1;\n`,
     },
     dir => {
@@ -281,7 +281,7 @@ exports = "pub_only"
       if (h1.length !== 1 || !h1[0]!.message.includes('mark it pub')) return false;
 
       // (b) Visibility change (mark pub) -> Suggested replacement appears
-      writeFileSync(join(dir, 'specs/m.canon'), `canon 0.8\narea m\npub enum Mode = fast | safe | off\n`, 'utf8');
+      writeFileSync(join(dir, 'specs/m.canon'), `canon 1.0\narea m\npub enum Mode = fast | safe | off\n`, 'utf8');
       const h2 = parseDiags(runCanonCli(dir, ['check', '--json']).stdout).filter(d => d.code === 'W525');
       if (h2.length !== 1 || !h2[0]!.message.includes('./gen/m.types.canon.ts')) return false;
 
@@ -293,14 +293,14 @@ exports = "pub_only"
       // (d) Codec enum_variants change -> old wire union no longer matches
       writeFileSync(
         join(dir, 'specs/m.canon'),
-        `canon 0.8\narea m\n  codec with { enum_variants: { fast: "wire-fast" } }\npub enum Mode = fast | safe | off\n`,
+        `canon 1.0\narea m\n  codec with { enum_variants: { fast: "wire-fast" } }\npub enum Mode = fast | safe | off\n`,
         'utf8',
       );
       const h4 = parseDiags(runCanonCli(dir, ['check', '--json']).stdout).filter(d => d.code === 'W525');
       if (h4.length !== 0) return false;
 
       // (e) Spec enum members change -> matches updated TS
-      writeFileSync(join(dir, 'specs/m.canon'), `canon 0.8\narea m\npub enum Mode = fast | safe | idle\n`, 'utf8');
+      writeFileSync(join(dir, 'specs/m.canon'), `canon 1.0\narea m\npub enum Mode = fast | safe | idle\n`, 'utf8');
       writeFileSync(join(dir, 'src/app.ts'), `export type Mode = 'fast' | 'safe' | 'idle';\n`, 'utf8');
       const h5 = parseDiags(runCanonCli(dir, ['check', '--json']).stdout).filter(d => d.code === 'W525');
       if (h5.length !== 1 || !h5[0]!.message.includes('Suggested replacement:')) return false;

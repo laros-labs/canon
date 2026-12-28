@@ -40,7 +40,7 @@ function checkSpecs(specs: Readonly<Record<string, string>>) {
 
 describe('Python & Rust Semantic Code Hygiene (Pillars 1-6 + Pillar 5 parity)', () => {
   test('Python: W518/E518 unused_pub, W525/W526, Pillar 4 W515, and W534-W537', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area orders
   owns code "src/orders.py"
   binds adapter orders_adapter for python = "../src/orders_adapter.py"::OrdersAdapter
@@ -192,7 +192,7 @@ def test_unrolled_3():
   });
 
   test('Rust: W518/E518 unused_pub, W525/W526, Pillar 4 W515, and W534-W537', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area orders
   owns code "src/orders.rs"
   binds adapter orders_adapter for rust = "../src/orders_adapter.rs"::OrdersAdapter

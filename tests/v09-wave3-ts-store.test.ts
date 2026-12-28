@@ -66,7 +66,7 @@ describe('v0.9 Wave 3: TS StorePort & Oracle fixes', () => {
         {
           file: 'pricing.canon',
           source: `
-canon 0.9
+canon 1.0
 area pricing
 enum Tier = free | pro
 type Promo = none_promo | flat(Int) | pct { rate: Int }
@@ -216,7 +216,7 @@ pub action apply_discount(c: Cart, tier: Tier, promo: Promo, base: Int) -> Int b
         {
           file: 'graph.canon',
           source: `
-canon 0.9
+canon 1.0
 area graph
 type RefUnion = empty | direct { target: Node }
 entity Node bound 8 {
@@ -312,7 +312,7 @@ pub action drop_node(n: Node) -> Unit because "Destroys node." {
         {
           file: 'items.canon',
           source: `
-canon 0.9
+canon 1.0
 area items
 entity Item bound 8 {
   key id: String
@@ -468,7 +468,7 @@ pub action link_and_next_terminal(a: Item, b: Item) -> Item? because "Tests next
         {
           file: 'vault.canon',
           source: `
-canon 0.9
+canon 1.0
 area vault
 enum Err = locked
 entity Item bound 4 {
@@ -518,7 +518,7 @@ pub action replace_item(existing: Item, new_val: Int) -> Int ! Err because "Repl
         {
           file: 'mesh.canon',
           source: `
-canon 0.9
+canon 1.0
 area mesh
 record LinkRec { primary: Node, label: String }
 type LinkUnion = empty | pos(Node) | named { target: Node, weight: Int }
@@ -661,7 +661,7 @@ export const _s: AssertEq<MeshOracleStateRow['focus'], EntityHandle<'Node'> | nu
         {
           file: 'choose_named.canon',
           source: `
-canon 0.9
+canon 1.0
 area choose_named
 type Cmd = stop | set_flag { flag: Bool }
 state { var last: Bool = false }

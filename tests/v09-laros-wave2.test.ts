@@ -9,7 +9,7 @@ function runSrcCli(args: readonly string[], cwd: string) {
 }
 
 const AREA_A_SPEC = `
-canon 0.9
+canon 1.0
 area alpha
 pub record WireItem { id: Int }
 pub record SchemaItem { id: Int }
@@ -125,8 +125,8 @@ pub_only = ${pubOnly ? 'true' : 'false'}
       'wave2-zod-orphan',
       {
         'canon.toml': mkConfig(false),
-        'specs/a.canon': `canon 0.9\narea a\npub record Alpha { id: Int }\n`,
-        'specs/b.canon': `canon 0.9\narea b\nrecord Beta { id: Int }\n`,
+        'specs/a.canon': `canon 1.0\narea a\npub record Alpha { id: Int }\n`,
+        'specs/b.canon': `canon 1.0\narea b\nrecord Beta { id: Int }\n`,
       },
       dir => {
         const gen1 = runSrcCli(['codegen', '--target', 'ts'], dir);

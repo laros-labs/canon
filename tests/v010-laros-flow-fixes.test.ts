@@ -30,7 +30,7 @@ function mustCheck(files: readonly { readonly file: string; readonly src: string
 describe('Canon 0.10.0-next2 Laros flow fixes', () => {
   test('1. Unknown codec with { ... } keys emit E337 (top-level and nested variant)', () => {
     const src = `
-canon 0.10
+canon 1.0
 area flow_codec
 enum Role = role_owner | role_member
 type RoleWire = Role codec with { wire_names: { role_owner: "owner" } }
@@ -52,7 +52,7 @@ type MsgWire = Msg codec with {
 
   test('2. String equality refinement lowers to z.literal or refine in Zod (never bare z.string())', () => {
     const src = `
-canon 0.10
+canon 1.0
 area flow_zod
 pub type RunMode = String where self == "run"
 pub record RunCmd {
@@ -71,7 +71,7 @@ pub record RunCmd {
 
   test('3. area_features store subset preserves isStorePort and emits store files', () => {
     const src = `
-canon 0.10
+canon 1.0
 area flow
 pub entity Job {
   key id: String
@@ -101,7 +101,7 @@ pub action enqueue(id: String) -> String
 
   test('4. StorePort lattice join and meet emit cleanly in TS and Python', () => {
     const src = `
-canon 0.10
+canon 1.0
 area flow_lat
 pub lattice Level = low < mid < high
 pub entity Gate {
@@ -135,7 +135,7 @@ pub action raise(g: Gate, other: Level) -> Level
 
   test('5. Core binds fn wire-enum bijection & plan handle enum_strip_prefix cleanly', () => {
     const src = `
-canon 0.10
+canon 1.0
 area flow_binds
   binds fn normalize_role(r: Role) -> Role for typescript = "./host.ts"::normalizeRole
 pub enum Role = role_owner | role_member
@@ -170,7 +170,7 @@ pub enum Role = role_owner | role_member
 
   test('5b. buildEnumWireBijection flags overlapping swap mappings as ambiguous', () => {
     const src = `
-canon 0.10
+canon 1.0
 area flow_swap
 pub enum AB = a | b
 type ABSwap = AB codec with { enum_variants: { a: "b", b: "a" } }
@@ -187,7 +187,7 @@ type ABSwap = AB codec with { enum_variants: { a: "b", b: "a" } }
   test('6. W532 exempts 0-step pure examples with no given setup in mixed stateful areas', () => {
     const expects = Array.from({ length: 16 }, (_, i) => `  expect double(${i}) == ${i * 2}`).join('\n');
     const src = `
-canon 0.10
+canon 1.0
 area flow_ex
 pub entity Job {
   key id: String
@@ -226,7 +226,7 @@ ${expects}
 
   test('7. ts-store compiles cleanly under strict tsc --noUnusedLocals --noUnusedParameters --exactOptionalPropertyTypes --declaration', () => {
     const srcNoGhost = `
-canon 0.10
+canon 1.0
 area flow_clean
 pub lattice Vis = open < private < secret
 pub lattice Cap { cap_none < cap_read < cap_full, cap_none < cap_write < cap_full }
@@ -289,7 +289,7 @@ pub action add_doc(id: String, vis: Vis, cap: Cap, unused: Int) -> String
 }
 `;
     const srcWithGhost = `
-canon 0.10
+canon 1.0
 area flow_ghost
 pub lattice Trust = trust_untrusted < trust_verified
 pub entity Item {

@@ -47,7 +47,7 @@ Detects hand-written pure functions in TypeScript, Python, and Rust that duplica
 - **Exemptions:** generated files (`canon.lock.json` / `gen_dir` / `*.gen.ts`) and exact `(file, name)` `binds fn` targets (including extensionless and `crate::mod` paths) are exempt.
 
 ```canon
-canon 0.9
+canon 1.0
 
 area orders
   owns code "src/orders.ts"

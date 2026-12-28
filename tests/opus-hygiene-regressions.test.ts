@@ -69,7 +69,7 @@ function runCanon(args: readonly string[], cwd: string) {
 
 describe('Opus hygiene audit regressions (#176)', () => {
   test('P1 #1 & #1b: list_comp, list_fold, and list_any preserve bodies (0 false W515, W528, W531)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area binders
 pub rule comp_a(xs: List<Int>, n: Int) -> Int because "Comp A." = len([x for x in xs where x > n])
 pub rule comp_b(xs: List<Int>, n: Int) -> Int because "Comp B." = len([x * 9 for x in xs where x < n + 5])
@@ -93,7 +93,7 @@ law comp_law_b [pure] because "Comp B law." {
   });
 
   test('P1 #2: match arm patterns are preserved (swapped variants & bool args are not W515 clones)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area shapes
 pub type Shape = | circle(Int) | square(Int)
 pub type Pair = | pair(Int, Bool)
@@ -119,7 +119,7 @@ pub rule p2(p: Pair) -> Int because "Pair false." = match by priority p {
   });
 
   test('P1 #3: capture-avoiding beta-inlining makes f(x)=g(x) and m(z)=g(z) alpha-equivalent', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area cap_inl
 pub rule g(y: Int) -> Bool because "Exists helper." = exists(x in [1, 2]: x == y)
 pub rule f(x: Int) -> Bool because "Same param name as inner binder." = g(x)
@@ -166,7 +166,7 @@ law law_z [pure] because "Over z." { for any z: Int: m(z) or z > 2 or z < 1 }
   });
 
   test('P1 #5: deny = ["W515"] behaves consistently across --ratchet, ratchet_file, and --ratchet-update', () => {
-    const cloneSpec = `canon 0.9
+    const cloneSpec = `canon 1.0
 area dup_a
 pub rule r1(x: Int) -> Int because "First copy." = (x + 1) * (x + 2) + (x + 3)
 pub rule r2(y: Int) -> Int because "Second copy." = (y + 1) * (y + 2) + (y + 3)
@@ -194,7 +194,7 @@ pub rule r2(y: Int) -> Int because "Second copy." = (y + 1) * (y + 2) + (y + 3)
 
   test('P2s: nested 8^8 budget, conjoined recitations, alias slice count, parity names, W530 set_lit, and W533 trace abort', () => {
     // 1. Nested 8^8 literal-list unrolling terminates fast under budget
-    const nested = `canon 0.9
+    const nested = `canon 1.0
 area blowup
 pub rule deep_ex() -> Bool because "Nested literal exists." =
   exists(a in [1,2,3,4,5,6,7,8]: exists(b in [1,2,3,4,5,6,7,8]: exists(c in [1,2,3,4,5,6,7,8]: exists(d in [1,2,3,4,5,6,7,8]: exists(e in [1,2,3,4,5,6,7,8]: exists(f in [1,2,3,4,5,6,7,8]: exists(g in [1,2,3,4,5,6,7,8]: exists(h in [1,2,3,4,5,6,7,8]: a + b + c + d + e + f + g + h == 8))))))))
@@ -206,7 +206,7 @@ pub rule deep_ex() -> Bool because "Nested literal exists." =
     expect(performance.now() - t0).toBeLessThan(500);
 
     // 2. Conjoined recitations, alias slice count, and parity names
-    const w528Spec = `canon 0.9
+    const w528Spec = `canon 1.0
 area w528_p2
 pub rule dbl(x: Int) -> Int because "Double." = x + x
 pub rule tpl(x: Int) -> Int because "Triple." = x + x + x
@@ -239,14 +239,14 @@ law foo_matches_ts [pure] because "Fake parity name." { for any x: Int: ok_fn(x)
     expect(w528Msgs).not.toContain('bound_total_nonneg');
 
     // 3. W530 catches set_lit `in` / `not in` and nested `some(c) == some(red)` on foreign enum
-    const owner = `canon 0.9\narea own_c\npub enum Color = red | green | blue\n`;
-    const cons = `canon 0.9\narea use_c\nuse own_c::{ Color }\nstate { n: Int = 0 }\naction paint(c: Color) because "Set membership branch." {\n  requires (c in { red, green }) and (c not in { blue })\n  state.n := state.n + 1\n}\npub rule is_red_opt(c: Option<Color>) -> Bool because "Nested Option ctor branch." = c == some(red)\n`;
+    const owner = `canon 1.0\narea own_c\npub enum Color = red | green | blue\n`;
+    const cons = `canon 1.0\narea use_c\nuse own_c::{ Color }\nstate { n: Int = 0 }\naction paint(c: Color) because "Set membership branch." {\n  requires (c in { red, green }) and (c not in { blue })\n  state.n := state.n + 1\n}\npub rule is_red_opt(c: Option<Color>) -> Bool because "Nested Option ctor branch." = c == some(red)\n`;
     const w530 = runHygiene({ 'own_c.canon': owner, 'use_c.canon': cons }).filter(d => d.code === 'W530');
     expect(w530.some(d => d.message.includes('Color') && d.message.includes('paint'))).toBe(true);
     expect(w530.some(d => d.message.includes('Color') && d.message.includes('is_red_opt'))).toBe(true);
 
     // 3b. Ground 0-quantifier multi-call law fires W528
-    const tierSpec = `canon 0.9
+    const tierSpec = `canon 1.0
 area tiers
 pub enum Tier = free | pro | ent
 pub rule score(t: Tier) -> Int because "Tier score." = match t {
@@ -262,7 +262,7 @@ law ordered_tiers [pure] because "Ground constant ordering." {
     expect(tierW528.some(d => d.message.includes('ordered_tiers'))).toBe(true);
 
     // 4. Traced `exists` short-circuits cleanly when a later element would abort
-    const trSpec = `canon 0.9
+    const trSpec = `canon 1.0
 area tr_ex
 pub rule ok_ex() -> Bool because "First element witnesses, second divides by zero." = exists(x in [1, 0]: 10 div x == 10)
 `;

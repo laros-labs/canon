@@ -38,7 +38,7 @@ Use unified Option A targets (`--target ts`, `--target python`, `--target rust` 
 
 Follow these rules closely — they eliminate almost every agent parse/check error:
 
-- **File header & casing (`E108`)**: Start files with `canon 0.10` (also accepts `0.9`, `0.8`) and `area <file_stem>`, or split an area across files with `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`). Types are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
+- **File header & casing (`E108`)**: Start files with `canon 1.0` (strictly `1.0`; task contracts use `canon task 1.0` and manifests use `spec_version = "1.0"`) and `area <file_stem>`, or split an area across files with `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and adapter without `use` boilerplate; forbids header clauses `E101`). Types are `PascalCase`; areas, rules, grids, actions, fields, variants, and variables are `snake_case`.
 - **Canon 0.10 language features**:
   - **`[pub] const` (`E231`)**: compile-time constants usable across areas, type/length/recursion bounds, and emitted across TS (`as const`), Python (`Final[...]`), and Rust (`pub const` / `LazyLock`).
   - **`Bytes` scalar**: immutable binary type with unsigned lexicographic ordering, `bytes_*` builtins, and `codec.bytes_encoding` (`"base64" | "base64url" | "hex" | "raw"`).

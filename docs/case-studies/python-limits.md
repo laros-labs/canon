@@ -9,7 +9,7 @@ Each strategy was modeled from its docstrings and `doc/source/strategies.rst` as
 Here is the standalone excerpt of the fixed-window contract (quota `5` per `1000ms`, matching `examples/python-limits/specs/fixed_window.canon`):
 
 ```canon
-canon 0.9
+canon 1.0
 
 area fixed_window
 

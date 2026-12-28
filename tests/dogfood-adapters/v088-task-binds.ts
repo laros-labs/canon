@@ -27,10 +27,10 @@ function mkParsedContract(src: string): TaskContractFile {
 }
 
 export const liveTwoPhaseAccess = memoKeyed((phase: string, blindSpecReads: boolean, access: string): string => {
-  const baseSpec = 'canon 0.8\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Id." = x\n';
+  const baseSpec = 'canon 1.0\narea core\n  owns code "src/core/"\nrule id(x: Int) -> Int because "Id." = x\n';
   const nextSpec = `${baseSpec}rule added(x: Int) -> Int because "New." = x\n`;
   const headFiles = [{ path: 'specs/core.canon', content: baseSpec }];
-  const contract = mkParsedContract(`canon task 0.8
+  const contract = mkParsedContract(`canon task 1.0
 task feature "Phase check" {
   base: "HEAD"
   phase: ${phase === 'spec_phase' ? 'spec' : 'code'}
@@ -60,24 +60,24 @@ task feature "Phase check" {
 });
 
 export const liveCrossAreaMove = memoKeyed((moveKind: string, isAllowWeaken: boolean): string => {
-  const baseSrc = 'canon 0.8\narea a\nlaw moved_law [pure] because "L." { 1 == 1 }\n';
+  const baseSrc = 'canon 1.0\narea a\nlaw moved_law [pure] because "L." { 1 == 1 }\n';
   const movedBody =
     moveKind === 'identical_ast_move'
       ? 'law moved_law [pure] because "L." { 1 == 1 }\n'
       : moveKind === 'modified_ast_move'
         ? 'law moved_law [pure] because "L." { 2 == 2 }\n'
         : '';
-  const headB = `canon 0.8\narea b\n${movedBody}rule b_only(x: Int) -> Int because "B." = x\n`;
+  const headB = `canon 1.0\narea b\n${movedBody}rule b_only(x: Int) -> Int because "B." = x\n`;
   const baseChk = checkSpecSources([
     { path: 'specs/a.canon', content: baseSrc },
-    { path: 'specs/b.canon', content: 'canon 0.8\narea b\nrule b_only(x: Int) -> Int because "B." = x\n' },
+    { path: 'specs/b.canon', content: 'canon 1.0\narea b\nrule b_only(x: Int) -> Int because "B." = x\n' },
   ]);
   const headChk = checkSpecSources([
-    { path: 'specs/a.canon', content: 'canon 0.8\narea a\nrule a_only(x: Int) -> Int because "A." = x\n' },
+    { path: 'specs/a.canon', content: 'canon 1.0\narea a\nrule a_only(x: Int) -> Int because "A." = x\n' },
     { path: 'specs/b.canon', content: headB },
   ]);
   const allowSpecList = moveKind === 'identical_ast_move' ? '+rule a, +rule b' : 'a::moved_law, +rule a, +rule b, +law b';
-  const contract = mkParsedContract(`canon task 0.8
+  const contract = mkParsedContract(`canon task 1.0
 task feature "Cross area move" {
   base: "HEAD"
   scope { allow_spec: [${allowSpecList}] allow_code: [] }
@@ -95,9 +95,9 @@ export const liveTaskAbortVerdict = memoKeyed((targetKind: string, viaHook: bool
     targetKind === 'valid_task_file' ? '.canon/task.canon' : targetKind === 'malformed_task_file' ? '.canon/bad.task.canon' : 'canon.toml';
   if (viaHook) {
     const cmd = targetKind === 'valid_task_file' ? 'canon task abort' : `canon task abort --task ${targetPath}`;
-    const baseSpec = 'canon 0.8\narea core\nrule r(x: Int) -> Int because "R." = x\n';
+    const baseSpec = 'canon 1.0\narea core\nrule r(x: Int) -> Int because "R." = x\n';
     const files = [{ path: 'specs/core.canon', content: baseSpec }];
-    const contract = mkParsedContract('canon task 0.8\ntask feature "T" {\n  base: "HEAD"\n  scope { allow_code: ["src/"] }\n}\n');
+    const contract = mkParsedContract('canon task 1.0\ntask feature "T" {\n  base: "HEAD"\n  scope { allow_code: ["src/"] }\n}\n');
     const r = evaluatePreToolHook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }), {
       workspaceRoot: '/ws',
       specsDir: 'specs',
@@ -109,10 +109,10 @@ export const liveTaskAbortVerdict = memoKeyed((targetKind: string, viaHook: bool
   return withTempWorkspace(
     'task-abort-probe',
     {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n',
-      'specs/core.canon': 'canon 0.8\narea core\nrule r(x: Int) -> Int because "R." = x\n',
-      '.canon/task.canon': 'canon task 0.8\ntask feature "T" {\n  scope { allow_code: ["src/"] }\n}\n',
-      '.canon/bad.task.canon': 'canon 0.8\narea decoy\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n',
+      'specs/core.canon': 'canon 1.0\narea core\nrule r(x: Int) -> Int because "R." = x\n',
+      '.canon/task.canon': 'canon task 1.0\ntask feature "T" {\n  scope { allow_code: ["src/"] }\n}\n',
+      '.canon/bad.task.canon': 'canon 1.0\narea decoy\n',
     },
     dir => {
       const res = runCanonCli(targetKind === 'valid_task_file' ? ['task', 'abort'] : ['task', 'abort', '--task', targetPath], { cwd: dir });

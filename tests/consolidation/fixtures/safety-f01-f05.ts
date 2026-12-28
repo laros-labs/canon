@@ -33,7 +33,7 @@ function emitRecord(files: readonly { readonly path: string; readonly content: s
 }
 
 const F01_SPEC = `
-canon 0.9
+canon 1.0
 area f01_ghost_cond
 entity Rec bound 8 {
   key id: String
@@ -62,7 +62,7 @@ pub action bump_ctrl(v: Int) -> Int
 `;
 
 const F01_CTRL_SPEC = `
-canon 0.9
+canon 1.0
 area f01_ghost_ctrl
 entity Rec bound 8 {
   key id: String
@@ -307,7 +307,7 @@ async function runF02(): Promise<FindingExecutionResult> {
 }
 
 const F03_BASE_SPEC = `
-canon 0.9
+canon 1.0
 area f03_repro
 rule eligible(x: Int) -> Bool because "Antecedent." = x > 0
 rule good(x: Int) -> Bool because "Consequent." = x > 10
@@ -317,7 +317,7 @@ law eligible_good [pure] because "Eligible implies good." {
 `;
 
 const F03_HEAD_GUARD_LOST = `
-canon 0.9
+canon 1.0
 area f03_repro
 rule eligible(x: Int) -> Bool because "Narrowed antecedent." = x > 10
 rule good(x: Int) -> Bool because "Consequent." = x > 10
@@ -327,7 +327,7 @@ law eligible_good [pure] because "Eligible implies good." {
 `;
 
 const F03_HEAD_FIXED_CTRL = `
-canon 0.9
+canon 1.0
 area f03_repro
 rule eligible(x: Int) -> Bool because "Antecedent." = x > 0
 rule good(x: Int) -> Bool because "Fixed consequent." = x > 0
@@ -418,7 +418,7 @@ async function runF03(): Promise<FindingExecutionResult> {
 }
 
 const F04_SPEC = `
-canon 0.9
+canon 1.0
 area f04_dec_bounds
 pub rule from_int_1_38() -> Decimal(38, 38) because "Overflow 1 at scale 38." = decimal_from_int(1, 38)
 pub rule from_int_neg1_38() -> Decimal(38, 38) because "Overflow -1 at scale 38." = decimal_from_int(-1, 38)
@@ -508,7 +508,7 @@ async function runF04(): Promise<FindingExecutionResult> {
 }
 
 const F05_SPEC = `
-canon 0.9
+canon 1.0
 area f05_fold_overflow
 pub rule fold_sum(xs: List<Decimal(1, 0)>) -> Decimal(2, 0)
   because "Fold summing Decimal(1, 0) values into Decimal(2, 0)."

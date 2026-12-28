@@ -64,7 +64,7 @@ describe('Wave 2 — Cache, Secret-Scan, Workspace & CLI', () => {
     const cfg = DEFAULT_CANON_CONFIG;
 
     const pRec1 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 record Item {
   id: String
@@ -72,7 +72,7 @@ record Item {
 } where self.qty > 0
 `);
     const pRec2 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 record Item {
   id: String
@@ -80,7 +80,7 @@ record Item {
 } where self.qty > 10
 `);
     const pRec3 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 record Item {
   id: String
@@ -94,24 +94,24 @@ record Item {
     expect(kRec1).not.toBe(kRec3);
 
     const pEnum1 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 enum Status = open | closed
 `);
     const pEnum2 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 enum Status = open | closed | archived
 `);
     expect(computeTargetBoundariesCacheKey('ts', cfg, ws, [], pEnum1)).not.toBe(computeTargetBoundariesCacheKey('ts', cfg, ws, [], pEnum2));
 
     const pAlias1 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 type PosInt = Int where self > 0
 `);
     const pAlias2 = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 type PosInt = Int where self > 5
 `);
@@ -152,7 +152,7 @@ gen_dir = "gen"
 `);
     const program = parseAndCheck(
       `
-canon 0.9
+canon 1.0
 area math
 binds fn calc = "gen/bound_fn.ts"::calc
 pub rule calc(x: Int) -> Int because "Add one." = x + 1
@@ -287,7 +287,7 @@ pub rule calc(x: Int) -> Int because "Add one." = x + 1
     const gitWs = makeTmpDir('git-subdir', {
       'canon.toml': '[workspace]\nmembers = ["packages/*"]\n[codec]\nint = "bigint"\n',
       'packages/celo/canon.toml': 'extends = "//"\n[project]\nspecs_dir = "specs"\n',
-      'packages/celo/specs/celo.canon': 'canon 0.9\narea celo\npub rule is_positive(x: Int) -> Bool because "Positive." = x > 0\n',
+      'packages/celo/specs/celo.canon': 'canon 1.0\narea celo\npub rule is_positive(x: Int) -> Bool because "Positive." = x > 0\n',
       'packages/celo/src/deep/placeholder.ts': 'export const ok = true;\n',
     });
     initGitRepo(gitWs);
@@ -316,9 +316,9 @@ pub rule calc(x: Int) -> Int because "Add one." = x + 1
 
     const ws = makeTmpDir('exports-p2', {
       'canon.toml': '[project]\nspecs_dir = "specs"\n',
-      'specs/nested_ts.canon': 'canon 0.9\narea nested_ts\nowns code "src/ts_pkg"\n',
+      'specs/nested_ts.canon': 'canon 1.0\narea nested_ts\nowns code "src/ts_pkg"\n',
       'src/ts_pkg/sub/calc.ts': '/** Adds two numbers. */\nexport function addNums(a: number, b: number): number { return a + b; }\n',
-      'specs/py_area.canon': 'canon 0.9\narea py_area\nowns code "py_pkg"\n',
+      'specs/py_area.canon': 'canon 1.0\narea py_area\nowns code "py_pkg"\n',
       'py_pkg/core/math_ops.py':
         'def compute_total(a: int, b: int) -> int:\n    """Compute sum of inputs."""\n    return a + b\n\ndef _internal():\n    return 0\n\nclass Ledger:\n    """In-memory ledger."""\n    pass\n',
     });

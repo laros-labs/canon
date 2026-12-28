@@ -15,7 +15,7 @@ function emitDefs(src: string, areaName: string, options?: Readonly<Record<strin
 describe('Wave 4 — Direct JSON Schema Draft 2020-12 emitter fixes', () => {
   test('Task 2: emits boxed Option schema for Option<Option<T>> and Option<Unit>, keeping boxed fields required even under option: "omit"', () => {
     const src = `
-canon 0.9
+canon 1.0
 area w4_boxed_opt
   codec with { option: "omit" }
 
@@ -63,7 +63,7 @@ pub record BoxedHolder {
 
   test('Task 3: honors decimal: "number" and enforces exact fixed-scale Decimal(P, S) regex', () => {
     const src = `
-canon 0.9
+canon 1.0
 area w4_decimal
 
 pub record StringDecimals {
@@ -120,7 +120,7 @@ pub record NumericDecimals {
 
   test('Task 4a: propagates per-record CodecOptions into child fields without leaking to sibling named records', () => {
     const src = `
-canon 0.9
+canon 1.0
 area w4_rec_prop
 
 pub record PlainChild {
@@ -150,7 +150,7 @@ pub record IsoRecord {
 
   test('Task 4b: propagates per-variant CodecOptions via resolveVariantCodecOptions (tagged and untagged)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area w4_var_prop
 
 pub type PaymentEvent =
@@ -198,7 +198,7 @@ pub type PaymentEvent =
 
   test('Task 4c: propagates base record CodecOptions into refined_alias where predicate lowering (including chained aliases)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area w4_refined_alias
 
 pub record CamelOrder {
@@ -224,7 +224,7 @@ pub type LongUserOrder = NonEmptyOrder where len(self.user_id) >= 3
 
   test('Task 5: honors extra_keys ("strip" | "passthrough" -> additionalProperties: true, default/"reject" -> false, restField preserved)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area w4_extra_keys
 
 pub record DefaultRec {

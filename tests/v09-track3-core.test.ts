@@ -25,7 +25,7 @@ function parseAndCheckMany(files: readonly { file: string; source: string }[]) {
 describe('Canon 0.9 Track 3 — Core StorePort, Keys, Indexes, Acyclic, next_seq, for each in', () => {
   test('contextual keywords key/index/unique/acyclic do not break fields named key/index/unique/acyclic', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -53,7 +53,7 @@ pub action bump(it: Item) -> Unit because "Update field named index." {
 
   test('E420 duplicate key, E421 invalid key/index/unique/acyclic declarations, E422 key mutation', () => {
     const dupKey = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -63,7 +63,7 @@ entity Item {
     expect(dupKey.codes).toContain('E420');
 
     const badKey = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String?
@@ -78,7 +78,7 @@ entity Item {
     expect(badKey.codes.filter(c => c === 'E421').length).toBeGreaterThanOrEqual(5);
 
     const badTupleKey = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: List<Int>
@@ -87,7 +87,7 @@ entity Item {
     expect(badTupleKey.codes).toContain('E421');
 
     const goodCompositeKey = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Pair {
   key pk: (String, Int)
@@ -96,7 +96,7 @@ entity Pair {
     expect(goodCompositeKey.diags.filter(d => d.severity === 'error')).toHaveLength(0);
 
     const mutKey = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -110,7 +110,7 @@ pub action rename(it: Item, next_id: String) -> Unit because "Mutate immutable k
 
   test('E425 acyclic non-self-option field and max_hops bounds 1..1024', () => {
     const badType = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -121,7 +121,7 @@ entity Item {
     expect(badType.codes).toContain('E425');
 
     const zeroHops = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -132,7 +132,7 @@ entity Item {
     expect(zeroHops.codes).toContain('E425');
 
     const negHops = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -143,7 +143,7 @@ entity Item {
     expect(negHops.codes).toContain('E425');
 
     const hugeHops = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -154,7 +154,7 @@ entity Item {
     expect(hugeHops.codes).toContain('E425');
 
     const okHops = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -167,7 +167,7 @@ entity Item {
 
   test('E423 StorePort eligibility on unkeyed entity touched by keyed area pub code', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 entity Keyed {
   key id: String
@@ -185,7 +185,7 @@ pub query fetch_unkeyed(u: Unkeyed) -> String because "Touches unkeyed entity." 
 
   test('E426 unindexed scans, W431 scan_all, allowed in invariant/law/ghost, and ResolvedAccessPath plans', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -270,7 +270,7 @@ invariant unindexed_ok because "Invariants run over full model state." {
 
   test('E424 next_seq validation, E215 with explicit assign, E320 in ghost, multi-alloc and rollback on refuse', () => {
     const badContexts = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 state {
   var c: Int = 1
@@ -290,7 +290,7 @@ pub action bad_lambda(xs: List<Int>) -> List<Int> because "Illegal in combinator
     expect(badContexts.codes.filter(c => c === 'E424').length).toBeGreaterThanOrEqual(5);
 
     const dupAssign = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 state {
   var c: Int = 1
@@ -307,7 +307,7 @@ pub action clash(it: Item) -> Unit because "Clashes next_seq with explicit assig
     expect(dupAssign.codes).toContain('E215');
 
     const ghostSeq = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 state {
   var c: Int = 1
@@ -322,7 +322,7 @@ pub action bad_ghost() -> Unit because "Mutates runtime counter inside ghost." {
     expect(ghostSeq.codes).toContain('E320');
 
     const okSrc = `
-canon 0.9
+canon 1.0
 area demo
 state {
   var c: Int = 10
@@ -398,7 +398,7 @@ pub action make_pair(a: String, b: String, abort: Bool) -> Result<(Int, Int), St
 
   test('for each s in list: formatting, ghost stripping, runtime execution, and duplicate-write detection', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -463,7 +463,7 @@ pub action lock_all(items: List<Item>) -> Unit because "Locks each survivor in o
 
   test('E427 non-acyclic terminal, implicit cycle/max_hops invariant, and defensive none on terminal', () => {
     const badTerm = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Node {
   key id: String
@@ -476,7 +476,7 @@ pub query end_of(n: Node) -> Node? because "Missing acyclic marker." {
     expect(badTerm.codes).toContain('E427');
 
     const okSrc = `
-canon 0.9
+canon 1.0
 area demo
 entity Node bound 6 {
   key id: String
@@ -558,7 +558,7 @@ pub query root_of(n: Node) -> Node? because "Follow acyclic merged_into." {
 
   test('to_list(Set<KeyedEntity>) is allowed in pub code and sorted deterministically by key', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key code: String
@@ -617,7 +617,7 @@ pub query sorted_items(t: String) -> List<Item> because "Returns keyed entities 
       {
         file: 'app.canon',
         source: `
-canon 0.9
+canon 1.0
 area app
 entity Record {
   key id: String
@@ -629,7 +629,7 @@ entity Record {
       {
         file: 'app_frag.canon',
         source: `
-canon 0.9
+canon 1.0
 fragment area app
 pub query bad_frag_scan() -> Set<Record> because "Unindexed scan in fragment." {
   return instances(Record)
@@ -645,7 +645,7 @@ pub query bad_frag_scan() -> Set<Record> because "Unindexed scan in fragment." {
       {
         file: 'records.canon',
         source: `
-canon 0.9
+canon 1.0
 area records
 entity Rec bound 6 {
   key id: String
@@ -683,7 +683,7 @@ pub action lock_group(t: String, g: String) -> List<Rec>
       {
         file: 'reports.canon',
         source: `
-canon 0.9
+canon 1.0
 area reports
   reads records
   use records::Rec
@@ -769,7 +769,7 @@ pub query find_rec(k: String) -> Bool because "Key lookup across reads boundary.
 
   test('review regressions: pub rule E423/E426/E427, map_of comp, contiguous eqPrefix, non-keyed acyclic max_hops, next_seq E215/E320 gaps', () => {
     const pubRuleRes = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Keyed {
   key id: String
@@ -787,7 +787,7 @@ pub rule bad_unkeyed(u: Unkeyed) -> Int because "Unkeyed entity in pub rule." = 
     expect(pubRuleRes.codes).toContain('E423');
 
     const mapAndPrefix = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Item {
   key id: String
@@ -816,7 +816,7 @@ pub query in_before_eq(as: Set<String>, bv: Int) -> Set<Item> because "eq after 
     }
 
     const nonKeyedTerm = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 entity Node bound 6 {
   var parent: Node? = none
@@ -846,7 +846,7 @@ pub query root_of(n: Node) -> Node? because "Caps at declared max_hops in non-ke
     }
 
     const forInClash = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 state { var c: Int = 1 }
 entity Item { key id: String, var v: Int = 0 }
@@ -860,7 +860,7 @@ pub action clash_for_in(xs: List<Item>) -> Unit because "Explicit state.c := + n
     expect(forInClash.codes).toContain('E215');
 
     const effectClash = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 state { var c: Int = 1 }
 entity Item { key id: String, var v: Int = 0 }
@@ -875,7 +875,7 @@ pub action clash_effect(x: Item) -> Unit because "Explicit state.c := + effect n
     expect(effectClash.codes).toContain('E215');
 
     const ghostForEachWhere = parseAndCheck(`
-canon 0.9
+canon 1.0
 area demo
 state { var c: Int = 1 }
 entity Item { key id: String, var v: Int = 0, ghost var tag: Int = 0 }

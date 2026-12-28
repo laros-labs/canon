@@ -39,7 +39,7 @@ function emitStore(src: string, areaName: string) {
 
 describe('v0.9 audit2 store / core / decimal / combinators', () => {
   test('#2 in_subset & #9 exact set patterns across TS and Python StorePort', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area auth
 entity AuthRec { key id: String }
 pub enum Role = owner | staff | guest
@@ -90,7 +90,7 @@ asyncio.run(main())`,
   });
 
   test('C1 deferred uniqueness, #1 create+destroy read-order, #6 self-update, #7 closed state init', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area tx
 state {
   var c: Int = 1 + 2
@@ -226,7 +226,7 @@ asyncio.run(main())`,
   });
 
   test('#8 create_each over set returns map using builtin get()', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area ce
 entity Item { key id: String\n var tag_code: String }
 pub action spawn_set(ids: Set<String>) -> Int because "create_each over set returns map" {
@@ -263,24 +263,24 @@ asyncio.run(main())`,
     // Unannotated dec_add E329
     expect(
       checkInline(
-        `canon 0.9\narea d\nrule f(a: Decimal(38, 0), b: Decimal(1, 0)) -> Bool because "decimal add overflow" = let x = a + b; true`,
+        `canon 1.0\narea d\nrule f(a: Decimal(38, 0), b: Decimal(1, 0)) -> Bool because "decimal add overflow" = let x = a + b; true`,
       ).diagnostics.some(d => d.code === 'E329'),
     ).toBe(true);
     expect(
       checkInline(
-        `canon 0.9\narea d\nrule f(a: Decimal(30, 0), b: Decimal(10, 10)) -> Bool because "decimal add scale overflow" = let x = a + b; true`,
+        `canon 1.0\narea d\nrule f(a: Decimal(30, 0), b: Decimal(10, 10)) -> Bool because "decimal add scale overflow" = let x = a + b; true`,
       ).diagnostics.some(d => d.code === 'E329'),
     ).toBe(true);
     expect(
       checkInline(
-        `canon 0.9\narea d\nrule f(a: Decimal(37, 26), b: Decimal(33, 15)) -> Bool because "decimal add promoted overflow" = let x = a + b; true`,
+        `canon 1.0\narea d\nrule f(a: Decimal(37, 26), b: Decimal(33, 15)) -> Bool because "decimal add promoted overflow" = let x = a + b; true`,
       ).diagnostics.some(d => d.code === 'E329'),
     ).toBe(true);
 
     // C3 decimal sum final-total overflow across TS and Python
     const max38 = '99999999999999999999999999999999999999';
     const sumRes = checkInline(
-      `canon 0.9\narea ds\npub rule total(xs: List<Decimal(38, 0)>) -> Decimal(38, 0) because "sum overflow final only" = sum(xs)`,
+      `canon 1.0\narea ds\npub rule total(xs: List<Decimal(38, 0)>) -> Decimal(38, 0) because "sum overflow final only" = sum(xs)`,
       'ds.canon',
     );
     expect(sumRes.program).toBeTruthy();
@@ -319,7 +319,7 @@ asyncio.run(main())`,
     ).toBe(0);
 
     // #16 to_list(Set<Enum>) decl order in Core + TS StorePort + Python StorePort
-    const ordSrc = `canon 0.9\narea ord\nentity M { key id: String }\npub enum Prio = z_first | a_second | m_third\npub rule f(xs: Set<Prio>) -> List<Prio> because "decl order" = to_list(xs)\npub query q(xs: Set<Prio>) -> List<Prio> because "decl order store" { return to_list(xs) }`;
+    const ordSrc = `canon 1.0\narea ord\nentity M { key id: String }\npub enum Prio = z_first | a_second | m_third\npub rule f(xs: Set<Prio>) -> List<Prio> because "decl order" = to_list(xs)\npub query q(xs: Set<Prio>) -> List<Prio> because "decl order store" { return to_list(xs) }`;
     const { program: op, area: oa, tsFiles: oTs, pyFiles: oPy } = emitStore(ordSrc, 'ord');
     const oIr = lowerProgram(op).areas.get('ord')!;
     const coreOut = evalIrRule(
@@ -370,7 +370,7 @@ asyncio.run(main())`,
     ).toBe(0);
 
     // #15 list_fold widening under tsc --strict & C2 lazy min_of/max_of in ts-store
-    const foldSrc = `canon 0.9\narea cb\npub enum Role = owner | staff | guest\n  subset Admin = owner | staff\npub rule f(init: Admin, xs: List<Role>) -> Role because "fold widens accumulator" = list_fold(xs, init, fn(acc, x) => x)`;
+    const foldSrc = `canon 1.0\narea cb\npub enum Role = owner | staff | guest\n  subset Admin = owner | staff\npub rule f(init: Admin, xs: List<Role>) -> Role because "fold widens accumulator" = list_fold(xs, init, fn(acc, x) => x)`;
     const foldRes = checkInline(foldSrc, 'cb.canon');
     const foldTs =
       emitProgram(foldRes.program!, {
@@ -392,7 +392,7 @@ asyncio.run(main())`,
       ),
     ).toBe(0);
 
-    const mmSrc = `canon 0.9\narea mm\nentity M { key id: String }\npub query q() -> (Int, Int) because "lazy min_of max_of fallback" { return (min_of([3, 1, 2], 1 div 0), max_of({1, 2}, 1 div 0)) }`;
+    const mmSrc = `canon 1.0\narea mm\nentity M { key id: String }\npub query q() -> (Int, Int) because "lazy min_of max_of fallback" { return (min_of([3, 1, 2], 1 div 0), max_of({1, 2}, 1 div 0)) }`;
     const { tsFiles: mmTs } = emitStore(mmSrc, 'mm');
     expect(
       runInTempDir(
@@ -409,7 +409,7 @@ asyncio.run(main())`,
   });
 
   test('Codex b2 #1/#3/#4: Core-evaluated StorePort state initializers (builtins, set inclusion, big int div/mod)', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area st_init
 state {
   var c: Int = size({1, 2})
@@ -454,7 +454,7 @@ asyncio.run(main())`,
     expect(pyRun.status, pyRun.stderr + pyRun.stdout).toBe(0);
 
     // Non-evaluable state initializer still emits cleanly and accepts explicit initialState
-    const extSrc = `canon 0.9
+    const extSrc = `canon 1.0
 area st_ext
 state { var c: Int = 1 div 0 }
 entity E { key id: String }

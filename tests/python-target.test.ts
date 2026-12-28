@@ -52,7 +52,7 @@ function checkSpecs(entries: readonly { readonly file: string; readonly source: 
   return checked.program;
 }
 
-const MERGE_GATE_SPEC = `canon 0.8
+const MERGE_GATE_SPEC = `canon 1.0
 
 area merge_gate
 
@@ -141,7 +141,7 @@ describe('Python target emitter, AST analyzer, and test runner', () => {
     const extraProg = checkSpecs([
       {
         file: 'base_cfg.canon',
-        source: `canon 0.8
+        source: `canon 1.0
 area base_cfg
 state {
   limit: Int = 10
@@ -153,7 +153,7 @@ rule neg_mod(a: Int, b: Int) -> Int because "Remainder keeps dividend sign." = a
       },
       {
         file: 'consumer.canon',
-        source: `canon 0.8
+        source: `canon 1.0
 area consumer
   reads base_cfg
 
@@ -278,14 +278,14 @@ banned_calls = [{ folders = ["src/billing/"], patterns = ["eval"] }]
 max_code_lines = 12
 min_clone_nodes = 15
 `,
-      'specs/auth.canon': `canon 0.8
+      'specs/auth.canon': `canon 1.0
 area auth
   owns code "src/auth/"
   owns enum Role
 
 enum Role = admin | user
 `,
-      'specs/billing.canon': `canon 0.8
+      'specs/billing.canon': `canon 1.0
 area billing
   owns code "src/billing/"
   binds schema Invoice = "../src/billing/models.py"::InvoiceModel
@@ -368,7 +368,7 @@ def clone_b(p: int, q: int) -> int:
   });
 
   test('Python canon test verifies Pydantic binds schema, resolves W411 binds fn, and catches buggy SpecAdapter (E506)', () => {
-    const adapterSpec = `canon 0.8
+    const adapterSpec = `canon 1.0
 
 area counter
   owns code "src/counter/"
@@ -474,7 +474,7 @@ fc_max_steps = 6
   ] as const)('Python canon test %s', (_name, step, projectedTotal, expectedMessage) => {
     const dir = makeWorkspace({
       'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 1\n',
-      'specs/counter.canon': `canon 0.8
+      'specs/counter.canon': `canon 1.0
 area counter
   binds adapter demo = "../adapter.py"::Adapter
 
@@ -520,7 +520,7 @@ fc_runs = 10
 fc_max_steps = 8
 fc_seed = 7
 `,
-      'specs/quota.canon': `canon 0.8
+      'specs/quota.canon': `canon 1.0
 
 area quota
   owns code "src/quota/"
@@ -575,7 +575,7 @@ action spend(amt: PosAmt) -> Bool
   });
 
   test('Python --concurrency enforces E510, passes safe async/sync adapters with concurrent entity creation, and catches racy async/sync adapters (E506) including canon task verify', () => {
-    const bankSpec = `canon 0.8
+    const bankSpec = `canon 1.0
 
 area conc_bank
   owns code "src/bank/"
@@ -810,7 +810,7 @@ fc_seed = 42
     mkdirSync(join(taskDir, '.canon'), { recursive: true });
     writeFileSync(
       join(taskDir, '.canon/task.canon'),
-      `canon task 0.8
+      `canon task 1.0
 
 task refactor "Verify Python concurrency in task verify" {
   base: "main"
@@ -843,7 +843,7 @@ fc_runs = 8
 fc_max_steps = 4
 fc_seed = 42
 `,
-      'specs/init_race.canon': `canon 0.8
+      'specs/init_race.canon': `canon 1.0
 
 area init_race
   owns code "src/init_race/"
@@ -895,7 +895,7 @@ class InitRaceAdapter:
 
 init_adapter = InitRaceAdapter()
 `,
-      'specs/one_shot.canon': `canon 0.8
+      'specs/one_shot.canon': `canon 1.0
 
 area one_shot
   owns code "src/one_shot/"
@@ -926,7 +926,7 @@ action claim() -> Bool
 
 shot_adapter = OneShotAdapter()
 `,
-      'specs/one_order.canon': `canon 0.8
+      'specs/one_order.canon': `canon 1.0
 
 area one_order
   owns code "src/one_order/"
@@ -976,7 +976,7 @@ class RacyOneOrderAdapter:
 
 racy_order = RacyOneOrderAdapter()
 `,
-      'specs/typed_str.canon': `canon 0.8
+      'specs/typed_str.canon': `canon 1.0
 
 area typed_str
   owns code "src/typed_str/"
@@ -1145,7 +1145,7 @@ fc_runs = 6
 fc_max_steps = 3
 fc_seed = 42
 `,
-      'specs/sync_wrap.canon': `canon 0.8
+      'specs/sync_wrap.canon': `canon 1.0
 
 area sync_wrap
   owns code "src/sync_wrap/"
@@ -1246,7 +1246,7 @@ sync_td = WrappedTeardownAdapter()
   test('Python --concurrency remaps entity handles nested in record returns', () => {
     const dir = makeWorkspace({
       'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 3\n',
-      'specs/buckets.canon': `canon 0.8
+      'specs/buckets.canon': `canon 1.0
 area buckets
   binds adapter demo = "../adapter.py"::Adapter
 
@@ -1318,7 +1318,7 @@ class Adapter:
     const workspaceFor = (adapterValue: string): string =>
       makeWorkspace({
         'canon.toml': '[project]\ntarget = "python"\n[verification]\nfc_max_steps = 1\n',
-        'specs/compound.canon': `canon 0.8
+        'specs/compound.canon': `canon 1.0
 area compound
   binds adapter demo = "../adapter.py"::Adapter
 
@@ -1357,7 +1357,7 @@ target = "python"
 [codec]
 int = "number"
 `,
-      'specs/counting.canon': `canon 0.8
+      'specs/counting.canon': `canon 1.0
 area counting
   binds adapter demo = "../adapter.py"::Adapter
 
@@ -1411,7 +1411,7 @@ target = "python"
 [codec]
 int = "number"
 `,
-      'specs/prims.canon': `canon 0.8
+      'specs/prims.canon': `canon 1.0
 area prims
   binds adapter demo = "../adapter.py"::PrimAdapter
   binds fn ext_int() -> Int = "../adapter.py"::ext_int
@@ -1483,7 +1483,7 @@ target = "python"
 [codec]
 int = "number"
 `,
-      'specs/events.canon': `canon 0.8
+      'specs/events.canon': `canon 1.0
 area events
   binds adapter demo = "../adapter.py"::EventAdapter
 

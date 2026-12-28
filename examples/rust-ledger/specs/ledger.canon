@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 area ledger
   binds fn calc_fee(cents: Int) -> Int for rust = "../src/lib.rs"::calc_fee

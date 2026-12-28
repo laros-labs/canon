@@ -23,7 +23,7 @@ function runInTmp(fn: (dir: string) => void): void {
 
 describe('Canon 0.10.0 Stage 1 TS & check-targets audit fixes (#429/#430)', () => {
   test('P0: Bytes < / <= / > / >= emit cmpBytes unsigned order instead of raw JS comparison', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area bp
 pub rule lt_bytes(x: Bytes, y: Bytes) -> Bool because "Unsigned byte order." = x < y
 pub rule le_bytes(x: Bytes, y: Bytes) -> Bool because "Unsigned byte order." = x <= y
@@ -62,7 +62,7 @@ pub rule ge_bytes(x: Bytes, y: Bytes) -> Bool because "Unsigned byte order." = x
   });
 
   test('P0: separates internal _O_<View>/fn_project_<View> from wire <View>/encode_<View>_wire/project_<View> under strict tsc', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area vp
 pub record Child { id: String, secret: String }
 pub view ChildView of Child for (is_admin: Bool) because "Safe child." {
@@ -198,7 +198,7 @@ pub view PubHolder of Holder for (is_admin: Bool) because "Nested optional child
   });
 
   test('P1 (#438 #1): Map<String, ChildView>, Tuple (String, ChildView), and cross-area ChildView emit encode_*_wire (never _fromI_)', () => {
-    const child = `canon 0.10
+    const child = `canon 1.0
 area child
 pub record Item { id: String, secret: String }
 pub view PubChild of Item for (is_admin: Bool) because "Safe child." {
@@ -206,7 +206,7 @@ pub view PubChild of Item for (is_admin: Bool) because "Safe child." {
   redact secret when is_admin;
 }
 `;
-    const parent = `canon 0.10
+    const parent = `canon 1.0
 area parent
 use child::Item
 use child::PubChild
@@ -232,7 +232,7 @@ pub view MapOnlyWrap of Wrap for (is_admin: Bool) because "Calls cross-area chil
   compute ext_map: Map<String, PubChild> = map_of(["k1" -> PubChild(self.item, is_admin)]);
 }
 `;
-    const typeOnly = `canon 0.10
+    const typeOnly = `canon 1.0
 area consumer
 use child::PubChild
 pub record Holder { id: String }
@@ -241,7 +241,7 @@ pub view HolderView of Holder because "Uses cross-area child view type without i
   compute ext_map: Map<String, PubChild> = map_of([]);
 }
 `;
-    const mapOnly = `canon 0.10
+    const mapOnly = `canon 1.0
 area maponly
 use child::Item
 use child::PubChild
@@ -337,7 +337,7 @@ pub view MapOnlyView of Wrap for (is_admin: Bool) because "Calls cross-area chil
   });
 
   test('P1 (#438 #2): emitTsView2SafetyHelper always calls fn_project_<View> even under functionCase camel', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area cs
 pub record Acct { id: String, secret: String }
 pub view PubAcct of Acct for (is_admin: Bool) because "2-safety helper." {
@@ -395,11 +395,11 @@ pub view PubAcct of Acct for (is_admin: Bool) because "2-safety helper." {
   });
 
   test('P0/P1 (#484 #1 & #3): RawBlob (bytes_encoding raw) stays Uint8Array across actions, queries, grids, records, and containers', () => {
-    const proto = `canon 0.10
+    const proto = `canon 1.0
 area proto
 pub type RawBlob = Bytes(len: 1..16) codec with { bytes_encoding: "raw" }
 `;
-    const consumer = `canon 0.10
+    const consumer = `canon 1.0
 area consumer
 use proto::RawBlob
 pub record Packet { payload: RawBlob, opt_payload: Option<RawBlob>, items: List<RawBlob> }
@@ -470,7 +470,7 @@ pub query read_raw(b: RawBlob) -> Packet {
   });
 
   test('P1 (#484 #2): StorePort emits InMemory store cleanly for Bytes state fields', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 area bstore
 pub entity Item { key id: String }
 state {
@@ -513,12 +513,12 @@ pub action append_tag() {
   });
 
   test('P1 (#484 #4): pub-callers accepts generic pub TypeDecl and spread pub mixin while flagging unused ones', () => {
-    const base = `canon 0.10
+    const base = `canon 1.0
 area base
 pub mixin AuditFields { created_by: String }
 pub mixin UnusedMixin { extra: String }
 `;
-    const doc = `canon 0.10
+    const doc = `canon 1.0
 area doc
 use base::AuditFields
 pub record Doc { ...AuditFields, id: String }

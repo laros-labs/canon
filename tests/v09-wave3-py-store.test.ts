@@ -64,7 +64,7 @@ function runCoreAction(
 describe('Wave 3 Python StorePort, Oracle & Async Adapter', () => {
   test('S-P0-1: Py StorePort grid helpers compile skips and pattern rows with bindings (differential vs Core)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area grid_area
 enum Role = guest | member | admin
 entity Item bound 4 {
@@ -167,7 +167,7 @@ asyncio.run(main())
 
   test('S-P0-2 & S-P0-7: Py post-state acyclic, max_hops & dangling FK checks in StorePort InMemory AND Oracle actions', () => {
     const src = `
-canon 0.9
+canon 1.0
 area graph_area
 entity Node bound 6 {
   key id: String
@@ -302,7 +302,7 @@ print(json.dumps({"cycle_aborted": cycle_aborted, "hops_aborted": hops_aborted})
 
   test('S-P0-3 & S-P0-4: Py next() post-state overlay (live/scan_all/by_index/terminal/helper query) & same-key create isolation', () => {
     const src = `
-canon 0.9
+canon 1.0
 area overlay_area
 entity Item bound 6 {
   key id: String
@@ -425,7 +425,7 @@ asyncio.run(main())
 
   test('S-P0-6 & P1-1: Py ord_map / _canon_sem_key sorting & unique NamedUnion hashing + recursive FK mapper', () => {
     const src = `
-canon 0.9
+canon 1.0
 area ord_area
 lattice Sev = low < high < critical
 type Tag = plain | labeled { label: String, sev: Sev }
@@ -581,7 +581,7 @@ asyncio.run(main())
 
   test('P1-6: Py <Area>SpecAdapter supports both sync and async def hooks cleanly', () => {
     const src = `
-canon 0.9
+canon 1.0
 area counter_area
 state {
   var count: Int = 0

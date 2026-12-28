@@ -9,15 +9,15 @@ const ROOT = resolve(import.meta.dirname, '..', '..');
 /** Live target-analysis trigger check bound by `canon_cli::live_should_run_target_analysis`. */
 export function liveShouldRunTargetAnalysis(hasConfigFile: boolean, hasHostClause: boolean): boolean {
   const src = hasHostClause
-    ? 'canon 0.8\narea bindy\n  binds fn helper(x: Int) -> Int = "./missing.ts"::helper\n'
-    : 'canon 0.8\narea plain\n';
+    ? 'canon 1.0\narea bindy\n  binds fn helper(x: Int) -> Int = "./missing.ts"::helper\n'
+    : 'canon 1.0\narea plain\n';
   const prog = checkProgram([{ file: 'sample.canon', ast: parse(src, 'sample.canon').ast! }]).program;
   return shouldRunTargetAnalysis(hasConfigFile, prog);
 }
 
 /** Live deferred source discovery check bound by `canon_cli::live_needs_source_discovery`. */
 export function liveNeedsSourceDiscovery(hasHostClause: boolean, hasBoundaries: boolean, hasHygiene: boolean): boolean {
-  const src = hasHostClause ? 'canon 0.8\narea owned\n  owns code "src/owned/"\n' : 'canon 0.8\narea plain\n';
+  const src = hasHostClause ? 'canon 1.0\narea owned\n  owns code "src/owned/"\n' : 'canon 1.0\narea plain\n';
   const prog = checkProgram([{ file: 'sample.canon', ast: parse(src, 'sample.canon').ast! }]).program;
   const cfg = {
     ...DEFAULT_CANON_CONFIG,
@@ -83,7 +83,7 @@ export function liveSemanticDiffOk(): boolean {
   const mkProg = (extraVariant: boolean, primaryOutcome: boolean) => {
     const fallbacks = extraVariant ? ['secondary', 'added_route'] : ['secondary'];
     const parsed = parse(
-      `canon 0.8
+      `canon 1.0
 area sample
 enum Route = primary | ${fallbacks.join(' | ')}
 grid allow(route: Route) -> Bool because "Covers each route." {

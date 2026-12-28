@@ -14,7 +14,7 @@ import { analyzeRustHygiene } from '../src/targets/rust/hygiene.ts';
 import { analyzeTsHygiene } from '../src/targets/ts/hygiene.ts';
 
 function minimalProgram() {
-  const src = `canon 0.10\n\narea prog_demo\n\npub rule id_val(x: Int) -> Int\n  because "Minimal program for hygiene clone scan."\n  = x\n`;
+  const src = `canon 1.0\n\narea prog_demo\n\npub rule id_val(x: Int) -> Int\n  because "Minimal program for hygiene clone scan."\n  = x\n`;
   const p = parse(src, 'prog_demo.canon', { checkFileName: false });
   if (!p.ast) throw new Error('Parse failed');
   const c = checkProgram([{ file: 'prog_demo.canon', ast: p.ast }]);
@@ -197,7 +197,7 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
     const makeRule = (name: string, n: number) =>
       `pub rule ${name}(x: Int) -> Int\n  because "Rule ${name}."\n  = ${Array.from({ length: n }, (_, i) => `(x + ${i})`).join(' + ')}\n`;
     const src = [
-      'canon 0.10',
+      'canon 1.0',
       'area spec_band',
       makeRule('big_a', 14),
       makeRule('big_b', 14),
@@ -231,7 +231,7 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
 
     // W529 shadow-twin bands [95, 85, 70]: 100% twin (exact fields) suppresses 80% twin under progressive
     const twinSrc = [
-      'canon 0.10',
+      'canon 1.0',
       'area twin_band',
       'pub record Base { a: Int\n b: Int\n c: Int\n d: Int\n e: Int\n f: Int }',
       'record ExactTwin { a: Int\n b: Int\n c: Int\n d: Int\n e: Int\n f: Int }',
@@ -252,7 +252,7 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
     const mkLaws = (prefix: string, vals: string[]) =>
       vals.map(v => `law ${prefix}_${v} [pure] because "Checks ${v}." {\n  for any x: Int: (${prefix}_fn(${v}) >= 0) implies (x == x)\n}`).join('\n\n');
     const lggSrc = [
-      'canon 0.10',
+      'canon 1.0',
       'area lgg_band',
       'pub enum BigE = b1 | b2 | b3 | b4 | b5 | b6 | b7',
       'pub enum SmallE = s1 | s2 | s3 | s4',

@@ -26,7 +26,7 @@ Find the language, command, and verification references for Canon.
 
 ## Canon 0.10 Highlights
 
-- **`canon 0.10` header:** accepts `"0.10"`, `"0.9"`, and `"0.8"`.
+- **`canon 1.0` header:** strictly requires `canon 1.0` (task contracts require `canon task 1.0`, manifests require `spec_version = "1.0"`).
 - **`[pub] const`:** compile-time constants usable across areas, type/length/recursion bounds, and emitted as `as const` (TS), `Final[...]` (Python), and `pub const` / `std::sync::LazyLock` (Rust) (`E231`).
 - **`Bytes` scalar:** immutable binary type with unsigned lexicographic ordering, `bytes_*` builtins, and `codec.bytes_encoding` (`"base64"`, `"base64url"`, `"hex"`, or `"raw"`).
 - **Canonical `mixin`:** reusable `static`/`var`/`ghost` entity field groups mixed via `entity E { ...Mixin }` (`E420`, `E331`–`E333`).

@@ -7,7 +7,7 @@ Use generated oracles and adapters to compare a live implementation with its Can
 Save a minimal stateful spec as `specs/counter.canon`.
 
 ```canon
-canon 0.9
+canon 1.0
 
 area counter
   binds adapter memory = "../tests/counter.adapter.ts"::counterAdapter with {

@@ -26,8 +26,8 @@ function writeTempWorkspace(files: Record<string, string>): string {
 describe('canon check parallel workers, profile, and core caches', () => {
   test('--jobs 1 vs --jobs 2 produce identical --json diagnostics on multi-area stateful + reads workspaces (passing & failing)', () => {
     const baseFiles: Record<string, string> = {
-      'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ntarget = "typescript"\n',
-      'specs/base.canon': `canon 0.8
+      'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ntarget = "typescript"\n',
+      'specs/base.canon': `canon 1.0
 
 area base
 
@@ -56,7 +56,7 @@ example "Open and credit" because "Basic account lifecycle passes cleanly."
   expect bal == 5
 }
 `,
-      'specs/ledger.canon': `canon 0.8
+      'specs/ledger.canon': `canon 1.0
 
 area ledger
   reads base
@@ -88,7 +88,7 @@ example "Record against seeded account" because "Cross-area read seed works with
   expect res == ok(1)
 }
 `,
-      'specs/audit.canon': `canon 0.8
+      'specs/audit.canon': `canon 1.0
 
 area audit
   reads base, ledger
@@ -127,7 +127,7 @@ example "Audit pass" because "Single bump increments audit check counter."
 
     const failingDir = writeTempWorkspace({
       ...baseFiles,
-      'specs/audit.canon': `canon 0.8
+      'specs/audit.canon': `canon 1.0
 
 area audit
   reads base, ledger
@@ -171,7 +171,7 @@ example "Failing expectation" because "Example expects mismatch to produce E401.
   });
 
   test('checkDeadActions preserves E405 & W412 while skipping BFS for example-proven actions and caching seeded imports', () => {
-    const deadSpec = `canon 0.8
+    const deadSpec = `canon 1.0
 
 area dead_probe
 
@@ -201,7 +201,7 @@ example "Runs proven action" because "Verifies proven_step is exercised cleanly.
     const resDead = checkProgram([{ file: 'dead_probe.canon', ast: parsedDead.ast! }]);
     expect(resDead.diagnostics.some(d => d.code === 'E405' && d.message.includes('never_enabled'))).toBe(true);
 
-    const w412Spec = `canon 0.8
+    const w412Spec = `canon 1.0
 
 area w412_probe
 
@@ -223,7 +223,7 @@ action magic_token(n: Int) -> Int because "Impossible parity on infinite Int tri
     checkDeadActions(resolvedW412.program.areaOrder[0]!, resolvedW412.program, w412Diags);
     expect(w412Diags.some(d => d.code === 'W412' && d.message.includes('magic_token'))).toBe(true);
 
-    const depSpec = `canon 0.8
+    const depSpec = `canon 1.0
 area up
 entity Item bound 2 {
   static name: String
@@ -233,14 +233,14 @@ action add(n: String) -> Item because "Create an item in up area."
   return create Item { name: n }
 }
 `;
-    const down1Spec = `canon 0.8
+    const down1Spec = `canon 1.0
 area down1
   reads up
 state {
   x: Int = 0
 }
 `;
-    const down2Spec = `canon 0.8
+    const down2Spec = `canon 1.0
 area down2
   reads up
 state {
@@ -265,7 +265,7 @@ state {
 
     const wsDir = writeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -278,7 +278,7 @@ min_clone_nodes = 20
       'package.json': '{"name":"cache-probe","type":"module"}\n',
       'tsconfig.json': '{"compilerOptions":{"strict":true,"target":"ES2022","module":"ESNext"}}\n',
       'src/helper.ts': `${dupFn('calcAlpha')}\n${dupFn('calcBeta')}\n`,
-      'specs/up.canon': `canon 0.8
+      'specs/up.canon': `canon 1.0
 
 area up
   owns code "src/"
@@ -299,7 +299,7 @@ example "up inc" because "Increment increases v to 1."
   expect r == 1
 }
 `,
-      'specs/leaf.canon': `canon 0.8
+      'specs/leaf.canon': `canon 1.0
 
 area leaf
   reads up
@@ -343,7 +343,7 @@ example "leaf tick" because "Tick increases k to 1."
       // Editing a pure example in specs/leaf.canon invalidates ONLY leaf (up + both TS target steps stay cached).
       writeFileSync(
         join(wsDir, 'specs/leaf.canon'),
-        `canon 0.8
+        `canon 1.0
 
 area leaf
   reads up

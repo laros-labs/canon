@@ -4,7 +4,7 @@ Canon specifications define named types, decision rules, and state transitions i
 
 ## Files and names
 
-Start a primary spec file with `canon 0.9` and one `area` declaration matching the filename stem (`E105` on mismatch). The parser also accepts legacy headers from `canon 0.5` through `canon 0.8`.
+Start a primary spec file with `canon 1.0` and one `area` declaration matching the filename stem (`E105` on mismatch). The parser also accepts legacy headers from `canon 1.0` through `canon 1.0`.
 
 To split one large area across multiple files without breaking its state, invariant, or adapter boundary, declare companion files with `fragment area <name>`. Fragment files may use any filename stem (for example `specs/data/claims.canon` and `specs/data/undo.canon` contributing to `area data`), share the same namespace and merged `state {}` block without `use` boilerplate, emit one unified model and adapter binding, and keep all diagnostics and source spans on the declaring fragment file. Area header clauses (`owns`, `guarded`, `imports`, `reads`, `codec`, `binds`) belong only on the primary `area` declaration (`E101` on fragments).
 

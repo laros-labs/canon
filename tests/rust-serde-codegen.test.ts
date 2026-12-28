@@ -16,7 +16,7 @@ function compileSpecToProgram(source: string) {
 
 describe('Rust Edition 2024 serde companion codegen (Track R2)', () => {
   test('Option A isolation: pure app & runtime never reference serde and stay byte-identical', () => {
-    const prog = compileSpecToProgram(`canon 0.9
+    const prog = compileSpecToProgram(`canon 1.0
 area orders
 
 pub enum Status = pending | paid | cancelled
@@ -49,7 +49,7 @@ pub record Order {
       return;
     }
 
-    const prog = compileSpecToProgram(`canon 0.9
+    const prog = compileSpecToProgram(`canon 1.0
 area ledger_serde
   codec with { temporal: "iso_string" }
 

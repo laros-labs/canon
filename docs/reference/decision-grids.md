@@ -7,7 +7,7 @@ Canon checks that finite decision tables cover every valid input and reports con
 Each column in the grid header names a parameter. Each row matches the column patterns together and returns the expression after `=>`.
 
 ```canon
-canon 0.9
+canon 1.0
 
 area parcel_route
 

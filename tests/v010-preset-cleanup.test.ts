@@ -47,7 +47,7 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
   test('W538 surfaces via canon check when reserved keys are explicitly authored and stays silent when omitted', () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-v010-w538-'));
     try {
-      const spec = `canon 0.10\n\narea demo\n\npub rule double(x: Int) -> Int\n  because "Double input."\n  = x * 2\n`;
+      const spec = `canon 1.0\n\narea demo\n\npub rule double(x: Int) -> Int\n  because "Double input."\n  = x * 2\n`;
       mkdirSync(join(dir, 'specs'), { recursive: true });
       writeFileSync(join(dir, 'specs/demo.canon'), spec);
 
@@ -83,7 +83,7 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
   });
 
   test('[hygiene].preset strict enables E518 across TS, Python, and Rust when unused_pub is omitted, and respects overrides', () => {
-    const src = `canon 0.10\n\narea preset_demo\n\npub rule unused_helper(x: Int) -> Int\n  because "Unused pub rule for preset strictness check."\n  = x + 1\n`;
+    const src = `canon 1.0\n\narea preset_demo\n\npub rule unused_helper(x: Int) -> Int\n  because "Unused pub rule for preset strictness check."\n  = x + 1\n`;
     const program = checkSpec(src);
     const strictCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "strict"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);
     const omittedCfg = parseCanonConfig(`[project]\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`);

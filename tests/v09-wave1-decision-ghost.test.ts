@@ -46,7 +46,7 @@ describe('Wave 1 — Decision, Enumeration, and Ghost Erasure / ExecutionPlan', 
     expect(containsOpaqueValue({ kind: 'record', fields: [{ name: 'a', value: { kind: 'bool', value: true } }] })).toBe(false);
 
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 type Shape = circle(Int) | empty
@@ -69,7 +69,7 @@ rule describe(s: ValidShape) -> Int
 
     // Missing circle arm must be caught as E302 (not pruned by opaque leaf evaluation).
     const missingSrc = `
-canon 0.9
+canon 1.0
 area demo
 
 type Shape = circle(Int) | empty
@@ -91,7 +91,7 @@ rule describe(s: ValidShape) -> Int
 
   test('P1: RecordDecl with where filters finite enumeration and Maranget lowering without bogus E302', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 record Exclusive {
@@ -130,7 +130,7 @@ grid classify_grid(e: Exclusive) -> Int
     const fields = Array.from({ length: 24 }, (_, i) => `  f${i}: Bool,`).join('\n');
     const arms = Array.from({ length: 24 }, (_, i) => `      | Flags { f${i}: true } => ${i}`).join('\n');
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 record Flags {
@@ -156,7 +156,7 @@ ${arms}
   test('P1: Maranget bestColIdx detects dead arm and preserves witness positions on multi-bool record', () => {
     const fields = Array.from({ length: 16 }, (_, i) => `  f${i}: Bool,`).join('\n');
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 record Flags {
@@ -177,7 +177,7 @@ rule dead_arm(f: Flags) -> Int
 
   test('P2: shadowed lambda/comprehension/quantifier/match binders do not inherit outer ghost taint', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -226,7 +226,7 @@ rule r_match(m: Int?) -> Int
 
   test('P1: binds_fn calls and fallible div/mod/div_decimal inside erased ghost expressions emit E320', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 binds fn ext_fn(x: Int) -> Int = "./ext.ts"::extFn
@@ -256,7 +256,7 @@ action bad_ghost(x: Int, d: Decimal(10, 2)) -> Unit
 
   test('P1: CheckDecl let pre-effects propagate ghost taint to refuse guards (E320)', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 enum Err = bad
@@ -278,7 +278,7 @@ check check_secret(x: Int) ! Err
 
   test('P1: collectGhostEntityFieldsFromArea includes query preEffects', () => {
     const src = `
-canon 0.9
+canon 1.0
 area demo
 
 entity Item {
@@ -312,7 +312,7 @@ query with_entity_let() -> Int
 
   test('P1: ExecutionPlan attaches strippedArea/strippedProgram and avoids false PLAN_GHOST_LEAK on valid ghost let/if', () => {
     const validSrc = `
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -351,7 +351,7 @@ action bump(n: Int) -> Int
 
   test('P1: ExecutionPlan catches actual unstripped ghost leaks including indirect let and imported area ghost state', () => {
     const leakSrc = `
-canon 0.9
+canon 1.0
 area demo
 
 state {
@@ -377,7 +377,7 @@ action leak_via_let() -> Int
       {
         file: 'base.canon',
         source: `
-canon 0.9
+canon 1.0
 area base
 
 state {
@@ -388,7 +388,7 @@ state {
       {
         file: 'consumer.canon',
         source: `
-canon 0.9
+canon 1.0
 area consumer
 reads base
 

@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 area routing
   owns code "src/scheduler/routing/"

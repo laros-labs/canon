@@ -69,7 +69,7 @@ canon skill install
 In `refund_policy.canon`, every combination of inputs must be accounted for, disjoint, and justified:
 
 ```canon
-canon 0.9
+canon 1.0
 
 area refund_policy
 

@@ -174,7 +174,7 @@ export function runCheck(): { readonly sum: number; readonly kind: string; reado
 
 describe('Wave 2: TS binds adapter E510 for [any] laws', () => {
   test('emits E510 for missing hydrate/project on unscoped and targeted [any] laws', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 
 area ad_check
   binds adapter minimal_ad = "../src/adapters.ts"::minimalAdapter
@@ -229,7 +229,7 @@ export const fullAdapter = {
   });
 
   test('explicitly targeted [any on minimal_ad] emits E510 for missing hydrate and project', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 
 area ad_check
   binds adapter minimal_ad = "../src/adapters.ts"::minimalAdapter
@@ -287,7 +287,7 @@ export const fullAdapter = {
   });
 
   test('scoped [any on target_ad] step law without temporal/state refs requires only hydrate on target_ad', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 
 area step_only
   binds adapter target_ad = "../src/adapters.ts"::minimalAdapter
@@ -343,7 +343,7 @@ describe('Wave 2: Performance & AOT build safety', () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-w2-oracle-cache-'));
     try {
       const outDir = join(dir, '.canon-gen');
-      const spec1 = `canon 0.9
+      const spec1 = `canon 1.0
 area calc
 pub rule val() -> Int because "Returns 1." = 1
 `;
@@ -358,7 +358,7 @@ pub rule val() -> Int because "Returns 1." = 1
       expect(loaded1.oracle).toBe(loaded2.oracle);
 
       // Fresh ProgramEnv with updated spec produces a fresh oracle
-      const spec2 = `canon 0.9
+      const spec2 = `canon 1.0
 area calc
 pub rule val() -> Int because "Returns 2." = 2
 `;
@@ -372,7 +372,7 @@ pub rule val() -> Int because "Returns 2." = 2
   });
 
   test('analyzeTsHygiene reuses pre-populated tsParsedCache', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area h
 pub rule is_pos(x: Int) -> Bool because "Positive." = x > 0
 `;

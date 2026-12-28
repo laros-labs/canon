@@ -63,7 +63,7 @@ function runOracleModule(oracleFile: string, oracleCode: string, driverCode: str
 
 async function runF18(): Promise<FindingExecutionResult> {
   const src = `
-canon 0.9
+canon 1.0
 area f18_email_witness
 type Email = String where len(self) >= 3 and contains(self, "@")
 rule nonempty(e: Email) -> Bool
@@ -217,7 +217,7 @@ law email_valid [pure]
 
 function runF19(): FindingExecutionResult {
   const ctrlSrc = `
-canon 0.9
+canon 1.0
 area f19_ctrl
 pub enum Role = owner | staff | guest
   subset Admin = owner | staff
@@ -229,7 +229,7 @@ pub rule fold_roles(init: Admin, xs: List<Role>) -> Role
   = list_fold(xs, init, fn(acc, x) => as_role(acc))
 `;
   const bugSrc = `
-canon 0.9
+canon 1.0
 area f19_bug
 pub enum Role = owner | staff | guest
   subset Admin = owner | staff
@@ -306,12 +306,12 @@ console.log(JSON.stringify({ ok: true, res: fold_roles("owner", ["guest"]) }));`
 
 function runB01(): FindingExecutionResult {
   const ctrlSrc = `
-canon 0.9
+canon 1.0
 area b01_ctrl
 pub type ValidCode = String where self == "a" or self == "b"
 `;
   const bugSrc = `
-canon 0.9
+canon 1.0
 area b01_bug
 pub type ImpossibleCode = String where self == "a" and self == "b"
 `;

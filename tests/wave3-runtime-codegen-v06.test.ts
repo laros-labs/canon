@@ -51,7 +51,7 @@ function runStrictTsc(paths: readonly string[]): void {
 }
 
 describe('Wave 3B — Unit 6H cross-area reads & runtime/oracle parity', () => {
-  const vaultSource = `canon 0.8
+  const vaultSource = `canon 1.0
 
 area vault_area
 
@@ -91,7 +91,7 @@ example "open account"
 }
 `;
 
-  const appSource = `canon 0.8
+  const appSource = `canon 1.0
 
 area app_area
   reads vault_area
@@ -126,7 +126,7 @@ example "reads cross-area entity and state cleanly"
 }
 `;
 
-  const badGivenSource = `canon 0.8
+  const badGivenSource = `canon 1.0
 
 area app_bad_given
   reads vault_area
@@ -198,7 +198,7 @@ example "violates imported area invariant in given"
 });
 
 describe('Wave 3B — Unit 6I pre-effects, choose/witnesses, create_each, create when, effect block', () => {
-  const preEffectsSource = `canon 0.8
+  const preEffectsSource = `canon 1.0
 
 area settlement
 
@@ -261,7 +261,7 @@ example "choose uses <_canon min, create when, create_each, effect block, and re
 }
 `;
 
-  const emptyChooseExampleSource = `canon 0.8
+  const emptyChooseExampleSource = `canon 1.0
 
 area empty_choose
 
@@ -349,7 +349,7 @@ example "empty choose is disabled (E402)"
 });
 
 describe('Wave 3B — @tag laws, env action, ACTION_META, AnyResult, query & return next(...)', () => {
-  const taggedPassSource = `canon 0.8
+  const taggedPassSource = `canon 1.0
 
 area ledger
 
@@ -433,7 +433,7 @@ example "mixed @safe actions and query + return next(...)"
 }
 `;
 
-  const taggedFailSource = `canon 0.8
+  const taggedFailSource = `canon 1.0
 
 area ledger_fail
 

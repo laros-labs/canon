@@ -839,9 +839,9 @@ export function generateProgramBatch(count: number, baseSeed = 1001, opts?: Gene
   return out;
 }
 
-/** Renders a `GeneratedProgram` into formatted `canon 0.9` source text. */
+/** Renders a `GeneratedProgram` into formatted `canon 1.0` source text. */
 export function renderGeneratedProgram(prog: GeneratedProgram): string {
-  const lines: string[] = ['canon 0.9', `area ${prog.areaName}`];
+  const lines: string[] = ['canon 1.0', `area ${prog.areaName}`];
   const stateFields = prog.blocks.flatMap(b => b.stateFields ?? []);
   if (stateFields.length > 0) {
     lines.push('state {');
@@ -863,41 +863,41 @@ export function generateInvalidNeighbors(seed: number): readonly InvalidNeighbor
       areaName: `inv_e312_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
       expectedStaticError: 'E312',
-      source: `canon 0.9\narea inv_e312_${s}\npub type BadOverlap = | ts_val { value: Timestamp } | str_val { value: String }\n  codec with { union_style: "untagged_exclusive", temporal: "iso_string" }\n`,
+      source: `canon 1.0\narea inv_e312_${s}\npub type BadOverlap = | ts_val { value: Timestamp } | str_val { value: String }\n  codec with { union_style: "untagged_exclusive", temporal: "iso_string" }\n`,
     },
     {
       kind: 'discriminator_collision_e315',
       areaName: `inv_e315_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
       expectedStaticError: 'E315',
-      source: `canon 0.9\narea inv_e315_${s}\npub type BadDisc = | paid(Decimal(10, 2)) | free\n  codec with { tag_field: "kind", variants: { paid: { tag: "price", fields: ["kind"] } } }\n`,
+      source: `canon 1.0\narea inv_e315_${s}\npub type BadDisc = | paid(Decimal(10, 2)) | free\n  codec with { tag_field: "kind", variants: { paid: { tag: "price", fields: ["kind"] } } }\n`,
     },
     {
       kind: 'ghost_effect_e320',
       areaName: `inv_e320_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
       expectedStaticError: 'E320',
-      source: `canon 0.9\narea inv_e320_${s}\nstate {\n  var total: Int = 0\n  ghost var secret: Int = 0\n}\naction bad_ghost(v: Int) -> Int because "Effectful ghost." {\n  if next_seq(state.total) > 0 {\n    state.secret := v\n  }\n  return next(state.total)\n}\n`,
+      source: `canon 1.0\narea inv_e320_${s}\nstate {\n  var total: Int = 0\n  ghost var secret: Int = 0\n}\naction bad_ghost(v: Int) -> Int because "Effectful ghost." {\n  if next_seq(state.total) > 0 {\n    state.secret := v\n  }\n  return next(state.total)\n}\n`,
     },
     {
       kind: 'unbounded_decimal_fold_e329',
       areaName: `inv_e329_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
       expectedStaticError: 'E329',
-      source: `canon 0.9\narea inv_e329_${s}\npub rule bad_fold(xs: List<Decimal(1, 0)>) -> Decimal(2, 0) because "Widening fold." = list_fold(xs, decimal_from_int(0, 0), fn(acc, x) => acc + x)\n`,
+      source: `canon 1.0\narea inv_e329_${s}\npub rule bad_fold(xs: List<Decimal(1, 0)>) -> Decimal(2, 0) because "Widening fold." = list_fold(xs, decimal_from_int(0, 0), fn(acc, x) => acc + x)\n`,
     },
     {
       kind: 'fold_widening_e205',
       areaName: `inv_e205_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
       expectedStaticError: 'E205',
-      source: `canon 0.9\narea inv_e205_${s}\npub enum Role = admin | viewer\n  subset Admin = admin\nrule only_admin(a: Admin) -> Role because "Admin step." = a\npub rule bad_role_fold(xs: List<Role>, init: Admin) -> Role because "Unsafe fold." = list_fold(xs, init, fn(acc, x) => only_admin(acc))\n`,
+      source: `canon 1.0\narea inv_e205_${s}\npub enum Role = admin | viewer\n  subset Admin = admin\nrule only_admin(a: Admin) -> Role because "Admin step." = a\npub rule bad_role_fold(xs: List<Role>, init: Admin) -> Role because "Unsafe fold." = list_fold(xs, init, fn(acc, x) => only_admin(acc))\n`,
     },
     {
       kind: 'duplicate_map_keys',
       areaName: `inv_mapdup_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
-      source: `canon 0.9\narea inv_mapdup_${s}\npub type DecMap = Map<Decimal(6, 2), Int>\npub rule map_sz(m: DecMap) -> Int because "Map size." = size(keys(m))\n`,
+      source: `canon 1.0\narea inv_mapdup_${s}\npub type DecMap = Map<Decimal(6, 2), Int>\npub rule map_sz(m: DecMap) -> Int because "Map size." = size(keys(m))\n`,
       runtimeDecoderCase: {
         typeName: 'DecMap',
         invalidPayloads: [
@@ -916,7 +916,7 @@ export function generateInvalidNeighbors(seed: number): readonly InvalidNeighbor
       kind: 'bad_offset_timestamp',
       areaName: `inv_ts_${s}`,
       codec: { temporal: 'iso_string', decimal: 'string' },
-      source: `canon 0.9\narea inv_ts_${s}\npub record TsBox { ts: Timestamp }\npub rule ts_echo(x: Timestamp) -> Timestamp because "Echo." = x\n`,
+      source: `canon 1.0\narea inv_ts_${s}\npub record TsBox { ts: Timestamp }\npub rule ts_echo(x: Timestamp) -> Timestamp because "Echo." = x\n`,
       runtimeDecoderCase: {
         typeName: 'TsBox',
         invalidPayloads: [{ ts: '2026-01-01T00:00:00+0200' }, { ts: '2026-01-01T00:00:00' }, { ts: '2026-01-01T00:00:00+02' }],

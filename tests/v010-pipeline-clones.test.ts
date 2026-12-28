@@ -10,7 +10,7 @@ import { analyzeTsHygiene } from '../src/targets/ts/hygiene.ts';
 const ROOT = resolve(import.meta.dirname, '..');
 
 function minimalProgram() {
-  const src = `canon 0.10\narea pipe_demo\npub rule id(x: Int) -> Int because "Minimal." = x\n`;
+  const src = `canon 1.0\narea pipe_demo\npub rule id(x: Int) -> Int because "Minimal." = x\n`;
   const p = parse(src, 'pipe_demo.canon', { checkFileName: false });
   return checkProgram([{ file: 'pipe_demo.canon', ast: p.ast! }]).program!;
 }

@@ -60,7 +60,7 @@ function runSubprocessCli(args: readonly string[], cwd: string) {
 describe('v0.9 audit verification integrity & subprocess adapter fixes', () => {
   test('#1: transitive rule body changes invalidate fingerprint and warm cache never hides regressions', async () => {
     const specV1 = `
-canon 0.9
+canon 1.0
 area warm_cache
 rule inner(x: Int) -> Bool
   because "Inner helper rule."
@@ -178,7 +178,7 @@ for line in sys.stdin:
 
   test('#6: aliased variable ordering (z == a) runs cleanly without unbound slot crash or out-of-domain values', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area alias_order
 law z_eq_a [pure]
   because "Checks aliased variables when first binder follows second alphabetically."
@@ -206,7 +206,7 @@ law z_eq_a_refined [pure]
 
   test('#7: String(format: email) conditional law produces zero false failures on invalid strings', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area email_fmt
 type Email = String(format: email, len: 5..64)
 law email_has_at [pure]
@@ -231,7 +231,7 @@ law email_has_at [pure]
     const tmp = mkdtempSync(join(tmpdir(), 'canon-audit-bigint-'));
     try {
       const spec = `
-canon 0.9
+canon 1.0
 area bigint_fail
 law always_small [pure]
   because "Intentionally fails at 100 to verify BigInt JSON serialization."

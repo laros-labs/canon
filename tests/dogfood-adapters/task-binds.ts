@@ -12,7 +12,7 @@ import {
 } from '../../src/core/index.ts';
 import { checkSpecSources, createMemoProbe, initGitRepo, runCanonCli, withTempWorkspace } from './probe-helpers.ts';
 
-const BASE_HELPER = `canon 0.8
+const BASE_HELPER = `canon 1.0
 
 area helper
   owns code "src/helper/"
@@ -22,7 +22,7 @@ rule is_positive(x: Int) -> Bool
   = x > 0
 `;
 
-const BASE_GATE = `canon 0.8
+const BASE_GATE = `canon 1.0
 
 area gate
   owns code "src/gate/"
@@ -55,7 +55,7 @@ example "keeps true"
 `;
 
 function evalTaskParseCase(c: string): string {
-  const fullSrc = `canon task 0.8
+  const fullSrc = `canon task 1.0
 
 task bugfix "Reset review when new commit is pushed" {
   base: "origin/main"
@@ -108,7 +108,7 @@ task bugfix "Reset review when new commit is pushed" {
     case 'fmt_cli_ok':
       return withTempWorkspace(
         'task-fmt',
-        { 'sample.task.canon': 'canon task 0.8\ntask feature "Add gate" { scope { allow_spec: [+rule gate] allow_code: ["src/**"] } }\n' },
+        { 'sample.task.canon': 'canon task 1.0\ntask feature "Add gate" { scope { allow_spec: [+rule gate] allow_code: ["src/**"] } }\n' },
         dir =>
           runCanonCli(['fmt', 'sample.task.canon'], { cwd: dir }).status === 0 &&
           runCanonCli(['fmt', '--check', 'sample.task.canon'], { cwd: dir }).status === 0
@@ -123,11 +123,11 @@ task bugfix "Reset review when new commit is pushed" {
     case 'dup_base': {
       const invalidMap: Record<string, string> = {
         bad_version_07: 'canon task 0.7\ntask feature "x" {}',
-        bugfix_no_repro: 'canon task 0.8\ntask bugfix "missing repro" { scope { allow_code: ["src/**"] } }',
-        refactor_allow_spec: 'canon task 0.8\ntask refactor "bad allow_spec" { scope { allow_spec: [a::b] allow_code: [] } }',
-        refactor_repro: 'canon task 0.8\ntask refactor "bad repro" { repro { example a::"x" on spec } }',
-        bad_decision_id: 'canon task 0.8\ntask feature "bad decision" { decision: "bad id!" }',
-        dup_base: 'canon task 0.8\ntask feature "dup base" { base: "main" base: "dev" }',
+        bugfix_no_repro: 'canon task 1.0\ntask bugfix "missing repro" { scope { allow_code: ["src/**"] } }',
+        refactor_allow_spec: 'canon task 1.0\ntask refactor "bad allow_spec" { scope { allow_spec: [a::b] allow_code: [] } }',
+        refactor_repro: 'canon task 1.0\ntask refactor "bad repro" { repro { example a::"x" on spec } }',
+        bad_decision_id: 'canon task 1.0\ntask feature "bad decision" { decision: "bad id!" }',
+        dup_base: 'canon task 1.0\ntask feature "dup base" { base: "main" base: "dev" }',
       };
       return parseTaskContract(invalidMap[c]!).diagnostics.some(d => d.code === 'E703') ? 'task_parse_e703' : 'task_parse_ok';
     }
@@ -135,10 +135,10 @@ task bugfix "Reset review when new commit is pushed" {
       const head = checkSpecSources([
         {
           path: 'specs/gate.canon',
-          content: 'canon 0.8\narea gate\nowns code "src/gate/"\nrule id_ok(x: Bool) -> Bool because "Id." = x\n',
+          content: 'canon 1.0\narea gate\nowns code "src/gate/"\nrule id_ok(x: Bool) -> Bool because "Id." = x\n',
         },
       ]);
-      const bad = parseTaskContract(`canon task 0.8
+      const bad = parseTaskContract(`canon task 1.0
 task feature "Unknown refs" {
   scope { allow_spec: [missing::fn] allow_code: [owns(unknown_area)] }
   expect_diff { must_modify: [gate::nonexistent] must_reuse: [gate::missing_fn] }
@@ -179,13 +179,13 @@ function evalTaskDiffCase(c: string): string {
   switch (c) {
     case 'frictionless_use_ok': {
       const t = parseTaskContract(
-        'canon task 0.8\ntask feature "Refine" { scope { allow_spec: [gate::check_val] allow_code: [owns(gate)] } expect_diff { must_modify: [gate::check_val] } }',
+        'canon task 1.0\ntask feature "Refine" { scope { allow_spec: [gate::check_val] allow_code: [owns(gate)] } expect_diff { must_modify: [gate::check_val] } }',
       ).ast!;
       return verifyTaskSpecDiff(t, baseProg, headOk).diagnostics.length === 0 ? 'task_diff_ok' : 'task_diff_e704_e706';
     }
     case 'weakened_law_example_w307_e705': {
       const t = parseTaskContract(
-        'canon task 0.8\ntask feature "Weak" { scope { allow_spec: [gate::Mode] allow_code: [owns(gate)] } }',
+        'canon task 1.0\ntask feature "Weak" { scope { allow_spec: [gate::Mode] allow_code: [owns(gate)] } }',
       ).ast!;
       return verifyTaskSpecDiff(t, baseProg, headWeak).diagnostics.filter(d => d.code === 'E705').length === 3
         ? 'task_diff_e705'
@@ -193,20 +193,20 @@ function evalTaskDiffCase(c: string): string {
     }
     case 'allow_weaken_exempts': {
       const t = parseTaskContract(
-        'canon task 0.8\ntask feature "Exempt" { scope { allow_spec: [gate::Mode] allow_code: [owns(gate)] } expect_diff { allow_weaken: [gate::stay_true, gate::"keeps true", gate::decide] } }',
+        'canon task 1.0\ntask feature "Exempt" { scope { allow_spec: [gate::Mode] allow_code: [owns(gate)] } expect_diff { allow_weaken: [gate::stay_true, gate::"keeps true", gate::decide] } }',
       ).ast!;
       return verifyTaskSpecDiff(t, baseProg, headWeak).diagnostics.length === 0 ? 'task_diff_ok' : 'task_diff_e705';
     }
     case 'disallowed_sym_and_missing_must_e704_e706': {
       const t = parseTaskContract(
-        'canon task 0.8\ntask feature "Miss" { scope { allow_spec: [] allow_code: [owns(gate)] } expect_diff { must_modify: [gate::Mode] must_add: [gate::new_rule] } }',
+        'canon task 1.0\ntask feature "Miss" { scope { allow_spec: [] allow_code: [owns(gate)] } expect_diff { must_modify: [gate::Mode] must_add: [gate::new_rule] } }',
       ).ast!;
       const ds = verifyTaskSpecDiff(t, baseProg, headOk).diagnostics;
       return ds.some(d => d.code === 'E704') && ds.filter(d => d.code === 'E706').length === 2 ? 'task_diff_e704_e706' : 'task_diff_ok';
     }
     case 'code_scope_violation_e704': {
       const t = parseTaskContract(
-        'canon task 0.8\ntask feature "Scope" { scope { allow_spec: [gate::check_val] allow_code: [owns(gate)] } }',
+        'canon task 1.0\ntask feature "Scope" { scope { allow_spec: [gate::check_val] allow_code: [owns(gate)] } }',
       ).ast!;
       const ds = verifyTaskCodeScope(t, ['src/gate/a.ts', 'src/other/b.ts', 'specs/gate.canon'], headOk);
       return ds.length === 1 && ds[0]?.code === 'E704' && ds[0]?.file === 'src/other/b.ts' ? 'task_code_e704' : 'task_diff_ok';
@@ -218,7 +218,7 @@ function evalTaskDiffCase(c: string): string {
 
 function evalTaskHookCase(c: string): string {
   const baseFiles: SourceFileInput[] = [{ path: 'specs/gate.canon', content: BASE_GATE }];
-  const contract = parseTaskContract(`canon task 0.8
+  const contract = parseTaskContract(`canon task 1.0
 task bugfix "Fix check_val" {
   scope { allow_spec: [gate::check_val] allow_code: [owns(gate), "tests/gate/**"] }
   repro { example gate::"keeps true" on spec }
@@ -335,7 +335,7 @@ function evalAlloyLintCase(c: string): string {
   };
   const body = snippetByCase[c];
   if (body === undefined) throw new Error(`Unknown AlloyLintCase "${c}"`);
-  const ds = checkSpecSources([{ path: 'specs/alloy_lint.canon', content: `canon 0.8\narea alloy_lint\n${body}` }]).diagnostics;
+  const ds = checkSpecSources([{ path: 'specs/alloy_lint.canon', content: `canon 1.0\narea alloy_lint\n${body}` }]).diagnostics;
   if (ds.some(d => d.code === 'E404')) return 'alloy_lint_e404';
   if (ds.some(d => d.code === 'W413')) return 'alloy_lint_w413';
   return 'alloy_lint_clean';
@@ -345,12 +345,12 @@ function evalTaskV081Case(c: string): boolean {
   switch (c) {
     case 'help_and_init_scaffold': {
       const help = runCanonCli(['task', '--help']);
-      if (help.status !== 0 || !help.stdout.includes('canon task 0.9') || !help.stdout.includes('scope {')) return false;
+      if (help.status !== 0 || !help.stdout.includes('canon task 1.0') || !help.stdout.includes('scope {')) return false;
       return withTempWorkspace(
         'v081-init',
         {
           'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-          'specs/filing.canon': 'canon 0.8\narea filing\n  owns code "src/filing/"\nrule is_ready(x: Bool) -> Bool because "Simple." = x\n',
+          'specs/filing.canon': 'canon 1.0\narea filing\n  owns code "src/filing/"\nrule is_ready(x: Bool) -> Bool because "Simple." = x\n',
         },
         dir => {
           initGitRepo(dir);
@@ -373,8 +373,8 @@ function evalTaskV081Case(c: string): boolean {
       );
     }
     case 'draft_scoped_e305_and_allow_holes': {
-      const filingBase = `canon 0.8\narea filing\n  owns code "src/filing/"\nrule untouched_hole(x: Bool) -> Bool because "Untouched." = ?\nrule target_rule(x: Bool) -> Bool because "Target." = ?\n`;
-      const taskBase = `canon task 0.8\ntask feature "Close target" {\n  base: "main"\n  scope { allow_spec: [filing::target_rule] allow_code: [owns(filing)] }\n  expect_diff { must_modify: [filing::target_rule] }\n  verify { areas: [filing] draft: true }\n}\n`;
+      const filingBase = `canon 1.0\narea filing\n  owns code "src/filing/"\nrule untouched_hole(x: Bool) -> Bool because "Untouched." = ?\nrule target_rule(x: Bool) -> Bool because "Target." = ?\n`;
+      const taskBase = `canon task 1.0\ntask feature "Close target" {\n  base: "main"\n  scope { allow_spec: [filing::target_rule] allow_code: [owns(filing)] }\n  expect_diff { must_modify: [filing::target_rule] }\n  verify { areas: [filing] draft: true }\n}\n`;
       return withTempWorkspace(
         'v081-draft',
         {
@@ -412,9 +412,9 @@ function evalTaskV081Case(c: string): boolean {
         'v081-w411',
         {
           'canon.toml': '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n',
-          'specs/filing.canon': 'canon 0.8\narea filing\n  owns code "src/filing/"\nrule ok_filing(x: Bool) -> Bool because "Ok." = x\n',
+          'specs/filing.canon': 'canon 1.0\narea filing\n  owns code "src/filing/"\nrule ok_filing(x: Bool) -> Bool because "Ok." = x\n',
           'specs/metior.canon':
-            'canon 0.8\narea metior\n  owns code "src/metior/"\n  binds fn ext_id(n: Int) -> Int = "../src/metior/id.ts"::extId\nexample "ex" because "W411." { expect ext_id(1) == 1 }\n',
+            'canon 1.0\narea metior\n  owns code "src/metior/"\n  binds fn ext_id(n: Int) -> Int = "../src/metior/id.ts"::extId\nexample "ex" because "W411." { expect ext_id(1) == 1 }\n',
           'src/metior/id.ts': 'export function extId(n: bigint): bigint { return n; }\n',
         },
         dir => {
@@ -422,7 +422,7 @@ function evalTaskV081Case(c: string): boolean {
           mkdirSync(join(dir, '.canon'), { recursive: true });
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            'canon task 0.8\ntask refactor "Filing" {\n  base: "main"\n  scope { allow_code: [owns(filing)] }\n  verify { areas: [filing] }\n}\n',
+            'canon task 1.0\ntask refactor "Filing" {\n  base: "main"\n  scope { allow_code: [owns(filing)] }\n  verify { areas: [filing] }\n}\n',
             'utf8',
           );
           const chk = runCanonCli(['check', '--json'], { cwd: dir });
@@ -438,7 +438,7 @@ function evalTaskV081Case(c: string): boolean {
       const fixed =
         'export const StatementSchema = { safeParse(raw: unknown) { const q = raw !== null && typeof raw === "object" ? (raw as { quotes?: unknown }).quotes : undefined; return Array.isArray(q) && q.length > 0 ? { success: true as const, data: raw } : { success: false as const, error: { message: "empty" } }; } };\n';
       const baseSpec =
-        'canon 0.8\narea filing\n  owns code "src/filing/"\n  binds schema Statement = "../src/filing/schema.ts"::StatementSchema\n  binds fn statement_schema_ok(s: Statement) -> Bool = "../src/filing/schema.ts"::StatementSchema\nrecord Statement { quotes: List<String> }\nrule draft_stub(x: Bool) -> Bool because "Hole." = ?\n';
+        'canon 1.0\narea filing\n  owns code "src/filing/"\n  binds schema Statement = "../src/filing/schema.ts"::StatementSchema\n  binds fn statement_schema_ok(s: Statement) -> Bool = "../src/filing/schema.ts"::StatementSchema\nrecord Statement { quotes: List<String> }\nrule draft_stub(x: Bool) -> Bool because "Hole." = ?\n';
       return withTempWorkspace(
         'v081-repro',
         {
@@ -459,7 +459,7 @@ function evalTaskV081Case(c: string): boolean {
           );
           writeFileSync(
             join(dir, '.canon/task.canon'),
-            'canon task 0.8\ntask bugfix "Reject empty" {\n  base: "main"\n  scope { allow_code: [owns(filing)] }\n  repro { example filing::"rejects empty" on binds }\n  verify { areas: [] draft: true }\n}\n',
+            'canon task 1.0\ntask bugfix "Reject empty" {\n  base: "main"\n  scope { allow_code: [owns(filing)] }\n  repro { example filing::"rejects empty" on binds }\n  verify { areas: [] draft: true }\n}\n',
             'utf8',
           );
           const failHead = runCanonCli(['task', 'verify', '--json'], { cwd: dir });

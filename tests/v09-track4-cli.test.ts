@@ -60,7 +60,7 @@ describe('Canon 0.9 Track 4 — Option A [codegen.ts] / [codegen.python] adapter
   test('parses empty ts/python adapter feature configs and rejects legacy tables', () => {
     const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 [codegen.ts]
 features = ["adapter"]
 [codegen.python]
@@ -75,7 +75,7 @@ features = ["adapter"]
   test('parses full adapter codegen configs and collects output directories', () => {
     const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 gen_dir = "generated"
 
 [codegen.ts]
@@ -167,7 +167,7 @@ describe('Canon 0.9 Track 4 — E2E codegen for ts/python adapter feature', () =
   test('generates .adapter.canon.ts and _adapter_canon.py, updates lockfile, and validates freshness', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
@@ -180,7 +180,7 @@ out_dir = "adapters/ts"
 features = ["adapter"]
 out_dir = "adapters/py"
 `,
-      'specs/counter.canon': `canon 0.9
+      'specs/counter.canon': `canon 1.0
 
 area counter
 
@@ -234,12 +234,12 @@ describe('Canon 0.9 Track 4 — E2E canon test coverage report & witness cache f
   test('rejects combining --witness-cache and --no-witness-cache with exit 2', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
 `,
-      'specs/math.canon': `canon 0.9
+      'specs/math.canon': `canon 1.0
 area math
 pub rule add_one(x: Int) -> Int
   because "Add one."
@@ -255,12 +255,12 @@ pub rule add_one(x: Int) -> Int
   test('emits coverageReport in --json, prints human report, and honors --witness-cache vs --no-witness-cache', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
 `,
-      'specs/thresholds.canon': `canon 0.9
+      'specs/thresholds.canon': `canon 1.0
 
 area thresholds
 
@@ -322,7 +322,7 @@ law bounded_threshold [pure]
 });
 
 describe('Canon 0.9 Track 4 — E2E canon task verify law-witness repro', () => {
-  const BASE_SPEC = `canon 0.9
+  const BASE_SPEC = `canon 1.0
 
 area pricing
 
@@ -353,7 +353,7 @@ law high_tier_discount [pure]
     pureArgs: [{ $int: '10' }],
   });
 
-  const TASK_CONTRACT = `canon task 0.8
+  const TASK_CONTRACT = `canon task 1.0
 
 task bugfix "Fix high tier discount" {
   base: "HEAD"
@@ -380,7 +380,7 @@ task bugfix "Fix high tier discount" {
   test('passes red-to-green on law witness repro without any authored example', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
@@ -400,7 +400,7 @@ target = "typescript"
   test('emits E707 when witness already passes on base, E708 when failing on HEAD, E703 when invalid', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
@@ -419,7 +419,7 @@ target = "typescript"
     // Fails on HEAD (when base also genuinely fails) -> E708
     const wsE708 = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"
@@ -447,7 +447,7 @@ binds adapter dummy_adapter for typescript = "./dummy.ts"::dummyAdapter
 `;
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "generated"
 target = "typescript"

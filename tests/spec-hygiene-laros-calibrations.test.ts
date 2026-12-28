@@ -33,7 +33,7 @@ function runHygiene(files: Readonly<Record<string, string>>, toml = ''): readonl
 
 describe('Part-B Laros spec hygiene & codegen calibrations', () => {
   test('1. TS oracle hoists shared top-level _chk_rf_<Type> helper instead of re-inlining across pub rules', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area shared_rf
 pub type Tag = String(len: 1..16)
 pub rec record Inner depth 3 {
@@ -57,7 +57,7 @@ pub rule id_c(v: Inner) -> Inner because "Pass through C." = v
   });
 
   test('2. W528 detects record_lit projection + fixed literal-list exists unrolling', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area seals
 pub record Holder { active: Bool }
 pub record Row { holders: List<Holder> }
@@ -75,7 +75,7 @@ law seals_two [pure] because "Recites seals_on_write on literal list." {
   });
 
   test('3. W528 detects reflexive 0-call tautologies (x == x, p implies p, p or not p)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area taut
 law eq_self [pure] because "Reflexive equality." {
   for any x: Int: x == x
@@ -94,14 +94,14 @@ law excluded_mid [pure] because "Law of excluded middle." {
   });
 
   test('4. W515 flags cross-area >=6-node domain clones and ignores unrelated generic Int/Bool predicates', () => {
-    const aDomain = `canon 0.9
+    const aDomain = `canon 1.0
 area standing_a
 pub enum Standing = active | replaced | lost | ended
 pub rule is_retired_standing(s: Option<Standing>) -> Bool
   because "Retired standing on Option."
   = s == some(replaced) or s == some(lost) or s == some(ended)
 `;
-    const bDomain = `canon 0.9
+    const bDomain = `canon 1.0
 area standing_b
 use standing_a::{ Standing }
 pub rule standing_is_retired(st: Standing) -> Bool
@@ -119,8 +119,8 @@ pub rule standing_is_retired(st: Standing) -> Bool
     );
     expect(domDiags.some(d => d.code === 'W515'), domDiags.map(d => `${d.code}: ${d.message}`).join('\n')).toBe(true);
 
-    const aGen = `canon 0.9\narea gen_a\npub rule p_a(x: Int, y: Bool) -> Bool because "Generic A." = (x >= 0 and x <= 10 and y) or (x > 20 and not y)\n`;
-    const bGen = `canon 0.9\narea gen_b\npub rule p_b(a: Int, b: Bool) -> Bool because "Generic B." = (a >= 0 and a <= 10 and b) or (a > 20 and not b)\n`;
+    const aGen = `canon 1.0\narea gen_a\npub rule p_a(x: Int, y: Bool) -> Bool because "Generic A." = (x >= 0 and x <= 10 and y) or (x > 20 and not y)\n`;
+    const bGen = `canon 1.0\narea gen_b\npub rule p_b(a: Int, b: Bool) -> Bool because "Generic B." = (a >= 0 and a <= 10 and b) or (a > 20 and not b)\n`;
     const genDiags = runHygiene(
       { 'gen_a.canon': aGen, 'gen_b.canon': bGen },
       `[hygiene]\nspec_strictness = "warn"\nclone_mode = "all"\nmin_canon_clone_nodes = 20\n`,
@@ -129,7 +129,7 @@ pub rule standing_is_retired(st: Standing) -> Bool
   });
 
   test('5. W531 skips sibling-subset expansion when parent enum product exceeds 256 (9^3 = 729)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area big_enum
 pub enum Role = r0 | r1 | r2 | r3 | r4 | r5 | r6 | r7 | r8
   subset Low = r0 | r1 | r2
@@ -147,7 +147,7 @@ law mid_trans [pure] because "Transitivity over Mid subset." {
   });
 
   test('6. W533 uses dynamic onTraceHit branch coverage so distinct branches are not redundant', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area branches
 state { score: Int = 0 }
 action apply(x: Int) because "Branch on threshold." {
@@ -170,7 +170,7 @@ example "large branch" because "Takes then branch." {
   });
 
   test('7. W529 subtracts shared mixins, detects cross-area record twins, and flags prod binds_fn shadow islands', () => {
-    const mixinSpec = `canon 0.9
+    const mixinSpec = `canon 1.0
 area slot_mix
 record SlotMeta {
   f01: Int, f02: Int, f03: Int, f04: Int, f05: Int,
@@ -183,12 +183,12 @@ pub record SlotB { ...SlotMeta, gamma: Int, delta: String }
     const mixTwins = runHygiene({ 'slot_mix.canon': mixinSpec }).filter(d => d.code === 'W529' && d.message.includes('shadow twin'));
     expect(mixTwins).toEqual([]);
 
-    const up = `canon 0.9\narea up\npub record BaseRec { a: Int, b: String, c: Bool, d: Int, e: String }\n`;
-    const down = `canon 0.9\narea down\nuse up::{ BaseRec }\npub record CopyRec { a: Int, b: String, c: Bool, d: Int, e: String }\npub rule use_base(x: BaseRec) -> Int because "Keep import live." = x.a\n`;
+    const up = `canon 1.0\narea up\npub record BaseRec { a: Int, b: String, c: Bool, d: Int, e: String }\n`;
+    const down = `canon 1.0\narea down\nuse up::{ BaseRec }\npub record CopyRec { a: Int, b: String, c: Bool, d: Int, e: String }\npub rule use_base(x: BaseRec) -> Int because "Keep import live." = x.a\n`;
     const crossDiags = runHygiene({ 'up.canon': up, 'down.canon': down }).filter(d => d.code === 'W529');
     expect(crossDiags.some(d => d.message.includes('CopyRec') && d.message.includes('shadow twin')), crossDiags.map(d => d.message).join('\n')).toBe(true);
 
-    const prodBind = `canon 0.9
+    const prodBind = `canon 1.0
 area prod_island
   binds fn helper_impl(x: Int) -> Int = "src/prod.ts"::helperImpl
 enum IslandEnum = ie_a | ie_b
@@ -204,18 +204,18 @@ law island_bridge [pure] because "Does not keep prod_island alive." {
   });
 
   test('8. W529 superset containment (>=0.85) catches un-factored cross-area record copies and passes with mixin', () => {
-    const up = `canon 0.9\narea hdr_up\npub record StreamHeaderBody { stream_id: String, author: String, seq: Int, created_at: Int, prev_hash: String }\n`;
-    const copy = `canon 0.9\narea hdr_down\nuse hdr_up::{ StreamHeaderBody }\npub record L3StreamHeaderBody { stream_id: String, author: String, seq: Int, created_at: Int, prev_hash: String, f6: Int, f7: Int, f8: Int, f9: Int, f10: Int, f11: Int, f12: Int }\npub rule use_hdr(h: StreamHeaderBody) -> Int because "Keep import live." = h.seq\n`;
+    const up = `canon 1.0\narea hdr_up\npub record StreamHeaderBody { stream_id: String, author: String, seq: Int, created_at: Int, prev_hash: String }\n`;
+    const copy = `canon 1.0\narea hdr_down\nuse hdr_up::{ StreamHeaderBody }\npub record L3StreamHeaderBody { stream_id: String, author: String, seq: Int, created_at: Int, prev_hash: String, f6: Int, f7: Int, f8: Int, f9: Int, f10: Int, f11: Int, f12: Int }\npub rule use_hdr(h: StreamHeaderBody) -> Int because "Keep import live." = h.seq\n`;
     const dCopy = runHygiene({ 'hdr_up.canon': up, 'hdr_down.canon': copy }).filter(d => d.code === 'W529');
     expect(dCopy.some(d => d.message.includes('L3StreamHeaderBody') && d.message.includes('copy 100%')), dCopy.map(d => d.message).join('\n')).toBe(true);
 
-    const mixed = `canon 0.9\narea hdr_down\nuse hdr_up::{ StreamHeaderBody }\npub record L3StreamHeaderBody { ...StreamHeaderBody, f6: Int, f7: Int, f8: Int, f9: Int, f10: Int, f11: Int, f12: Int }\n`;
+    const mixed = `canon 1.0\narea hdr_down\nuse hdr_up::{ StreamHeaderBody }\npub record L3StreamHeaderBody { ...StreamHeaderBody, f6: Int, f7: Int, f8: Int, f9: Int, f10: Int, f11: Int, f12: Int }\n`;
     const dMix = runHygiene({ 'hdr_up.canon': up, 'hdr_down.canon': mixed }).filter(d => d.code === 'W529');
     expect(dMix).toEqual([]);
   });
 
   test('9. W528 exempts isolated non-interference slice laws while flagging multi-slice branch recitations', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area slices
 pub enum Privacy = public | private | secret
 pub enum AnswerVis = door_visible | door_not_available
@@ -254,7 +254,7 @@ law badge_unsupported_dominates_below [pure] because "Slice 2 on badge resolver.
   });
 
   test('10. W528 tightens mid-name _live_/_bound_ regex and unrolls literal-list exists / list_any', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area unroll
 pub record Holder { active: Bool }
 pub record Row { holders: List<Holder> }

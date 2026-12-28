@@ -26,7 +26,7 @@ function mustCheck(src: string, file = 'test.canon') {
 
 describe('Wave 1: witness-value (C-P0-7) & adapter-remap (P2)', () => {
   test('map rejects duplicate semantic keys and returns canonical sorted map', () => {
-    const { area, program } = mustCheck(`canon 0.8
+    const { area, program } = mustCheck(`canon 1.0
 area m
 type Dec = Decimal(6, 2)
 type M = Map<Dec, Int>
@@ -64,7 +64,7 @@ type MS = Map<String, Int>
   });
 
   test('set rejects duplicate semantic elements and returns canonical sorted set', () => {
-    const { area, program } = mustCheck(`canon 0.8
+    const { area, program } = mustCheck(`canon 1.0
 area s
 type Dec = Decimal(6, 2)
 type S = Set<Dec>
@@ -84,7 +84,7 @@ type SI = Set<Int>
   });
 
   test('option only unwraps {tag: none/some} when needsBoxedOption(elem) is true', () => {
-    const { area, program } = mustCheck(`canon 0.8
+    const { area, program } = mustCheck(`canon 1.0
 area o
 record Tagged {
   tag: String
@@ -121,7 +121,7 @@ type OptUnit = Option<Unit>
   });
 
   test('adapter-remap remaps dead entity handles inside Result ok and err payloads', () => {
-    const { area, program } = mustCheck(`canon 0.8
+    const { area, program } = mustCheck(`canon 1.0
 area r
 entity Item bound 2 {
   val: Int
@@ -163,7 +163,7 @@ action use_res(res: Result<Item, Item>) because "Exercises Result entity remappi
 
 describe('Wave 1: tuple(...) pattern syntax & formatter round-trip (P1)', () => {
   test('parses, checks, and round-trip formats tuple(true, let n)', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 
 area tup
 
@@ -184,7 +184,7 @@ rule pick(pair: (Bool, Int)) -> Int because "Matches tuple elements." =
 
 describe('Wave 1: eliminate __error__ diagnostic leaks & cascades + hints (P1)', () => {
   test('synth does not emit E201 for __error__ placeholder ref', () => {
-    const res = parseAndCheck(`canon 0.8
+    const res = parseAndCheck(`canon 1.0
 area e
 rule f(x: Int) -> Int because "Broken expr." = x +
 `);
@@ -193,7 +193,7 @@ rule f(x: Int) -> Int because "Broken expr." = x +
   });
 
   test('action assignment with "=" emits single E101 and avoids bogus E215', () => {
-    const res = parseAndCheck(`canon 0.8
+    const res = parseAndCheck(`canon 1.0
 area a
 state {
   var count: Int = 0
@@ -210,7 +210,7 @@ action bump() because "Increments count." {
   });
 
   test('grid header error suppresses __error__ leak and includes format hint', () => {
-    const res = parseAndCheck(`canon 0.8
+    const res = parseAndCheck(`canon 1.0
 area g
 rule f(a: Bool, b: Bool) -> Bool because "Grid header." = true
 grid tbl(a: Bool, b: Bool) -> Bool because "Tests grid header." {
@@ -222,7 +222,7 @@ grid tbl(a: Bool, b: Bool) -> Bool because "Tests grid header." {
     const all = [...res.parseDiags, ...res.checkDiags];
     expect(all.some(d => d.message.includes('__error__'))).toBe(false);
 
-    const mismatch = parseAndCheck(`canon 0.8
+    const mismatch = parseAndCheck(`canon 1.0
 area g2
 grid tbl(a: Bool, b: Bool) -> Bool because "Tests grid header mismatch." {
   | a | c => out |
@@ -235,7 +235,7 @@ grid tbl(a: Bool, b: Bool) -> Bool because "Tests grid header mismatch." {
   });
 
   test('missing because emits single E101 with hint and no E217; explicit empty because "" still emits E217', () => {
-    const missing = parseAndCheck(`canon 0.8
+    const missing = parseAndCheck(`canon 1.0
 area b1
 rule f(x: Int) -> Int = x + 1
 `);
@@ -245,7 +245,7 @@ rule f(x: Int) -> Int = x + 1
     expect(e101s[0]?.hint).toContain(`Add 'because "rationale"' before '=' or '{'`);
     expect(allMissing.some(d => d.code === 'E217')).toBe(false);
 
-    const empty = parseAndCheck(`canon 0.8
+    const empty = parseAndCheck(`canon 1.0
 area b2
 rule f(x: Int) -> Int because "" = x + 1
 `);
@@ -254,7 +254,7 @@ rule f(x: Int) -> Int because "" = x + 1
   });
 
   test('TypeName.member emits E201 with :: hint; rest map_of fixed-field collision emits E315', () => {
-    const dotRes = parseAndCheck(`canon 0.8
+    const dotRes = parseAndCheck(`canon 1.0
 area d
 enum Status = active | paused
 rule f() -> Status because "Uses dot instead of ::." = Status.active
@@ -262,7 +262,7 @@ rule f() -> Status because "Uses dot instead of ::." = Status.active
     const dotE201 = dotRes.checkDiags.find(d => d.code === 'E201');
     expect(dotE201?.hint).toBe('Use "Status::active" (or bare "active") for enum/lattice variants.');
 
-    const restRes = parseAndCheck(`canon 0.8
+    const restRes = parseAndCheck(`canon 1.0
 area rest_col
 record Payload {
   id: Int
@@ -277,7 +277,7 @@ rule mk() -> Payload because "Collides rest key with fixed field." =
 
 describe('Wave 1: formatter comments & W307 semantic diff (P2)', () => {
   test('formatEnumDecl preserves subDecl comments before codecOpts and formatTypeDecl/formatLatticeDecl drain internal comments', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 
 area fmt_c
 
@@ -305,7 +305,7 @@ rule flag() -> Bool because "Next decl." = true
     const reparse = parse(out, 'fmt_c.canon', { checkFileName: false });
     expect(reparse.diagnostics).toEqual([]);
 
-    const latSrc = `canon 0.8
+    const latSrc = `canon 1.0
 area lat_c
 lattice Tier {
   -- first chain
@@ -328,7 +328,7 @@ lattice Tier {
   });
 
   test('W307 detects wildcard absorption in Action/Query/Law/Invariant, tagged union, (_)/(a, _), and let-bound scrutinees', () => {
-    const baseSrc = `canon 0.8
+    const baseSrc = `canon 1.0
 area w
 enum Status = active | paused
 type Event = ping | pong(Int)
@@ -402,7 +402,7 @@ invariant inv_check because "Invariant match." {
   });
 
   test('diffPrograms reports codec changes when baseCodec / headCodec differ', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area c
 rule flag() -> Bool because "Simple." = true
 `;

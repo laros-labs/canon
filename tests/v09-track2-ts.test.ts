@@ -400,7 +400,7 @@ describe('Canon v0.9 Track 2 — TypeScript Targets', () => {
 
   test('ghost erasure strips ghost fields, state vars, rules, blocks, assignments, and creates from ts-app & ts-zod while keeping them in oracle', () => {
     const src = `
-canon 0.9
+canon 1.0
 area ghost_demo
 
 entity Item {
@@ -466,7 +466,7 @@ pub action record_item(q: Int) -> Item
 
   test('all 15 list_* combinators, asc/desc tuples, astral cmpCodePoint, and to_list(Set) match Core evaluator', async () => {
     const src = `
-canon 0.9
+canon 1.0
 area lists
 
 record Row {
@@ -533,7 +533,7 @@ rule test_to_list(s: Set<String>) -> List<String> because "canonical Ord" = to_l
 
   test('Decimal(P, S) arithmetic, all 6 rounding modes, Interval<T> Allen helpers, record where, and span_ranking match Core', async () => {
     const src = `
-canon 0.9
+canon 1.0
 area span_ranking
 
 type Score = Decimal(10, 2)
@@ -644,7 +644,7 @@ rule rank_windows(ws: List<Window>) -> List<Window>
 
   test('decimal_runtime = "metior" compiles under tsc --strict --declaration and executes with Metior shim', async () => {
     const src = `
-canon 0.9
+canon 1.0
 area metior_demo
 
 type Money = Decimal(12, 2)
@@ -661,7 +661,7 @@ pub rule calc(a: Money, b: Money) -> (Money, Money, Money, Money)
 `.replace('  where { mul_val: Decimal(24, 4) }', '');
 
     const cleanSrc = `
-canon 0.9
+canon 1.0
 area metior_demo
 
 type Money = Decimal(12, 2)
@@ -742,7 +742,7 @@ pub rule calc(a: Money, b: Money) -> (Decimal(13, 2), Decimal(23, 2), Decimal(23
 
   test('ts-zod handles decimal string/number, Interval, record where, temporal modes, and stays transform-free', async () => {
     const src = `
-canon 0.9
+canon 1.0
 area wire_v09
 
 type Price = Decimal(8, 2)
@@ -801,7 +801,7 @@ record Quote {
 
   test('oracle emits boundary-biased fast-check arbitraries for Decimal(P, S) and Interval<T>', () => {
     const src = `
-canon 0.9
+canon 1.0
 area arb_v09
 
 type Price = Decimal(6, 2)
@@ -820,7 +820,7 @@ type Window = Interval<Int>
 
   test('review regressions: interval decode checks, decimal number sci-notation, non-alpha enums, negative decimal where, metior canonCompare', async () => {
     const src = `
-canon 0.9
+canon 1.0
 area rev_ts
 
 enum Tier = z_first | a_second
@@ -918,7 +918,7 @@ pub rule id_tiny(t: Tiny) -> Tiny because "sci notation round-trip" = t
     expect(appMetior).not.toContain('as unknown as');
 
     // ts-app: temporal: "iso_string" duration parse/format round-trip (no BigInt(0) stub!)
-    const durSrc = `canon 0.9\narea dur_rt\npub rule id_dur(d: Duration) -> Duration because "iso dur" = d\n`;
+    const durSrc = `canon 1.0\narea dur_rt\npub rule id_dur(d: Duration) -> Duration because "iso dur" = d\n`;
     const durProg = checkSpec(durSrc);
     const durApp = generateTsAppCode(durProg.areas.get('dur_rt')!, durProg, {
       field_case: 'preserve',

@@ -51,7 +51,7 @@ function runCanonTest(cwd: string, args: readonly string[]) {
 
 describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
   test('#3 Python coverage honesty requires positive guard-hit evidence', () => {
-    const impSpec = `canon 0.9\narea py_imp\nlaw imp [pure] because "impossible guard" {\n  for any y: Int: y != y implies false\n}`;
+    const impSpec = `canon 1.0\narea py_imp\nlaw imp [pure] because "impossible guard" {\n  for any y: Int: y != y implies false\n}`;
     const imp = checkInline(impSpec, 'py_imp.canon');
     const impArea = imp.program.areas.get('py_imp')!;
     const noHit = buildPythonAreaCoverageReport({
@@ -63,7 +63,7 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     });
     expect(noHit.report.obligations[0]?.status).toBe('budget_exhausted');
 
-    const skipSpec = `canon 0.9\narea py_skip\nlaw a [pure] because "fails first" {\n  for any x: Int(min: 0, max: 5): x == x implies false\n}\nlaw b [pure] because "skipped second" {\n  for any x: Int(min: 0, max: 5): x >= 0 implies x + 1 > 0\n}`;
+    const skipSpec = `canon 1.0\narea py_skip\nlaw a [pure] because "fails first" {\n  for any x: Int(min: 0, max: 5): x == x implies false\n}\nlaw b [pure] because "skipped second" {\n  for any x: Int(min: 0, max: 5): x >= 0 implies x + 1 > 0\n}`;
     const skip = checkInline(skipSpec, 'py_skip.canon');
     const skipArea = skip.program.areas.get('py_skip')!;
     const skipRep = buildPythonAreaCoverageReport({
@@ -77,7 +77,7 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     expect(skipRep.report.obligations.find(o => o.law === 'a')?.status).toBe('failed');
     expect(skipRep.report.obligations.find(o => o.law === 'b')?.status).toBe('budget_exhausted');
 
-    const okSpec = `canon 0.9\narea py_ok\nlaw g [pure] because "positive hit" {\n  for any x: Int(min: 0, max: 5): x == 2 implies x + 1 == 3\n}`;
+    const okSpec = `canon 1.0\narea py_ok\nlaw g [pure] because "positive hit" {\n  for any x: Int(min: 0, max: 5): x == 2 implies x + 1 == 3\n}`;
     const ok = checkInline(okSpec, 'py_ok.canon');
     const okArea = ok.program.areas.get('py_ok')!;
     const okRep = buildPythonAreaCoverageReport({
@@ -93,8 +93,8 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     expect(okOb?.guardHits).toBe(3);
 
     // Live Python CLI end-to-end check: impossible guard is budget_exhausted, satisfiable guard is covered.
-    const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "python"\n\n[verification]\nfc_runs = 20\n`;
-    const bothSpec = `canon 0.9\narea py_cli\nlaw imp [pure] because "impossible guard" {\n  for any y: Int: y != y implies false\n}\nlaw sat [pure] because "always satisfied" {\n  for any x: Int(min: 0, max: 5): x >= 0 implies x + 1 > 0\n}`;
+    const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "python"\n\n[verification]\nfc_runs = 20\n`;
+    const bothSpec = `canon 1.0\narea py_cli\nlaw imp [pure] because "impossible guard" {\n  for any y: Int: y != y implies false\n}\nlaw sat [pure] because "always satisfied" {\n  for any x: Int(min: 0, max: 5): x >= 0 implies x + 1 > 0\n}`;
     withTempWorkspace('audit2-py-', { 'canon.toml': toml, 'specs/py_cli.canon': bothSpec }, dir => {
       const res = runCanonTest(dir, ['--target', 'python', '--coverage-report', '--json']);
       expect(res.status).toBe(0);
@@ -148,24 +148,24 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
 
     const emailBad = evalCase(
       'email_r',
-      `canon 0.9\narea email_r\nlaw l [pure] because "email base" {\n  for any e: String(format: email): e != "a@b.com" implies false\n}`,
-      `canon 0.9\narea email_r\nlaw l [pure] because "email head" {\n  for any e: String(format: email): e != "a@b.com" implies true\n}`,
+      `canon 1.0\narea email_r\nlaw l [pure] because "email base" {\n  for any e: String(format: email): e != "a@b.com" implies false\n}`,
+      `canon 1.0\narea email_r\nlaw l [pure] because "email head" {\n  for any e: String(format: email): e != "a@b.com" implies true\n}`,
       [''],
     );
     expect(emailBad.kind).toBe('head_error');
 
     const rangeBad = evalCase(
       'range_r',
-      `canon 0.9\narea range_r\nlaw l [pure] because "range base" {\n  for any x: Int(min: 1, max: 5): x == 3 implies false\n}`,
-      `canon 0.9\narea range_r\nlaw l [pure] because "range head" {\n  for any x: Int(min: 1, max: 5): x == 3 implies true\n}`,
+      `canon 1.0\narea range_r\nlaw l [pure] because "range base" {\n  for any x: Int(min: 1, max: 5): x == 3 implies false\n}`,
+      `canon 1.0\narea range_r\nlaw l [pure] because "range head" {\n  for any x: Int(min: 1, max: 5): x == 3 implies true\n}`,
       [999n],
     );
     expect(rangeBad.kind).toBe('head_error');
 
     const stateBad = evalCase(
       'st_r',
-      `canon 0.9\narea st_r\nstate { var n: Int(min: 0, max: 5) = 1 }\nlaw l [reachable] because "state base" {\n  state.n > 0 implies false\n}`,
-      `canon 0.9\narea st_r\nstate { var n: Int(min: 0, max: 5) = 1 }\nlaw l [reachable] because "state head" {\n  state.n > 0 implies true\n}`,
+      `canon 1.0\narea st_r\nstate { var n: Int(min: 0, max: 5) = 1 }\nlaw l [reachable] because "state base" {\n  state.n > 0 implies false\n}`,
+      `canon 1.0\narea st_r\nstate { var n: Int(min: 0, max: 5) = 1 }\nlaw l [reachable] because "state head" {\n  state.n > 0 implies true\n}`,
       [],
       { version: '1', area: 'st_r', initialState: { state: { n: 99 } }, steps: [] },
     );
@@ -173,8 +173,8 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
 
     const malformedDec = evalCase(
       'dec_r',
-      `canon 0.9\narea dec_r\nlaw l [pure] because "dec base" {\n  for any d: Decimal(10, 2): d == d implies false\n}`,
-      `canon 0.9\narea dec_r\nlaw l [pure] because "dec head" {\n  for any d: Decimal(10, 2): d == d implies true\n}`,
+      `canon 1.0\narea dec_r\nlaw l [pure] because "dec base" {\n  for any d: Decimal(10, 2): d == d implies false\n}`,
+      `canon 1.0\narea dec_r\nlaw l [pure] because "dec head" {\n  for any d: Decimal(10, 2): d == d implies true\n}`,
       ['not-a-decimal'],
     );
     expect(malformedDec.kind).toBe('head_error');
@@ -182,8 +182,8 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
 
     const widenedDomain = evalCase(
       'wide_r',
-      `canon 0.9\narea wide_r\nlaw l [pure] because "narrow base" {\n  for any x: Int(min: 1, max: 5): x >= 1 implies true\n}`,
-      `canon 0.9\narea wide_r\nlaw l [pure] because "widened head" {\n  for any x: Int(min: 1, max: 10): x == 8 implies true\n}`,
+      `canon 1.0\narea wide_r\nlaw l [pure] because "narrow base" {\n  for any x: Int(min: 1, max: 5): x >= 1 implies true\n}`,
+      `canon 1.0\narea wide_r\nlaw l [pure] because "widened head" {\n  for any x: Int(min: 1, max: 10): x == 8 implies true\n}`,
       [8n],
     );
     expect(widenedDomain.kind).toBe('baseline_error');
@@ -193,32 +193,32 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     expect(
       evalCase(
         'dur_r',
-        `canon 0.9\narea dur_r\nlaw l [pure] because "dur base" {\n  for any d: Duration: ticks_of(d) == 5000 implies false\n}`,
-        `canon 0.9\narea dur_r\nlaw l [pure] because "dur head" {\n  for any d: Duration: ticks_of(d) == 5000 implies true\n}`,
+        `canon 1.0\narea dur_r\nlaw l [pure] because "dur base" {\n  for any d: Duration: ticks_of(d) == 5000 implies false\n}`,
+        `canon 1.0\narea dur_r\nlaw l [pure] because "dur head" {\n  for any d: Duration: ticks_of(d) == 5000 implies true\n}`,
         [5000n],
       ).kind,
     ).toBe('ready');
     expect(
       evalCase(
         'ts_r',
-        `canon 0.9\narea ts_r\nlaw l [pure] because "ts base" {\n  for any t: Timestamp: ticks_of(t) == 1000 implies false\n}`,
-        `canon 0.9\narea ts_r\nlaw l [pure] because "ts head" {\n  for any t: Timestamp: ticks_of(t) == 1000 implies true\n}`,
+        `canon 1.0\narea ts_r\nlaw l [pure] because "ts base" {\n  for any t: Timestamp: ticks_of(t) == 1000 implies false\n}`,
+        `canon 1.0\narea ts_r\nlaw l [pure] because "ts head" {\n  for any t: Timestamp: ticks_of(t) == 1000 implies true\n}`,
         [1000n],
       ).kind,
     ).toBe('ready');
     expect(
       evalCase(
         'sub_r',
-        `canon 0.9\narea sub_r\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub base" {\n  for any r: Admin: r == owner implies false\n}`,
-        `canon 0.9\narea sub_r\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub head" {\n  for any r: Admin: r == owner implies true\n}`,
+        `canon 1.0\narea sub_r\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub base" {\n  for any r: Admin: r == owner implies false\n}`,
+        `canon 1.0\narea sub_r\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub head" {\n  for any r: Admin: r == owner implies true\n}`,
         ['owner'],
       ).kind,
     ).toBe('ready');
     // Invalid subset member (valid parent enum, outside subset) still fails E703
     const subBad = evalCase(
       'sub_bad',
-      `canon 0.9\narea sub_bad\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub base" {\n  for any r: Admin: r == owner implies false\n}`,
-      `canon 0.9\narea sub_bad\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub head" {\n  for any r: Admin: r == owner implies true\n}`,
+      `canon 1.0\narea sub_bad\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub base" {\n  for any r: Admin: r == owner implies false\n}`,
+      `canon 1.0\narea sub_bad\nenum Role = owner | staff | guest\n  subset Admin = owner | staff\nlaw l [pure] because "sub head" {\n  for any r: Admin: r == owner implies true\n}`,
       ['guest'],
     );
     expect(subBad.kind).toBe('head_error');
@@ -227,16 +227,16 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     expect(
       evalCase(
         'atom_r',
-        `canon 0.9\narea atom_r\natom Tok bound 4\nlaw l [pure] because "atom base" {\n  for any a: Tok: a == a implies false\n}`,
-        `canon 0.9\narea atom_r\natom Tok bound 4\nlaw l [pure] because "atom head" {\n  for any a: Tok: a == a implies true\n}`,
+        `canon 1.0\narea atom_r\natom Tok bound 4\nlaw l [pure] because "atom base" {\n  for any a: Tok: a == a implies false\n}`,
+        `canon 1.0\narea atom_r\natom Tok bound 4\nlaw l [pure] because "atom head" {\n  for any a: Tok: a == a implies true\n}`,
         ['Tok#1'],
       ).kind,
     ).toBe('ready');
     expect(
       evalCase(
         'iv_r',
-        `canon 0.9\narea iv_r\nlaw l [pure] because "iv base" {\n  for any iv: Interval<Int>: iv.start <= iv.end implies false\n}`,
-        `canon 0.9\narea iv_r\nlaw l [pure] because "iv head" {\n  for any iv: Interval<Int>: iv.start <= iv.end implies true\n}`,
+        `canon 1.0\narea iv_r\nlaw l [pure] because "iv base" {\n  for any iv: Interval<Int>: iv.start <= iv.end implies false\n}`,
+        `canon 1.0\narea iv_r\nlaw l [pure] because "iv head" {\n  for any iv: Interval<Int>: iv.start <= iv.end implies true\n}`,
         [{ start: 1n, end: 3n }],
       ).kind,
     ).toBe('ready');
@@ -244,8 +244,8 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     // Codex b3 #4: reduced-arity witness fails closed as baseline_error / E703
     const arityMismatch = evalCase(
       'arity_r',
-      `canon 0.9\narea arity_r\nlaw l [pure] because "two-arg base" {\n  for any x: Int, y: Int: x == y implies true\n}`,
-      `canon 0.9\narea arity_r\nlaw l [pure] because "one-arg head" {\n  for any x: Int: x == 1 implies true\n}`,
+      `canon 1.0\narea arity_r\nlaw l [pure] because "two-arg base" {\n  for any x: Int, y: Int: x == y implies true\n}`,
+      `canon 1.0\narea arity_r\nlaw l [pure] because "one-arg head" {\n  for any x: Int: x == 1 implies true\n}`,
       [1n],
     );
     expect(arityMismatch.kind).toBe('baseline_error');
@@ -253,9 +253,9 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
   });
 
   test('#5 --no-witness-cache and --coverage-report preserve failure detection across sparse, email, alias, and transitive rule specs', () => {
-    const toml = `[project]\nspec_version = "0.9"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
+    const toml = `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n\n[verification]\nfc_runs = 30\n`;
 
-    const sparseSpec = `canon 0.9\narea sparse_gate1\nlaw sparse_fail [pure] because "sparse failing law" {\n  for any x: Int(min: 0, max: 1000000): x == 777777 implies x < 0\n}`;
+    const sparseSpec = `canon 1.0\narea sparse_gate1\nlaw sparse_fail [pure] because "sparse failing law" {\n  for any x: Int(min: 0, max: 1000000): x == 777777 implies x < 0\n}`;
     withTempWorkspace('audit2-inv-', { 'canon.toml': toml, 'specs/sparse_gate1.canon': sparseSpec }, dir => {
       for (const flags of [
         ['--json'],
@@ -271,21 +271,21 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
       }
     });
 
-    const emailSpec = `canon 0.9\narea email_ds\nlaw bad_email [pure] because "email format guard" {\n  for any e: String(format: email): e == "boom@example.com" implies false\n}`;
+    const emailSpec = `canon 1.0\narea email_ds\nlaw bad_email [pure] because "email format guard" {\n  for any e: String(format: email): e == "boom@example.com" implies false\n}`;
     withTempWorkspace('audit2-email-', { 'canon.toml': toml, 'specs/email_ds.canon': emailSpec }, dir => {
       const res = runCanonTest(dir, ['--no-witness-cache', '--json']);
       expect(res.status).toBe(1);
       expect((JSON.parse(res.stdout.trim()) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
     });
 
-    const aliasSpec = `canon 0.9\narea alias_ds\nlaw bad_alias [pure] because "reverse alias guard" {\n  for any z: Int(min: 0, max: 100000), a: Int(min: 0, max: 100000):\n    z == a and z == 77777 implies false\n}`;
+    const aliasSpec = `canon 1.0\narea alias_ds\nlaw bad_alias [pure] because "reverse alias guard" {\n  for any z: Int(min: 0, max: 100000), a: Int(min: 0, max: 100000):\n    z == a and z == 77777 implies false\n}`;
     withTempWorkspace('audit2-alias-', { 'canon.toml': toml, 'specs/alias_ds.canon': aliasSpec }, dir => {
       const res = runCanonTest(dir, ['--no-witness-cache', '--json']);
       expect(res.status).toBe(1);
       expect((JSON.parse(res.stdout.trim()) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
     });
 
-    const fpSpec = `canon 0.9\narea fp_check\nrecord Payload { amount: Int }\nrule inner_ok(x: Int) -> Bool because "inner" = x >= 0\nrule outer_ok(p: Payload) -> Bool because "outer" = inner_ok(p.amount)\nlaw g [pure] because "transitive rule guard" {\n  for any p: Payload: p.amount == 42 implies outer_ok(p)\n}`;
+    const fpSpec = `canon 1.0\narea fp_check\nrecord Payload { amount: Int }\nrule inner_ok(x: Int) -> Bool because "inner" = x >= 0\nrule outer_ok(p: Payload) -> Bool because "outer" = inner_ok(p.amount)\nlaw g [pure] because "transitive rule guard" {\n  for any p: Payload: p.amount == 42 implies outer_ok(p)\n}`;
     withTempWorkspace('audit2-fp-', { 'canon.toml': toml, 'specs/fp_check.canon': fpSpec }, dir => {
       const cacheDir = join(dir, '.wcache');
       const passRes = runCanonTest(dir, ['--coverage-report', '--witness-cache', cacheDir, '--json']);

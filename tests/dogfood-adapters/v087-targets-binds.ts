@@ -24,7 +24,7 @@ export const liveNoCyclesBoundary = memoTuple((target: string, graphShape: strin
     boundaries: { ...DEFAULT_CANON_CONFIG.boundaries, no_cycles: noCyclesEnabled },
   };
   if (target === 'typescript') {
-    const ast = parse('canon 0.8\narea app\n  owns code "src/"\n', 'specs/app.canon').ast!;
+    const ast = parse('canon 1.0\narea app\n  owns code "src/"\n', 'specs/app.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/app.canon', ast }]);
     const files =
       graphShape === 'acyclic'
@@ -45,7 +45,7 @@ export const liveNoCyclesBoundary = memoTuple((target: string, graphShape: strin
     return diags.some(d => d.code === 'E516') ? 'error_e516' : 'boundary_clean';
   }
 
-  const ast = parse('canon 0.8\narea app\n  owns code "pkg/"\n', 'specs/app.canon').ast!;
+  const ast = parse('canon 1.0\narea app\n  owns code "pkg/"\n', 'specs/app.canon').ast!;
   const { program } = checkProgram([{ file: 'specs/app.canon', ast }]);
   const files =
     graphShape === 'acyclic'
@@ -78,7 +78,7 @@ export const liveNoCyclesBoundary = memoTuple((target: string, graphShape: strin
 
 export const liveBarrelBoundary = memoTuple((target: string, importer: string, importPath: string, barrelConfigured: boolean): string => {
   if (target === 'typescript') {
-    const ast = parse('canon 0.8\narea core_mod\n  owns code "src/mod/"\n', 'specs/mod.canon').ast!;
+    const ast = parse('canon 1.0\narea core_mod\n  owns code "src/mod/"\n', 'specs/mod.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/mod.canon', ast }]);
     const config = {
       ...DEFAULT_CANON_CONFIG,
@@ -117,7 +117,7 @@ export const liveBarrelBoundary = memoTuple((target: string, importer: string, i
     return diags.some(d => d.code === 'E517') ? 'error_e517' : 'boundary_clean';
   }
 
-  const ast = parse('canon 0.8\narea core_mod\n  owns code "pkg/mod/"\n', 'specs/mod.canon').ast!;
+  const ast = parse('canon 1.0\narea core_mod\n  owns code "pkg/mod/"\n', 'specs/mod.canon').ast!;
   const { program } = checkProgram([{ file: 'specs/mod.canon', ast }]);
   const config = {
     ...DEFAULT_CANON_CONFIG,
@@ -171,7 +171,7 @@ export const liveCodegenTargetResolution = memoTuple((targetInput: string): stri
                       : 'zig-unknown';
   return withTempWorkspace(
     'v087-cg-tgt',
-    { 'specs/mini.canon': 'canon 0.8\narea mini\nrule id(x: Int) -> Int because "Id." = x\n' },
+    { 'specs/mini.canon': 'canon 1.0\narea mini\nrule id(x: Int) -> Int because "Id." = x\n' },
     dir => {
       const res = runCanonCli(['codegen', '--target', raw, '--out-dir', 'gen', 'specs/mini.canon'], { cwd: dir });
       return res.status === 0 ? 'resolves_ok' : 'error_unknown_target';
@@ -180,7 +180,7 @@ export const liveCodegenTargetResolution = memoTuple((targetInput: string): stri
 });
 
 export const liveAdapterHygiene = memoTuple((adapterOverLimit: boolean, adapterClonesSrc: boolean): string => {
-  const ast = parse('canon 0.8\narea a\n  binds adapter m = "../adapters/ad.ts"::adapter\n', 'specs/a.canon').ast!;
+  const ast = parse('canon 1.0\narea a\n  binds adapter m = "../adapters/ad.ts"::adapter\n', 'specs/a.canon').ast!;
   const { program } = checkProgram([{ file: 'specs/a.canon', ast }]);
   const adapterBody = adapterClonesSrc
     ? 'function h1(x: number): number { const y = x + 1; if (y > 0) return y * 2; return 0; }\nexport const adapter = { h1 };'
@@ -207,7 +207,7 @@ export const liveAppContractEmitter = memoTuple((target: string, isStateful: boo
   const statefulBlock = isStateful
     ? `state { active_plan: Plan = free }\naction upgrade(next_p: Plan) -> Plan because "Switches plan." {\n  state.active_plan := next_p\n  return next(state.active_plan)\n}\nquery current_plan() -> Plan because "Reads plan." { return state.active_plan }\ninvariant valid_plan because "Valid." { state.active_plan in Plan }\n`
     : '';
-  const src = `canon 0.8\narea billing\n  codec with { field_case: "camel", int: "number" }\nenum Plan = free | pro\nrecord Invoice { account_id: String }\nrule fee(p: Plan) -> Int by priority because "Fee." {\n  when p == pro => 0\n  otherwise => 10\n}\n${statefulBlock}`;
+  const src = `canon 1.0\narea billing\n  codec with { field_case: "camel", int: "number" }\nenum Plan = free | pro\nrecord Invoice { account_id: String }\nrule fee(p: Plan) -> Int by priority because "Fee." {\n  when p == pro => 0\n  otherwise => 10\n}\n${statefulBlock}`;
   const ast = parse(src, 'specs/billing.canon').ast!;
   const { program } = checkProgram([{ file: 'specs/billing.canon', ast }]);
   const area = program.areas.get('billing')!;

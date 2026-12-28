@@ -48,7 +48,7 @@ describe('v0.9 wave4 config codec & python family config', () => {
   });
 
   test('variant-only tag_field override is preserved by parseAstCodecOpts', () => {
-    const { area } = compileArea(`canon 0.9
+    const { area } = compileArea(`canon 1.0
 area variant_tag
 pub type Choice =
   | a { x: Int }
@@ -90,7 +90,7 @@ pub type Choice =
 
 describe('v0.9 wave4 WirePlan enhancements', () => {
   test('mapKeyModeSpec recurses across set, record (wire names), interval, result, and union', () => {
-    const { area, program } = compileArea(`canon 0.9
+    const { area, program } = compileArea(`canon 1.0
 area key_modes
   codec with { field_case: "camel", temporal: "iso_string" }
 
@@ -243,7 +243,7 @@ pub record Holder {
   });
 
   test('resolveWirePlan populates state, entity, union_variant, and record closed defaults', () => {
-    const { area, program } = compileArea(`canon 0.9
+    const { area, program } = compileArea(`canon 1.0
 area wire_defs
   state {
     counter: Int = 7

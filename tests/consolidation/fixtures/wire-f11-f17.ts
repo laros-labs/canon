@@ -40,15 +40,15 @@ function makeWireResult(
 
 function runF11(): FindingExecutionResult {
   const ctrl = checkInlineSpec(
-    `canon 0.9\narea f11_ctrl\ntype U = | a { value: String } | b { value: Int }\n  codec with { union_style: "untagged_exclusive" }`,
+    `canon 1.0\narea f11_ctrl\ntype U = | a { value: String } | b { value: Int }\n  codec with { union_style: "untagged_exclusive" }`,
     'f11_ctrl.canon',
   );
   const tsIso = checkInlineSpec(
-    `canon 0.9\narea f11_ts\ntype U = | ts { value: Timestamp } | txt { value: String }\n  codec with { union_style: "untagged_exclusive", temporal: "iso_string" }`,
+    `canon 1.0\narea f11_ts\ntype U = | ts { value: Timestamp } | txt { value: String }\n  codec with { union_style: "untagged_exclusive", temporal: "iso_string" }`,
     'f11_ts.canon',
   );
   const decNum = checkInlineSpec(
-    `canon 0.9\narea f11_dec\ntype U = | d { value: Decimal(10, 2) } | n { value: Int }\n  codec with { union_style: "untagged_exclusive", decimal: "number" }`,
+    `canon 1.0\narea f11_dec\ntype U = | d { value: Decimal(10, 2) } | n { value: Int }\n  codec with { union_style: "untagged_exclusive", decimal: "number" }`,
     'f11_dec.canon',
   );
   const ctrlCodes = ctrl.errors.map(d => d.code);
@@ -81,13 +81,13 @@ function runF11(): FindingExecutionResult {
 }
 
 function runF12(): FindingExecutionResult {
-  const ctrlC = compileSpec(`canon 0.9\narea f12_ctrl\npub type Price = | price(Decimal(10, 2)) | empty`, 'f12_ctrl.canon');
+  const ctrlC = compileSpec(`canon 1.0\narea f12_ctrl\npub type Price = | price(Decimal(10, 2)) | empty`, 'f12_ctrl.canon');
   const bugC = compileSpec(
-    `canon 0.9\narea f12_bug\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { tag_field: "kind", variants: { price: { tag: "price", fields: ["amount"] } } }`,
+    `canon 1.0\narea f12_bug\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { tag_field: "kind", variants: { price: { tag: "price", fields: ["amount"] } } }`,
     'f12_bug.canon',
   );
   const e315Check = checkInlineSpec(
-    `canon 0.9\narea f12_e315\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { tag_field: "kind", variants: { price: { tag: "price", fields: ["kind"] } } }`,
+    `canon 1.0\narea f12_e315\npub type Price = | price(Decimal(10, 2)) | empty\n  codec with { tag_field: "kind", variants: { price: { tag: "price", fields: ["kind"] } } }`,
     'f12_e315.canon',
   );
   const e315Codes = e315Check.errors.map(d => d.code);
@@ -158,8 +158,8 @@ function runF12(): FindingExecutionResult {
 }
 
 function runF13(): FindingExecutionResult {
-  const ctrlC = compileSpec(`canon 0.9\narea f13_ctrl\npub record Box { items: List<Decimal(10, 2)> }`, 'f13_ctrl.canon');
-  const bugC = compileSpec(`canon 0.9\narea f13_bug\npub record Box { items: List<(Decimal(10, 2), Int)> }`, 'f13_bug.canon');
+  const ctrlC = compileSpec(`canon 1.0\narea f13_ctrl\npub record Box { items: List<Decimal(10, 2)> }`, 'f13_ctrl.canon');
+  const bugC = compileSpec(`canon 1.0\narea f13_bug\npub record Box { items: List<(Decimal(10, 2), Int)> }`, 'f13_bug.canon');
   let controlPassed = false;
   let ctrlOut = 'compile_failed';
   if (ctrlC.ok) {
@@ -216,7 +216,7 @@ function runF13(): FindingExecutionResult {
 }
 
 function runF14(): FindingExecutionResult {
-  const c = compileSpec(`canon 0.9\narea f14_map\npub record Holder { m: Map<String, Int> }`, 'f14_map.canon');
+  const c = compileSpec(`canon 1.0\narea f14_map\npub record Holder { m: Map<String, Int> }`, 'f14_map.canon');
   if (!c.ok) {
     return makeWireResult(
       'F14',
@@ -275,8 +275,8 @@ console.log(JSON.stringify({ ctrlSize: ctrl.m.size, dupAccepted, dupSize, dupVal
 }
 
 function runF15(): FindingExecutionResult {
-  const ctrlC = compileSpec(`canon 0.9\narea f15_ctrl\npub type U = | item { count: Int = 3 }`, 'f15_ctrl.canon');
-  const bugC = compileSpec(`canon 0.9\narea f15_bug\npub type U = | item { count: Int = len("abc") }`, 'f15_bug.canon');
+  const ctrlC = compileSpec(`canon 1.0\narea f15_ctrl\npub type U = | item { count: Int = 3 }`, 'f15_ctrl.canon');
+  const bugC = compileSpec(`canon 1.0\narea f15_bug\npub type U = | item { count: Int = len("abc") }`, 'f15_bug.canon');
   let controlPassed = false;
   let ctrlDetail = 'compile_failed';
   if (ctrlC.ok) {
@@ -345,9 +345,9 @@ function runF15(): FindingExecutionResult {
 }
 
 function runF16(): FindingExecutionResult {
-  const ctrlC = compileSpec(`canon 0.9\narea f16_ctrl\npub record Window { span: Interval<Int> }`, 'f16_ctrl.canon');
+  const ctrlC = compileSpec(`canon 1.0\narea f16_ctrl\npub record Window { span: Interval<Int> }`, 'f16_ctrl.canon');
   const bugC = compileSpec(
-    `canon 0.9\narea f16_bug\npub record Window { span: Interval<Duration> }\n  codec with { temporal: "iso_string" }`,
+    `canon 1.0\narea f16_bug\npub record Window { span: Interval<Duration> }\n  codec with { temporal: "iso_string" }`,
     'f16_bug.canon',
   );
   let controlPassed = false;
@@ -412,7 +412,7 @@ function runF16(): FindingExecutionResult {
 
 function runF17(): FindingExecutionResult {
   const c = compileSpec(
-    `canon 0.9\narea f17_ts\npub record Window { span: Interval<Timestamp> }\n  codec with { temporal: "iso_string" }`,
+    `canon 1.0\narea f17_ts\npub record Window { span: Interval<Timestamp> }\n  codec with { temporal: "iso_string" }`,
     'f17_ts.canon',
   );
   if (!c.ok) {

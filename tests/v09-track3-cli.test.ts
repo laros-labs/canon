@@ -40,7 +40,7 @@ describe('Canon 0.9 Track 3 — Option A [codegen.ts] / [codegen.python] store m
   test('parses Option A ts/python store configs (incl. decimal_runtime: metior) and collects dirs', () => {
     const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 gen_dir = "generated"
 
 [codegen.ts]
@@ -215,7 +215,7 @@ out_dir = "py/store"
 });
 
 describe('Canon 0.9 Track 3 — CLI codegen & canon check --codegen end-to-end', () => {
-  const sampleSpec = `canon 0.9
+  const sampleSpec = `canon 1.0
 
 area locks
 
@@ -241,7 +241,7 @@ pub action bump(id: String) -> Unit because "Bump record version with next_seq."
   test('canon codegen --target ts,python --features store emits routed StorePort files, updates lockfile, and passes check --codegen', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"

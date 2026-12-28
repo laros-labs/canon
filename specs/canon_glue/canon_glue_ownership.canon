@@ -1,4 +1,4 @@
-canon 0.10
+canon 1.0
 
 area canon_glue_ownership
   binds fn live_classify_ownership_overlap(same_area: Bool, existing_is_glue: Bool, candidate_is_glue: Bool, paths_overlap: Bool) -> OwnershipOverlapVerdict = "../../tests/dogfood-adapters/glue-ownership-binds.ts"::liveClassifyOwnershipOverlap

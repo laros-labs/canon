@@ -47,7 +47,7 @@ python3 -m venv .venv
 Save this spec as `specs/parcel_route.canon`.
 
 ```canon
-canon 0.9
+canon 1.0
 
 area parcel_route
 
@@ -86,7 +86,7 @@ Add `canon.toml` at the project root using Canon 0.9 Option A target tables (`[c
 
 ```toml
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 target = "typescript"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"

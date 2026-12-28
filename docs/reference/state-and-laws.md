@@ -58,7 +58,7 @@ See [Language Grammar](./grammar.md#state-actions-checks-and-queries).
 Canon warns with `W415` when independent quantifier groups produce more than 256 combinations or a finite Cartesian domain contains more than 1,024 tuples. TypeScript law evaluation can switch to joint sampling for large finite products. Split independent properties into separate laws, or enumerate related scenarios in a single case enum.
 
 ```canon
-canon 0.9
+canon 1.0
 
 area support_tiers
 

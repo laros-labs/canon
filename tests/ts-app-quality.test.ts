@@ -33,7 +33,7 @@ function makeWs(prefix: string, files: Record<string, string>): string {
   return dir;
 }
 
-const QUALITY_RULES_SPEC = `canon 0.8
+const QUALITY_RULES_SPEC = `canon 1.0
 
 area quality_rules
 
@@ -85,7 +85,7 @@ pub grid access_ok(is_admin: Bool, is_owner: Bool, suspended: Bool) -> Bool
 }
 `;
 
-const QUALITY_RECORDS_SPEC = `canon 0.8
+const QUALITY_RECORDS_SPEC = `canon 1.0
 
 area quality_records
 
@@ -110,7 +110,7 @@ pub rule describe_step(s: Step, item: Item) -> String
     }
 `;
 
-const QUALITY_STATEFUL_SPEC = `canon 0.8
+const QUALITY_STATEFUL_SPEC = `canon 1.0
 
 area quality_stateful
 
@@ -153,7 +153,7 @@ pub action bump_count() -> Int
 function buildQualityWorkspace(): string {
   return makeWs('gate', {
     'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -263,7 +263,7 @@ describe('ts-app generated code quality gate', () => {
   });
 
   test('review regressions: precedence, shadowing, refined switch, opaque bytes, nested decls, subsets, and partial codegen', async () => {
-    const baseSpec = `canon 0.8
+    const baseSpec = `canon 1.0
 
 area reg_base
   binds schema Token for typescript = "./tok.ts"::Token with { wire: "bytes" }
@@ -349,7 +349,7 @@ pub rule outer_roundtrip(o: Outer) -> Outer
   = o
 `;
 
-    const consumerSpec = `canon 0.8
+    const consumerSpec = `canon 1.0
 
 area reg_consumer
   reads reg_base
@@ -377,7 +377,7 @@ pub action record_score(c: reg_base::Color, flag: Bool) -> reg_base::Score
 
     const ws = makeWs('regressions', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -460,7 +460,7 @@ exports = "pub_only"
 
     // Direct IR codegen check for self-shadowing match scrutinee and shadowing let chain (Finding #3 & #4).
     const parsed = parse(
-      `canon 0.8\narea ir_shadow\nrule r_match(x: Int?) -> Int because "Match" = match x { | some(let a) => a + 1 | none => 0 }\nrule r_let(x: Int) -> Int because "Let" = let y = x + 1; y * 2\n`,
+      `canon 1.0\narea ir_shadow\nrule r_match(x: Int?) -> Int because "Match" = match x { | some(let a) => a + 1 | none => 0 }\nrule r_let(x: Int) -> Int because "Let" = let y = x + 1; y * 2\n`,
       'ir_shadow.canon',
     );
     expect(parsed.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
@@ -509,7 +509,7 @@ exports = "pub_only"
   });
 
   test('regression: narrowed enum, bool, and subset matches avoid TS2678 and TS2367 under tsc --strict', async () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 
 area narrowed_match
   codec with { field_options: { note: "omit" } }
@@ -560,7 +560,7 @@ pub rule sample_bp(s: CodecSample) -> Int
 `;
     const ws = makeWs('narrowed-match', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 

@@ -97,7 +97,7 @@ export function liveRsExtendedBoundary(inScope: boolean, unclaimedOwned: boolean
 }
 
 export function liveRsCodeSurfaceDelta(): boolean {
-  const parsed = parse('canon 0.9\n\narea app\n  owns code "src/"\n', 'app.canon');
+  const parsed = parse('canon 1.0\n\narea app\n  owns code "src/"\n', 'app.canon');
   const { program } = resolveProgram([{ file: 'app.canon', ast: parsed.ast! }]);
   const delta = analyzeRustCodeSurface({
     program,
@@ -135,7 +135,7 @@ let cachedIsoProgram: ReturnType<typeof resolveProgram>['program'] | null = null
 function getIsoProgram() {
   if (cachedIsoProgram === null) {
     const parsed = parse(
-      'canon 0.9\n\narea iso\n  pub record Item { id: Int, name: String }\n  pub rule double_id(x: Int) -> Int because "Double." = x * 2\n',
+      'canon 1.0\n\narea iso\n  pub record Item { id: Int, name: String }\n  pub rule double_id(x: Int) -> Int because "Double." = x * 2\n',
       'iso.canon',
     );
     cachedIsoProgram = resolveProgram([{ file: 'iso.canon', ast: parsed.ast! }]).program;

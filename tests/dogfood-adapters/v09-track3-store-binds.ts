@@ -49,7 +49,7 @@ function runCoreAction(
   }
 }
 
-const TX_SPEC = `canon 0.9
+const TX_SPEC = `canon 1.0
 area tx
 state {
   var c: Int = 1 + 2
@@ -102,7 +102,7 @@ pub query get_c() -> Int because "read state counter" { return state.c }
 pub query get_it(id: String) -> Option<It> because "lookup item by key" { return [x for x in instances(It) where x.id == id] |> list_find(fn(x) => true) }
 pub query get_it_count(id: String) -> Int because "lookup item count_x by key" { return match ([x for x in instances(It) where x.id == id] |> list_find(fn(x) => true)) { | some(let x) => x.count_x | none => -1 } }`;
 
-const CREATE_EACH_SPEC = `canon 0.9
+const CREATE_EACH_SPEC = `canon 1.0
 area ce
 entity Item {
   key id: String
@@ -378,7 +378,7 @@ asyncio.run(main())`;
   out['next_seq_monotonic_no_mix'] = Boolean(
     out['pre_state_snapshot_reads'] &&
     checkInline(
-      `canon 0.9\narea m\nstate { var c: Int = 0 }\naction a() -> Int because "forbid mixing next_seq and explicit assign" { let x = next_seq(state.c)\n state.c := 9\n return x }`,
+      `canon 1.0\narea m\nstate { var c: Int = 0 }\naction a() -> Int because "forbid mixing next_seq and explicit assign" { let x = next_seq(state.c)\n state.c := 9\n return x }`,
     ).diagnostics.some(d => d.severity === 'error'),
   );
   return (txCache = out);
@@ -395,7 +395,7 @@ export function liveGate3TxScenario(s: string): boolean {
   return Boolean(runTxMatrix()[s]);
 }
 
-const AUTH_SPEC = `canon 0.9
+const AUTH_SPEC = `canon 1.0
 area auth
 entity AuthRec { key id: String }
 pub enum Role = owner | staff | guest

@@ -26,7 +26,7 @@ import {
 } from './dogfood-adapters/workspace-members-binds.ts';
 
 const CELO_SPEC = `
-canon 0.9
+canon 1.0
 area celo
 pub record SecretRule {
   id: String
@@ -35,7 +35,7 @@ pub rule is_non_empty(s: String) -> Bool because "Non-empty check." = len(s) > 0
 `;
 
 const SERVER_SPEC = `
-canon 0.9
+canon 1.0
 area server
 pub record ApiPayload {
   name: String
@@ -122,7 +122,7 @@ features = ["app"]
 out_dir = "gen"
 file_suffix = ".canon.ts"
 `,
-        'packages/celo/specs/celo.canon': `canon 0.9\narea celo\npub rule inc(x: Int) -> Int because "Adds 1." = x + 1\n`,
+        'packages/celo/specs/celo.canon': `canon 1.0\narea celo\npub rule inc(x: Int) -> Int because "Adds 1." = x + 1\n`,
       },
       dir => {
         const memberDir = join(dir, 'packages/celo');
@@ -200,7 +200,7 @@ file_suffix = ".canon.ts"
       'ws-e2e-root-members',
       {
         'canon.toml': `[project]\nspecs_dir = "specs"\n[workspace]\nmembers = ["packages/*"]\n`,
-        'specs/root.canon': `canon 0.9\narea root\npub rule ok_root(x: Int) -> Bool because "Root check." = x >= 0\n`,
+        'specs/root.canon': `canon 1.0\narea root\npub rule ok_root(x: Int) -> Bool because "Root check." = x >= 0\n`,
         'packages/celo/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,
         'packages/celo/specs/celo.canon': CELO_SPEC,
       },

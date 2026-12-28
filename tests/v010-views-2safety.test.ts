@@ -18,7 +18,7 @@ function checkSpec(src: string, file = 'views_demo.canon') {
 
 describe('Canon 0.10.0 policy-gated views, static taint, declassify, and 2-safety', () => {
   test('enforces E320/E341/E342 partition rules and E343 static taint rules including inside some(...)', () => {
-    const base = `canon 0.10\narea vd\nentity User {\n  key id: String\n  email: String\n  ssn: String\n  ghost rev: Int = 0\n}\n`;
+    const base = `canon 1.0\narea vd\nentity User {\n  key id: String\n  email: String\n  ssn: String\n  ghost rev: Int = 0\n}\n`;
 
     // E320 ghost field in view
     const g = checkSpec(`${base}pub view V of User because "g" {\n  keep id, email\n  drop ssn\n  keep rev\n}\n`);
@@ -97,7 +97,7 @@ describe('Canon 0.10.0 policy-gated views, static taint, declassify, and 2-safet
   });
 
   test('4-target codegen emits view projections, omits dropped fields, and executes cleanly', () => {
-    const spec = `canon 0.10
+    const spec = `canon 1.0
 
 area profile_view
 
@@ -170,36 +170,36 @@ view InternalAccount of Account because "Non-pub view should not emit into JSON 
 
     // Wrong-guard leak: staff guard must not authorize admin-redacted field
     const wrongGuard = checkOne(
-      `canon 0.10\narea reg\nenum R = staff | admin\nrecord D { low: String, top: String }\nview V of D for (viewer: R) because "v" {\n  redact low as String? when viewer == staff => some(self.low) else none\n  redact top as String? when viewer == admin => some(self.top) else none\n  compute leak: String? = if viewer == staff then some(self.top) else none\n}\n`,
+      `canon 1.0\narea reg\nenum R = staff | admin\nrecord D { low: String, top: String }\nview V of D for (viewer: R) because "v" {\n  redact low as String? when viewer == staff => some(self.low) else none\n  redact top as String? when viewer == admin => some(self.top) else none\n  compute leak: String? = if viewer == staff then some(self.top) else none\n}\n`,
     );
     expect(wrongGuard.diagnostics.some(d => d.code === 'E343')).toBe(true);
 
     // Wildcard collision on let guards
     const letWildcard = checkOne(
-      `canon 0.10\narea reg\nenum R = staff | admin\nrecord D { secret: String }\nview V of D for (viewer: R) because "v" {\n  redact secret as String? when (let r = viewer; r == admin) => some(self.secret) else none\n  compute leak: String? = if (let x = true; x) then some(self.secret) else none\n}\n`,
+      `canon 1.0\narea reg\nenum R = staff | admin\nrecord D { secret: String }\nview V of D for (viewer: R) because "v" {\n  redact secret as String? when (let r = viewer; r == admin) => some(self.secret) else none\n  compute leak: String? = if (let x = true; x) then some(self.secret) else none\n}\n`,
     );
     expect(letWildcard.diagnostics.some(d => d.code === 'E343')).toBe(true);
 
     // Child-view args[0] subtree leak
     const subtreeLeak = checkOne(
-      `canon 0.10\narea reg\nenum R = staff | admin\nrecord C { x: String }\nrecord D { secret: Bool, c1: C, c2: C }\nview CV of C because "c" { keep x }\nview V of D for (viewer: R) because "v" {\n  redact secret as Bool? when viewer == admin => some(self.secret) else none\n  keep c1, c2\n  compute leak: CV = CV(if self.secret then self.c1 else self.c2)\n}\n`,
+      `canon 1.0\narea reg\nenum R = staff | admin\nrecord C { x: String }\nrecord D { secret: Bool, c1: C, c2: C }\nview CV of C because "c" { keep x }\nview V of D for (viewer: R) because "v" {\n  redact secret as Bool? when viewer == admin => some(self.secret) else none\n  keep c1, c2\n  compute leak: CV = CV(if self.secret then self.c1 else self.c2)\n}\n`,
     );
     expect(subtreeLeak.diagnostics.some(d => d.code === 'E343')).toBe(true);
 
     // Nested declassify inside matching-guard if succeeds and populates declassifyExprs
     const nestedDec = checkOne(
-      `canon 0.10\narea reg\nenum R = staff | admin\nrecord D { b: String }\nview V of D for (viewer: R) because "v" {\n  redact b as String? when viewer == staff => some(self.b) else none\n  compute summary: Bool because "Discloses non-empty." = if viewer == staff then declassify(self.b != "") else false\n}\n`,
+      `canon 1.0\narea reg\nenum R = staff | admin\nrecord D { b: String }\nview V of D for (viewer: R) because "v" {\n  redact b as String? when viewer == staff => some(self.b) else none\n  compute summary: Bool because "Discloses non-empty." = if viewer == staff then declassify(self.b != "") else false\n}\n`,
     );
     expect(nestedDec.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     expect(nestedDec.program!.areas.get('reg')!.views!.get('V')!.declassifyExprs?.length).toBe(1);
 
     // declassify outside view compute emits E343
-    const outsideDec = checkOne(`canon 0.10\narea reg\npub rule sneaky(x: Int) -> Int because "nope" = declassify(x)\n`);
+    const outsideDec = checkOne(`canon 1.0\narea reg\npub rule sneaky(x: Int) -> Int because "nope" = declassify(x)\n`);
     expect(outsideDec.diagnostics.some(d => d.code === 'E343')).toBe(true);
 
     // Round 2 #438 #3: parenthesized (self) inside direct child-view projection preserves inChildViewArg
     const parenSelf = checkOne(
-      `canon 0.10\narea reg\nenum R = staff | admin\nrecord Outer { a: String, b: String }\nview Inner of Outer for (viewer: R) because "i" { keep a\n drop b }\nview OuterView of Outer for (viewer: R) because "o" { keep a\n drop b\n compute inner: Inner = Inner((self), viewer) }\n`,
+      `canon 1.0\narea reg\nenum R = staff | admin\nrecord Outer { a: String, b: String }\nview Inner of Outer for (viewer: R) because "i" { keep a\n drop b }\nview OuterView of Outer for (viewer: R) because "o" { keep a\n drop b\n compute inner: Inner = Inner((self), viewer) }\n`,
     );
     expect(parenSelf.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   });

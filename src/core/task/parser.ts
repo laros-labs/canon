@@ -14,36 +14,36 @@ import {
   type TaskVerifyBlock,
 } from './types.ts';
 
-/** Parses a `.task.canon` transition contract source string (`canon task 0.9`, also accepting `0.8`). */
+/** Parses a `.task.canon` transition contract source string (`canon task 1.0`). */
 export function parseTaskContract(source: string, file = '.canon/task.canon'): TaskParseResult {
   const lexed = lex(source, file);
   const c = new TaskCursor(lexed.tokens, file);
   for (const d of lexed.diagnostics) c.err(d.span, d.message);
 
-  const canonKw = c.expectText('canon', '"canon task 0.9" header');
-  const taskKw = canonKw !== null ? c.expectText('task', '"canon task 0.9" header') : null;
+  const canonKw = c.expectText('canon', '"canon task 1.0" header');
+  const taskKw = canonKw !== null ? c.expectText('task', '"canon task 1.0" header') : null;
   const majTok = c.peek();
-  let major = '0';
-  let minor = '9';
+  let major = '1';
+  let minor = '0';
   let verSpan = canonKw?.span ?? c.peek().span;
   if (canonKw !== null && taskKw !== null) {
     if (majTok.kind !== 'int') {
-      c.err(majTok.span, 'Expected version "0.9" (or "0.8") after "canon task".');
+      c.err(majTok.span, 'Expected version "1.0" after "canon task".');
     } else {
       major = majTok.text;
       c.advance();
-      if (c.expectText('.', '"." in version 0.9') !== null) {
+      if (c.expectText('.', '"." in version 1.0') !== null) {
         const minTok = c.peek();
         if (minTok.kind !== 'int') {
-          c.err(minTok.span, 'Expected minor version "9" or "8" in "canon task 0.9" / "canon task 0.8".');
+          c.err(minTok.span, 'Expected minor version "0" in "canon task 1.0".');
         } else {
           minor = minTok.text;
           c.advance();
           verSpan = makeSpan(canonKw.span.start, minTok.span.end);
-          if (major !== '0' || (minor !== '8' && minor !== '9')) {
+          if (major !== '1' || minor !== '0') {
             c.err(
               verSpan,
-              `Unsupported task contract version "canon task ${major}.${minor}"; expected "canon task 0.9" or "canon task 0.8".`,
+              `Unsupported task contract version "canon task ${major}.${minor}"; expected "canon task 1.0".`,
             );
           }
         }

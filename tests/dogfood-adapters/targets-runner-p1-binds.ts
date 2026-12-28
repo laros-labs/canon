@@ -28,7 +28,7 @@ export function evalTsRunnerPart1(c: string): boolean | undefined {
   const { coreImport, loaderImport } = RUNNER_IMPORTS;
   switch (c) {
     case 'constrained_string_refinements_and_tsc': {
-      const src = `canon 0.8
+      const src = `canon 1.0
 area egress
   binds fn merge_warnings(a: List<WarningCode>, b: List<WarningCode>) -> List<WarningCode> = "../src/egress.ts"::mergeWarnings
 type WarningCode = String where self == "secret_detected"
@@ -62,7 +62,7 @@ law impossible_terminates [pure] because "Empty." { for any x: ImpossibleCode: x
     }
 
     case 'option_and_list_entity_liveness_cli': {
-      const src = `canon 0.8
+      const src = `canon 1.0
 area security_privacy
   binds adapter mem = "../src/sec-adapter.ts"::secAdapter
 entity SecurityRecord bound 3 { var level: Int }
@@ -140,7 +140,7 @@ console.log(JSON.stringify({ ok }));`,
     }
 
     case 'multivar_pure_linear_oracle_and_cli': {
-      const pure5Src = `canon 0.8
+      const pure5Src = `canon 1.0
 area multivar_pure
 rule combine5(a: Int, b: Int, c: String, d: String, e: Bool) -> Int because "Linear." = a + b + len(c) + len(d) + (if e then 1 else 0)
 law five_var_linear [pure] because "Runs O(numRuns)." {
@@ -154,7 +154,7 @@ law five_var_linear [pure] because "Runs O(numRuns)." {
           'canon.toml': `[project]\nspecs_dir = "specs"\n[verification]\nfc_runs = 25\n`,
           'tsconfig.json': `{ "compilerOptions": { "strict": true, "target": "ES2023", "module": "Preserve", "moduleResolution": "Bundler" }, "include": ["src"] }`,
           'src/ext.ts': `export function mix4(a: bigint, b: bigint, c: string, d: string): bigint { return a + b + BigInt(c.length + d.length); }\n`,
-          'specs/ext_multi.canon': `canon 0.8\narea ext_multi\n  binds fn mix4(a: Int, b: Int, c: String, d: String) -> Int = "../src/ext.ts"::mix4 with { int: "bigint" }\nlaw mix4_symmetric [pure] because "4-var linear." {\n  for any a: Int, b: Int, c: String, d: String: mix4(a, b, c, d) == mix4(b, a, d, c)\n}\n`,
+          'specs/ext_multi.canon': `canon 1.0\narea ext_multi\n  binds fn mix4(a: Int, b: Int, c: String, d: String) -> Int = "../src/ext.ts"::mix4 with { int: "bigint" }\nlaw mix4_symmetric [pure] because "4-var linear." {\n  for any a: Int, b: Int, c: String, d: String: mix4(a, b, c, d) == mix4(b, a, d, c)\n}\n`,
         },
         dir => {
           const probe = runAsyncProbe<{ ok: boolean }>(
@@ -183,7 +183,7 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
           'canon.toml': `[project]\nspecs_dir = "specs"\n[verification]\nfc_runs = 10\n`,
           'tsconfig.json': `{ "compilerOptions": { "strict": true, "target": "ES2023", "module": "Preserve", "moduleResolution": "Bundler" }, "include": ["src"] }`,
           'src/booted.ts': `if (false === false) throw new Error('app.booted required at import time');\nexport function calc(x: string): string { return x; }\n`,
-          'specs/fail_bind.canon': `canon 0.8\narea fail_bind\n  binds fn calc(x: String) -> String = "../src/booted.ts"::calc\nlaw calc_id [pure] because "Must not crash." { for any s: String: calc(s) == s }\nexample "ex" because "Clean E501." { expect calc("a") == "a" }\n`,
+          'specs/fail_bind.canon': `canon 1.0\narea fail_bind\n  binds fn calc(x: String) -> String = "../src/booted.ts"::calc\nlaw calc_id [pure] because "Must not crash." { for any s: String: calc(s) == s }\nexample "ex" because "Clean E501." { expect calc("a") == "a" }\n`,
         },
         dir => {
           const res = runCanonCli(['test', '--json'], { cwd: dir });
@@ -200,7 +200,7 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
           'canon.toml': `[project]\nspecs_dir = "specs"\n[verification]\nfc_runs = 10\n`,
           'tsconfig.json': `{ "compilerOptions": { "strict": true, "target": "ES2023", "module": "Preserve", "moduleResolution": "Bundler" }, "include": ["src"] }`,
           'src/math_ext.ts': `export function extDouble(x: bigint): bigint { return x * 2n; }\n`,
-          'specs/ext_ex.canon': `canon 0.8\narea ext_ex\n  binds fn ext_double(x: Int) -> Int = "../src/math_ext.ts"::extDouble with { int: "bigint" }\nexample "ext_double" because "Live." {\n  let out = ext_double(21)\n  expect out == 42\n}\n`,
+          'specs/ext_ex.canon': `canon 1.0\narea ext_ex\n  binds fn ext_double(x: Int) -> Int = "../src/math_ext.ts"::extDouble with { int: "bigint" }\nexample "ext_double" because "Live." {\n  let out = ext_double(21)\n  expect out == 42\n}\n`,
         },
         dir => {
           const chk = runCanonCli(['check', '--json'], { cwd: dir });
@@ -226,13 +226,13 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
       const deep = checkSpecSources([
         {
           path: 'deep_seed.canon',
-          content: `canon 0.8\narea deep_seed\nentity Node bound 6 { static rank: Int var ready: Bool }\nstate { opened: Int = 0 }\naction open_step(k: String) -> Node because "Step." {\n  requires len(k) > 2\n  let n = create Node { rank: len(k), ready: false }\n  state.opened := state.opened + 1\n  return n\n}\naction deep_activate(n: Node, code_str: String) because "Seeded." {\n  requires not n.ready and len(code_str) == 5 and n.rank >= 4\n  n.ready := true\n}\naction dead_unreachable() because "Dead." {\n  requires state.opened < 0\n  state.opened := 0\n}\nexample "deep" because "Seeds." {\n  given g = create Node { rank: 7, ready: false }\n  step ok1 = open_step("abcd")\n  step deep_activate(g, "hello")\n  expect g.ready and state.opened == 1\n}\n`,
+          content: `canon 1.0\narea deep_seed\nentity Node bound 6 { static rank: Int var ready: Bool }\nstate { opened: Int = 0 }\naction open_step(k: String) -> Node because "Step." {\n  requires len(k) > 2\n  let n = create Node { rank: len(k), ready: false }\n  state.opened := state.opened + 1\n  return n\n}\naction deep_activate(n: Node, code_str: String) because "Seeded." {\n  requires not n.ready and len(code_str) == 5 and n.rank >= 4\n  n.ready := true\n}\naction dead_unreachable() because "Dead." {\n  requires state.opened < 0\n  state.opened := 0\n}\nexample "deep" because "Seeds." {\n  given g = create Node { rank: 7, ready: false }\n  step ok1 = open_step("abcd")\n  step deep_activate(g, "hello")\n  expect g.ready and state.opened == 1\n}\n`,
         },
       ]);
       const finite = checkSpecSources([
         {
           path: 'finite_dead.canon',
-          content: `canon 0.8\narea finite_dead\nstate { x: Bool = false }\naction live_act() because "Runs." { state.x := true }\naction bad_finite() because "Impossible." {\n  requires false\n  state.x := false\n}\n`,
+          content: `canon 1.0\narea finite_dead\nstate { x: Bool = false }\naction live_act() because "Runs." { state.x := true }\naction bad_finite() because "Impossible." {\n  requires false\n  state.x := false\n}\n`,
         },
       ]);
       const w412s = deep.diagnostics.filter(d => d.code === 'W412').map(d => d.message);
@@ -247,7 +247,7 @@ console.log(JSON.stringify({ ok: fail === null && stats.runs >= 40 && stats.runs
       const checked = checkSpecSources([
         {
           path: 'stale_ret.canon',
-          content: `canon 0.8
+          content: `canon 1.0
 area stale_ret
 entity Counter bound 2 { var val: Int }
 state { total: Int = 0 }

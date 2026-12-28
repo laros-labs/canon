@@ -16,12 +16,12 @@ function runSrcCli(args: readonly string[], cwd: string) {
 }
 
 const OK_SPEC = (area: string) =>
-  `canon 0.9\narea ${area}\npub rule ok_${area}(x: Int) -> Int because "Identity." = x\nexample "ok" because "Check." { expect ok_${area}(1) == 1 }\n`;
+  `canon 1.0\narea ${area}\npub rule ok_${area}(x: Int) -> Int because "Identity." = x\nexample "ok" because "Check." { expect ok_${area}(1) == 1 }\n`;
 
 describe('Audit Bugfix Batch (BUG 01–12)', () => {
   test('BUG 01: resolveWirePlan terminates safely on recursive/mutual records, intervals, unions, and shared types', () => {
     const src = `
-canon 0.9
+canon 1.0
 area rec_suite
 pub record Shared { tag: String }
 pub rec record TreeNode depth 2 {
@@ -45,7 +45,7 @@ pub rec type Tree depth 2 = leaf(Int) | branch { left: Tree, right: Option<Tree>
 
   test('BUG 02–06: Python temporal precision, dict dups, Decimal(38) keys, strict ISO offsets, and overflow guards', () => {
     const src = `
-canon 0.9
+canon 1.0
 area py_bugs
 type TsMap = Map<Timestamp, Int>
 type Dec38Map = Map<Decimal(38, 0), Int>
@@ -127,7 +127,7 @@ print(json.dumps(res))
 
   test('BUG 07: Python coverage report never fabricates guardHits=1 when hits=0', () => {
     const src = `
-canon 0.9
+canon 1.0
 area cov_check
 state { x: Int = 0 }
 action bump() because "Bumps x." { state.x := state.x + 1 }
@@ -232,7 +232,7 @@ law hit_zero [reachable] because "Reachable check." {
         'packages/a/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,
         'packages/a/specs/a.canon': OK_SPEC('a'),
         'packages/b/canon.toml': `extends = "//"\n[project]\nspecs_dir = "specs"\n`,
-        'packages/b/specs/b.canon': `canon 0.9\narea b\nrule bad(x: Int) -> Bool because "Type error." = x\n`,
+        'packages/b/specs/b.canon': `canon 1.0\narea b\nrule bad(x: Int) -> Bool because "Type error." = x\n`,
       },
       dir => {
         const chk = runSrcCli(['check', '--json'], dir);

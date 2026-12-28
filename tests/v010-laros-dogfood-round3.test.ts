@@ -21,7 +21,7 @@ describe('Canon 0.10.0 Round-3 Laros dogfood fixes', () => {
   test('cross-view [pure] law (local + imported pub view) avoids W528 and runs cleanly in TS, Python, and Rust canon test', () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-laros-r3-views-'));
     try {
-      const protoSrc = `canon 0.10
+      const protoSrc = `canon 1.0
 area proto
 pub record InnerSrc { id: String, secret: String }
 pub view InnerView of InnerSrc for (is_admin: Bool) because "Projects inner source." {
@@ -29,7 +29,7 @@ pub view InnerView of InnerSrc for (is_admin: Bool) because "Projects inner sour
   redact secret when is_admin
 }
 `;
-      const appSrc = `canon 0.10
+      const appSrc = `canon 1.0
 area app
 use proto::{ InnerSrc, InnerView }
 pub record OuterSrc { id: String, inner: InnerSrc }
@@ -45,7 +45,7 @@ law cross_view_keeps_id [pure]
 }
 `;
       writeTree(dir, {
-        'canon.toml': `[project]\nspec_version = "0.10"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[hygiene]\npreset = "full"\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[hygiene]\npreset = "full"\n`,
         'specs/proto.canon': protoSrc,
         'specs/app.canon': appSrc,
       });
@@ -81,7 +81,7 @@ law cross_view_keeps_id [pure]
   }, 60_000);
 
   test('W528 flags single-view direct keep, nested child view, and withheld-branch recitations while sparing relational laws', () => {
-    const src = `canon 0.10
+    const src = `canon 1.0
 area view_rec
 pub record ChildSrc { id: String, pii: String }
 pub record EnvSrc { id: String, secret: String, child: ChildSrc }
@@ -136,7 +136,7 @@ law view_plus_rule_not_recite [pure] because "Law composing view with rule." {
   });
 
   test('computed/binary pub consts emit folded literals matching int = "number" | "bigint" under tsc --strict', () => {
-    const src = `canon 0.10
+    const src = `canon 1.0
 area frame_consts
 pub const BLOB_FRAME_IV_BYTES: Int = 12
 pub const BLOB_FRAME_TAG_BYTES: Int = 16

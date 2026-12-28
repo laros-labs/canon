@@ -43,7 +43,7 @@ describe('0.8.9 extended [boundaries] rules', () => {
   test('banned_calls supports except, new Date() zero-arg ban, aliases, shadows, and imported helpers', () => {
     const ws = makeWs('banned-except', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -55,7 +55,7 @@ banned_calls = [
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/core.canon': `canon 0.8
+      'specs/core.canon': `canon 1.0
 area core
   owns code "src/core/"
 pub rule check_ok() -> Bool because "Pure." = true
@@ -99,7 +99,7 @@ export function badCalls(): number {
   test('only_in supports except; shared_areas allows global imports while keeping shared area isolated', () => {
     const ws = makeWs('shared-onlyin', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -112,17 +112,17 @@ only_in = [
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/common.canon': `canon 0.8
+      'specs/common.canon': `canon 1.0
 area common
   owns code "src/common/"
 pub rule check_ok() -> Bool because "Shared leaf." = true
 `,
-      'specs/billing.canon': `canon 0.8
+      'specs/billing.canon': `canon 1.0
 area billing
   owns code "src/billing/"
 pub rule check_ok() -> Bool because "Uses shared common." = true
 `,
-      'specs/infra.canon': `canon 0.8
+      'specs/infra.canon': `canon 1.0
 area infra
   owns code "src/infra/"
 pub rule check_ok() -> Bool because "Infra." = true
@@ -145,7 +145,7 @@ pub rule check_ok() -> Bool because "Infra." = true
   test('require_owned (E519), require_extensions (E520), test_location_strict (E521), and forbid_imports (E522)', () => {
     const ws = makeWs('extended-all', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -169,17 +169,17 @@ forbid_imports = [
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, jsx: 'react-jsx' },
       }),
       'package.json': JSON.stringify({ name: 'demo', private: true, exports: { './public': './src/core/pub.ts' } }),
-      'specs/core.canon': `canon 0.8
+      'specs/core.canon': `canon 1.0
 area core
   owns code "src/core/", "src/bridge/"
 pub rule check_ok() -> Bool because "Core." = true
 `,
-      'specs/shells.canon': `canon 0.8
+      'specs/shells.canon': `canon 1.0
 area shells
   owns code "shells/"
 pub rule check_ok() -> Bool because "Shells." = true
 `,
-      'specs/tooling.canon': `canon 0.8
+      'specs/tooling.canon': `canon 1.0
 area tooling
   owns code "tooling/"
 pub rule check_ok() -> Bool because "Tooling." = true
@@ -219,7 +219,7 @@ pub rule check_ok() -> Bool because "Tooling." = true
   test('triggers extended boundary checks even when specs have zero owns code clauses', () => {
     const ws = makeWs('no-owns', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -232,7 +232,7 @@ test_location_strict = true
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/pure.canon': `canon 0.8
+      'specs/pure.canon': `canon 1.0
 area pure
 pub rule check_ok() -> Bool because "Stateless pure area with no owns code." = true
 `,
@@ -247,7 +247,7 @@ pub rule check_ok() -> Bool because "Stateless pure area with no owns code." = t
   test('regression: banned_calls catches new globalThis/window, default imports, and namespace calls/destructuring', () => {
     const ws = makeWs('banned-imports-global', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -259,7 +259,7 @@ banned_calls = [
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/core.canon': `canon 0.8
+      'specs/core.canon': `canon 1.0
 area core
   owns code "src/core/"
 pub rule check_ok() -> Bool because "Core area." = true
@@ -293,7 +293,7 @@ export function shadowed() {
   test('regression: forbid_imports strips ?query / #hash suffixes via cleanSpec', () => {
     const ws = makeWs('forbid-query', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 target = "typescript"
 
@@ -305,12 +305,12 @@ forbid_imports = [
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
-      'specs/core.canon': `canon 0.8
+      'specs/core.canon': `canon 1.0
 area core
   owns code "src/core/"
 pub rule check_ok() -> Bool because "Core area." = true
 `,
-      'specs/secret.canon': `canon 0.8
+      'specs/secret.canon': `canon 1.0
 area secret
   owns code "src/secret/"
 pub rule check_ok() -> Bool because "Secret area." = true
@@ -331,14 +331,14 @@ export const out = [rawData, pkgVal];
 
   test('regression: boundaries cache key includes codegen and parser rejects empty boundary entries', () => {
     const cfgA = parseCanonConfig(`[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 [codegen.ts]
 features = ["app"]
 out_dir = "src/gen-a"
 `);
     const cfgB = parseCanonConfig(`[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 [codegen.ts]
 features = ["app"]
@@ -349,12 +349,12 @@ out_dir = "src/gen-b"
     const keyB = computeTargetBoundariesCacheKey('typescript', cfgB, '/tmp/ws', [], emptyProg);
     expect(keyA).not.toBe(keyB);
 
-    expect(() => parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nshared_areas = [""]\n`)).toThrow(CanonConfigError);
+    expect(() => parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nshared_areas = [""]\n`)).toThrow(CanonConfigError);
     expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nforbid_imports = [{ folders = ["  "], targets = ["src/a/"] }]\n`),
+      parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nforbid_imports = [{ folders = ["  "], targets = ["src/a/"] }]\n`),
     ).toThrow(CanonConfigError);
     expect(() =>
-      parseCanonConfig(`[project]\nspec_version = "0.8"\n[boundaries]\nrequire_extensions = [{ folders = ["src/"], extensions = [] }]\n`),
+      parseCanonConfig(`[project]\nspec_version = "1.0"\n[boundaries]\nrequire_extensions = [{ folders = ["src/"], extensions = [] }]\n`),
     ).toThrow(CanonConfigError);
   });
 });

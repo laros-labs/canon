@@ -23,14 +23,14 @@ const hygieneProbe = memoProbe((key: string): boolean => {
   const inDir = inDirStr === '1';
   const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 [hygiene]
 max_code_lines = 4
 min_clone_nodes = 5
 ${inDir ? '[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n' : ''}
 `);
-  const parsed = parse('canon 0.8\narea sample\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/sample.canon');
+  const parsed = parse('canon 1.0\narea sample\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/sample.canon');
   const prog = checkProgram([{ file: 'specs/sample.canon', ast: parsed.ast! }]).program;
   const relPath = isGen
     ? inDir
@@ -56,7 +56,7 @@ export function liveTsAppHygieneExempt(isGenSuffix: boolean, inCodegenDir: boole
 
 const rowProbe = memoProbe((key: string): boolean => {
   const [sf, ts, ch, sr, hop] = key.split('|').map(s => s === '1') as [boolean, boolean, boolean, boolean, boolean];
-  const spec = `canon 0.8
+  const spec = `canon 1.0
 area row_probe
 entity Node bound 2 {
   val: Int
@@ -100,9 +100,9 @@ const checkExitProbe = memoProbe((key: string): bigint => {
   const ws = mkdtempSync(join(tmpdir(), 'canon-tsapp-chk-'));
   try {
     mkdirSync(join(ws, 'specs'), { recursive: true });
-    writeFileSync(join(ws, 'specs/leaf.canon'), 'canon 0.8\narea leaf\nrule inc(x: Int) -> Int because "Inc." = x + 1\n', 'utf8');
+    writeFileSync(join(ws, 'specs/leaf.canon'), 'canon 1.0\narea leaf\nrule inc(x: Int) -> Int because "Inc." = x + 1\n', 'utf8');
     const cfg = parseCanonConfig(
-      '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n',
+      '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n',
     );
     const reg = createDefaultEmitterRegistry();
     reg.register(tsFamilyEmitter);

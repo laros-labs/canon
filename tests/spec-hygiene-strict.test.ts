@@ -61,7 +61,7 @@ const codes = (diags: readonly Diagnostic[]) => diags.map(d => d.code);
 
 describe('Semantic Spec Hygiene Engine (W528–W533 + E-Graph W515)', () => {
   test('W528: law recitation, fake parity, err unchanged, refuse recitation, and CKV vacuity (+ helper inlining evasion)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area billing
 enum Tier = free | pro | ent
 enum BumpErr = already_locked
@@ -131,7 +131,7 @@ law ckv_hidden_ticket [any] because "Hides 7 gratuitous conjuncts inside helper.
   });
 
   test('W529: spec islands and structural shadow twins (+ HeldReasonUpdated rename evasion)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area holds
 enum HeldReason = h_fraud | h_review | h_limit
 enum HeldReasonV2 = h2_fraud | h2_review | h2_limit
@@ -160,12 +160,12 @@ law dead_law [pure] because "Does not keep dead_helper alive." {
   });
 
   test('W530: foreign constructor branching and foreign-footprint gravity (+ enum_branch_allow exemption)', () => {
-    const door = `canon 0.9
+    const door = `canon 1.0
 area door
 pub enum Privacy = public | private | secret
 pub record Token { id: Int, privacy: Privacy }
 `;
-    const undo = `canon 0.9
+    const undo = `canon 1.0
 area undo
 use door::{ Privacy, Token }
 rule token_owns_target(t: Token) -> Bool because "Pure rule touching only foreign domain types." =
@@ -199,7 +199,7 @@ action revert(t: Token) because "Branches on foreign Privacy constructor." {
   });
 
   test('W531: unrolled enum full/partial, sibling subsets, repeated action laws (on @tag), and duplicated refuse guards', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area perms
 enum Err = blocked
 enum Privacy = public | private | secret
@@ -254,7 +254,7 @@ law mut_a3 [any] because "Check a3 frozen." { for any s: state, step a3(x) -> r:
   });
 
   test('W515 e-graph canonicalization catches desugared OR vs set-in and match-encoded OR evasion', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area lifecycle
 enum Status = active | replaced | lost | ended
 rule via_in(s: Option<Status>) -> Bool because "Set membership." =
@@ -278,7 +278,7 @@ rule via_match(s: Option<Status>) -> Bool because "Match-encoded disjunction." =
   });
 
   test('W532 example bloat and W533 zero-marginal witness redundancy (+ split example evasion)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area counter
 state { n: Int = 0 }
 action inc(d: Int) because "Increment when positive." {
@@ -320,7 +320,7 @@ example "dup path 4" because "Same transition path fourth time." { step inc(5) e
   });
 
   test('zero false positives on genuine algebraic laws, on @tag laws, and minimal orthogonal examples', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area algebra
 pub enum Tier = free | pro | ent
 pub grid tier_score(t: Tier) -> Int because "Rank tiers." {
@@ -363,7 +363,7 @@ example "minimal debit" because "Covers debit path." {
   });
 
   test('CLI strict profile, deny list promotion, and downward-only ratchet workflow', () => {
-    const offender = `canon 0.9
+    const offender = `canon 1.0
 area off
 rule dup(x: Int) -> Int because "Echo target." = x + x
 law dup_echo [pure] because "Pure recitation." {
@@ -371,7 +371,7 @@ law dup_echo [pure] because "Pure recitation." {
     dup(x) == x + x
 }
 `;
-    const clean = `canon 0.9
+    const clean = `canon 1.0
 area off
 rule dup(x: Int) -> Int because "Echo target." = x + x
 law dup_comm [pure] because "Genuine algebraic property." {
@@ -418,7 +418,7 @@ law dup_comm [pure] because "Genuine algebraic property." {
 
   test('audit regressions (#1–#4 + egraph capture guard)', () => {
     // #1: bounds/boundary/implies law names must NOT trigger fake-parity W528
-    const namesSpec = `canon 0.9
+    const namesSpec = `canon 1.0
 area names_ok
 pub rule check_lim(x: Int) -> Bool because "Check." = x >= 0 and x <= 10
 law acyclic_bounds_reject_zero_and_overflow [pure] because "Bounds check." { for any x: Int: check_lim(x) == (x >= 0 and x <= 10) }
@@ -428,7 +428,7 @@ law budget_exhausted_never_implies_impossibility [pure] because "Implies word." 
     expect(nameDiags).toEqual([]);
 
     // #2: valid domain precondition re-checked inside consequent rule must NOT trigger CKV W528
-    const ckvOkSpec = `canon 0.9
+    const ckvOkSpec = `canon 1.0
 area sub_ok
 pub rule sub(s1: Int, p1: Int, s2: Int, p2: Int) -> Bool because "Sub." = s1 <= p1 and s2 <= p2 and p1 <= p2
 law sub_transitive [pure] because "Transitive." { for any s: Int, p1: Int, p2: Int, p3: Int: (s <= p1 and s <= p2 and s <= p3 and p1 <= p2 and p2 <= p3) implies sub(s, p1, s, p3) }
@@ -436,7 +436,7 @@ law sub_transitive [pure] because "Transitive." { for any s: Int, p1: Int, p2: I
     expect(runHygiene({ 'sub_ok.canon': ckvOkSpec }).filter(d => d.code === 'W528' && d.message.includes('vacuous'))).toEqual([]);
 
     // #3: renaming action param delta -> x must still trigger W528 refuse recitation
-    const renameRefuseSpec = `canon 0.9
+    const renameRefuseSpec = `canon 1.0
 area ref_ren
 enum E = bad
 state { n: Int = 0 }
@@ -446,17 +446,17 @@ law bump_neg_err [any] because "Renamed param." { for any s: state, step bump(x)
     expect(runHygiene({ 'ref_ren.canon': renameRefuseSpec }).some(d => d.code === 'W528' && d.message.includes('refuse guard'))).toBe(true);
 
     // #4: fragment W529 reports fragment file AND cross-area shadow twin works with plain `use`
-    const a1 = `canon 0.9\narea a1\npub enum Status = open | closed | pending\n`;
-    const a2 = `canon 0.9\narea a2\nuse a1::{ Status }\nenum LocalStatus = ls_open | ls_closed | ls_pending\nstate { s: Status = open, ls: LocalStatus = ls_open }\naction go() because "Live." { state.s := open state.ls := ls_open }\n`;
-    const fragBase = `canon 0.9\narea d\nstate { n: Int = 0 }\naction inc() because "Inc." { state.n := state.n + 1 }\n`;
-    const fragExtra = `canon 0.9\nfragment area d\nenum DeadIsland = di_a | di_b\n`;
+    const a1 = `canon 1.0\narea a1\npub enum Status = open | closed | pending\n`;
+    const a2 = `canon 1.0\narea a2\nuse a1::{ Status }\nenum LocalStatus = ls_open | ls_closed | ls_pending\nstate { s: Status = open, ls: LocalStatus = ls_open }\naction go() because "Live." { state.s := open state.ls := ls_open }\n`;
+    const fragBase = `canon 1.0\narea d\nstate { n: Int = 0 }\naction inc() because "Inc." { state.n := state.n + 1 }\n`;
+    const fragExtra = `canon 1.0\nfragment area d\nenum DeadIsland = di_a | di_b\n`;
     const d4 = runHygiene({ '/a1.canon': a1, '/a2.canon': a2, '/d.canon': fragBase, '/d_frag.canon': fragExtra });
     const fragDiag = d4.find(d => d.code === 'W529' && d.message.includes('DeadIsland'));
     expect(fragDiag?.file).toBe('/d_frag.canon');
     expect(d4.some(d => d.code === 'W529' && d.message.includes('LocalStatus'))).toBe(true);
 
     // Defensive egraph-canon: let substitution must not capture shadowed free var y
-    const capSpec = `canon 0.9\narea cap\npub rule f(y: Int) -> Int because "Shadow." = let x = y + 1 in let y = 2 in x + y\n`;
+    const capSpec = `canon 1.0\narea cap\npub rule f(y: Int) -> Int because "Shadow." = let x = y + 1 in let y = 2 in x + y\n`;
     const capChk = checkProgram([{ file: 'cap.canon', ast: parse(capSpec, 'cap.canon', { checkFileName: false }).ast! }]);
     const capIr = getOrLowerArea(capChk.program!.areas.get('cap')!, capChk.program!);
     expect(canonicalizeIrExpr(ruleBodyToExpr(capIr.rules[0]!)!).key).not.toBe('int:5');

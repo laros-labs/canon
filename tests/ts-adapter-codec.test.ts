@@ -16,7 +16,7 @@ function runCanon(cwd: string, args: readonly string[]) {
 
 describe('0.8.6 TypeScript SpecAdapter wire codecs & default int = "number"', () => {
   test('parses and formats binds adapter ... with { ... } idempotently', () => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 
 area codec_fmt
   binds adapter mem = "../src/ad.ts"::memAdapter with {
@@ -152,7 +152,7 @@ export const floatBugAdapter = {
       );
       writeFileSync(
         join(dir, 'specs/bag.canon'),
-        `canon 0.8
+        `canon 1.0
 
 area bag
   binds adapter camel_num = "../src/adapter.ts"::camelNumberAdapter with {
@@ -215,7 +215,7 @@ law total_matches_snapshot [reachable]
       // Now verify float 10.9 is rejected with E506 (never silently coerced to 10)
       writeFileSync(
         join(dir, 'specs/bag.canon'),
-        `canon 0.8
+        `canon 1.0
 
 area bag
   binds adapter float_bug = "../src/adapter.ts"::floatBugAdapter
@@ -274,7 +274,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       writeFileSync(join(dir, 'src/unsafe.ts'), `export function badUnsafe(): number { return Number(9007199254740993n); }\n`, 'utf8');
       writeFileSync(
         join(dir, 'specs/unsafe_fn.canon'),
-        `canon 0.8\narea unsafe_fn\n  binds fn bad_unsafe() -> Int = "../src/unsafe.ts"::badUnsafe\nexample "rejects unsafe int" because "Must reject rounded unsafe integer." {\n  expect bad_unsafe() == 9007199254740992\n}\n`,
+        `canon 1.0\narea unsafe_fn\n  binds fn bad_unsafe() -> Int = "../src/unsafe.ts"::badUnsafe\nexample "rejects unsafe int" because "Must reject rounded unsafe integer." {\n  expect bad_unsafe() == 9007199254740992\n}\n`,
         'utf8',
       );
       const unsafeRes = runCanon(dir, ['test', '--area', 'unsafe_fn', '--json']);
@@ -319,7 +319,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       );
       writeFileSync(
         join(dir, 'specs/nested_opt.canon'),
-        `canon 0.8
+        `canon 1.0
 
 area nested_opt
   binds adapter nested_ad = "../src/nested.ts"::nestedAdapter
@@ -464,7 +464,7 @@ export const explicitCamelAdapter = {
       );
       writeFileSync(
         join(dir, 'specs/tenancy.canon'),
-        `canon 0.8
+        `canon 1.0
 
 area tenancy
   binds fn normalize_payload(rec: ItemInput) -> String = "../src/impl.ts"::normalizePayload
@@ -581,11 +581,11 @@ export const badMapAdapter = {
 `,
         'utf8',
       );
-      writeFileSync(join(dir, 'specs/area_a.canon'), 'canon 0.8\narea area_a\nstate { a_count: Int = 7 }\n', 'utf8');
-      writeFileSync(join(dir, 'specs/area_b.canon'), 'canon 0.8\narea area_b\n  reads area_a\nstate { b_count: Int = 9 }\n', 'utf8');
+      writeFileSync(join(dir, 'specs/area_a.canon'), 'canon 1.0\narea area_a\nstate { a_count: Int = 7 }\n', 'utf8');
+      writeFileSync(join(dir, 'specs/area_b.canon'), 'canon 1.0\narea area_b\n  reads area_a\nstate { b_count: Int = 9 }\n', 'utf8');
       writeFileSync(
         join(dir, 'specs/area_c.canon'),
-        `canon 0.8
+        `canon 1.0
 area area_c
   reads area_b
   binds adapter leaf_c = "../src/adapters.ts"::leafCAdapter
@@ -630,7 +630,7 @@ law c_reachable [any]
       // Now verify malformed Map entry triggers E506
       writeFileSync(
         join(dir, 'specs/bad_map.canon'),
-        `canon 0.8
+        `canon 1.0
 area bad_map
   binds adapter bad_ad = "../src/adapters.ts"::badMapAdapter
 action get_bad_map() -> Map<String, Int>
@@ -683,7 +683,7 @@ action get_bad_map() -> Map<String, Int>
       );
       writeFileSync(
         join(dir, 'specs/set_parity.canon'),
-        `canon 0.8
+        `canon 1.0
 area set_parity
   binds adapter set_ad = "../src/ad.ts"::setParityAdapter
 

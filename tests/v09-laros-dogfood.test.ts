@@ -39,7 +39,7 @@ const toRec = (files: readonly EmittedFile[]): Record<string, string> => Object.
 describe('v0.9 Laros dogfood fixes (P0-1..P2-3)', () => {
   test('P0-1: NamedExclWireSchema.parse closes into app rule checkNamed and emits WireSchema/Codec JSDoc', () => {
     const src = `
-canon 0.9
+canon 1.0
 area p01 codec with { temporal: "iso_string" }
 pub type NamedExcl = | by_tag { tag: String } | by_id { id: Int }
   codec with { union_style: "tagged", tag_field: "kind" }
@@ -74,7 +74,7 @@ console.log(JSON.stringify({ a: check_named(a as any), b: check_named(b as any) 
 
   test('P0-2: app ISO timestamp decoder enforces explicit offset and valid calendar bounds', () => {
     const src = `
-canon 0.9
+canon 1.0
 area p02 codec with { temporal: "iso_string" }
 pub record Stamp {
   at: Timestamp
@@ -115,7 +115,7 @@ console.log(JSON.stringify(cases));
 
   test('P0-3: [reachable] search skips mid-example exRoots when bound adapter lacks hydrate()', async () => {
     const src = `
-canon 0.9
+canon 1.0
 area p03_no_hydrate
 state {
   var phase: Int = 0
@@ -182,7 +182,7 @@ law reaches_one [reachable] because "Reachable from init without hydrate." {
 
   test('P1-1: shared _runtime.canon.ts exports _dMap for Map<K, V> and passes strict tsc', () => {
     const src = `
-canon 0.9
+canon 1.0
 area p11_map
 pub record Holder {
   entries: Map<String, Int>
@@ -210,7 +210,7 @@ console.log(JSON.stringify(decodeHolder({ entries: [['a', 1], ['b', 2]] }).ok));
 
   test('P1-2: union return type with refined payload compiles cleanly under strict tsc --declaration', () => {
     const src = `
-canon 0.9
+canon 1.0
 area p12_union
 pub type PosInt = Int where self > 0
 pub type Outcome = | ok_val(PosInt) | err_msg(String)
@@ -233,7 +233,7 @@ pub rule make_outcome(flag: Bool, x: PosInt) -> Outcome because "Builds Outcome 
 
   test('P1-3: Set<Enum> with app+zod parenthesizes readonly ("day" | "month")[] under strict tsc', () => {
     const src = `
-canon 0.9
+canon 1.0
 area p13_set_enum
 pub enum Granularity = day | month
 pub record Window {
@@ -259,7 +259,7 @@ console.log(JSON.stringify(WindowWireSchema.parse({ units: ['day', 'month'] })))
   test('P2-3: [codegen.ts.area_features] scopes zod emission per area keeping celo pure app only', () => {
     const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 [codegen.ts]
 features = ["app", "zod"]
 [codegen.ts.area_features]
@@ -267,8 +267,8 @@ celo = ["app"]
 `);
     expect(cfg.codegen.ts?.area_features).toEqual({ celo: ['app'] });
     const program = compileSpecs([
-      { file: 'celo.canon', source: `canon 0.9\narea celo\npub record SecretRef { key: String }\n` },
-      { file: 'other.canon', source: `canon 0.9\narea other\npub record Item { name: String }\n` },
+      { file: 'celo.canon', source: `canon 1.0\narea celo\npub record SecretRef { key: String }\n` },
+      { file: 'other.canon', source: `canon 1.0\narea other\npub record Item { name: String }\n` },
     ]);
     const emitted = compileTsFamily(program, {
       features: ['app', 'zod'],
@@ -285,7 +285,7 @@ celo = ["app"]
 
   test('pub_only Zod omits unused private *Schema alias and passes tsc --strict --noUnusedLocals', () => {
     const src = `
-canon 0.9
+canon 1.0
 area p_zod_unused
 record Helper {
   label: String

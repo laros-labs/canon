@@ -48,7 +48,7 @@ function checkSpecs(specs: Readonly<Record<string, string>>) {
 
 describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
   test('CLI P0 #1 & P1 #5: cached --ratchet passes after --ratchet-update; sub-pkg package.json & binds_schema invalidate cache', () => {
-    const spec = `canon 0.9\narea pol\n  owns code "src/pol.ts"\npub record Invoice { amount: Int }\npub rule ok_inv(x: Int) -> Bool because "Positive invoice amount." = x > 0\n`;
+    const spec = `canon 1.0\narea pol\n  owns code "src/pol.ts"\npub record Invoice { amount: Int }\npub rule ok_inv(x: Int) -> Bool because "Positive invoice amount." = x > 0\n`;
     withTemp(
       'cache-ratchet',
       {
@@ -72,7 +72,7 @@ describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
         'packages/a/src/foo.ts': `export const x = 1;\n`,
       },
       dir => {
-        const p = checkSpecs({ 'specs/a.canon': `canon 0.9\narea a\n  owns code "packages/a/src/foo.ts"\n` });
+        const p = checkSpecs({ 'specs/a.canon': `canon 1.0\narea a\n  owns code "packages/a/src/foo.ts"\n` });
         const files = [{ path: 'packages/a/src/foo.ts', content: 'export const x = 1;\n' }];
         const k1 = computeTargetHygieneCacheKey('ts', cfg, files, p, dir);
         writeFileSync(join(dir, 'packages/a/package.json'), `{"name":"@x/a","exports":{"./bar":"./src/foo.ts"}}\n`, 'utf8');
@@ -81,8 +81,8 @@ describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
       },
     );
 
-    const pS1 = checkSpecs({ 'specs/s.canon': `canon 0.9\narea s\n  binds schema Foo = "../src/s.ts"::FooSchema\npub record Foo { id: String }\n` });
-    const pS2 = checkSpecs({ 'specs/s.canon': `canon 0.9\narea s\n  binds schema Foo = "../src/s.ts"::BarSchema\npub record Foo { id: String }\n` });
+    const pS1 = checkSpecs({ 'specs/s.canon': `canon 1.0\narea s\n  binds schema Foo = "../src/s.ts"::FooSchema\npub record Foo { id: String }\n` });
+    const pS2 = checkSpecs({ 'specs/s.canon': `canon 1.0\narea s\n  binds schema Foo = "../src/s.ts"::BarSchema\npub record Foo { id: String }\n` });
     const sf = [{ path: 'src/s.ts', content: 'export const FooSchema = 1, BarSchema = 2;\n' }];
     expect(computeTargetHygieneCacheKey('ts', cfg, sf, pS1, '/virtual')).not.toBe(
       computeTargetHygieneCacheKey('ts', cfg, sf, pS2, '/virtual'),
@@ -90,7 +90,7 @@ describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
   });
 
   test('Core & TS W515/W534: !!(a&&b)!=a||b, !(r===a||r===b)==!includes, swapped if/params, byExactKey+byWireKey', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area core_t
   owns code "src/core_t.ts"
 pub record OrderCtx { active: Bool, total: Int }
@@ -129,7 +129,7 @@ export function swappedTied(dst: Account, src: Account): boolean { return src.id
   });
 
   test('TS W535/W536/W537: reexp/ns passthrough, single JSON.parse, paren as any, string @ts-ignore, default/ns/local export, root area, spyOn/not.toBe/test.only', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area ts_n
   owns code "src/hon.ts"
   owns code "src/leaf.ts"
@@ -199,7 +199,7 @@ test.only('only_vac', () => { const x = 1; void x; });
   });
 
   test('Python #313/#315: binds_schema clean, from src.gen import orders_canon, dead __init__, with raises, Decimal/if-law, fwd ref, bool(genexpr), alpha sort', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area orders
   owns code "src/orders.py"
   owns code "src/dead_pkg/dead_leaf.py"
@@ -252,7 +252,7 @@ law calc_if [pure] because "Direct conditional calc law." {
   });
 
   test('Rust #313/#315: weak ineq, mixed const+dyn, FromStr, crate::calc, cfg(test)/let status, contract_allowlist/error/match, count>5, let/&&x/match block, assert_eq!(true,true)', () => {
-    const spec = `canon 0.9
+    const spec = `canon 1.0
 area orders
   owns code "src/orders.rs"
   binds fn calc(x: Int) -> Int for rust = "crate::calc"::calc

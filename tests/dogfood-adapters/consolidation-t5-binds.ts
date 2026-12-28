@@ -30,7 +30,7 @@ export type EnumSetSourceKind =
 export type SetOperandShape = 'set_shape_empty' | 'set_shape_equal' | 'set_shape_overlapping' | 'set_shape_disjoint';
 
 const F06_SPEC = `
-canon 0.9
+canon 1.0
 area f06_t5
 pub type NamedCmd = | cmd_fetch { target_id: String } | cmd_other { label: String }
 pub type PosCmd = | pos_fetch(String) | pos_other(String)
@@ -44,7 +44,7 @@ pub query get_wrap_pos(w: WrapPos) -> String because "Nested pos." { return matc
 `;
 
 const F07_SPEC = `
-canon 0.9
+canon 1.0
 area f07_t5
 enum Priority = z_first | m_mid | a_last
 entity Item bound 4 { key id: String }
@@ -53,7 +53,7 @@ pub query diff_set(a: Set<Priority>, b: Set<Priority>) -> Set<Priority> because 
 `;
 
 const F08_SPEC = `
-canon 0.9
+canon 1.0
 area f08_t5
 entity Item bound 4 { key id: String }
 state { var last: Int = 0 }
@@ -69,7 +69,7 @@ pub action pick_item() -> String because "Entity choose." {
 `;
 
 const F09_SPEC = `
-canon 0.9
+canon 1.0
 area f09_t5
 enum Priority = z_first | a_second
 subset PriSub = z_first | a_second

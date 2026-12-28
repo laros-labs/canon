@@ -40,7 +40,7 @@ function writeEmittedFiles(rootDir: string, files: readonly { readonly path: str
 const MULTI_AREA_SPECS = [
   {
     file: 'l0.canon',
-    source: `canon 0.9
+    source: `canon 1.0
 area l0
 
 record PrivateL0Helper {
@@ -74,7 +74,7 @@ pub type SharedFilter =
   },
   {
     file: 'ui.canon',
-    source: `canon 0.9
+    source: `canon 1.0
 area ui
 use l0::{SharedRec, Selector, SharedEvent, SharedFilter, NonEmptyLabel}
 
@@ -98,7 +98,7 @@ pub record UiView {
   },
   {
     file: 'door.canon',
-    source: `canon 0.9
+    source: `canon 1.0
 area door
 use l0::{SharedRec, Selector, SharedEvent, SharedFilter, NonEmptyLabel}
 
@@ -354,7 +354,7 @@ assert ui._Selector is l0.Selector
     const program = checkMultiArea([
       {
         file: 'lazy_mod.canon',
-        source: `canon 0.9
+        source: `canon 1.0
 area lazy_mod
 
 record DeadInternal {

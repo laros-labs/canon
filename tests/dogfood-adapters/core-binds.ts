@@ -132,18 +132,18 @@ export function livePreToolHook(
 export function liveImportsOnly(strictMode: boolean, target: 'self_area' | 'duplicate_area' | 'known_area' | 'unknown_area'): string {
   const inputs =
     target === 'self_area'
-      ? [{ file: 'app.canon', ast: parse('canon 0.8\narea app\n  imports only app\n', 'app.canon').ast! }]
+      ? [{ file: 'app.canon', ast: parse('canon 1.0\narea app\n  imports only app\n', 'app.canon').ast! }]
       : target === 'duplicate_area'
         ? [
-            { file: 'dep.canon', ast: parse('canon 0.8\narea dep\n', 'dep.canon').ast! },
-            { file: 'app.canon', ast: parse('canon 0.8\narea app\n  imports only dep, dep\n', 'app.canon').ast! },
+            { file: 'dep.canon', ast: parse('canon 1.0\narea dep\n', 'dep.canon').ast! },
+            { file: 'app.canon', ast: parse('canon 1.0\narea app\n  imports only dep, dep\n', 'app.canon').ast! },
           ]
         : target === 'known_area'
           ? [
-              { file: 'dep.canon', ast: parse('canon 0.8\narea dep\n', 'dep.canon').ast! },
-              { file: 'app.canon', ast: parse('canon 0.8\narea app\n  imports only dep\n', 'app.canon').ast! },
+              { file: 'dep.canon', ast: parse('canon 1.0\narea dep\n', 'dep.canon').ast! },
+              { file: 'app.canon', ast: parse('canon 1.0\narea app\n  imports only dep\n', 'app.canon').ast! },
             ]
-          : [{ file: 'app.canon', ast: parse('canon 0.8\narea app\n  imports only missing_area\n', 'app.canon').ast! }];
+          : [{ file: 'app.canon', ast: parse('canon 1.0\narea app\n  imports only missing_area\n', 'app.canon').ast! }];
 
   const codes = new Set(checkProgram(inputs, { strictImportsOnly: strictMode }).diagnostics.map(d => d.code));
   if (codes.has('E504')) return 'reject_self_e504';
@@ -179,7 +179,7 @@ export function liveCheckRefinedInt(sample: string): string {
     sample === 'neg_variable'
       ? 'rule take_sample(value: Sample) -> Int because "Identity on Sample." = value\nrule negate_raw(x: Int) -> Sample because "Checks non-literal negated Int." = -x\n'
       : '';
-  const src = `canon 0.8
+  const src = `canon 1.0
 area refinement
 
 type Sample = Int where self >= -4 and self <= 4
@@ -207,14 +207,14 @@ ${negRule}example "check"
 function evalCoreRegressionCase(c: string): boolean {
   switch (c) {
     case 'w230_mutated_field_next': {
-      const warnSrc = `canon 0.8\narea sample\nstate { n: Int = 0 }\naction bump() -> Int because "Returns stale n." {\n  state.n := state.n + 1\n  return state.n\n}\n`;
+      const warnSrc = `canon 1.0\narea sample\nstate { n: Int = 0 }\naction bump() -> Int because "Returns stale n." {\n  state.n := state.n + 1\n  return state.n\n}\n`;
       const cleanSrc = warnSrc.replace('return state.n', 'return next(state.n)');
       const wDiags = checkProgram([{ file: 'a.canon', ast: parse(warnSrc, 'a.canon').ast! }]).diagnostics;
       const cDiags = checkProgram([{ file: 'b.canon', ast: parse(cleanSrc, 'b.canon').ast! }]).diagnostics;
       return wDiags.some(d => d.code === 'W230') && !cDiags.some(d => d.code === 'W230');
     }
     case 'contextual_keywords': {
-      const src = `canon 0.8
+      const src = `canon 1.0
 area sample
 record Box {
   record: Int
@@ -244,7 +244,7 @@ grid map_kw(k: Kind) -> Int because "Maps contextual variants." {
       return checkProgram([{ file: 'sample.canon', ast: p.ast }]).diagnostics.length === 0;
     }
     case 'statement_hole_draft_vs_strict': {
-      const src = `canon 0.8
+      const src = `canon 1.0
 area holes
 state { x: Int = 0 }
 action do_gap() because "Deferred." {
@@ -266,7 +266,7 @@ example "hits" because "Hits hole." {
       return draft.some(d => d.code === 'W414') && !draft.some(d => d.severity === 'error') && strict.some(d => d.severity === 'error');
     }
     case 'dead_actions_w412_vs_e405': {
-      const seededSrc = `canon 0.8
+      const seededSrc = `canon 1.0
 area live
 state { step_n: Int = 0 }
 action s1() because "First." { requires state.step_n == 0; state.step_n := 1 }
@@ -277,7 +277,7 @@ example "reach s2" because "Example seeds s2." {
   expect state.step_n == 2
 }
 `;
-      const unreachSrc = `canon 0.8
+      const unreachSrc = `canon 1.0
 area dead
 action blocked() because "Impossible guard." { requires false }
 `;

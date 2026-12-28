@@ -42,8 +42,8 @@ function initGit(dir: string): void {
 describe('Python & Node adversarial verification regression suite', () => {
   test('[P1-1] unbound [reachable] and [any] false counter laws fail E506', () => {
     const reachDir = makeWs({
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 6\nfc_max_steps = 4\nfc_seed = 42\n`,
-      'specs/counter.canon': `canon 0.8
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 6\nfc_max_steps = 4\nfc_seed = 42\n`,
+      'specs/counter.canon': `canon 1.0
 area counter
 state { total: Int = 0 }
 action inc() -> Int because "Increments counter." {
@@ -61,8 +61,8 @@ law stuck_zero [reachable] because "False reachable claim." {
     expect(rDiags.some(d => d.code === 'E506' && d.message.includes('stuck_zero'))).toBe(true);
 
     const anyDir = makeWs({
-      'canon.toml': `[project]\nspec_version = "0.8"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\nfc_seed = 42\n`,
-      'specs/counter.canon': `canon 0.8
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 8\nfc_max_steps = 4\nfc_seed = 42\n`,
+      'specs/counter.canon': `canon 1.0
 area counter
 state { total: Int = 0 }
 action inc() -> Int because "Increments counter." {
@@ -81,7 +81,7 @@ law always_zero [any] because "False any-state claim." {
   });
 
   test('[P1-2] Python rejects coerced non-int adapter outcomes (10.9, "10", True) and bad project() types', () => {
-    const baseSpec = `canon 0.8
+    const baseSpec = `canon 1.0
 area box
   owns code "src/"
   binds adapter memory = "../src/impl.py"::BoxAdapter
@@ -114,7 +114,7 @@ action set_ten() -> Int because "Sets 10." {
   });
 
   test('[P1-3] Python task verify enforces red-to-green on adapter/binds repros and fails closed on unknown target', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 area calc
   owns code "src/"
   binds schema Item = "../src/calc.py"::ItemModel
@@ -168,7 +168,7 @@ class CalcAdapter:
     mkdirSync(join(dir, '.canon'), { recursive: true });
     writeFileSync(
       join(dir, '.canon/task.canon'),
-      `canon task 0.8
+      `canon task 1.0
 task bugfix "already passes" {
   base: "main"
   scope {
@@ -196,7 +196,7 @@ task bugfix "already passes" {
     spawnSync('git', ['commit', '-am', 'buggy base'], { cwd: dir });
     writeFileSync(
       join(dir, '.canon/task.canon'),
-      `canon task 0.8
+      `canon task 1.0
 task bugfix "genuine fix" {
   base: "HEAD"
   scope {
@@ -234,7 +234,7 @@ task bugfix "genuine fix" {
   test('[P1-4] same-second same-size Python edit bypasses precompiled .pyc cache', () => {
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\n`,
-      'specs/num.canon': `canon 0.8
+      'specs/num.canon': `canon 1.0
 area num
   owns code "src/"
   binds adapter memory = "../src/mod.py"::NumAdapter
@@ -269,7 +269,7 @@ class NumAdapter:
   test('[P2-1] Python witness replay hydrates initialState and fails on misspelled witness area', () => {
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\n`,
-      'specs/counter.canon': `canon 0.8
+      'specs/counter.canon': `canon 1.0
 area counter
   owns code "src/"
   binds adapter memory = "../src/impl.py"::CounterAdapter
@@ -316,7 +316,7 @@ action inc(d: Int) -> Int because "Adds d." {
     // Custom codec wire remapping + record/enum action expectedOutcome compares canonical witness cleanly
     const codecDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 2\nfc_max_steps = 2\n`,
-      'specs/remapped.canon': `canon 0.8
+      'specs/remapped.canon': `canon 1.0
 area remapped
   binds adapter mem = "../src/impl.py"::RemapAdapter
   codec with { field_case: "camel" }
@@ -352,7 +352,7 @@ action step_it(d: Int) -> Out because "Returns record." {
   test('[P2-2] Python runs live query checks in model loop and catches --concurrency races & missing capabilities', () => {
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 6\nfc_max_steps = 4\nfc_seed = 11\n`,
-      'specs/bank.canon': `canon 0.8
+      'specs/bank.canon': `canon 1.0
 area bank
   owns code "src/"
   binds adapter memory = "../src/impl.py"::BankAdapter
@@ -410,7 +410,7 @@ class BankAdapter:
   test('[P2-3 & P2-4a] Python joint quantifier budget O(runs) and persistent asyncio loop across adapter lifecycle', () => {
     const dir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 20\nfc_max_steps = 4\n`,
-      'specs/joint.canon': `canon 0.8
+      'specs/joint.canon': `canon 1.0
 area joint
   owns code "src/"
   binds fn tick(a: Int, b: Int, c: Int) -> Bool = "../src/impl.py"::tick
@@ -478,7 +478,7 @@ class AsyncLoopAdapter:
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true },
       }),
-      'specs/lazy.canon': `canon 0.8
+      'specs/lazy.canon': `canon 1.0
 area lazy
   owns code "src/"
   binds adapter memory = "../src/adapter.ts"::lazyAdapter

@@ -110,7 +110,7 @@ const importCache = createMemoProbe((key: string): CrossPackageImportVerdict => 
   const sameDepPackage = samePkgStr === 'true';
   const isReadsClause = readsStr === 'true';
 
-  const provSpec = `canon 0.9
+  const provSpec = `canon 1.0
 area prov
 pub record PubVal { x: Int }
 record PrivVal { x: Int }
@@ -121,23 +121,23 @@ action state_rd(r: Row) = set r.v = r.v + 1
 `;
   let consBody: string;
   if (isReadsClause) {
-    consBody = `canon 0.9\narea cons\n  reads prov\nrule ok(x: Int) -> Int because "Ok." = x\n`;
+    consBody = `canon 1.0\narea cons\n  reads prov\nrule ok(x: Int) -> Int because "Ok." = x\n`;
   } else {
     switch (surface) {
       case 'dep_sym_pub_value_type':
-        consBody = `canon 0.9\narea cons\nuse prov::{ PubVal }\nrule f(v: PubVal) -> Int because "Use pub val." = v.x\n`;
+        consBody = `canon 1.0\narea cons\nuse prov::{ PubVal }\nrule f(v: PubVal) -> Int because "Use pub val." = v.x\n`;
         break;
       case 'dep_sym_pub_pure_callable':
-        consBody = `canon 0.9\narea cons\nuse prov::{ pub_pure }\nrule f(x: Int) -> Int because "Use pub rule." = pub_pure(x)\n`;
+        consBody = `canon 1.0\narea cons\nuse prov::{ pub_pure }\nrule f(x: Int) -> Int because "Use pub rule." = pub_pure(x)\n`;
         break;
       case 'dep_sym_private':
-        consBody = `canon 0.9\narea cons\nuse prov::{ PrivVal }\nrule f(v: PrivVal) -> Int because "Use priv." = v.x\n`;
+        consBody = `canon 1.0\narea cons\nuse prov::{ PrivVal }\nrule f(v: PrivVal) -> Int because "Use priv." = v.x\n`;
         break;
       case 'dep_sym_stateful_type':
-        consBody = `canon 0.9\narea cons\nuse prov::{ RowRef }\nrule f(v: RowRef) -> Int because "Use stateful type." = v.row.v\n`;
+        consBody = `canon 1.0\narea cons\nuse prov::{ RowRef }\nrule f(v: RowRef) -> Int because "Use stateful type." = v.row.v\n`;
         break;
       case 'dep_sym_stateful_callable':
-        consBody = `canon 0.9\narea cons\nuse prov::{ state_rd }\nrule f() -> Int because "Use stateful action." = 1\n`;
+        consBody = `canon 1.0\narea cons\nuse prov::{ state_rd }\nrule f() -> Int because "Use stateful action." = 1\n`;
         break;
     }
   }
@@ -173,7 +173,7 @@ export function liveCrossPackageImportPolicy(
 const collisionCache = createMemoProbe((key: string): AreaCollisionVerdict => {
   const [existingOrigin, incomingOrigin, samePkgStr] = key.split('|') as [AreaOrigin, AreaOrigin, string];
   const samePkg = samePkgStr === 'true';
-  const spec = `canon 0.9\narea shared\npub record V { x: Int }\n`;
+  const spec = `canon 1.0\narea shared\npub record V { x: Int }\n`;
   const f1 = '/virtual/a/shared.canon';
   const f2 = '/virtual/b/shared.canon';
   const originByFile = new Map<string, SpecOriginMeta>([
@@ -233,7 +233,7 @@ const resolvePkgCache = createMemoProbe((key: string): DepSourceResolution => {
       if (!res.ok && res.error.includes('Cyclic [dependencies]')) return 'dep_res_reject_cycle';
       throw new Error(`Unexpected cycle result: ${JSON.stringify(res)}`);
     }
-    const specText = `canon 0.9\narea p\npub record V { x: Int }\n`;
+    const specText = `canon 1.0\narea p\npub record V { x: Int }\n`;
     if (dirExists) {
       mkdirSync(depDir, { recursive: true });
       if (hasDepManifest) {
@@ -324,9 +324,9 @@ const invCache = createMemoProbe((key: string): boolean => {
     'dep-inv',
     {
       'dep/canon.toml': `[project]\nspecs_dir = "specs"\n[codec]\ntemporal = "iso_string"\n`,
-      'dep/specs/proto.canon': `canon 0.9\narea proto\npub record Msg { id: Int }\n`,
+      'dep/specs/proto.canon': `canon 1.0\narea proto\npub record Msg { id: Int }\n`,
       'dep/README.md': `# v1\n`,
-      'consumer/specs/app.canon': `canon 0.9\narea app\nuse proto::{ Msg }\nrule f(m: Msg) -> Int because "Id." = m.id\n`,
+      'consumer/specs/app.canon': `canon 1.0\narea app\nuse proto::{ Msg }\nrule f(m: Msg) -> Int because "Id." = m.id\n`,
     },
     dir => {
       const consumerDir = join(dir, 'consumer');
@@ -336,7 +336,7 @@ const invCache = createMemoProbe((key: string): boolean => {
 
       const appFile = toPosixPath(resolve(consumerDir, 'specs/app.canon'));
       const appAst = parse(
-        `canon 0.9\narea app\nuse proto::{ Msg }\nrule f(m: Msg) -> Int because "Id." = m.id\n`,
+        `canon 1.0\narea app\nuse proto::{ Msg }\nrule f(m: Msg) -> Int because "Id." = m.id\n`,
         appFile,
         { checkFileName: false },
       ).ast!;
@@ -347,7 +347,7 @@ const invCache = createMemoProbe((key: string): boolean => {
       const keyBefore = computeAreaRuntimeCacheKey(appArea, checked.program, contents, false, false, before.depDigestInputs);
 
       if (depSpecChanged) {
-        writeFileSync(join(dir, 'dep/specs/proto.canon'), `canon 0.9\narea proto\npub record Msg { id: Int, tag: String }\n`, 'utf8');
+        writeFileSync(join(dir, 'dep/specs/proto.canon'), `canon 1.0\narea proto\npub record Msg { id: Int, tag: String }\n`, 'utf8');
       }
       if (depManifestCodecChanged) {
         writeFileSync(join(dir, 'dep/canon.toml'), `[project]\nspecs_dir = "specs"\n[codec]\ntemporal = "epoch_ms"\n`, 'utf8');

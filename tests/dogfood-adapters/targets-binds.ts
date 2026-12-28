@@ -33,7 +33,7 @@ export function profileSelfClonePct(seed: bigint): bigint {
 export function liveSchemaVerdict(moduleFound: boolean, exportFound: boolean, expectedMatch: boolean, inspectable: boolean): string {
   const file = 'specs/sample.canon';
   const parsed = parse(
-    `canon 0.8\narea sample\n  binds schema Status = "../src/sample-schema.ts"::StatusSchema\nenum Status = pending | finished\n`,
+    `canon 1.0\narea sample\n  binds schema Status = "../src/sample-schema.ts"::StatusSchema\nenum Status = pending | finished\n`,
     file,
   );
   const { program } = checkProgram([{ file, ast: parsed.ast! }]);
@@ -62,11 +62,11 @@ export function liveBoundaryVerdict(
   kind: 'area_import' | 'sibling_import' | 'restricted_pkg_import' | 'allowed_import',
   isAuthorized: boolean,
 ): string {
-  const aAst = parse('canon 0.8\narea a\n  owns code "src/a/"\n', 'a.canon').ast!;
+  const aAst = parse('canon 1.0\narea a\n  owns code "src/a/"\n', 'a.canon').ast!;
   const bSrc =
     isAuthorized && kind === 'area_import'
-      ? 'canon 0.8\narea b\n  owns code "src/b/"\n  imports only a\n'
-      : 'canon 0.8\narea b\n  owns code "src/b/"\n';
+      ? 'canon 1.0\narea b\n  owns code "src/b/"\n  imports only a\n'
+      : 'canon 1.0\narea b\n  owns code "src/b/"\n';
   const bAst = parse(bSrc, 'b.canon').ast!;
   const prog = checkProgram([
     { file: 'a.canon', ast: aAst },
@@ -100,7 +100,7 @@ export function liveBoundaryVerdict(
 
 /** Live banned-call check bound by `canon_targets::live_banned_call_verdict`. */
 export function liveBannedCallVerdict(inRestricted: boolean, matchesPattern: boolean, isShadowed: boolean): string {
-  const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 0.8\narea a\n  owns code "src/a/"\n', 'a.canon').ast! }]).program;
+  const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 1.0\narea a\n  owns code "src/a/"\n', 'a.canon').ast! }]).program;
   const cfg = {
     ...DEFAULT_CANON_CONFIG,
     boundaries: { siblings_isolated: [], only_in: [], banned_calls: [{ folders: ['src/a/'], patterns: ['Date.now'] }] },
@@ -121,7 +121,7 @@ export function liveBannedCallVerdict(inRestricted: boolean, matchesPattern: boo
 
 /** Live TypeScript code surface parity check bound by `canon_targets::live_added_surface_match`. */
 export function liveAddedSurfaceMatch(): boolean {
-  const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 0.8\narea a\n', 'a.canon').ast! }]).program;
+  const prog = checkProgram([{ file: 'a.canon', ast: parse('canon 1.0\narea a\n', 'a.canon').ast! }]).program;
   const surface = tsTargetPlugin.analyzeCodeSurface!({
     program: prog,
     config: DEFAULT_CANON_CONFIG,

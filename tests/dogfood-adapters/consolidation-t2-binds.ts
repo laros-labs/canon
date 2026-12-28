@@ -31,7 +31,7 @@ const EMPTY_SPAN = { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col:
 const EMPTY_SNAP = { atoms: {}, entities: {}, state: {}, bounds: {}, nextEntityIds: {} };
 
 const EMAIL_SPEC = `
-canon 0.9
+canon 1.0
 area email_t2
 pub type Email = String where len(self) >= 3 and contains(self, "@")
 rule ok_email(e: Email) -> Bool because "Email non-empty." = len(e) > 0
@@ -107,8 +107,8 @@ export function liveF18CachedWitnessReplay(
     disposition === 'witness_invalid_rescan'
       ? EMAIL_SPEC
       : lawHolds
-        ? `canon 0.9\narea r_t2\nlaw l_t2 [pure] because "Guarded law." { for any x: Int: (x > 100) implies (x > 0) }\n`
-        : `canon 0.9\narea r_t2\nlaw l_t2 [pure] because "Failing guarded law." { for any x: Int: (x > 100) implies (x < 0) }\n`;
+        ? `canon 1.0\narea r_t2\nlaw l_t2 [pure] because "Guarded law." { for any x: Int: (x > 100) implies (x > 0) }\n`
+        : `canon 1.0\narea r_t2\nlaw l_t2 [pure] because "Failing guarded law." { for any x: Int: (x > 100) implies (x < 0) }\n`;
   const areaName = disposition === 'witness_invalid_rescan' ? 'email_t2' : 'r_t2';
   const lawName = disposition === 'witness_invalid_rescan' ? 'email_valid' : 'l_t2';
   const pureArgs = disposition === 'witness_invalid_rescan' ? [''] : guardHit ? [150] : [1];
@@ -301,7 +301,7 @@ export function liveF03GuardReproVerdict(
   const headGood = headPassed ? 'x > 0' : 'x < 0';
   const usePreGuardFail = !headGuardHit && !headPassed;
   const makeSrc = (elig: string, good: string, stepReq: string) =>
-    `canon 0.9\narea f03_live\n${usePreGuardFail ? `state { var last: Int = 0 }\naction probe_step(x: Int) because "Pre-guard step." {\n  requires ${stepReq}\n  state.last := x\n}\n` : ''}rule eligible(x: Int) -> Bool because "Antecedent." = ${elig}\nrule good(x: Int) -> Bool because "Consequent." = ${good}\nlaw check_f03 [${usePreGuardFail ? 'any' : 'pure'}] because "Guarded law." { for any x: Int: eligible(x) implies good(x) }\n`;
+    `canon 1.0\narea f03_live\n${usePreGuardFail ? `state { var last: Int = 0 }\naction probe_step(x: Int) because "Pre-guard step." {\n  requires ${stepReq}\n  state.last := x\n}\n` : ''}rule eligible(x: Int) -> Bool because "Antecedent." = ${elig}\nrule good(x: Int) -> Bool because "Consequent." = ${good}\nlaw check_f03 [${usePreGuardFail ? 'any' : 'pure'}] because "Guarded law." { for any x: Int: eligible(x) implies good(x) }\n`;
   const headProgram = compileSingle(makeSrc(headElig, headGood, 'x > 1000'), 'f03_live.canon');
   const headArea = headProgram.areas.get('f03_live')!;
   const headIr = getOrLowerArea(headArea, headProgram);
@@ -360,11 +360,11 @@ export function liveF18TaskReproDomainStatus(
   const cached = f18TaskCache.get(key);
   if (cached !== undefined) return cached;
   const srcBase = handlesLive
-    ? `canon 0.9\narea f18_t\npub type Email = String where len(self) >= 3 and contains(self, "@")\nentity Rec bound 2 { var n: Int }\nlaw check_e [pure] because "Domain check." { for any e: Email: len(e) < 0 }\n`
-    : `canon 0.9\narea f18_t\nentity Rec bound 2 { var n: Int }\nlaw check_e [any] because "Entity liveness check." { for any r: Rec: r.n < 0 }\n`;
+    ? `canon 1.0\narea f18_t\npub type Email = String where len(self) >= 3 and contains(self, "@")\nentity Rec bound 2 { var n: Int }\nlaw check_e [pure] because "Domain check." { for any e: Email: len(e) < 0 }\n`
+    : `canon 1.0\narea f18_t\nentity Rec bound 2 { var n: Int }\nlaw check_e [any] because "Entity liveness check." { for any r: Rec: r.n < 0 }\n`;
   const srcHead = handlesLive
-    ? `canon 0.9\narea f18_t\npub type Email = String where len(self) >= 3 and contains(self, "@")\nentity Rec bound 2 { var n: Int }\nlaw check_e [pure] because "Domain check." { for any e: Email: len(e) > 0 }\n`
-    : `canon 0.9\narea f18_t\nentity Rec bound 2 { var n: Int }\nlaw check_e [any] because "Entity liveness check." { for any r: Rec: r.n >= 0 }\n`;
+    ? `canon 1.0\narea f18_t\npub type Email = String where len(self) >= 3 and contains(self, "@")\nentity Rec bound 2 { var n: Int }\nlaw check_e [pure] because "Domain check." { for any e: Email: len(e) > 0 }\n`
+    : `canon 1.0\narea f18_t\nentity Rec bound 2 { var n: Int }\nlaw check_e [any] because "Entity liveness check." { for any r: Rec: r.n >= 0 }\n`;
   const headProgram = compileSingle(srcHead, 'f18_t.canon');
   const headArea = headProgram.areas.get('f18_t')!;
   const headIr = getOrLowerArea(headArea, headProgram);

@@ -33,7 +33,7 @@ function withTempDir<T>(fn: (dir: string) => T): T {
 
 describe('Canon 0.9 Track 1: python-app named & untagged unions', () => {
   test('tagged named-field union with tag_field, strip_prefix, field_case, option modes, and default filling', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area tagged_py
 
 enum Scope = scope_local | scope_global
@@ -112,7 +112,7 @@ print("TAGGED_OK")
   });
 
   test('untagged_exclusive union enforces strict extra keys, exact 1-match dispatch, and default filling', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area untagged_py
 
 enum Scope = group_only | with_descendants
@@ -205,7 +205,7 @@ print("UNTAGGED_OK")
   });
 
   test('untagged_exclusive respects extra_keys strip and passthrough', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area untagged_extra
 
 type Choice =
@@ -255,7 +255,7 @@ print("EXTRA_OK")
       expect(pythonPydanticEmitter.id).toBe('py-pydantic');
       expect(pythonPydanticEmitter.aliases).toContain('python-pydantic');
       expect(pythonPydanticEmitter.aliases).toContain('pydantic');
-      const src = `canon 0.9
+      const src = `canon 1.0
 area demo_py
 pub enum Status = status_open | status_closed
 `;
@@ -271,7 +271,7 @@ pub enum Status = status_open | status_closed
     });
 
     test('comprehensive A × B feature matrix compiles and validates live with Pydantic v2', () => {
-      const src = `canon 0.9
+      const src = `canon 1.0
 area pydantic_matrix
 
 enum Role = role_admin | role_member | role_guest
@@ -555,7 +555,7 @@ print("PYDANTIC_RUNTIME_OK")
 
   describe('Canon 0.9 Track 1: reviewer #22 regression suite', () => {
     test('py-pydantic fixes: D5 strictness, JSON containers, UUID str, keyword discriminator, Result, boxed Option, record defaults, unhashable Set, variant __all__ collision', () => {
-      const src = `canon 0.9
+      const src = `canon 1.0
 area py_fixes
 
 record Cfg {
@@ -698,7 +698,7 @@ print("FIXES_OK")
     });
 
     test('python-app tagged union honors extra_keys reject and omits = none optional defaults', () => {
-      const src = `canon 0.9
+      const src = `canon 1.0
 area py_app_fixes
 
 type Cmd =

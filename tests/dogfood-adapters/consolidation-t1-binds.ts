@@ -50,7 +50,7 @@ const ALL_OPS: readonly OperationId[] = [
 ];
 
 const PILOT_SPEC = `
-canon 0.9
+canon 1.0
 area pilot
 enum Priority = z_first | a_second
 entity Item bound 4 {
@@ -154,7 +154,7 @@ export function liveCoreEnumOrderPilot(s: PilotOrderScenario): boolean {
   if (cached !== undefined) return cached;
   let ok = false;
   if (s === 'ord_reverse_alpha') {
-    const program = compileFiles([{ file: 'pilot.canon', source: `canon 0.9\narea pilot\nenum Priority = z_first | a_second\n` }]);
+    const program = compileFiles([{ file: 'pilot.canon', source: `canon 1.0\narea pilot\nenum Priority = z_first | a_second\n` }]);
     const desc = getEnumOrder(lowerExecution(program.areas.get('pilot')!, program).enumOrders, 'pilot', 'Priority');
     ok =
       desc !== undefined &&
@@ -166,7 +166,7 @@ export function liveCoreEnumOrderPilot(s: PilotOrderScenario): boolean {
     const program = compileFiles([
       {
         file: 'pilot.canon',
-        source: `canon 0.9\narea pilot\nenum Priority = z_first | a_second\nstate { var ps: Set<Priority> = {a_second, z_first, a_second} }\n`,
+        source: `canon 1.0\narea pilot\nenum Priority = z_first | a_second\nstate { var ps: Set<Priority> = {a_second, z_first, a_second} }\n`,
       },
     ]);
     const plan = lowerExecution(program.areas.get('pilot')!, program);
@@ -181,7 +181,7 @@ export function liveCoreEnumOrderPilot(s: PilotOrderScenario): boolean {
       sameArray(members, ['z_first', 'a_second']);
   } else if (s === 'ord_subset_alias') {
     const program = compileFiles([
-      { file: 'pilot.canon', source: `canon 0.9\narea pilot\nenum Priority = z_first | a_low | m_mid\nsubset High = z_first | m_mid\n` },
+      { file: 'pilot.canon', source: `canon 1.0\narea pilot\nenum Priority = z_first | a_low | m_mid\nsubset High = z_first | m_mid\n` },
     ]);
     const plan = lowerExecution(program.areas.get('pilot')!, program);
     const desc = getEnumOrder(plan.enumOrders, 'pilot', 'High');
@@ -193,8 +193,8 @@ export function liveCoreEnumOrderPilot(s: PilotOrderScenario): boolean {
       desc.ordinals.m_mid === 2;
   } else if (s === 'ord_imported_enum') {
     const program = compileFiles([
-      { file: 'leaf.canon', source: `canon 0.9\narea leaf\npub enum RemoteOrd = z_remote | a_remote\n` },
-      { file: 'root.canon', source: `canon 0.9\narea root\nuse leaf::{RemoteOrd}\nstate { var r: RemoteOrd = z_remote }\n` },
+      { file: 'leaf.canon', source: `canon 1.0\narea leaf\npub enum RemoteOrd = z_remote | a_remote\n` },
+      { file: 'root.canon', source: `canon 1.0\narea root\nuse leaf::{RemoteOrd}\nstate { var r: RemoteOrd = z_remote }\n` },
     ]);
     const plan = lowerExecution(program.areas.get('root')!, program);
     const desc = getEnumOrder(plan.enumOrders, 'leaf', 'RemoteOrd');
@@ -216,7 +216,7 @@ export function liveCoreClosedDefaultPilot(s: PilotDefaultScenario): boolean {
   let ok = false;
   if (s === 'def_non_closed_ref') {
     const program = compileFiles([
-      { file: 'nonclosed.canon', source: `canon 0.9\narea nonclosed\nstate {\n  var seed: Int = 5\n  var derived: Int = 1 div 0\n}\n` },
+      { file: 'nonclosed.canon', source: `canon 1.0\narea nonclosed\nstate {\n  var seed: Int = 5\n  var derived: Int = 1 div 0\n}\n` },
     ]);
     const entry = findStateDefault(lowerExecution(program.areas.get('nonclosed')!, program), 'derived');
     ok = entry !== undefined && entry.status === 'non_closed' && typeof entry.error === 'string' && entry.error.trim().length > 0;

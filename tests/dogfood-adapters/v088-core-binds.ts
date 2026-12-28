@@ -46,7 +46,7 @@ export const liveCreateWhenNarrowing = createMemoProbe((pos: string): string => 
             : pos === 'field_deref'
               ? 'lbl: p.label,'
               : 'flag: p == some(fb),';
-  const spec = `canon 0.8
+  const spec = `canon 1.0
 area tree_probe
 entity Node bound 2 { label: String }
 record Wrap { node: Node? }
@@ -99,7 +99,7 @@ export const liveRefinedIntSubtyping = createMemoProbe((pair: string): string =>
       : pair === 'wide_where_to_narrow_range'
         ? 'rule test_sub(x: WideWhere) -> Narrow because "Reject." = take_narrow(x)'
         : 'rule test_sub(x: BoundedWhere) -> WideWhere because "Widen." = take_wide(x)';
-  const spec = `canon 0.8
+  const spec = `canon 1.0
 area int_probe
 type Narrow = Int(min: 1, max: 10)
 type BoundedWhere = Int(min: 0, max: 100) where self >= 10
@@ -117,10 +117,10 @@ const fmtCache = new Map<boolean, string>();
 export function liveFmtEffectLet(hasLetInEffect: boolean): string {
   if (fmtCache.has(hasLetInEffect)) return fmtCache.get(hasLetInEffect)!;
   const body = hasLetInEffect ? 'let x = 1\n  state.n := state.n + x' : 'state.n := state.n + 1';
-  const spec = `canon 0.8\n\narea ef_probe\n\nstate {\n  n: Int = 0\n}\n\neffect bump() because "Effect."\n{\n  ${body}\n}\n`;
+  const spec = `canon 1.0\n\narea ef_probe\n\nstate {\n  n: Int = 0\n}\n\neffect bump() because "Effect."\n{\n  ${body}\n}\n`;
   const out = withTempWorkspace(
     'fmt-effect-probe',
-    { 'canon.toml': '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n', 'specs/ef_probe.canon': spec },
+    { 'canon.toml': '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n', 'specs/ef_probe.canon': spec },
     dir => {
       const res = runCanonCli(['fmt', '--check', 'specs/ef_probe.canon'], { cwd: dir });
       return res.status === 2 || res.stderr.includes('E101') ? 'fmt_reject_e101' : 'fmt_ok';

@@ -8,7 +8,7 @@ export function evalTsRunnerPart4(c: string): boolean | undefined {
   const { coreImport, loaderImport, lawImport, concImport, testRunnerImport } = RUNNER_IMPORTS;
   switch (c) {
     case 'law_runners_schema_pure_any_and_e510': {
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area pure_any_area
   codec with { field_case: "camel", option: "undefined", int: "number" }
   binds schema Entry = "./bindings.ts"::entryZodSchema
@@ -50,7 +50,7 @@ export const stubAdapter = { name: 'stub_ad', async init() { return {}; }, async
         .replace(`typeof v.userScore === 'number'`, `typeof v.wrongField === 'string'`)
         .replace('return n * 2;', 'return n + 1;')
         .replace('d.count += call.args.delta;', 'd.count -= call.args.delta;');
-      const missSpec = `canon 0.8\narea missing_schema_area\n  binds schema Item = "./missing.ts"::itemSchema\nrecord Item { id: Int }\n`;
+      const missSpec = `canon 1.0\narea missing_schema_area\n  binds schema Item = "./missing.ts"::itemSchema\nrecord Item { id: Int }\n`;
       return withTempWorkspace(
         'laws-7d',
         { 'pure_any_area.canon': spec, 'bindings.ts': bindings },
@@ -92,7 +92,7 @@ console.log(JSON.stringify({ ok }));`,
     }
 
     case 'ts_concurrency_safe_racy_empty_and_typed': {
-      const bankSpec = `canon 0.8
+      const bankSpec = `canon 1.0
 area conc_bank
   binds adapter no_hyd = "./bank-adapters.ts"::noHydrateAdapter
   binds adapter safe_bank = "./bank-adapters.ts"::safeBankAdapter
@@ -148,8 +148,8 @@ function mkBank(name: string, racy: boolean) {
 export const safeBankAdapter = mkBank('safe_bank', false);
 export const racyBankAdapter = mkBank('racy_bank', true);
 `;
-      const emptySpec = `canon 0.8\narea ts_empty\n  binds adapter ad = "./ad.ts"::ad\nstate { claimed: Bool = false }\naction claim() -> Bool because "One-shot." {\n  requires not state.claimed\n  state.claimed := true\n  return true\n}\n`;
-      const typedSpec = `canon 0.8\narea ts_typed\n  binds adapter safe_str = "./ad.ts"::safeStr\nentity Bucket bound 3 { var label: String }\naction open_literal() -> List<String> because "Returns literals." {\n  let b = create Bucket { label: "x" }\n  return ["Bucket#1", "ok"]\n}\n`;
+      const emptySpec = `canon 1.0\narea ts_empty\n  binds adapter ad = "./ad.ts"::ad\nstate { claimed: Bool = false }\naction claim() -> Bool because "One-shot." {\n  requires not state.claimed\n  state.claimed := true\n  return true\n}\n`;
+      const typedSpec = `canon 1.0\narea ts_typed\n  binds adapter safe_str = "./ad.ts"::safeStr\nentity Bucket bound 3 { var label: String }\naction open_literal() -> List<String> because "Returns literals." {\n  let b = create Bucket { label: "x" }\n  return ["Bucket#1", "ok"]\n}\n`;
       return withTempWorkspace(
         'conc-7e',
         {
@@ -211,7 +211,7 @@ console.log(JSON.stringify({ ok }));`,
     }
 
     case 'step_handles_queries_env_witness_replay': {
-      const specSrc = `canon 0.8
+      const specSrc = `canon 1.0
 area alloc
   binds adapter good = "../src/adapters.ts"::goodAdapter
   binds adapter bad_order = "../src/adapters.ts"::badOrderAdapter

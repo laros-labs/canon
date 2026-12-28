@@ -38,7 +38,7 @@ function specCheckFail(
 }
 
 const F06_SPEC = `
-canon 0.9
+canon 1.0
 area f06_named_union
 entity Rec bound 4 { key id: String }
 type NamedCmd =
@@ -117,7 +117,7 @@ console.log(JSON.stringify({ named, namedErr, pos: await getPos(store, { kind: '
 }
 
 const F07_BUG_SPEC = `
-canon 0.9
+canon 1.0
 area f07_enum_set_ops
 enum Priority = z_first | m_mid | a_last
 entity Item bound 4 { key id: String }
@@ -126,7 +126,7 @@ pub query diff_set(a: Set<Priority>, b: Set<Priority>) -> Set<Priority> because 
 `;
 
 const F07_CTRL_SPEC = `
-canon 0.9
+canon 1.0
 area f07_enum_set_ctrl
 enum Priority = z_first | m_mid | a_last
 entity Item bound 4 { key id: String }
@@ -214,7 +214,7 @@ asyncio.run(main())
 }
 
 const F08_SPEC = `
-canon 0.9
+canon 1.0
 area f08_choose
 entity Item bound 4 { key id: String }
 pub action pick_pos(cands: Set<Int>) -> Int because "StorePort choose pre-effect binding." {
@@ -301,7 +301,7 @@ asyncio.run(main())
 }
 
 const F09_SPEC = `
-canon 0.9
+canon 1.0
 area f09_enum_order
 enum Priority = z_first | a_second
 enum Ordered = a_first | z_second

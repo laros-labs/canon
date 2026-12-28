@@ -14,7 +14,7 @@ describe('mutually recursive rec arbitrary generation (canon test)', () => {
       writeFileSync(
         join(tmp, 'canon.toml'),
         `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 target = "typescript"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
@@ -27,7 +27,7 @@ fc_seed = 42
       );
       writeFileSync(
         join(tmp, 'specs', 'proto_base.canon'),
-        `canon 0.9
+        `canon 1.0
 area proto_base
 
 pub rec type IJsonValue depth 4 = j_str(String) | j_arr(List<IJsonValue>) | j_obj(IJsonObject)
@@ -80,7 +80,7 @@ law text_quote_reflexive [pure]
       );
       writeFileSync(
         join(tmp, 'specs', 'proto_ext.canon'),
-        `canon 0.9
+        `canon 1.0
 area proto_ext
 reads proto_base
 

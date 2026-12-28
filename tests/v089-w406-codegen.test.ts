@@ -38,7 +38,7 @@ describe('0.8.9 Workstream D — Actionable W406 & canon check --codegen', () =>
   test('emits short-circuit Hits / Evals W406 table & structured JSON coverage without evaluating guarded conjuncts', () => {
     const ws = makeWs('ts-short-circuit', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -47,7 +47,7 @@ target = "typescript"
 fc_runs = 20
 fc_seed = 42
 `,
-      'specs/demo.canon': `canon 0.8
+      'specs/demo.canon': `canon 1.0
 
 area demo
 
@@ -105,7 +105,7 @@ law guarded_short_circuit [pure]
   });
 
   test('distinguishes 0 eligible bindings vs independent true conjuncts that never co-occur', () => {
-    const specSrc = `canon 0.8
+    const specSrc = `canon 1.0
 area demo
 law rare_pair [pure]
   because "Conjunction test"
@@ -140,7 +140,7 @@ law rare_pair [pure]
   });
 
   test('evaluateExternalOrHyperLaw tracks short-circuit coverage on Core IR interpreter', async () => {
-    const specSrc = `canon 0.8
+    const specSrc = `canon 1.0
 area demo
 law hyper_sc [pure]
   because "Hyper interpreter short-circuit"
@@ -211,7 +211,7 @@ law hyper_sc [pure]
   });
 
   test('Python emitter emits short-circuit _cov helpers and per-adapter ad_hits/ad_cov isolation', () => {
-    const specSrc = `canon 0.8
+    const specSrc = `canon 1.0
 area pydemo
 state {
   n: Int = 0
@@ -267,7 +267,7 @@ assert cov['reach_sc'] == {'attempts': 1, 'fullHits': 0, 'evals': [1, 1, 0], 'hi
   test('canon check --codegen detects stale/missing files and canon.lock.json even with warm cache', () => {
     const ws = makeWs('check-codegen', {
       'canon.toml': `[project]
-spec_version = "0.8"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = ".canon-gen"
 target = "typescript"
@@ -283,7 +283,7 @@ exports = "pub_only"
 caller_roots = ["src"]
 unused_pub = "off"
 `,
-      'specs/calc.canon': `canon 0.8
+      'specs/calc.canon': `canon 1.0
 
 area calc
 

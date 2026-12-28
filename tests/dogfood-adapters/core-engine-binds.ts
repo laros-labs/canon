@@ -9,7 +9,7 @@ function evalCoreRoughEdgeCase(c: string): boolean {
       const disjoint = checkSpecSources([
         {
           path: 'disjoint.canon',
-          content: `canon 0.8
+          content: `canon 1.0
 area disjoint
 enum E1 = ${members}
 enum E2 = ${members}
@@ -27,7 +27,7 @@ law independent_bundle [pure]
       const connected = checkSpecSources([
         {
           path: 'connected.canon',
-          content: `canon 0.8
+          content: `canon 1.0
 area connected
 enum E1 = a0 | a1 | a2
 enum E2 = b0 | b1 | b2
@@ -53,7 +53,7 @@ law connected_small [pure]
       const big = checkSpecSources([
         {
           path: 'big_prod.canon',
-          content: `canon 0.8
+          content: `canon 1.0
 area big_prod
 enum E5 = ${five}
 enum E4 = ${four}

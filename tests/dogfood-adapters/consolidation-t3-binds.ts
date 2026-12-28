@@ -118,7 +118,7 @@ export function liveF01GhostEffectVerdict(ctx: ErasedContextKind, eff: EffectKin
     actionBody = `  state.total := ${expr}\n  return next(state.total)\n`;
   }
 
-  const src = `canon 0.9
+  const src = `canon 1.0
 area t3_f01_probe
 state {
   var total: Int = 0
@@ -196,7 +196,7 @@ export function liveF04CoreDecimalBound(v: DecimalBoundVector): DecimalBoundOutc
   return evalCoreDecVector(v);
 }
 
-const F04_PROBE_SPEC = `canon 0.9
+const F04_PROBE_SPEC = `canon 1.0
 area t3_f04_probe
 pub rule r_from_int_zero_s38() -> Decimal(38, 38)
   because "Zero fits Decimal(38, 38)."
@@ -334,7 +334,7 @@ export function liveF04PyDecimalBound(v: DecimalBoundVector): DecimalBoundOutcom
 // ---------------------------------------------------------------------------
 
 export function liveF05DecimalFoldClosed(pAcc: number, sAcc: number, pBody: number, sBody: number): FoldClosureVerdict {
-  const src = `canon 0.9
+  const src = `canon 1.0
 area t3_f05_closed
 rule combine_dec(a: Decimal(${pAcc}, ${sAcc}), x: Decimal(${pBody}, ${sBody})) -> Decimal(${pBody}, ${sBody})
   because "Step probe."
@@ -380,7 +380,7 @@ export function liveF05FoldBodyShape(shape: FoldBodyShape): FoldClosureVerdict {
       body = 'sum(xs)';
       break;
   }
-  const src = `canon 0.9\narea t3_f05_shape\n${sig}\n  because "F05 body shape probe."\n  = ${body}\n`;
+  const src = `canon 1.0\narea t3_f05_shape\n${sig}\n  because "F05 body shape probe."\n  = ${body}\n`;
   const res = checkInline(src, 't3_f05_shape.canon');
   if (res.errors.some(d => d.code === 'E101' || d.code === 'E104')) {
     throw new Error(`F05 shape probe parse error (${shape}): ${res.errors.map(d => `${d.code}: ${d.message}`).join('; ')}`);
@@ -396,7 +396,7 @@ export function liveF05FoldBodyShape(shape: FoldBodyShape): FoldClosureVerdict {
 
 export function liveF19FoldRecheck(helperAcceptsWidened: boolean, bodySubtypesWidened: boolean): FoldAccRecheckVerdict {
   if (helperAcceptsWidened && bodySubtypesWidened) {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area t3_f19_ok
 pub enum Role = owner | staff | guest
   subset Admin = owner | staff
@@ -410,7 +410,7 @@ pub rule probe(init: Admin, xs: List<Role>) -> Role
     return checkInline(src, 't3_f19_ok.canon').errors.length === 0 ? 'fold_recheck_ok' : 'fold_recheck_reject_arg_type';
   }
   if (!helperAcceptsWidened) {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area t3_f19_arg
 pub enum Role = owner | staff | guest
   subset Admin = owner | staff
@@ -423,7 +423,7 @@ pub rule probe(init: Admin, xs: List<Role>) -> Role
 `;
     return checkInline(src, 't3_f19_arg.canon').errors.some(d => d.code === 'E205') ? 'fold_recheck_reject_arg_type' : 'fold_recheck_ok';
   }
-  const src = `canon 0.9
+  const src = `canon 1.0
 area t3_f19_unclosed
 pub rule probe(xs: List<Decimal(1, 0)>, init: Decimal(2, 0)) -> Decimal(2, 0)
   because "Unclosed widening probe: + accepts widened Decimal(2, 0) but returns Decimal(3, 0)."

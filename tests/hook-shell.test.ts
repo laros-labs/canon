@@ -6,15 +6,15 @@ import { parseTaskContract } from '../src/core/task/parser.ts';
 
 const isProtected = (target: string): boolean => target !== '/tmp/a.log' && target !== '/dev/null';
 
-const BASE_SPEC = `canon 0.9\narea demo\n`;
-const E201_SPEC = `canon 0.9\narea demo\nrule pending_check() -> Bool because "Ref pending bind." = missing_fn()\n`;
-const E1XX_SPEC = `canon 0.9\narea demo\nrule broken( -> Bool\n`;
+const BASE_SPEC = `canon 1.0\narea demo\n`;
+const E201_SPEC = `canon 1.0\narea demo\nrule pending_check() -> Bool because "Ref pending bind." = missing_fn()\n`;
+const E1XX_SPEC = `canon 1.0\narea demo\nrule broken( -> Bool\n`;
 
 function makeTaskCtx(mode: 'feature' | 'bugfix', phase?: 'spec' | 'code'): TaskHookContext {
   const src =
     mode === 'feature'
-      ? `canon task 0.8\ntask feature "Test" {\n  base: "HEAD"\n  ${phase ? `phase: ${phase}\n` : ''}  scope {\n    allow_spec: [+rule demo]\n    allow_code: ["tests/"]\n  }\n  verify { areas: [demo] }\n}\n`
-      : `canon task 0.8\ntask bugfix "Test" {\n  base: "HEAD"\n  scope {\n    allow_spec: [+rule demo]\n    allow_code: ["tests/"]\n  }\n  repro {\n    example demo::"r" on spec\n  }\n  verify { areas: [demo] }\n}\n`;
+      ? `canon task 1.0\ntask feature "Test" {\n  base: "HEAD"\n  ${phase ? `phase: ${phase}\n` : ''}  scope {\n    allow_spec: [+rule demo]\n    allow_code: ["tests/"]\n  }\n  verify { areas: [demo] }\n}\n`
+      : `canon task 1.0\ntask bugfix "Test" {\n  base: "HEAD"\n  scope {\n    allow_spec: [+rule demo]\n    allow_code: ["tests/"]\n  }\n  repro {\n    example demo::"r" on spec\n  }\n  verify { areas: [demo] }\n}\n`;
   const parsed = parseTaskContract(src, '.canon/task.canon');
   if (parsed.ast === null) throw new Error(parsed.diagnostics.map(d => d.message).join('; '));
   return {

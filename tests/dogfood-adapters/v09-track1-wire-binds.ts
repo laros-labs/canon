@@ -63,7 +63,7 @@ const stripPrefix = (k: string, prefixes: readonly string[]): string => {
   return k;
 };
 
-const MAIN_SPEC = `canon 0.9
+const MAIN_SPEC = `canon 1.0
 area wf codec with { temporal: "iso_string" }
 
 pub enum Status = active | idle
@@ -101,7 +101,7 @@ pub type DefaultsUnion =
   | d_opt_none { opt_none: Int? = none }
 `;
 
-const REC_SPEC = `canon 0.9
+const REC_SPEC = `canon 1.0
 area rc
 pub record RecBox {
   res_set: Result<Set<Int>, String>,
@@ -109,7 +109,7 @@ pub record RecBox {
 }
 `;
 
-const DEC_EXCL_SPEC = `canon 0.9
+const DEC_EXCL_SPEC = `canon 1.0
 area ud
 pub type DecSel =
   | by_amt { total: Decimal(10, 2) }

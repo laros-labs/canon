@@ -45,7 +45,7 @@ function runVenvPy(
 
 describe('Wave 4 Python family, Pydantic & wire codec fixes', () => {
   test('family.ts preserves top-level features/area_features, wires adapter_out_dir/enum_strip_prefix, and fails on PLAN_INVALID_DEFAULT', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area fam_a
 pub enum Status = status_ok | status_err
 pub record Item { id: Int, status: Status }
@@ -63,7 +63,7 @@ pub record Item { id: Int, status: Status }
     expect(pydFile.content).toContain('"err"');
 
     // Non-closed default (references external binds fn) fails via PLAN_INVALID_DEFAULT
-    const badDefSrc = `canon 0.9
+    const badDefSrc = `canon 1.0
 area bad_def
 pub type Msg =
   | ping { v: Int = 1 div 0 }
@@ -73,7 +73,7 @@ pub type Msg =
   });
 
   test('runtime-v09.ts _canon_decimal_from_int honors optional max_precision', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area dec_int_py
 pub rule make_dec(n: Int) -> Decimal(21, 2)
   because "Constructs decimal from int."
@@ -101,7 +101,7 @@ print(json.dumps({"ok_default": ok_default, "ok_custom": ok_custom, "overflow_cu
   });
 
   test('W-P0-1: numeric enum where in Pydantic emits integer literals and validates properly', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area num_enum_w
 pub enum HttpCode: Int =
   | status_ok = 200
@@ -146,7 +146,7 @@ print(json.dumps({
   });
 
   test('W-P0-2: Pydantic model_config / [from, from_] record where and anonymous refined record alias', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area kw_rec
 pub record Tricky {
   model_config: Int,
@@ -186,7 +186,7 @@ print(json.dumps({
   });
 
   test('W-P0-3 (F17): temporal_api normalizes to UTC datetime and rejects naive strings/datetimes in Timestamp and Interval<Timestamp>', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area ts_api
 pub record Window {
   at: Timestamp,
@@ -236,7 +236,7 @@ print(json.dumps({
   });
 
   test('P1: Interval<NumericEnum>, Map lenBounds & F14 (frozenset + BaseModel/dataclass nested Timestamp/Decimal), untagged union, rec alias cycle guard', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area p1_all
 pub enum Level: Int = low = 10 | mid = 20 | high = 30
 pub record KeyRec {
@@ -344,7 +344,7 @@ print(json.dumps({
   });
 
   test('P1: closed defaults for interval, result, timestamp, duration + record extra_keys & ..rest round-trip', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area p1_rest_def
 pub type WithDefs =
   | entry {

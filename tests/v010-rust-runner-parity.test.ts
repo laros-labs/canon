@@ -26,7 +26,7 @@ function compileSpec(src: string, file = 'rs_parity.canon') {
   return c.program;
 }
 
-const SPEC = `canon 0.10
+const SPEC = `canon 1.0
 
 area rs_parity
 
@@ -250,7 +250,7 @@ fn main() {
     await withTempDir(async dir => {
       // P0 #2: HollowAdapter (self-reported booleans) MUST fail E506; verifiable adapter matching model passes;
       // diverging outcome/state fails E506; refused action with created() handles fails E509.
-      const adProg = compileSpec(`canon 0.10\narea ad_test\n  binds adapter broken for rust = "./broken.rs"::HollowAdapter\nstate { var n: Int = 0 }\npub action add(k: Int) because "add" { state.n := state.n + k }\n`, 'ad_test.canon');
+      const adProg = compileSpec(`canon 1.0\narea ad_test\n  binds adapter broken for rust = "./broken.rs"::HollowAdapter\nstate { var n: Int = 0 }\npub action add(k: Int) because "add" { state.n := state.n + k }\n`, 'ad_test.canon');
       const adArea = adProg.areas.get('ad_test')!;
       const rtRs = generateRustRuntimeFile(new Set(), true);
       const adOracle = generateRustOracleCode(adArea, adProg);
@@ -258,7 +258,7 @@ fn main() {
       const hollowRes = runLiveRustAdapterChecks({ area: adArea, program: adProg, workspaceRoot: dir, runtimeRs: rtRs, oracleCode: adOracle, seed: 1 });
       expect(hollowRes.diagnostics.some(d => d.code === 'E506' && d.message.includes('step_action'))).toBe(true);
 
-      const adOkProg = compileSpec(`canon 0.10\narea ad_ok\n  binds adapter good for rust = "./good.rs"::GoodAdapter\n  binds adapter drift for rust = "./drift.rs"::DriftAdapter\n  binds adapter badref for rust = "./badref.rs"::BadRefAdapter\nstate { var n: Int = 0 }\npub enum BadInput = negative_k | other_err\npub action add(k: Int) ! BadInput because "add" {\n  refuse when k < 0 => negative_k\n  state.n := state.n + k\n}\n`, 'ad_ok.canon');
+      const adOkProg = compileSpec(`canon 1.0\narea ad_ok\n  binds adapter good for rust = "./good.rs"::GoodAdapter\n  binds adapter drift for rust = "./drift.rs"::DriftAdapter\n  binds adapter badref for rust = "./badref.rs"::BadRefAdapter\nstate { var n: Int = 0 }\npub enum BadInput = negative_k | other_err\npub action add(k: Int) ! BadInput because "add" {\n  refuse when k < 0 => negative_k\n  state.n := state.n + k\n}\n`, 'ad_ok.canon');
       const adOkArea = adOkProg.areas.get('ad_ok')!;
       const adOkOracle = generateRustOracleCode(adOkArea, adOkProg);
       writeFileSync(join(dir, 'good.rs'), [
@@ -318,7 +318,7 @@ fn main() {
 
       // P1 #4: Guard-miss replay fails E506; pure rule call law (`dbl(x) == x * 2`) executes as `ob_covered`.
       const lawProg = compileSpec([
-        'canon 0.10',
+        'canon 1.0',
         'area law_rep',
         'pub rule dbl(x: Int) -> Int because "doubles x" = x * 2',
         'law always_neg [pure] because "checks negative ints" { for any x: Int: x < 0 }',
@@ -351,7 +351,7 @@ fn main() {
 
       // P0 #1 + P2 #6: Real `check_view_2safety_<view>` passes valid view, catches leaked dropped field,
       // and standalone oracle reports `ob_unsupported` honestly.
-      const vProg = compileSpec(`canon 0.10\narea vw\n  codec with { field_case: "camel", option: "omit", bytes_encoding: "hex" }\npub record Item { tenant_id: String, display_name: String, secret_val: String, tag: Bytes(len: 4) }\npub view ItemView of Item for (is_admin: Bool) because "Stage 1 view test" {\n  keep tenant_id as tenant_id\n  keep display_name, tag\n  redact secret_val when is_admin\n  compute has_secret: Bool because "Presence bit." = declassify(self.secret_val != "")\n}\n`, 'vw.canon');
+      const vProg = compileSpec(`canon 1.0\narea vw\n  codec with { field_case: "camel", option: "omit", bytes_encoding: "hex" }\npub record Item { tenant_id: String, display_name: String, secret_val: String, tag: Bytes(len: 4) }\npub view ItemView of Item for (is_admin: Bool) because "Stage 1 view test" {\n  keep tenant_id as tenant_id\n  keep display_name, tag\n  redact secret_val when is_admin\n  compute has_secret: Bool because "Presence bit." = declassify(self.secret_val != "")\n}\n`, 'vw.canon');
       const vArea = vProg.areas.get('vw')!;
       const vApp = generateRustAppFiles({ area: vArea, program: vProg, runtimeModPath: 'super::_runtime' }).files[0]!.content;
       const vAppLeaked = vApp.replace(
@@ -411,7 +411,7 @@ fn main() {
     await withTempDir(dir => {
       // #483 P1 #2 + P2 #7: pub rule taking Option<Tier> + law calling pure rule dbl() multiple times
       const enumProg = compileSpec([
-        'canon 0.10',
+        'canon 1.0',
         'area g2_rs',
         'pub enum Tier = low | high',
         'pub rule tier_or(o: Tier?) -> Int because "tier score" = match o { | some(low) => 1 | some(high) => 2 | none => 0 }',
@@ -447,7 +447,7 @@ fn main() {
 
       // #483 P1 #3: lattice join_over must not move `caps` when reused and must init from `::BOTTOM`
       const latProg = compileSpec([
-        'canon 0.10',
+        'canon 1.0',
         'area g2_lat',
         'pub lattice Cap = c_none < c_read < c_all',
         'pub rule all_and_many(caps: Set<Cap>) -> Bool because "reuses caps" = (join_over(c in caps: c) == c_all) and (size(caps) >= 2)',

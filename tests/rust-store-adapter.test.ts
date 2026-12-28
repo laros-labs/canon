@@ -68,7 +68,7 @@ describe('rs-exec.ts', () => {
 
 describe('rust store-emitter (100% std-only Edition 2024)', () => {
   const LEDGER_SPEC = `
-canon 0.9
+canon 1.0
 
 area ledger
 
@@ -248,17 +248,17 @@ fn main() {
   test('generates Reads<' + "'a" + '> containing only declared reads deps and omitting unauthorized areas', () => {
     const program = compileSpec({
       'auth.canon': `
-canon 0.9
+canon 1.0
 area auth
 state { ready: Bool = true }
 `,
       'secret.canon': `
-canon 0.9
+canon 1.0
 area secret
 state { token: String = "x" }
 `,
       'orders.canon': `
-canon 0.9
+canon 1.0
 area orders
 reads auth
 state { var count: Int = 0 }
@@ -273,7 +273,7 @@ state { var count: Int = 0 }
 
 describe('rust adapter-emitter (100% std-only Edition 2024)', () => {
   const SPEC_NO_GHOST = `
-canon 0.9
+canon 1.0
 area a_none
 entity Item bound 4 { label: String }
 state { var count: Int = 0 }
@@ -282,7 +282,7 @@ pub action tick()
 { state.count := state.count + 1 }
 `;
   const SPEC_GHOST_ENTITY = `
-canon 0.9
+canon 1.0
 area a_ge
 entity Item bound 4 { label: String, ghost var g: Int }
 state { var count: Int = 0 }
@@ -291,7 +291,7 @@ pub action tick()
 { state.count := state.count + 1 }
 `;
   const SPEC_GHOST_STATE = `
-canon 0.9
+canon 1.0
 area a_gs
 entity Item bound 4 { label: String }
 state { var count: Int = 0, ghost var g_state: Int = 0 }
@@ -300,7 +300,7 @@ pub action tick()
 { state.count := state.count + 1 }
 `;
   const SPEC_BOTH_GHOST = `
-canon 0.9
+canon 1.0
 area a_both
 entity Item bound 4 { label: String, ghost var g: Int }
 state { var count: Int = 0, ghost var g_state: Int = 0 }

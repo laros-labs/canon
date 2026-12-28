@@ -60,7 +60,7 @@ function hasPython3(): boolean {
 
 describe('Canon 0.9 Audit — Core Semantics, Ghost Erasure, Decimals, Collections, Disjointness', () => {
   test('#3: next_seq inside ghost targets, ghost creates, and ghost-tainted lets emits E320', () => {
-    const ghostStateAssign = parseAndCheck(`canon 0.9
+    const ghostStateAssign = parseAndCheck(`canon 1.0
 area demo
 state {
   var total: Int = 0
@@ -73,7 +73,7 @@ action bump() -> Int ! String because "Assign next_seq to ghost state field." {
 `);
     expect(ghostStateAssign.codes).toContain('E320');
 
-    const ghostEntityAssign = parseAndCheck(`canon 0.9
+    const ghostEntityAssign = parseAndCheck(`canon 1.0
 area demo
 entity Item {
   ghost var seq_no: Int = 0
@@ -88,7 +88,7 @@ action mark(item: Item) -> Int ! String because "Assign next_seq to ghost entity
 `);
     expect(ghostEntityAssign.codes).toContain('E320');
 
-    const ghostCreateField = parseAndCheck(`canon 0.9
+    const ghostCreateField = parseAndCheck(`canon 1.0
 area demo
 entity Item {
   ghost var seq_no: Int = 0
@@ -103,7 +103,7 @@ action spawn() -> Item ! String because "Initialize ghost entity field with next
 `);
     expect(ghostCreateField.codes).toContain('E320');
 
-    const ghostLetPre = parseAndCheck(`canon 0.9
+    const ghostLetPre = parseAndCheck(`canon 1.0
 area demo
 state {
   var total: Int = 0
@@ -119,7 +119,7 @@ action run() -> Int ! String because "Ghost-tainted let containing next_seq." {
 `);
     expect(ghostLetPre.codes).toContain('E320');
 
-    const ghostBlockAssign = parseAndCheck(`canon 0.9
+    const ghostBlockAssign = parseAndCheck(`canon 1.0
 area demo
 state {
   var total: Int = 0
@@ -136,7 +136,7 @@ action run() -> Int ! String because "next_seq inside ghost block." {
   });
 
   test('#14: ghost-only and cascading let pre-effects are erased by stripGhostIr and run cleanly in Python', () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area demo
 state {
   var count: Int = 0
@@ -190,7 +190,7 @@ print("OK")
   });
 
   test('#15: TS list_find, list_min_by, list_max_by distinguish [] from [none] for Option<Option<Int>>', async () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area demo
 pub rule pick_find(xs: List<Option<Int>>) -> Option<Option<Int>> because "Select first." = list_find(xs, fn(x) => true)
 pub rule pick_min(xs: List<Option<Int>>) -> Option<Option<Int>> because "Select min." = list_min_by(xs, fn(x) => 0)
@@ -235,13 +235,13 @@ pub rule pick_max(xs: List<Option<Int>>) -> Option<Option<Int>> because "Select 
     }
 
     const overflowCheck = parse(
-      `canon 0.9\narea demo\npub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = x + x`,
+      `canon 1.0\narea demo\npub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = x + x`,
       'demo.canon',
     );
     expect(overflowCheck.ast).not.toBeNull();
     expect(checkProgram([{ file: 'demo.canon', ast: overflowCheck.ast! }]).diagnostics.some(d => d.code === 'E329')).toBe(true);
 
-    const src = `canon 0.9
+    const src = `canon 1.0
 area demo
 pub rule dbl(x: Decimal(38, 2)) -> Decimal(38, 2) because "Double decimal." = sum([x, x])
 pub rule sub_dec(a: Decimal(38, 2), b: Decimal(38, 2)) -> Decimal(38, 2) because "Sub decimal." = sum([a, -b])
@@ -270,21 +270,21 @@ pub rule total(xs: List<Decimal(10, 2)>) -> Decimal(38, 2) because "Decimal sum 
 
   test('#17: untagged disjointness respects temporal encoding for Timestamp and Duration', () => {
     // Explicit temporal: "iso_string" / "temporal_api" encode both Timestamp and Duration as strings
-    const tsIsoVsStr = parseAndCheck(`canon 0.9
+    const tsIsoVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | t(Timestamp) | s(String)
   codec with { union_style: "untagged_exclusive", temporal: "iso_string" }
 `);
     expect(tsIsoVsStr.codes).toContain('E312');
 
-    const durIsoVsStr = parseAndCheck(`canon 0.9
+    const durIsoVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | d(Duration) | s(String)
   codec with { union_style: "untagged_exclusive", temporal: "iso_string" }
 `);
     expect(durIsoVsStr.codes).toContain('E312');
 
-    const temporalApiVsStr = parseAndCheck(`canon 0.9
+    const temporalApiVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | t(Timestamp) | s(String)
   codec with { union_style: "untagged_exclusive", temporal: "temporal_api" }
@@ -292,28 +292,28 @@ type U = | t(Timestamp) | s(String)
     expect(temporalApiVsStr.codes).toContain('E312');
 
     // Omitted temporal defaults to number (epoch ms), matching emitters: collides with Int, disjoint from String
-    const tsDefaultVsInt = parseAndCheck(`canon 0.9
+    const tsDefaultVsInt = parseAndCheck(`canon 1.0
 area demo
 type U = | t(Timestamp) | n(Int)
   codec with { union_style: "untagged_exclusive" }
 `);
     expect(tsDefaultVsInt.codes).toContain('E312');
 
-    const durDefaultVsInt = parseAndCheck(`canon 0.9
+    const durDefaultVsInt = parseAndCheck(`canon 1.0
 area demo
 type U = | d(Duration) | n(Int)
   codec with { union_style: "untagged_exclusive" }
 `);
     expect(durDefaultVsInt.codes).toContain('E312');
 
-    const tsDefaultVsStr = parseAndCheck(`canon 0.9
+    const tsDefaultVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | t(Timestamp) | s(String)
   codec with { union_style: "untagged_exclusive" }
 `);
     expect(tsDefaultVsStr.errors).toEqual([]);
 
-    const durDefaultVsStr = parseAndCheck(`canon 0.9
+    const durDefaultVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | d(Duration) | s(String)
   codec with { union_style: "untagged_exclusive" }
@@ -321,21 +321,21 @@ type U = | d(Duration) | s(String)
     expect(durDefaultVsStr.errors).toEqual([]);
 
     // Legacy Timestamp wire: "string" without temporal still collides with String
-    const tsWireStrVsStr = parseAndCheck(`canon 0.9
+    const tsWireStrVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | t(Timestamp) | s(String)
   codec with { union_style: "untagged_exclusive", wire: "string" }
 `);
     expect(tsWireStrVsStr.codes).toContain('E312');
 
-    const tsEpochVsStr = parseAndCheck(`canon 0.9
+    const tsEpochVsStr = parseAndCheck(`canon 1.0
 area demo
 type U = | t(Timestamp) | s(String)
   codec with { union_style: "untagged_exclusive", temporal: "epoch_ms" }
 `);
     expect(tsEpochVsStr.errors).toEqual([]);
 
-    const durEpochVsInt = parseAndCheck(`canon 0.9
+    const durEpochVsInt = parseAndCheck(`canon 1.0
 area demo
 type U = | d(Duration) | n(Int)
   codec with { union_style: "untagged_exclusive", temporal: "epoch_ms" }
@@ -359,7 +359,7 @@ type U = | d(Duration) | n(Int)
     expect(merged.extra_keys).toBe('strip');
     expect(resolveVariantCodecOptions(base, 'missing', ['user_id'])).toBe(base);
 
-    const disjointByOverride = parseAndCheck(`canon 0.9
+    const disjointByOverride = parseAndCheck(`canon 1.0
 area demo
 type U = | a { x: Int } | b { x: Int }
   codec with {
@@ -372,7 +372,7 @@ type U = | a { x: Int } | b { x: Int }
 `);
     expect(disjointByOverride.errors).toEqual([]);
 
-    const collidingByOverride = parseAndCheck(`canon 0.9
+    const collidingByOverride = parseAndCheck(`canon 1.0
 area demo
 type U = | a { x: Int } | b { y: Int }
   codec with {
@@ -387,7 +387,7 @@ type U = | a { x: Int } | b { y: Int }
   });
 
   test('#22: TS list_sort_by uses Schwartzian transform (singleton div-by-zero throws, key evaluated once per item)', async () => {
-    const src = `canon 0.9
+    const src = `canon 1.0
 area demo
 pub rule sort_div(xs: List<Int>, d: Int) -> List<Int> because "Sort by division." =
   list_sort_by(xs, fn(x) => asc(x div d))

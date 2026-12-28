@@ -28,7 +28,7 @@ export const liveWireCodecInheritance = memoTuple((typeOverride: string, parentC
   const areaFieldCase = areaDefault === 'area_default_a' ? 'camel' : 'snake';
   const overrideClause =
     typeOverride === 'type_custom' ? '  binds schema Item = "./s.ts"::ItemSchema with { field_case: "preserve", wire: "bytes" }\n' : '';
-  const src = `canon 0.8\narea codec_inherit\n  codec with { field_case: "${areaFieldCase}" }\n${overrideClause}record Item { item_id: Int }\n`;
+  const src = `canon 1.0\narea codec_inherit\n  codec with { field_case: "${areaFieldCase}" }\n${overrideClause}record Item { item_id: Int }\n`;
   const p = parse(src, 'specs/codec_inherit.canon');
   if (p.ast === null) throw new Error('codec_inherit parse failed');
   const { program } = checkProgram([{ file: 'specs/codec_inherit.canon', ast: p.ast }]);
@@ -56,7 +56,7 @@ export const liveTerminalBuiltin = memoTuple((chainHops: string, hasCycle: boole
     steps.push(`  step link(n${hopCount}, n0)`);
   }
   const probe = (expectExpr: string): boolean => {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area chain
 entity Node bound 8 {
   id: Int,
@@ -106,7 +106,7 @@ export const liveJoinOverBuiltin = memoTuple((setShape: string): string => {
     ['l_top', 'level_top'],
   ];
   for (const [canonIdent, label] of candidates) {
-    const src = `canon 0.8
+    const src = `canon 1.0
 area diamond
 lattice L {
   l_bot < l_low < l_high < l_top,
@@ -134,7 +134,7 @@ export const liveSpecHygiene = memoTuple((linesOverLimit: boolean, hasCloneRules
     : `rule calc_a(x: Int) -> Int because "Single." = x + 1`;
   const padCount = linesOverLimit ? 16 : 0;
   const padding = Array.from({ length: padCount }, (_, i) => `type Pad${i} = Int`).join('\n');
-  const content = `canon 0.8\narea spec_hyg\n${rules}\n${padding}\n`;
+  const content = `canon 1.0\narea spec_hyg\n${rules}\n${padding}\n`;
   const p = parse(content, 'specs/spec_hyg.canon');
   if (p.ast === null) throw new Error('spec_hyg parse failed');
   const { program } = checkProgram([{ file: 'specs/spec_hyg.canon', ast: p.ast }]);

@@ -32,7 +32,7 @@ describe('Canon 0.9 Track 1 — Option A [codegen.ts] / [codegen.python] zod & p
   test('parses Option A ts/python configs with zod/pydantic features and collects output dirs', () => {
     const cfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 gen_dir = "generated"
 
 [codegen.ts]
@@ -158,7 +158,7 @@ out_dir = "py/out"
 });
 
 describe('Canon 0.9 Track 1 — CLI codegen & canon check --codegen integration', () => {
-  const sampleSpec = `canon 0.9
+  const sampleSpec = `canon 1.0
 
 area billing
 
@@ -173,7 +173,7 @@ pub type Invoice = {
   test('canon codegen --target ts/python with zod/pydantic features writes routed files, lockfile, and passes --check & check --codegen', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
@@ -225,7 +225,7 @@ out_dir = "py/pydantic"
   test('routes areas-only fallback to gen_dir and scopes lockfile keys on explicit --out-dir', () => {
     const ws = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
@@ -243,7 +243,7 @@ features = ["pydantic"]
 billing = "pkg/billing/py"
 `,
       'specs/billing.canon': sampleSpec,
-      'specs/shared.canon': `canon 0.9\n\narea shared\n\npub type Tag = String\n`,
+      'specs/shared.canon': `canon 1.0\n\narea shared\n\npub type Tag = String\n`,
     });
 
     const cgRouted = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python'], { cwd: ws, encoding: 'utf8' });
@@ -255,7 +255,7 @@ billing = "pkg/billing/py"
 
     const explicitWs = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
@@ -291,7 +291,7 @@ out_dir = "py/pydantic"
 
     const outsideWs = makeTempWorkspace({
       'canon.toml': `[project]
-spec_version = "0.9"
+spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"

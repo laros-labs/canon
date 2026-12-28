@@ -121,7 +121,7 @@ Flags:
 - **Refuse recitation:** a law that only restates a single action `refuse when` guard.
 
 ```canon
-canon 0.9
+canon 1.0
 
 area pricing
 

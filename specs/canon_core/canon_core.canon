@@ -1,4 +1,4 @@
-canon 0.9
+canon 1.0
 
 area canon_core
   owns code "src/core/"
@@ -129,8 +129,8 @@ record WireFieldSpec {
 }
 
 pub rule supported_header(keyword: String, major: String, minor: String) -> Bool
-  because "The version header accepts canon 1.0, 0.10, 0.9, and 0.8 alongside legacy 0.5-0.7 raw integer spellings."
-  = keyword == "canon" and ((major == "1" and minor == "0") or (major == "0" and (minor == "10" or minor == "9" or minor == "8" or minor == "7" or minor == "6" or minor == "5")))
+  because "Canon 1.0 requires the exact version header canon 1.0."
+  = keyword == "canon" and major == "1" and minor == "0"
 
 pub grid action_liveness_verdict(proven_by_example: Bool, reached_by_bfs: Bool) -> ActionLivenessVerdict
   because "An action is live if executed in any passing example trace or reached within the bounded BFS horizon; otherwise W412 warns."
@@ -223,7 +223,7 @@ grid join_over_builtin_policy(shape: LatticeSetShape) -> LatticeLevel
 law live_header_validation [pure]
   because "Live parser header validation agrees with supported_header across valid and invalid inputs."
 {
-  live_supported_header("canon", "0", "8") == supported_header("canon", "0", "8") and live_supported_header("canon", "0", "5") == supported_header("canon", "0", "5") and live_supported_header("canon", "0", "08") == supported_header("canon", "0", "08") and live_supported_header("spec", "0", "8") == supported_header("spec", "0", "8")
+  live_supported_header("canon", "1", "0") == supported_header("canon", "1", "0") and live_supported_header("canon", "0", "9") == supported_header("canon", "0", "9") and live_supported_header("canon", "1", "0") == supported_header("canon", "1", "0") and live_supported_header("canon", "1", "00") == supported_header("canon", "1", "00") and live_supported_header("spec", "1", "0") == supported_header("spec", "1", "0")
 }
 
 law live_option_boxing_parity [pure]

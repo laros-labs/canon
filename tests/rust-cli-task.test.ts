@@ -71,7 +71,7 @@ describe('Rust CLI, manifest, lockfile, exports & task repro', () => {
   test('canon.toml enforces Rust Edition 2024 only and validates [codegen.rust]', () => {
     const okCfg = parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 target = "rust"
 
 [targets.rust]
@@ -92,7 +92,7 @@ billing = "src/billing"
     expect(() =>
       parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 target = "rust"
 [targets.rust]
 edition = "2021"
@@ -102,7 +102,7 @@ edition = "2021"
     expect(() =>
       parseCanonConfig(`
 [project]
-spec_version = "0.9"
+spec_version = "1.0"
 target = "rust"
 [codegen.rust]
 features = ["zod"]
@@ -124,7 +124,7 @@ features = ["zod"]
     withTempDir(dir => {
       mkdirSync(join(dir, 'src'), { recursive: true });
       mkdirSync(join(dir, 'target', 'debug'), { recursive: true });
-      writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "0.9"\ntarget = "rust"\n');
+      writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "1.0"\ntarget = "rust"\n');
       writeFileSync(join(dir, 'target', 'debug', 'generated.rs'), 'pub fn ignored() {}\n');
       writeFileSync(
         join(dir, 'src', 'lib.rs'),
@@ -153,10 +153,10 @@ features = ["zod"]
     withTempDir(dir => {
       mkdirSync(join(dir, 'specs'), { recursive: true });
       mkdirSync(join(dir, 'src'), { recursive: true });
-      writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "0.9"\ntarget = "rust"\n');
+      writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "1.0"\ntarget = "rust"\n');
       writeFileSync(join(dir, 'Cargo.toml'), '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2024"\n');
       writeFileSync(join(dir, 'src', 'lib.rs'), 'pub fn add(a: i64, b: i64) -> i64 { a + b }\n');
-      writeFileSync(join(dir, 'specs', 'demo.canon'), 'canon 0.9\narea demo\n\nrule id(x: Int) -> Int because "identity" = x\n');
+      writeFileSync(join(dir, 'specs', 'demo.canon'), 'canon 1.0\narea demo\n\nrule id(x: Int) -> Int because "identity" = x\n');
       const chk = runCanon(['check', '--target', 'rust'], dir);
       if (chk.status !== 0) console.error(chk.stdout, chk.stderr);
       expect(chk.status).toBe(0);

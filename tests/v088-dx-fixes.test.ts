@@ -68,7 +68,7 @@ function checkPythonSyntax(program: ProgramEnv, prefix: string): void {
 
 describe('Canon 0.8.8 DX fixes from 106-file refactor', () => {
   test('Fix 1: create ... when x != none narrows Option<T> -> T for field checking, IR, TS & Python oracles', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 
 area vault_link
 
@@ -111,7 +111,7 @@ example "narrowed create skips on none and creates on some" because "x != none n
   test('Fix 2 & Fix 5a: canon fmt rejects invalid let inside effect with E101 (no silent drop) and accepts --write alias', () => {
     const dir = makeTempDir('fmt-effect');
     const effectFile = join(dir, 'eff.canon');
-    const badSrc = `canon 0.8
+    const badSrc = `canon 1.0
 
 area eff
 
@@ -133,14 +133,14 @@ effect bump() because "Effect blocks do not permit let bindings."
     expect(readFileSync(effectFile, 'utf8')).toBe(badSrc);
 
     const goodFile = join(dir, 'good.canon');
-    writeFileSync(goodFile, 'canon 0.8\narea good\nrule id(x: Int) -> Int because "Identity." = x\n', 'utf8');
+    writeFileSync(goodFile, 'canon 1.0\narea good\nrule id(x: Int) -> Int because "Identity." = x\n', 'utf8');
     const fmtWrite = runCli(dir, ['fmt', '--write', goodFile]);
     expect(fmtWrite.status).toBe(0);
     expect(runCli(dir, ['fmt', '--check', goodFile]).status).toBe(0);
   });
 
   test('Fix 3: refined Int range widening allows narrow -> wide (JitterMs <: WaitMs) while keeping wide -> narrow & non-bound predicates nominal', () => {
-    const okSpec = `canon 0.8
+    const okSpec = `canon 1.0
 
 area timers
 
@@ -168,7 +168,7 @@ example "widening checks pass" because "Refined intervals pass into broader refi
     checkStrictTs(okRes.program, 'refined-widen');
     checkPythonSyntax(okRes.program, 'refined-widen');
 
-    const badSpec = `canon 0.8
+    const badSpec = `canon 1.0
 
 area bad_timers
 
@@ -188,7 +188,7 @@ rule bad_even(j: JitterMs) -> EvenSmall because "Should fail: sup has non-bound 
   });
 
   test('Fix 4: put(map_empty(), k, v) infers Map<K, V> without E208 in Core, IR, TS & Python oracles', () => {
-    const spec = `canon 0.8
+    const spec = `canon 1.0
 
 area map_infer
 
@@ -209,10 +209,10 @@ example "put infers map_empty type" because "Inferring key and value removes dum
   test('Fix 5b: dead-action check probes valid custom-setup example states to avoid false W412 across deep multi-reads areas', () => {
     const ws = makeTempDir('w412-seed');
     mkdirSync(join(ws, 'specs'), { recursive: true });
-    writeFileSync(join(ws, 'canon.toml'), '[project]\nspec_version = "0.8"\nspecs_dir = "specs"\n', 'utf8');
+    writeFileSync(join(ws, 'canon.toml'), '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n', 'utf8');
     writeFileSync(
       join(ws, 'specs/tenancy.canon'),
-      `canon 0.8
+      `canon 1.0
 area tenancy
 entity Tenant bound 3 {
   slug: String
@@ -227,7 +227,7 @@ action register(slug: String) -> Tenant because "Register a new tenant."
     );
     writeFileSync(
       join(ws, 'specs/door.canon'),
-      `canon 0.8
+      `canon 1.0
 area door
   reads tenancy
 use tenancy::Tenant

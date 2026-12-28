@@ -57,7 +57,7 @@ async function compileAndLoadArea(source: string, fileName: string) {
 describe('Wave 3B Track 4 directed conditional-law engine', () => {
   test('covers multi-conjunct [pure] law with literal thresholds and aliasing without handwritten examples', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area thresholds
 law narrow_window [pure]
   because "Checks narrow threshold window with aliased ints."
@@ -91,7 +91,7 @@ law narrow_window [pure]
 
   test('covers multi-conjunct [reachable] law requiring 3 sequential steps from fresh world (stateOrigin: reached)', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area workflow
 enum Stage = s0 | s1 | s2 | s3
 state {
@@ -176,7 +176,7 @@ law reached_final_stage [reachable]
 
   test('separates model_only vs adapter_observed and reports all 5 ObligationStatus values', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area statuses
 binds fn ext_check(x: Int) -> Bool = "./ext.ts"::extCheck
 state {
@@ -260,7 +260,7 @@ law law_needs_hydrate [any]
 
   test('runs live python3 JSON-lines subprocess adapter pilot with { $int } bigints, oracle verification, shrinking, and clean exit', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area vault
 entity Account bound 4 {
   var balance: Int = 0
@@ -448,7 +448,7 @@ for line in sys.stdin:
 
   test('executes hydrate/project for adapter_observed [any] law and detects buggy projection as failed (E506)', async () => {
     const spec = `
-canon 0.9
+canon 1.0
 area anyproj
 state {
   flag: Bool = false

@@ -32,7 +32,7 @@ import type { OracleModuleLike } from '../src/core/adapter-step.ts';
 const DEFAULT_CONFIG = parseCanonConfig('');
 
 function checkSingleSpec(src: string): { program: ProgramEnv; area: AreaEnv } {
-  const full = src.trimStart().startsWith('canon ') ? src : `canon 0.9\n${src}`;
+  const full = src.trimStart().startsWith('canon ') ? src : `canon 1.0\n${src}`;
   const m = /\barea\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(full);
   const fileName = `${m?.[1] ?? 'spec'}.canon`;
   const parsed = parse(full, fileName);
@@ -316,7 +316,7 @@ py_adapter = Ad()
         'utf8',
       );
       const src = `
-        canon 0.9
+        canon 1.0
         area py_hyd binds adapter py_ad for python = "./ad.py"::py_adapter
         state { var level: Int = 0 }
         action bump() because "increments level" {

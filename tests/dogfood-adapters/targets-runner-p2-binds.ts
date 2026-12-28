@@ -8,7 +8,7 @@ import { runnerJsonDiags } from './targets-runner-p1-binds.ts';
 export function evalTsRunnerPart2(c: string): boolean | undefined {
   switch (c) {
     case 'contextual_keywords_roundtrip_and_cli': {
-      const spec = `canon 0.8
+      const spec = `canon 1.0
 area ctx_kw
   binds schema WireTag = "../src/wire.ts"::WireTagSchema
   binds schema WirePayload = "../src/wire.ts"::WirePayloadSchema with { int: "number" }
@@ -50,7 +50,7 @@ export const WirePayloadSchema = z.object({ record: z.string(), rec: z.number(),
 export function inspectPayload(p: { code: number }, code: string): boolean { return code.length >= 0 && p.code >= 0; }
 `;
       const formatted = format(parse(spec, 'specs/ctx_kw.canon').ast!);
-      const hardBad = parse('canon 0.8\narea sample\nenum Bad = refuse | ok\n', 'sample.canon');
+      const hardBad = parse('canon 1.0\narea sample\nenum Bad = refuse | ok\n', 'sample.canon');
       return (
         hardBad.diagnostics.some(d => d.code === 'E104') &&
         withTempWorkspace(
@@ -162,7 +162,7 @@ law budget_refusal_writes_no_log_rows [reachable] because "Budget." {
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 12\n',
-          'specs/egress.canon': `canon 0.8\narea egress\n${body}`,
+          'specs/egress.canon': `canon 1.0\narea egress\n${body}`,
           'src/adapter.ts': makeAd(false),
         },
         dir => {
@@ -170,7 +170,7 @@ law budget_refusal_writes_no_log_rows [reachable] because "Budget." {
           if (unbound.status !== 0 || runnerJsonDiags(unbound.stdout).length !== 0) return false;
           writeFileSync(
             join(dir, 'specs/egress.canon'),
-            `canon 0.8\narea egress\n  binds adapter live_egress = "../src/adapter.ts"::liveEgress\n${body}`,
+            `canon 1.0\narea egress\n  binds adapter live_egress = "../src/adapter.ts"::liveEgress\n${body}`,
             'utf8',
           );
           writeFileSync(join(dir, 'src/adapter.ts'), makeAd(true), 'utf8');
@@ -194,7 +194,7 @@ law budget_refusal_writes_no_log_rows [reachable] because "Budget." {
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 12\nfc_max_steps = 3\n',
-          'specs/deep_seed.canon': `canon 0.8
+          'specs/deep_seed.canon': `canon 1.0
 area deep_seed
   binds adapter ad = "../src/ad.ts"::ad
 state { stage: Int = 0 secret_hit: Bool = false }
@@ -231,7 +231,7 @@ example "reach stage 4" because "Primes stage 4." {
         {
           'canon.toml':
             '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[verification]\nfc_runs = 25\nfc_max_steps = 10\n',
-          'specs/lockbox.canon': `canon 0.8
+          'specs/lockbox.canon': `canon 1.0
 area lockbox
 state { stage: Int = 0 bug_hit: Bool = false ghost: Bool = false }
 action step_stage(advance: Bool) because "Advances." {

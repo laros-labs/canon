@@ -5,7 +5,7 @@ import { gitRun, initGitRepo, makeWs, replayCoreWitness, runCli, runPythonFixtur
 
 describe('Shared Cross-Target Conformance Suite — P1 Verification & Scope', () => {
   test('#1 Initial-state reachability: read-only zero counter passes across seeds; adding inc() fails E506 with replayable trace (Core + TS + Python)', async () => {
-    const readOnlySpec = `canon 0.8
+    const readOnlySpec = `canon 1.0
 area counter
 state { total: Int = 0 }
 action peek() -> Int because "Reads total without mutation." {
@@ -43,7 +43,7 @@ law stays_zero [reachable] because "Read-only counter starts and remains zero." 
   }, 15000);
 
   test('#2 Independent joint tuple sampling: (0..1) x (0..1) falsifies a != b across TS & Python while 3-var large domain stays O(runs)', async () => {
-    const bitSpec = `canon 0.8
+    const bitSpec = `canon 1.0
 area pairs
 type Bit = Int where self >= 0 and self <= 1
 law always_distinct [pure] because "False claim that two independent bits cannot match." {
@@ -62,7 +62,7 @@ law always_distinct [pure] because "False claim that two independent bits cannot
     }
 
     // Passing control over all 4 combinations in (0..1) x (0..1) + 3-var budget scaling
-    const coverSpec = `canon 0.8
+    const coverSpec = `canon 1.0
 area pairs
 type Bit = Int where self >= 0 and self <= 1
 law valid_bits [pure] because "Every bit tuple stays within 0..1." {
@@ -73,7 +73,7 @@ law valid_bits [pure] because "Every bit tuple stays within 0..1." {
     expect(pyOk.crashes).toEqual([]);
     expect(pyOk.diagnostics).toEqual([]);
 
-    const budgetSpec = `canon 0.8
+    const budgetSpec = `canon 1.0
 area budget
 law linear_triple [pure] because "Large 3-var domain remains O(fc_runs)." {
   for any a: Int, b: Int, c: Int: a == a and b == b and c == c
@@ -90,7 +90,7 @@ law linear_triple [pure] because "Large 3-var domain remains O(fc_runs)." {
   }, 15000);
 
   test('#3 Hydrated [any] step laws: passing control, post-hydrate defect (E506), missing capability (E510), and 2-state isolated drivers (TS + Python)', async () => {
-    const stepLawSpec = `canon 0.8
+    const stepLawSpec = `canon 1.0
 area stepcheck
   owns code "src/"
   binds adapter mem = "../src/impl.EXT"::StepAdapter
@@ -162,7 +162,7 @@ class StepAdapter:
     expect(pyMiss.diagnostics.some(d => d.code === 'E510')).toBe(true);
 
     // 4. Two-state [any] step law verifies isolated drivers (each driver counts steps per-driver, shared global leaks and fails)
-    const twoStateSpec = `canon 0.8
+    const twoStateSpec = `canon 1.0
 area twostate
   owns code "src/"
   binds adapter mem = "../src/impl.EXT"::TwoAdapter
@@ -195,7 +195,7 @@ law two_isolated [any on mem] because "Each state step runs on an isolated drive
   }, 20000);
 
   test('#5 Read-only query specs and explicit witness queries enforce adapter.query() or fail E510 (Core + TS + Python)', async () => {
-    const querySpec = `canon 0.8
+    const querySpec = `canon 1.0
 area readonly
   owns code "src/"
   binds adapter mem = "../src/q.EXT"::QAdapter
@@ -301,7 +301,7 @@ query read_magic() -> Int because "Returns 7." {
   }, 20000);
 
   test('#6 One-order concurrency linearizability and visible 0-trial reporting (TS + Python)', async () => {
-    const oneOrderSpec = `canon 0.8
+    const oneOrderSpec = `canon 1.0
 area gate
   owns code "src/"
   binds adapter mem = "../src/gate.EXT"::GateAdapter
@@ -379,7 +379,7 @@ action op_b() -> Bool because "Can run when step_b is false; requires step_a aft
     expect(pyGoodCli.stdout).not.toContain('0 concurrency trial(s)');
 
     // Zero eligible pairs visibly prints 0 concurrency trial(s) (no eligible concurrent pairs)
-    const zeroPairSpec = `canon 0.8\narea solo\n  owns code "src/"\n  binds adapter mem = "../src/s.py"::SoloAdapter\nquery ping() -> Int because "Returns 1." {\n  return 1\n}\n`;
+    const zeroPairSpec = `canon 1.0\narea solo\n  owns code "src/"\n  binds adapter mem = "../src/s.py"::SoloAdapter\nquery ping() -> Int because "Returns 1." {\n  return 1\n}\n`;
     const zeroDir = makeWs({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[verification]\nfc_runs = 4\nfc_max_steps = 2\n`,
       'specs/solo.canon': zeroPairSpec,
@@ -393,7 +393,7 @@ action op_b() -> Bool because "Can run when step_b is false; requires step_a aft
   test('#4 Isolated named on binds repros: unrelated base failure cannot hide E707 and broken base emits E703 (TS + Python)', async () => {
     for (const target of ['typescript', 'python'] as const) {
       const ext = target === 'typescript' ? 'ts' : 'py';
-      const baseSpec = `canon 0.8
+      const baseSpec = `canon 1.0
 area arith
   owns code "src/"
   binds fn add_one(x: Int) -> Int = "../src/arith.${ext}"::add_one
@@ -408,7 +408,7 @@ example "unrelated_broken" because "Unrelated failing example on base." {
         target === 'typescript'
           ? `export function add_one(x: number): number { return x + 1; }\n`
           : `def add_one(x: int) -> int:\n    return x + 1\n`;
-      const taskText = `canon task 0.8
+      const taskText = `canon task 1.0
 task bugfix "named repro test" {
   base: "HEAD"
   scope {
@@ -438,7 +438,7 @@ task bugfix "named repro test" {
       expect(e707Diags.some(d => d.code === 'E707')).toBe(true);
 
       // 2. Broken/unparseable base spec produces explicit E703!
-      writeFileSync(join(dir, 'specs/arith.canon'), 'canon 0.8\narea arith {{\n');
+      writeFileSync(join(dir, 'specs/arith.canon'), 'canon 1.0\narea arith {{\n');
       gitRun(dir, ['commit', '-am', 'corrupt base']);
       writeFileSync(join(dir, 'specs/arith.canon'), baseSpec.replace('expect false', 'expect true'));
       const badBaseRes = runCli(dir, ['task', 'verify', '--json']);
@@ -455,7 +455,7 @@ task bugfix "named repro test" {
         target === 'typescript'
           ? `export function helper(n: number): number { return n + 1; }\n`
           : `def helper(n: int) -> int:\n    return n + 1\n`;
-      const spec = `canon 0.8\narea billing\n  owns code "src/in_scope/"\nrule id(x: Int) -> Int because "Identity." = x\n`;
+      const spec = `canon 1.0\narea billing\n  owns code "src/in_scope/"\nrule id(x: Int) -> Int because "Identity." = x\n`;
       const dir = makeWs({
         'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "${target}"\n`,
         'tsconfig.json': JSON.stringify({
@@ -464,7 +464,7 @@ task bugfix "named repro test" {
         'specs/billing.canon': spec,
         [`src/outside/h.${ext}`]: code,
         [`src/in_scope/a.${ext}`]: code,
-        '.canon/task.canon': `canon task 0.8\ntask refactor "rename scope" {\n  base: "HEAD"\n  scope {\n    allow_code: ["src/in_scope/"]\n  }\n}\n`,
+        '.canon/task.canon': `canon task 1.0\ntask refactor "rename scope" {\n  base: "HEAD"\n  scope {\n    allow_code: ["src/in_scope/"]\n  }\n}\n`,
       });
       initGitRepo(dir);
 

@@ -22,7 +22,7 @@ function evalTargetRoughEdgeCase(c: string): boolean {
         {
           'canon.toml': `[project]\nspecs_dir = "specs"\n`,
           'src/probe.ts': `export function checkCase(c: string): boolean { return c !== 'bad_case'; }\n`,
-          'specs/sample.canon': `canon 0.8
+          'specs/sample.canon': `canon 1.0
 
 area sample
   binds fn check_case(c: CaseKind) -> Bool = "../src/probe.ts"::checkCase
@@ -64,7 +64,7 @@ export function blowExample(): boolean {
   throw new Error('boom inside example');
 }
 `,
-          'specs/sample.canon': `canon 0.8
+          'specs/sample.canon': `canon 1.0
 
 area sample
   binds fn probe_law(c: ThrowKind) -> Bool = "../src/probe.ts"::probeLaw
@@ -123,7 +123,7 @@ example "example that throws"
           'canon.toml': `[project]\nspecs_dir = "specs"\n`,
           'src/broken.ts': `import { missingHelper } from './does_not_exist_helper.ts';\nexport function brokenFn(x: string): boolean { return Boolean(missingHelper) && x.length >= 0; }\n`,
           'src/meta.ts': `export function matchesSrcDir(): boolean { return import.meta.dirname.endsWith('/src') || import.meta.dirname.endsWith('\\\\src'); }\nexport function matchesSrcFile(): boolean { return import.meta.filename.endsWith('/src/meta.ts') || import.meta.filename.endsWith('\\\\src\\\\meta.ts'); }\n`,
-          'specs/sample.canon': `canon 0.8
+          'specs/sample.canon': `canon 1.0
 
 area sample
   binds fn broken_fn(x: String) -> Bool = "../src/broken.ts"::brokenFn
@@ -172,7 +172,7 @@ law meta_dirname_ok [pure]
         {
           'canon.toml': `[project]\nspecs_dir = "specs"\n[verification]\nfc_runs = 20\n`,
           'src/probe.ts': `export function ok4(_a: string, _b: string, _c: string, _d: string): boolean { return true; }\n`,
-          'specs/sample.canon': `canon 0.8
+          'specs/sample.canon': `canon 1.0
 area sample
   binds fn ok4(a: E10, b: E10, c: E10, d: E10) -> Bool = "../src/probe.ts"::ok4
 enum E10 = ${m10}

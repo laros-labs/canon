@@ -51,7 +51,7 @@ describe('Canon 0.10.0 six upstream Laros fixes', () => {
       {
         file: 'routing.canon',
         source: `
-canon 0.10
+canon 1.0
 area routing
   codec with { enum_variants: { pmr_none: "none", pmr_write: "write", pmr_rotate_key: "rotateKey" } }
 
@@ -234,7 +234,7 @@ export async function run() {
 
   test('Issue 2: W514 skips conventional *.generated.{ts,py,rs} files while flagging normal files', () => {
     const program = checkSpec([
-      { file: 'gen_ex.canon', source: 'canon 0.10\narea gen_ex\npub rule id(x: Int) -> Int because "Id." = x\n' },
+      { file: 'gen_ex.canon', source: 'canon 1.0\narea gen_ex\npub rule id(x: Int) -> Int because "Id." = x\n' },
     ]);
     const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\nmax_code_lines = 600\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-i2-'));
@@ -287,7 +287,7 @@ export async function run() {
     const givens = Array.from({ length: 108 }, (_, i) => `  given r${i} = create Row { n: ${i} }`).join('\n');
     const heavySteps = Array.from({ length: 88 }, (_, i) => `  let v${i} = ${i}`).join('\n');
     const src = [
-      'canon 0.10',
+      'canon 1.0',
       'area ex_given',
       'entity Row bound 200 { n: Int }',
       'state { ok: Bool = true }',
@@ -306,7 +306,7 @@ export async function run() {
     const program = checkSpec([
       {
         file: 'cfg.canon',
-        source: `canon 0.10\narea cfg\npub record CfgRec { host: String\n port: Int\n tls: Bool\n timeout: Int\n retries: Int }\n`,
+        source: `canon 1.0\narea cfg\npub record CfgRec { host: String\n port: Int\n tls: Bool\n timeout: Int\n retries: Int }\n`,
       },
     ]);
     const cfg = parseCanonConfig(
@@ -348,7 +348,7 @@ export async function run() {
 
   test('Issue 5: W529 treats non-pub record types referenced in binds fn signatures as live roots', () => {
     const src = [
-      'canon 0.10',
+      'canon 1.0',
       'area mask',
       '  binds fn effective_mask_names_ts(vaults: List<VaultMaskRow>) -> Int = "src/mask.ts"::effectiveMaskNames',
       'record VaultMaskRow {',
@@ -367,8 +367,8 @@ export async function run() {
     try {
       writeTree(ws, {
         'package.json': JSON.stringify({ name: 'tmp-monorepo', private: true }),
-        'canon.toml': `[project]\nspec_version = "0.10"\nspecs_dir = "specs"\n[hygiene]\nscan_secrets = true\n`,
-        'specs/demo.canon': `canon 0.10\narea demo\npub rule id(x: Int) -> Int because "Id." = x\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n[hygiene]\nscan_secrets = true\n`,
+        'specs/demo.canon': `canon 1.0\narea demo\npub rule id(x: Int) -> Int because "Id." = x\n`,
         'src/app.ts': `export const hello = 'world';\n`,
         'node_modules/@laros/celo/package.json': JSON.stringify({
           name: '@laros/celo',

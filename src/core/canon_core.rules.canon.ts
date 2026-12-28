@@ -312,7 +312,7 @@ export function setElementOrderBasis(is_enum_or_subset: boolean): EnumSetOrderBa
 export function storeIndexRank(kind: IndexKind): number { return _toSafeNum(fn_store_index_rank(kind)); }
 export function storePreferCandidate(rank_a: number, eq_len_a: number, order_a: number, rank_b: number, eq_len_b: number, order_b: number): boolean { return fn_store_prefer_candidate(_fromSafeNum(rank_a), _fromSafeNum(eq_len_a), _fromSafeNum(order_a), _fromSafeNum(rank_b), _fromSafeNum(eq_len_b), _fromSafeNum(order_b)); }
 export function supportedHeader(keyword: string, major: string, minor: string): boolean {
-  return (keyword as string) === "canon" && ((major as string) === "1" && (minor as string) === "0" || (major as string) === "0" && ((minor as string) === "10" || (minor as string) === "9" || (minor as string) === "8" || (minor as string) === "7" || (minor as string) === "6" || (minor as string) === "5"));
+  return (keyword as string) === "canon" && (major as string) === "1" && (minor as string) === "0";
 }
 export function taggedUnionDefaultDiscriminator(has_named_variant: boolean): TaggedDiscriminator {
   return has_named_variant ? "disc_tag" : "disc_kind";
