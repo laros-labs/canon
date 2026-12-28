@@ -1,7 +1,6 @@
-import { posix as pathPosix } from 'node:path';
 import type { HygieneCloneMode } from '../../core/config.ts';
 import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
-import { resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
+import { collectBarrelRuleDirs, resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
@@ -326,18 +325,8 @@ export function analyzeTsContractDuplicates(
   const barrelRules =
     ctx.config.boundaries.barrel_rules ??
     (ctx.config.boundaries.barrel !== undefined ? [{ file: ctx.config.boundaries.barrel, folders: [], except: [] }] : []);
-  const barrelRuleDirs: BarrelRuleDirs[] = barrelRules.map(rule => {
-    const dirs = new Set<string>();
-    for (const file of ctx.files) {
-      const np = toPosixPath(file.path);
-      const dir = pathPosix.dirname(np);
-      if (dir === '.' || dir === '' || pathPosix.basename(np) !== rule.file) continue;
-      if (rule.folders.length === 0 || rule.folders.some(p => matchesOwnedPathPattern(dir, p) || matchesOwnedPathPattern(`${dir}/`, p))) {
-        dirs.add(dir);
-      }
-    }
-    return { rule, dirs };
-  });
+  const filePaths = ctx.files.map(f => f.path);
+  const barrelRuleDirs: BarrelRuleDirs[] = barrelRules.map(rule => ({ rule, dirs: collectBarrelRuleDirs(filePaths, rule) }));
   const contractTypeNames = new Set<string>();
   for (const c of index.contracts) {
     for (const em of c.emissions) {

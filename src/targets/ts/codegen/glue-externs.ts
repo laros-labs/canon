@@ -6,37 +6,22 @@
  * with recursive `Bytes` defensive copying (`G02`) and zero host provider imports.
  */
 
+import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
 import {
+  buildExternEnumMemberResolver,
   buildTsDecimalAndSetHelpers,
   collectExternReferencedNamedTypes,
+  planExternNamedTypeImports,
+  resolveExternTsCodecTable,
   type CollectedNamedTypes,
 } from '../../../core/glue/extern-types.ts';
 import type { SemType } from '../../../core/types.ts';
 
-const TS_TYPE_TABLE: ExternTypeTable = {
-  bool: 'boolean',
-  int: 'bigint',
-  decimal: 'string',
-  string: 'string',
-  bytes: 'Uint8Array',
-  unit: 'void',
-  fallback: 'unknown',
-  option: inner => `(${inner} | null)`,
-  list: inner => `readonly (${inner})[]`,
-  set: inner => `readonly (${inner})[]`,
-  result: (ok, err) => `{ readonly ok: true; readonly value: ${ok} } | { readonly ok: false; readonly error: ${err} }`,
-  map: (k, v) => `ReadonlyMap<${k}, ${v}>`,
-  tuple: elems => `readonly [${elems.join(', ')}]`,
-  record: (name, fields) => name ?? `{ ${fields.map(f => `readonly ${f.name}: ${f.type}`).join('; ')} }`,
-  union: name => name,
-  enum: name => name,
-};
-
-const tsTypeFor = (t: SemType): string => formatExternTargetType(t, TS_TYPE_TABLE);
+const DEFAULT_TS_TYPE_TABLE: ExternTypeTable = resolveExternTsCodecTable();
 
 function toPascal(snake: string): string {
   return snake
@@ -52,7 +37,8 @@ function toCamel(snake: string): string {
 }
 
 /** Emits standalone TypeScript declarations for a collected set of named types. */
-export function emitTsNamedTypeDefs(named: CollectedNamedTypes): readonly string[] {
+export function emitTsNamedTypeDefs(named: CollectedNamedTypes, typeTable: ExternTypeTable = DEFAULT_TS_TYPE_TABLE): readonly string[] {
+  const fmt = (t: SemType): string => formatExternTargetType(t, typeTable);
   const out: string[] = [];
   for (const e of named.enums) {
     const members = e.members.map(m => JSON.stringify(m)).join(' | ');
@@ -64,7 +50,7 @@ export function emitTsNamedTypeDefs(named: CollectedNamedTypes): readonly string
   }
   for (const r of named.records) {
     if (r.name === undefined) continue;
-    const fields = [...r.fields.entries()].map(([k, ft]) => `  readonly ${k}: ${tsTypeFor(ft)};`);
+    const fields = [...r.fields.entries()].map(([k, ft]) => `  readonly ${k}: ${fmt(ft)};`);
     out.push(`export interface ${r.name} {`, ...fields, '}');
   }
   for (const u of named.unions) {
@@ -72,13 +58,13 @@ export function emitTsNamedTypeDefs(named: CollectedNamedTypes): readonly string
     for (const [vName, args] of u.variants.entries()) {
       const namedF = u.namedVariants?.get(vName);
       if (namedF !== undefined && namedF.length > 0) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; ${namedF.map(f => `readonly ${f.name}: ${tsTypeFor(f.type)}`).join('; ')} }`);
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; ${namedF.map(f => `readonly ${f.name}: ${fmt(f.type)}`).join('; ')} }`);
       } else if (args.length === 0) {
         parts.push(`{ readonly tag: ${JSON.stringify(vName)} }`);
       } else if (args.length === 1) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly value: ${tsTypeFor(args[0]!)} }`);
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly value: ${fmt(args[0]!)} }`);
       } else {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly values: readonly [${args.map(tsTypeFor).join(', ')}] }`);
+        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly values: readonly [${args.map(fmt).join(', ')}] }`);
       }
     }
     out.push(`export type ${u.name} = ${parts.join(' | ') || 'never'};`);
@@ -87,13 +73,28 @@ export function emitTsNamedTypeDefs(named: CollectedNamedTypes): readonly string
   return out;
 }
 
-function emitTsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
+function emitTsNamedTypes(
+  plans: readonly ContractSpecPlan[],
+  rules: readonly ExternDependentRule[],
+  typeTable: ExternTypeTable,
+  area?: AreaEnv,
+  importTypesFrom?: string,
+): readonly string[] {
   const extraTypes: SemType[] = [];
   for (const r of rules) {
     for (const p of r.params) extraTypes.push(p.type);
     extraTypes.push(r.returnType);
   }
-  return emitTsNamedTypeDefs(collectExternReferencedNamedTypes(plans, extraTypes));
+  const collected = collectExternReferencedNamedTypes(plans, extraTypes);
+  const { importedNames, standalone } = planExternNamedTypeImports(collected, area, importTypesFrom);
+  const out: string[] = [];
+  if (importedNames.length > 0 && importTypesFrom !== undefined) {
+    out.push(`import type { ${importedNames.join(', ')} } from ${JSON.stringify(importTypesFrom)};`);
+    out.push(`export type { ${importedNames.join(', ')} };`);
+    out.push('');
+  }
+  out.push(...emitTsNamedTypeDefs(standalone, typeTable));
+  return out;
 }
 
 export const TS_DEEP_COPY_BYTES_LINES: readonly string[] = [
@@ -147,16 +148,41 @@ export function emitTsExternsModule(
   areaName: string,
   plans: readonly ContractSpecPlan[],
   externRules: readonly ExternDependentRule[] = [],
-  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
+  options?: {
+    readonly area?: AreaEnv;
+    readonly program?: ProgramEnv;
+    readonly codec?: CodecOptions;
+    readonly importTypesFrom?: string;
+    readonly enumStripPrefix?: boolean;
+    readonly enumPrefixes?: Readonly<Record<string, string>>;
+  },
 ): string {
   const iface = `${toPascal(areaName)}Externs`;
-  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'ts', options) }));
+  const typeTable = resolveExternTsCodecTable(options?.codec);
+  const tsTypeFor = (t: SemType): string => formatExternTargetType(t, typeTable);
+  const intMode: 'bigint' | 'number' = options?.codec?.int === 'number' ? 'number' : 'bigint';
+  const optionMode: 'null' | 'undefined' = options?.codec?.option === 'undefined' ? 'undefined' : 'null';
+  const resolveEnumMember = buildExternEnumMemberResolver(options?.area, {
+    ...(options?.enumStripPrefix !== undefined ? { enumStripPrefix: options.enumStripPrefix } : {}),
+    ...(options?.enumPrefixes !== undefined ? { enumPrefixes: options.enumPrefixes } : {}),
+  });
+  const guardOpts = {
+    ...options,
+    resultErrKey: 'value' as const,
+    intMode,
+    optionMode,
+    ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
+  };
+  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'ts', guardOpts) }));
   const ruleLines = emitExternAwareRuleLines({
     areaName,
     rules: externRules,
     plans,
     dialect: 'ts',
-    typeTable: TS_TYPE_TABLE,
+    typeTable,
+    resultErrKey: 'value',
+    intMode,
+    optionMode,
     ...(options?.area !== undefined ? { area: options.area } : {}),
     ...(options?.program !== undefined ? { program: options.program } : {}),
   });
@@ -189,7 +215,7 @@ export function emitTsExternsModule(
     lines.push(...buildTsDecimalAndSetHelpers());
   }
   lines.push('');
-  lines.push(...emitTsNamedTypes(plans, externRules));
+  lines.push(...emitTsNamedTypes(plans, externRules, typeTable, options?.area, options?.importTypesFrom));
   for (const h of helpers.values()) {
     const ps = h.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
     lines.push(`function ${h.fnName}(${ps}): ${tsTypeFor(h.returnType)} { return ${h.bodyExpr}; }`);

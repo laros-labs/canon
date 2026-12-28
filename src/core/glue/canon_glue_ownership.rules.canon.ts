@@ -115,7 +115,7 @@ function fn_resolve_default_max_glue_branch_depth(v_explicit: bigint | null): bi
 
 
 function fn_resolve_default_max_glue_lines(v_explicit: bigint | null): bigint {
-  return v_explicit ?? 250n;
+  return v_explicit ?? 400n;
 }
 
 

@@ -131,7 +131,7 @@ def main():
   if not barrel_rules and barrel: barrel_rules = [{"file": barrel, "folders": [], "except": []}]
   m_scope = lambda p, pats: any(matches_owned(p, x) or matches_glob(p, x) for x in pats)
   in_nc = lambda fp: bool(nc_rule is not None or no_cycles) and ((not (nc_rule or {}).get("folders")) or m_scope(fp, nc_rule["folders"])) and not m_scope(fp, (nc_rule or {}).get("except", []))
-  barrel_rule_dirs = [(r, {posixpath.dirname(fp) for fp in files if posixpath.basename(fp) == r["file"] and posixpath.dirname(fp) not in ("", ".") and (not r.get("folders") or m_scope(posixpath.dirname(fp), r["folders"]) or m_scope(posixpath.dirname(fp) + "/", r["folders"]))}) for r in barrel_rules]
+  barrel_rule_dirs = [(r, set(r["resolvedDirs"]) if "resolvedDirs" in r else {posixpath.dirname(fp) for fp in files if posixpath.basename(fp) == r["file"] and posixpath.dirname(fp) not in ("", ".") and (not r.get("folders") or m_scope(posixpath.dirname(fp), r["folders"]))}) for r in barrel_rules]
   enum_allow, allow_imps = bounds.get("enumBranchAllow") or [], bounds.get("allowImports") or []
   cycle_adj, diags, seen, ast_cache = {}, [], set(), {}
   def emit(code, fp, ln, cl, eln, ecl, msg, area=None, severity="error"):

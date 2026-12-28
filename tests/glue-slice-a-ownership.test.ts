@@ -254,7 +254,7 @@ store = { allow_packages = ["pg"] }
   test('emits W829 on glue budget/depth excess and honors preset overrides', () => {
     const spec: SourceFileInput = { path: 'specs/g.canon', content: 'canon 1.0\narea g\n  owns glue "src/glue/" implements store\n' };
     const { program } = parseAndCheck([spec]);
-    const bigLines = Array.from({ length: 251 }, (_, i) => `export const v${i} = ${i};`).join('\n');
+    const bigLines = Array.from({ length: 401 }, (_, i) => `export const v${i} = ${i};`).join('\n');
     const deep = [
       'export function deep(a: number) {',
       '  if (a > 0) { if (a > 1) { if (a > 2) { if (a > 3) { if (a > 4) { if (a > 5) { return 1; } } } } } }',
@@ -278,7 +278,7 @@ store = { allow_packages = ["pg"] }
 
     const strictDiags = analyzeTsHygiene({
       program,
-      config: parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\npreset = "strict"\nmax_glue_lines = 300\n'),
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\npreset = "strict"\nmax_glue_lines = 450\n'),
       workspaceRoot: '/tmp/ws-w829',
       files,
     });
@@ -534,7 +534,7 @@ surface = { allow_packages = ["hono"] }
   });
 
   test('#10 hygiene cache key changes when owns_glue moves between equal-length paths', () => {
-    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\nmax_glue_lines = 250\n');
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\nmax_glue_lines = 400\n');
     const { program: p1 } = parseAndCheck([
       { path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/aa/" implements store\n' },
     ]);
@@ -568,8 +568,8 @@ surface = { allow_packages = ["hono"] }
   test('#12 live dogfood helpers run production implementations directly', () => {
     expect(liveCheckOwnershipOverlap(false, true, true, 'src/x/', 'src/x/')).toBe('ownership_reject_e825');
     expect(liveCheckOwnershipOverlap(false, true, false, 'src/x/', 'src/y/')).toBe('ownership_ok');
-    expect(liveCheckGlueBudget(251, 250, 1, 5).emittedW829).toBe(true);
-    expect(liveCheckGlueBudget(200, 250, 5, 5).emittedW829).toBe(false);
+    expect(liveCheckGlueBudget(401, 400, 1, 5).emittedW829).toBe(true);
+    expect(liveCheckGlueBudget(200, 400, 5, 5).emittedW829).toBe(false);
     expect(liveCheckGluePackageImport(['pg/pool'], ['pg'], true, true).verdict).toBe('pkg_import_reject_explicit_ban');
     expect(liveCheckGluePackageImport(['pg'], [], true, false).verdict).toBe('pkg_import_reject_e827');
   });
@@ -1006,12 +1006,40 @@ server = ["shells/server/"]
     ]);
     expect(checkGlueOwnershipDiagnostics(buildGlueOwnershipIndex(dup.program)).some(d => d.code === 'E825')).toBe(true);
 
-    // Cross-area nested owns glue vs owns code still emits E825.
+    // Cross-area strict-child owns glue carved out of parent owns code is allowed,
+    // and matchGlueOwnershipForPath drops the parent code entry so owns(p_code) never admits glue.
     const glueNested = parseAndCheck([
       { path: 'p_code.canon', content: 'canon 1.0\narea p_code\n  owns code "src/core/"\n' },
       { path: 'c_glue.canon', content: 'canon 1.0\narea c_glue\n  owns glue "src/core/store/" implements store\n' },
     ]);
-    expect(glueNested.diagnostics.some(d => d.code === 'E825')).toBe(true);
+    expect(glueNested.diagnostics.filter(d => d.code === 'E825')).toEqual([]);
+    const nestedIdx = buildGlueOwnershipIndex(glueNested.program);
+    const crossGlueMatch = matchGlueOwnershipForPath(nestedIdx, 'src/core/store/pg.ts');
+    expect(crossGlueMatch.isGlue).toBe(true);
+    expect(crossGlueMatch.isCode).toBe(false);
+    expect(crossGlueMatch.codeEntries).toEqual([]);
+    expect(crossGlueMatch.glueEntries.map(e => e.area)).toEqual(['c_glue']);
+    const parentCodeMatch = matchGlueOwnershipForPath(nestedIdx, 'src/core/domain/calc.ts');
+    expect(parentCodeMatch.isGlue).toBe(false);
+    expect(parentCodeMatch.isCode).toBe(true);
+    expect(parentCodeMatch.codeEntries.map(e => e.area)).toEqual(['p_code']);
+
+    // Equal-path code-vs-glue, reversed code-inside-glue, and glue-vs-glue overlaps still emit E825.
+    const eqCodeGlue = parseAndCheck([
+      { path: 'eq_code.canon', content: 'canon 1.0\narea eq_code\n  owns code "src/shared/"\n' },
+      { path: 'eq_glue.canon', content: 'canon 1.0\narea eq_glue\n  owns glue "src/shared/" implements store\n' },
+    ]);
+    expect(eqCodeGlue.diagnostics.some(d => d.code === 'E825')).toBe(true);
+    const revCodeInsideGlue = parseAndCheck([
+      { path: 'rev_glue.canon', content: 'canon 1.0\narea rev_glue\n  owns glue "src/host/" implements store\n' },
+      { path: 'rev_code.canon', content: 'canon 1.0\narea rev_code\n  owns code "src/host/pure/"\n' },
+    ]);
+    expect(revCodeInsideGlue.diagnostics.some(d => d.code === 'E825')).toBe(true);
+    const glueOverlap = parseAndCheck([
+      { path: 'g_a.canon', content: 'canon 1.0\narea g_a\n  owns glue "src/g/" implements store\n' },
+      { path: 'g_b.canon', content: 'canon 1.0\narea g_b\n  owns glue "src/g/sub/" implements externs\n' },
+    ]);
+    expect(glueOverlap.diagnostics.some(d => d.code === 'E825')).toBe(true);
 
     // Same-area strict-child owns glue carved out of parent owns code is allowed,
     // and matchGlueOwnershipForPath drops the parent code entry (so owns(metior) never admits glue).

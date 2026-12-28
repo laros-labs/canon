@@ -1,6 +1,7 @@
 import { posix as pathPosix } from 'node:path';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName } from '../../core/config-codec.ts';
+import { matchesBarrelDirPattern } from '../../core/config-boundaries-ergonomics.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
@@ -405,7 +406,7 @@ export function checkRustBarrels(
         const fromDir = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
         if (targetDir === fromDir) continue;
         for (const r of rules) {
-          if (r.folders.length > 0 && !matchesAnyFolder(target, r.folders)) continue;
+          if (r.folders.length > 0 && !r.folders.some(p => matchesBarrelDirPattern(targetDir, p))) continue;
           if (r.except.length > 0 && matchesAnyFolder(file.path, r.except)) continue;
           const fileName = target.includes('/') ? target.slice(target.lastIndexOf('/') + 1) : target;
           const viaRoot = fileName === r.file || fileName === 'mod.rs' || fileName === 'lib.rs';

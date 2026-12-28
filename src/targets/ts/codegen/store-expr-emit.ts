@@ -299,7 +299,7 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
           const rawCall = `${target}(${convertedArgs.join(', ')})`;
           if (uRet.kind === 'decimal') return `parseCanonDecimalLiteral(${rawCall})`;
           if (uRet.kind === 'result') {
-            return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.error })(${rawCall})`;
+            return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.value })(${rawCall})`;
           }
           if (uRet.kind === 'option') {
             return `((_o) => _o === null ? { tag: "none" as const } : { tag: "some" as const, value: _o })(${rawCall})`;

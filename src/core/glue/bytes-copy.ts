@@ -9,30 +9,30 @@ import { typeContainsBytes } from './contracts.ts';
 import type { SemType } from '../types.ts';
 
 /** Generates a deep immutable-snapshot expression for `valueExpr` in TypeScript. */
-export function tsDeepCopyBytesExpr(t: SemType, valueExpr: string): string {
+export function tsDeepCopyBytesExpr(t: SemType, valueExpr: string, resultErrKey: 'value' | 'error' = 'error'): string {
   if (!typeContainsBytes(t)) return valueExpr;
   switch (t.kind) {
     case 'bytes':
       return `new Uint8Array(${valueExpr})`;
     case 'option':
-      return `(${valueExpr} === null ? null : ${tsDeepCopyBytesExpr(t.elem, valueExpr)})`;
+      return `(${valueExpr} === null || ${valueExpr} === undefined ? ${valueExpr} : ${tsDeepCopyBytesExpr(t.elem, valueExpr, resultErrKey)})`;
     case 'list':
     case 'set':
-      return `(${valueExpr}).map((_b) => ${tsDeepCopyBytesExpr(t.elem, '_b')})`;
+      return `(${valueExpr}).map((_b) => ${tsDeepCopyBytesExpr(t.elem, '_b', resultErrKey)})`;
     case 'map':
-      return `new Map([...(${valueExpr}).entries()].map(([_k, _v]) => [${tsDeepCopyBytesExpr(t.key, '_k')}, ${tsDeepCopyBytesExpr(t.value, '_v')}]))`;
+      return `new Map([...(${valueExpr}).entries()].map(([_k, _v]) => [${tsDeepCopyBytesExpr(t.key, '_k', resultErrKey)}, ${tsDeepCopyBytesExpr(t.value, '_v', resultErrKey)}]))`;
     case 'tuple':
-      return `[${t.elems.map((el, i) => tsDeepCopyBytesExpr(el, `(${valueExpr})[${i}]`)).join(', ')}] as const`;
+      return `[${t.elems.map((el, i) => tsDeepCopyBytesExpr(el, `(${valueExpr})[${i}]`, resultErrKey)).join(', ')}] as const`;
     case 'result':
-      return `((_r) => (_r.ok ? { ok: true as const, value: ${tsDeepCopyBytesExpr(t.ok, '_r.value')} } : { ok: false as const, error: ${tsDeepCopyBytesExpr(t.err, '_r.error')} }))(${valueExpr})`;
+      return `((_r) => (_r.ok ? { ok: true as const, value: ${tsDeepCopyBytesExpr(t.ok, '_r.value', resultErrKey)} } : { ok: false as const, ${resultErrKey}: ${tsDeepCopyBytesExpr(t.err, `_r.${resultErrKey}`, resultErrKey)} }))(${valueExpr})`;
     case 'record': {
       const entries = [...t.fields.entries()].map(
-        ([k, ft]) => `${JSON.stringify(k)}: ${tsDeepCopyBytesExpr(ft, `(${valueExpr})[${JSON.stringify(k)}]`)}`,
+        ([k, ft]) => `${JSON.stringify(k)}: ${tsDeepCopyBytesExpr(ft, `(${valueExpr})[${JSON.stringify(k)}]`, resultErrKey)}`,
       );
       return `{ ${entries.join(', ')} }`;
     }
     case 'refined_alias':
-      return tsDeepCopyBytesExpr(t.base, valueExpr);
+      return tsDeepCopyBytesExpr(t.base, valueExpr, resultErrKey);
     case 'union': {
       // Tagged/named union variants fall back to deep recursive clone over variant payloads & named fields.
       const arms: string[] = [];
@@ -44,7 +44,7 @@ export function tsDeepCopyBytesExpr(t: SemType, valueExpr: string): string {
         for (const [vName, fields] of t.namedVariants.entries()) {
           if (!fields.some(f => typeContainsBytes(f.type))) continue;
           const copied = fields
-            .map(f => `${JSON.stringify(f.name)}: ${tsDeepCopyBytesExpr(f.type, `_u[${JSON.stringify(f.name)}]`)}`)
+            .map(f => `${JSON.stringify(f.name)}: ${tsDeepCopyBytesExpr(f.type, `_u[${JSON.stringify(f.name)}]`, resultErrKey)}`)
             .join(', ');
           arms.push(`(_u.tag === ${JSON.stringify(vName)} || _u.kind === ${JSON.stringify(vName)}) ? { ..._u, ${copied} }`);
         }

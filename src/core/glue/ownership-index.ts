@@ -307,8 +307,8 @@ function isStrictPrefixCarveOut(a: GlueOwnershipEntry, b: GlueOwnershipEntry): b
   if (!a.isGlue && !b.isGlue) {
     return a.segments.length !== b.segments.length;
   }
-  // Same-area strict-child owns glue carved out of parent owns code (e.g. packages/metior/src/decimal/ inside packages/metior/src/).
-  if (a.area === b.area && a.isGlue !== b.isGlue) {
+  // Strict-child owns glue carved out of any parent owns code / [code_areas] (same-area or cross-area).
+  if (a.isGlue !== b.isGlue) {
     const glueEntry = a.isGlue ? a : b;
     const codeEntry = a.isGlue ? b : a;
     return glueEntry.segments.length > codeEntry.segments.length;
@@ -421,7 +421,7 @@ export function matchGlueOwnershipForPath(index: GlueOwnershipIndex, filePath: s
   }
 
   if (glueEntries.length > 0 && resolvedCodeEntries.length > 0) {
-    // Drop same-area parent code entries when a strict-child owns glue entry claims this path,
+    // Drop parent code entries (same-area or cross-area) when a strict-child owns glue entry claims this path,
     // preserving the invariant that owns(area) never admits carved-out glue files.
     resolvedCodeEntries = resolvedCodeEntries.filter(ce => !glueEntries.some(ge => isStrictPrefixCarveOut(ce, ge)));
   }

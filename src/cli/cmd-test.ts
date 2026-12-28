@@ -51,6 +51,7 @@ import {
   type PortOpRunReport,
 } from './port-runner.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
+import { writeLiveExternProfiles } from './extern-profiles.ts';
 
 export interface CanonTestAreaRunnerHooks {
   readonly runAreaLaws?: (ctx: AreaRunnerContext) => Promise<SuiteRunSummary>;
@@ -572,10 +573,18 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     }
   }
 
-  const exitVariant = testExitCode(
-    true,
-    crashes.length > 0,
-    allDiags.some(d => d.severity === 'error'),
-  );
+  const hasErrors = allDiags.some(d => d.severity === 'error');
+  if (crashes.length === 0 && !hasErrors && !simulatedWitnessReplay && replayMode !== 'replay_recorded_response') {
+    writeLiveExternProfiles({
+      outGenDir,
+      program: checkRes.program,
+      activeAreas: localActiveAreaNames,
+      targetId: activeTargets[0] ?? 'typescript',
+      specVersion: cfgRes.config.project.spec_version ?? '1.0',
+      ...(cfgRes.config.codec !== undefined ? { codecTag: JSON.stringify(cfgRes.config.codec) } : {}),
+      ...(process.env.CANON_EXTERN_PROVIDER_ID !== undefined ? { explicitProviderId: process.env.CANON_EXTERN_PROVIDER_ID } : {}),
+    });
+  }
+  const exitVariant = testExitCode(true, crashes.length > 0, hasErrors);
   return exitVariant === 'test_crash_3' ? 3 : exitVariant === 'test_failure_1' ? 1 : exitVariant === 'test_usage_2' ? 2 : 0;
 }

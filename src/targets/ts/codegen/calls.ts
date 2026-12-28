@@ -17,7 +17,7 @@ function convertResultFromExternTs(code: string, semType: SemType): string {
   const u = unwrapType(semType);
   if (u.kind === 'decimal') return `parseCanonDecimalLiteral(${code})`;
   if (u.kind === 'result') {
-    return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.error })(${code})`;
+    return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.value })(${code})`;
   }
   if (u.kind === 'option') {
     return `((_o) => _o === null ? { tag: "none" as const } : { tag: "some" as const, value: _o })(${code})`;

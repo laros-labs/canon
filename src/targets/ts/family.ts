@@ -10,6 +10,7 @@
 
 import type { TargetFeature } from '../../core/canon_core.types.canon.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
+import { DEFAULT_TS_APP_FILE_SUFFIX } from '../../core/config-codegen.ts';
 import { normalizeFamilyAreaFeatures } from '../../core/config-codegen-family.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
@@ -247,9 +248,25 @@ function emitTsFamilyFeatures(
         };
         emitCompanion('.externs.canon.ts', area => {
           const plans = [...ensureAreaExternPlans(area, program).values()];
-          return plans.length === 0
-            ? null
-            : emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+          if (plans.length === 0) return null;
+          const dir = resolveAreaDir(
+            area.areaName,
+            typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir,
+            rawCodegen?.areas,
+          );
+          const appSuffix = typeof appCodegen.file_suffix === 'string' ? appCodegen.file_suffix : DEFAULT_TS_APP_FILE_SUFFIX;
+          const typesFile = `${area.areaName}.types${appSuffix}`;
+          const typesPath = dir.length > 0 ? `${dir}/${typesFile}` : typesFile;
+          return emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), {
+            area,
+            program,
+            ...(codec !== undefined ? { codec } : {}),
+            ...(emittedPaths.has(typesPath) ? { importTypesFrom: `./${typesFile}` } : {}),
+            ...(appCodegen.enum_strip_prefix === true ? { enumStripPrefix: true } : {}),
+            ...(typeof appCodegen.enum_prefixes === 'object' && appCodegen.enum_prefixes !== null
+              ? { enumPrefixes: appCodegen.enum_prefixes as Readonly<Record<string, string>> }
+              : {}),
+          });
         });
         break;
       }
@@ -285,9 +302,21 @@ function emitTsFamilyFeatures(
           if (emittedPaths.has(extPath)) continue;
           const plans = [...ensureAreaExternPlans(area, program).values()];
           if (plans.length === 0) continue;
+          const appSuffix = typeof rawCodegen?.file_suffix === 'string' ? rawCodegen.file_suffix : DEFAULT_TS_APP_FILE_SUFFIX;
+          const typesFile = `${area.areaName}.types${appSuffix}`;
+          const typesPath = dir.length > 0 ? `${dir}/${typesFile}` : typesFile;
           pushUnique({
             path: extPath,
-            content: emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
+            content: emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), {
+              area,
+              program,
+              ...(codec !== undefined ? { codec } : {}),
+              ...(emittedPaths.has(typesPath) ? { importTypesFrom: `./${typesFile}` } : {}),
+              ...(rawCodegen?.enum_strip_prefix === true ? { enumStripPrefix: true } : {}),
+              ...(typeof rawCodegen?.enum_prefixes === 'object' && rawCodegen.enum_prefixes !== null
+                ? { enumPrefixes: rawCodegen.enum_prefixes as Readonly<Record<string, string>> }
+                : {}),
+            }),
           });
         }
         break;

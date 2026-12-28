@@ -11,7 +11,7 @@
 
 import type { Decl, PortDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { buildContractSpecPlan, isResultSemType, type DependencyPath } from '../glue/contracts.ts';
 import { resolveIdempotencyKeyPlan } from '../glue/port-codegen-plan.ts';
 import {
@@ -137,6 +137,7 @@ export function buildAreaPortPlans(area: AreaEnv, program: ProgramEnv, diags: Di
   const plans = new Map<string, PortPlan>();
   for (const decl of area.spec.decls) {
     if (decl.kind !== 'PortDecl') continue;
+    const declFile = fileForSpan(area, decl.span);
     const ops: PortOpPlan[] = decl.ops.map(op => {
       const params = op.params.map(p => ({ name: p.name.name, type: resolveTypeExpr(area, program, p.type, diags), span: p.span }));
       const returnType = resolveTypeExpr(area, program, op.returnType, diags);
@@ -147,7 +148,7 @@ export function buildAreaPortPlans(area: AreaEnv, program: ProgramEnv, diags: Di
         params,
         returnType,
         contracts: op.contracts,
-        file: area.file,
+        file: declFile,
         span: op.span,
       });
       return {
@@ -165,7 +166,7 @@ export function buildAreaPortPlans(area: AreaEnv, program: ProgramEnv, diags: Di
       name: decl.name.name,
       qualifiedName: `${area.areaName}::${decl.name.name}`,
       isPub: decl.isPub === true,
-      file: area.file,
+      file: declFile,
       span: decl.span,
       ops,
     });
@@ -288,7 +289,7 @@ export function checkAreaPorts(area: AreaEnv, program: ProgramEnv, diags: Diagno
         addDiag(
           diags,
           'E822',
-          area.file,
+          fileForSpan(area, decl.span),
           decl.span,
           `Port capability "${blocked.terminal}" is forbidden in ${ctx} "${nm}" (path: ${trail}).`,
           { area: area.areaName },

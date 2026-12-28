@@ -8,9 +8,11 @@
  */
 
 import type { Expr } from '../ast.ts';
+import { resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
+import { computeStrippedEnumVariants } from '../config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
-import type { ContractSpecPlan } from './contracts.ts';
+import type { ContractSpecPlan, ExternTypeTable } from './contracts.ts';
 
 export interface CollectedNamedTypes {
   readonly enums: readonly Extract<SemType, { kind: 'enum' }>[];
@@ -307,7 +309,7 @@ export function buildTsDecimalAndSetHelpers(): readonly string[] {
     '    if (sh.k === "list") return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => _canonEqTyped(v, b[i], sh.e));',
     '    if (sh.k === "tup") { const es = sh.es as unknown[]; return Array.isArray(a) && Array.isArray(b) && a.length === b.length && es.every((e, i) => _canonEqTyped(a[i], b[i], e)); }',
     '    if (sh.k === "rec") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const fs = sh.fs as Record<string, unknown>; const ks = Object.keys(fs); return ks.every(k => _canonEqTyped((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], fs[k])); }',
-    '    if (sh.k === "res") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const ra = a as { ok: boolean; value?: unknown; error?: unknown }; const rb = b as { ok: boolean; value?: unknown; error?: unknown }; return ra.ok === rb.ok && (ra.ok ? _canonEqTyped(ra.value, rb.value, sh.ok) : _canonEqTyped(ra.error, rb.error, sh.err)); }',
+    '    if (sh.k === "res") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const ra = a as { ok: boolean; value?: unknown; error?: unknown }; const rb = b as { ok: boolean; value?: unknown; error?: unknown }; if (ra.ok !== rb.ok) return false; if (ra.ok) return _canonEqTyped(ra.value, rb.value, sh.ok); const ea = "value" in ra ? ra.value : ra.error; const eb = "value" in rb ? rb.value : rb.error; return _canonEqTyped(ea, eb, sh.err); }',
     '    if (sh.k === "map") { if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false; const be = [...b.entries()]; return [...a.entries()].every(([ka, va]) => be.some(([kb, vb]) => _canonEqTyped(ka, kb, sh.ek) && _canonEqTyped(va, vb, sh.ev))); }',
     '  }',
     '  return _canonEq(a, b);',
@@ -379,4 +381,105 @@ export function buildRsDecimalHelpers(): readonly string[] {
     '#[allow(dead_code)]',
     'fn _canon_dec_div(a: &str, b: &str) -> String { let (am, as_) = _canon_dec_parse(a); let (bm, bs) = _canon_dec_parse(b); let s = as_.max(bs).max(6); _canon_dec_fmt((am * 10i128.pow(bs + s)) / bm, s) }',
   ];
+}
+
+/**
+ * Resolves the canonical TypeScript `ExternTypeTable` for `extern fn` contracts honoring
+ * `[codec] int` (`"bigint"` default, `"number"` opt-in), `[codec] option` (`"null"` default,
+ * `"undefined"` opt-in), and `CanonResult<T, E>` (`.value` on both `ok: true` and `ok: false`).
+ */
+export function resolveExternTsCodecTable(codec?: CodecOptions): ExternTypeTable {
+  const intType = codec?.int === 'number' ? 'number' : 'bigint';
+  const optType = codec?.option === 'undefined' ? (inner: string) => `(${inner} | undefined)` : (inner: string) => `(${inner} | null)`;
+  return {
+    bool: 'boolean',
+    int: intType,
+    decimal: 'string',
+    string: 'string',
+    bytes: 'Uint8Array',
+    unit: 'void',
+    fallback: 'unknown',
+    option: optType,
+    list: inner => `readonly (${inner})[]`,
+    set: inner => `readonly (${inner})[]`,
+    result: (ok, err) => `{ readonly ok: true; readonly value: ${ok} } | { readonly ok: false; readonly value: ${err} }`,
+    map: (k, v) => `ReadonlyMap<${k}, ${v}>`,
+    tuple: elems => `readonly [${elems.join(', ')}]`,
+    record: (name, fields) => name ?? `{ ${fields.map(f => `readonly ${f.name}: ${f.type}`).join('; ')} }`,
+    union: name => name,
+    enum: name => name,
+  };
+}
+
+/**
+ * Partitions collected named types into names to import & re-export from `importTypesFrom`
+ * (e.g. `./<area>.types.canon.ts`, inheriting `enum_strip_prefix`, `enum_variants`, `field_case`,
+ * and preventing `W525`) versus types that must still be emitted standalone.
+ */
+export function planExternNamedTypeImports(
+  named: CollectedNamedTypes,
+  area?: AreaEnv,
+  importTypesFrom?: string,
+): { readonly importedNames: readonly string[]; readonly standalone: CollectedNamedTypes } {
+  if (importTypesFrom === undefined) {
+    return { importedNames: [], standalone: named };
+  }
+  const shouldImport = (name: string): boolean => area === undefined || area.types.has(name);
+  const importedSet = new Set<string>();
+  const enums: Extract<SemType, { kind: 'enum' }>[] = [];
+  const subsets: Extract<SemType, { kind: 'subset' }>[] = [];
+  const records: Extract<SemType, { kind: 'record' }>[] = [];
+  const unions: Extract<SemType, { kind: 'union' }>[] = [];
+  for (const e of named.enums) {
+    if (shouldImport(e.name)) importedSet.add(e.name);
+    else enums.push(e);
+  }
+  for (const s of named.subsets) {
+    if (shouldImport(s.name)) importedSet.add(s.name);
+    else subsets.push(s);
+  }
+  for (const r of named.records) {
+    if (r.name !== undefined && shouldImport(r.name)) importedSet.add(r.name);
+    else records.push(r);
+  }
+  for (const u of named.unions) {
+    if (shouldImport(u.name)) importedSet.add(u.name);
+    else unions.push(u);
+  }
+  return { importedNames: [...importedSet], standalone: { enums, subsets, records, unions } };
+}
+
+/**
+ * Resolves a canonical enum member identifier (e.g. `err_bad_input`) to its wire literal
+ * (e.g. `bad_input` under `enum_strip_prefix = true` or explicit `enum_variants`), reusing
+ * Core's `computeStrippedEnumVariants` and `resolveWireMemberName`.
+ */
+export function buildExternEnumMemberResolver(
+  area: AreaEnv | undefined,
+  opts?: { readonly enumStripPrefix?: boolean; readonly enumPrefixes?: Readonly<Record<string, string>> },
+): ((enumName: string, member: string) => string) | undefined {
+  if (area === undefined) return undefined;
+  const cache = new Map<string, Readonly<Record<string, string>>>();
+  return (enumName, member) => {
+    let variants = cache.get(enumName);
+    if (variants === undefined) {
+      const te = area.types.get(enumName);
+      const u = te?.semType;
+      const qual = `${area.areaName}::${enumName}`;
+      const explicitPrefix =
+        opts?.enumPrefixes !== undefined
+          ? Object.hasOwn(opts.enumPrefixes, qual)
+            ? opts.enumPrefixes[qual]
+            : Object.hasOwn(opts.enumPrefixes, enumName)
+              ? opts.enumPrefixes[enumName]
+              : undefined
+          : undefined;
+      variants =
+        u?.kind === 'enum' && u.intValues === undefined
+          ? computeStrippedEnumVariants(u.members, explicitPrefix, opts?.enumStripPrefix === true)
+          : {};
+      cache.set(enumName, variants);
+    }
+    return resolveWireMemberName(member, Object.keys(variants).length > 0 ? { enum_variants: variants } : undefined);
+  };
 }
