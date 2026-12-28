@@ -71,9 +71,11 @@ async def _run_op(mod, port_spec, op):
     for i, ca in enumerate(valids):
         if _key(ca) != _key(chosen_args): alt_idx = i; break
     chosen_args2 = valids[alt_idx] if valids else chosen_args
-    if not valid_found: notes.append("Could not synthesize a contract-satisfying ok payload without a live handler.")
-
     guard_ok, tx_ok = True, True
+    if not valid_found:
+        guard_ok = False
+        failures.append({"code": "E506", "msg": f"Incomplete port verification on {op['portName']}.{op_name}: could not synthesize a contract-satisfying ok payload without a live handler."})
+        notes.append("Could not synthesize a contract-satisfying ok payload without a live handler.")
     if valid_found and op["isResult"]:
         async def _bad(*_a): return {"ok": "bad"}
         bad_code = None
@@ -136,23 +138,34 @@ async def _run_op(mod, port_spec, op):
         f5 = fake_cls(_make_stub(port_spec, op_name, _ok_h), ["fake_step_duplicate_delivery"])
         await getattr(f5, op_name)(*chosen_args)
         dup_ok = f5.deliveries == 2 and f5.commits == 1 and f5.provider_invocations == 1
+        dup_fail_pushed = False
         if dup_ok and op["isIdempotent"] and op["idempotencyKeyMode"] != "none":
-            mut, alt, did_mut = copy.deepcopy(chosen_args), copy.deepcopy(chosen_args2), False
-            if op["idempotencyKeyMode"] == "param" and op["idempotencyKeyParam"] in op["paramNames"]:
-                ki = op["paramNames"].index(op["idempotencyKeyParam"])
-                for i in range(min(len(mut), len(alt))):
-                    if i != ki: mut[i] = alt[i]; did_mut = True; break
-            elif op["idempotencyKeyMode"] == "record_field" and op["idempotencyKeyParam"] in op["paramNames"]:
-                pi = op["paramNames"].index(op["idempotencyKeyParam"])
-                if isinstance(mut[pi], dict) and isinstance(alt[pi], dict):
-                    for k in list(mut[pi].keys()):
-                        if k != op["idempotencyKeyField"] and k in alt[pi]: mut[pi][k] = alt[pi][k]; did_mut = True; break
-            if did_mut:
+            mut = copy.deepcopy(chosen_args)
+            base_key = _key(mut)
+            did_mut = False
+            for ci, alt_raw in enumerate(valids):
+                if ci == chosen_idx or did_mut: continue
+                alt = copy.deepcopy(alt_raw)
+                if op["idempotencyKeyMode"] == "param" and op["idempotencyKeyParam"] in op["paramNames"]:
+                    ki = op["paramNames"].index(op["idempotencyKeyParam"])
+                    for i in range(min(len(mut), len(alt))):
+                        if i != ki and _key(alt[i]) != _key(mut[i]): mut[i] = alt[i]; did_mut = True; break
+                elif op["idempotencyKeyMode"] == "record_field" and op["idempotencyKeyParam"] in op["paramNames"]:
+                    pi = op["paramNames"].index(op["idempotencyKeyParam"])
+                    if isinstance(mut[pi], dict) and isinstance(alt[pi], dict):
+                        for k in list(mut[pi].keys()):
+                            if k != op["idempotencyKeyField"] and k in alt[pi] and _key(alt[pi][k]) != _key(mut[pi][k]): mut[pi][k] = alt[pi][k]; did_mut = True; break
+            if did_mut and _key(mut) != base_key:
                 cc = None
                 try: await getattr(f5, op_name)(*mut)
                 except Exception as e: cc = getattr(e, "code", None)
-                if cc != "IDEM_CONFLICT": dup_ok = False; failures.append({"code": "E506", "msg": f"Expected IDEM_CONFLICT on {op['portName']}.{op_name} (got {cc})."})
+                if cc != "IDEM_CONFLICT":
+                    dup_ok = False; dup_fail_pushed = True
+                    failures.append({"code": "E506", "msg": f"Expected IDEM_CONFLICT on {op['portName']}.{op_name} (got {cc})."})
+            else:
+                notes.append("conflict check untested (no distinct payload sample)")
         if dup_ok: schedules_passed.append("duplicate_delivery")
+        elif not dup_fail_pushed: failures.append({"code": "E506", "msg": f"Fake schedule duplicate_delivery failed on {op['portName']}.{op_name}."})
 
         f6 = fake_cls(_make_stub(port_spec, op_name, _ok_h), ["fake_step_reordered_completion", "fake_step_ok"])
         order = []

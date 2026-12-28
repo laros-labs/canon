@@ -447,4 +447,145 @@ pub port Payment because "External payment gateway capability." ["PT-01"] {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('audit regressions: !validFound fails E506, constant payload skips conflict honestly, Rust Map<T, String> adds Ord', () => {
+    // Finding #4: Rust generic Map<T, String> gets Clone + Ord and compiles cleanly with rustc --edition 2024.
+    const mapSpec = `
+canon 1.0
+
+area map_ext
+  owns glue "src/ext/" implements externs
+
+pub extern fn pick<T>(items: Map<T, String>) -> Map<T, String>
+  because "Polymorphic map key helper." ["GM-01"]
+`;
+    const mapProg = checkSpec(mapSpec, 'map_ext.canon');
+    const mapArea = mapProg.areas.get('map_ext')!;
+    const mapPlans = [...ensureAreaExternPlans(mapArea, mapProg).values()];
+    const mapRs = emitRustExternsModule('map_ext', mapPlans, [], { area: mapArea, program: mapProg });
+    expect(mapRs).toContain(
+      'fn pick<T: Clone + Ord>(&self, items: std::collections::BTreeMap<T, String>) -> std::collections::BTreeMap<T, String>;',
+    );
+    expect(mapRs).toContain(
+      'pub fn pick<T: Clone + Ord>(&self, items: std::collections::BTreeMap<T, String>) -> Result<std::collections::BTreeMap<T, String>, CanonExternContractError>',
+    );
+    const rustc = spawnSync('rustc', ['--version'], { encoding: 'utf8' });
+    if (rustc.status === 0) {
+      const rtmp = mkdtempSync(join(tmpdir(), 'canon-map-rs-'));
+      try {
+        const rsPath = join(rtmp, 'lib.rs');
+        writeFileSync(rsPath, mapRs, 'utf8');
+        const c = spawnSync('rustc', ['--edition', '2024', '--crate-type', 'lib', rsPath, '-o', join(rtmp, 'libmap.rlib')], {
+          encoding: 'utf8',
+        });
+        expect(c.stderr).toBe('');
+        expect(c.status).toBe(0);
+      } finally {
+        rmSync(rtmp, { recursive: true, force: true });
+      }
+    }
+
+    // Finding #1: Unsynthesizable ok payload (!validFound) MUST fail E506 (never report ok: true with empty schedules).
+    const unsynthTmp = mkdtempSync(join(tmpdir(), 'canon-port-unsynth-'));
+    try {
+      mkdirSync(join(unsynthTmp, 'specs'), { recursive: true });
+      mkdirSync(join(unsynthTmp, 'src'), { recursive: true });
+      writeFileSync(
+        join(unsynthTmp, 'src', 'provider.ts'),
+        `import type { StrictPort } from '../gen/strict.ports.canon.ts';\nexport const p: StrictPort = { async ping(_k: string, _a: bigint) { return { ok: true as const, value: "exact-token" }; } };\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(unsynthTmp, 'canon.toml'),
+        `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntargets = ["ts", "python"]\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(unsynthTmp, 'specs', 'strict.canon'),
+        `canon 1.0
+
+area strict
+  owns glue "src/" implements port(Strict)
+
+pub enum Err = failed
+
+pub port Strict because "Requires exact ok payload." ["ST-01"] {
+  @idempotent
+  op ping(idempotency_key: String(len: 1..16), amount: Int(range: 1..1)) -> Result<String, Err>
+    requires amount > 100
+    because "Precondition cannot be satisfied by generic sample inputs." ["ST-02"]
+}
+`,
+        'utf8',
+      );
+      const tsFail = runCli(unsynthTmp, ['test', '--target', 'ts', '--json']);
+      expect(tsFail.status).toBe(1);
+      const tsParsed = JSON.parse(tsFail.stdout);
+      expect(
+        tsParsed.diagnostics.some(
+          (d: { code: string; message: string }) => d.code === 'E506' && d.message.includes('Incomplete port verification'),
+        ),
+      ).toBe(true);
+      expect(tsParsed.portResults[0].ok).toBe(false);
+      expect(tsParsed.portResults[0].guardChecksPassed).toBe(false);
+
+      const pyFail = runCli(unsynthTmp, ['test', '--target', 'python', '--json'], { CANON_PYTHON: PY_BIN });
+      expect(pyFail.status).toBe(1);
+      const pyParsed = JSON.parse(pyFail.stdout);
+      expect(
+        pyParsed.diagnostics.some(
+          (d: { code: string; message: string }) => d.code === 'E506' && d.message.includes('Incomplete port verification'),
+        ),
+      ).toBe(true);
+      expect(pyParsed.portResults[0].ok).toBe(false);
+      expect(pyParsed.portResults[0].guardChecksPassed).toBe(false);
+    } finally {
+      rmSync(unsynthTmp, { recursive: true, force: true });
+    }
+
+    // Finding #3: Constant non-key payload (amount: Int(range: 1..1)) skips conflict assertion honestly instead of failing replay.
+    const constTmp = mkdtempSync(join(tmpdir(), 'canon-port-const-'));
+    try {
+      mkdirSync(join(constTmp, 'specs'), { recursive: true });
+      mkdirSync(join(constTmp, 'src'), { recursive: true });
+      writeFileSync(
+        join(constTmp, 'src', 'provider.ts'),
+        `import type { FixedPort } from '../gen/fixed.ports.canon.ts';\nexport const p: FixedPort = { async unit_charge(_k: string, _a: bigint) { return { ok: true as const, value: "ok" }; } };\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(constTmp, 'canon.toml'),
+        `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntargets = ["ts", "python"]\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(constTmp, 'specs', 'fixed.canon'),
+        `canon 1.0
+
+area fixed
+  owns glue "src/" implements port(Fixed)
+
+pub enum Err = failed
+
+pub port Fixed because "Single-value payload range." ["FX-01"] {
+  @idempotent
+  op unit_charge(idempotency_key: String(len: 1..16), amount: Int(range: 1..1)) -> Result<String, Err>
+    because "Payload cannot vary across samples." ["FX-02"]
+}
+`,
+        'utf8',
+      );
+      const tsConst = runCli(constTmp, ['test', '--target', 'ts', '--json']);
+      expect(tsConst.status).toBe(0);
+      const tsConstData = JSON.parse(tsConst.stdout);
+      expect(tsConstData.portResults[0].notes).toContain('conflict check untested (no distinct payload sample)');
+
+      const pyConst = runCli(constTmp, ['test', '--target', 'python', '--json'], { CANON_PYTHON: PY_BIN });
+      expect(pyConst.status).toBe(0);
+      const pyConstData = JSON.parse(pyConst.stdout);
+      expect(pyConstData.portResults[0].notes).toContain('conflict check untested (no distinct payload sample)');
+    } finally {
+      rmSync(constTmp, { recursive: true, force: true });
+    }
+  });
 });

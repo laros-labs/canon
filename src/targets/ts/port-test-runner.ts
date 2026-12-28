@@ -72,9 +72,12 @@ async function runOp(portSpec, op) {
   const chosenArgs = valids[chosenIdx] ?? [];
   for (let i = 0; i < valids.length; i++) if (_jsonKey(valids[i]) !== _jsonKey(chosenArgs)) { altIdx = i; break; }
   const chosenArgs2 = valids[altIdx] ?? chosenArgs;
-  if (!validFound) notes.push("Could not synthesize a contract-satisfying ok payload without a live handler.");
-
   let guardChecksPassed = true;
+  if (!validFound) {
+    guardChecksPassed = false;
+    failures.push(fail("E506", \`Incomplete port verification on \${op.portName}.\${op.opName}: could not synthesize a contract-satisfying ok payload without a live handler.\`));
+    notes.push("Could not synthesize a contract-satisfying ok payload without a live handler.");
+  }
   if (validFound && op.isResult) {
     let badCode = null;
     try { await guardFn(makeStub(portSpec, op, async () => ({ ok: "bad" })))[op.fnName](...chosenArgs); } catch (e) { badCode = e?.code ?? "ERR"; }
@@ -121,25 +124,49 @@ async function runOp(portSpec, op) {
     const f5 = fakeFn({ schedule: ["fake_step_duplicate_delivery"], handler: makeStub(portSpec, op, async () => chosenOk) });
     await f5.port[op.fnName](...chosenArgs);
     let dupOk = f5.deliveries === 2 && f5.commits === 1 && f5.providerInvocations === 1;
+    let dupFailPushed = false;
     if (dupOk && op.isIdempotent && op.idempotencyKeyMode !== "none") {
-      const mut = decodeVal(op.validCandidates[chosenIdx] ?? []), alt = decodeVal(op.validCandidates[altIdx] ?? []);
+      const mut = decodeVal(op.validCandidates[chosenIdx] ?? []);
+      const baseKey = _jsonKey(mut);
       let didMut = false;
-      if (op.idempotencyKeyMode === "param") {
-        const ki = op.paramNames.indexOf(op.idempotencyKeyParam);
-        for (let i = 0; i < mut.length; i++) if (i !== ki && alt[i] !== undefined) { mut[i] = alt[i]; didMut = true; break; }
-      } else if (op.idempotencyKeyMode === "record_field") {
-        const pi = op.paramNames.indexOf(op.idempotencyKeyParam);
-        if (mut[pi] && typeof mut[pi] === "object" && alt[pi] && typeof alt[pi] === "object") {
-          for (const k of Object.keys(mut[pi])) if (k !== op.idempotencyKeyField && alt[pi][k] !== undefined) { mut[pi][k] = alt[pi][k]; didMut = true; break; }
+      for (let ci = 0; ci < op.validCandidates.length && !didMut; ci++) {
+        if (ci === chosenIdx) continue;
+        const alt = decodeVal(op.validCandidates[ci] ?? []);
+        if (op.idempotencyKeyMode === "param") {
+          const ki = op.paramNames.indexOf(op.idempotencyKeyParam);
+          for (let i = 0; i < mut.length; i++) {
+            if (i !== ki && alt[i] !== undefined && _jsonKey(alt[i]) !== _jsonKey(mut[i])) {
+              mut[i] = alt[i];
+              didMut = true;
+              break;
+            }
+          }
+        } else if (op.idempotencyKeyMode === "record_field") {
+          const pi = op.paramNames.indexOf(op.idempotencyKeyParam);
+          if (mut[pi] && typeof mut[pi] === "object" && alt[pi] && typeof alt[pi] === "object") {
+            for (const k of Object.keys(mut[pi])) {
+              if (k !== op.idempotencyKeyField && alt[pi][k] !== undefined && _jsonKey(alt[pi][k]) !== _jsonKey(mut[pi][k])) {
+                mut[pi][k] = alt[pi][k];
+                didMut = true;
+                break;
+              }
+            }
+          }
         }
       }
-      if (didMut) {
+      if (didMut && _jsonKey(mut) !== baseKey) {
         let cc = null; try { await f5.port[op.fnName](...mut); } catch (e) { cc = e?.code ?? null; }
-        if (cc !== "IDEM_CONFLICT") { dupOk = false; failures.push(fail("E506", \`Expected IDEM_CONFLICT on \${op.portName}.\${op.opName} (got \${cc}).\`)); }
+        if (cc !== "IDEM_CONFLICT") {
+          dupOk = false;
+          dupFailPushed = true;
+          failures.push(fail("E506", \`Expected IDEM_CONFLICT on \${op.portName}.\${op.opName} (got \${cc}).\`));
+        }
+      } else {
+        notes.push("conflict check untested (no distinct payload sample)");
       }
     }
     if (dupOk) schedulesPassed.push("duplicate_delivery");
-    else if (failures.length === 0) failures.push(fail("E506", \`Fake schedule duplicate_delivery failed on \${op.portName}.\${op.opName}.\`));
+    else if (!dupFailPushed) failures.push(fail("E506", \`Fake schedule duplicate_delivery failed on \${op.portName}.\${op.opName}.\`));
 
     const f6 = fakeFn({ schedule: ["fake_step_reordered_completion", "fake_step_ok"], handler: makeStub(portSpec, op, async () => chosenOk) });
     const order = [];
