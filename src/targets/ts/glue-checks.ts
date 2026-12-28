@@ -186,15 +186,25 @@ export function checkTsGluePackageBoundaries(
           index: glueIndex,
         });
         if (res.verdict === 'pkg_import_reject_explicit_ban') {
-          addDiagWithDedup(
-            seen,
-            diags,
-            'E522',
-            normPath,
-            span,
-            `Forbidden import "${res.offendingPackage ?? targetPkg}" via "${specifier}" in "${normPath}" violates explicit [boundaries].forbid_imports / banned_calls.`,
-            ownership.owningArea,
-          );
+          const alreadyFlagged =
+            resolved === null &&
+            diags.some(
+              d =>
+                d.code === 'E522' &&
+                d.file === normPath &&
+                (d.span.start.offset === span.start.offset || d.message.includes(`"${specifier}"`)),
+            );
+          if (!alreadyFlagged) {
+            addDiagWithDedup(
+              seen,
+              diags,
+              'E522',
+              normPath,
+              span,
+              `Forbidden import "${res.offendingPackage ?? targetPkg}" via "${specifier}" in "${normPath}" violates explicit [boundaries].forbid_imports / banned_calls.`,
+              ownership.owningArea,
+            );
+          }
         } else if (res.verdict === 'pkg_import_reject_e827') {
           const diag = buildGluePackageImportDiagnostic({
             filePath: normPath,
