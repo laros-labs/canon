@@ -420,4 +420,86 @@ ssr = ["theme"]
       'src/store/bad.ts',
     ]);
   });
+
+  test('workspace_packages ignores Node #imports subpath aliases and exempts test files while still flagging undeclared prod imports', () => {
+    const ws = makeWs('ws-hash-and-tests', {
+      'canon.toml': `[project]
+spec_version = "1.0"
+specs_dir = "specs"
+target = "typescript"
+
+[targets.typescript]
+tsconfig = "tsconfig.json"
+
+[hygiene]
+test_patterns = ["**/*.test.ts", "**/tests/**"]
+
+[boundaries]
+workspace_packages = true
+`,
+      'package.json': JSON.stringify({ name: 'mono', private: true, workspaces: ['packages/*'] }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true },
+        include: ['packages/**/*'],
+      }),
+      'specs/app.canon': `canon 1.0\n\narea app\n`,
+      'packages/secret/package.json': JSON.stringify({ name: '@ws/secret', dependencies: {} }),
+      'packages/secret/src/index.ts': `export const secret = 1;\n`,
+      'packages/app/package.json': JSON.stringify({ name: '@ws/app', imports: { '#services/*': './src/services/*.ts' }, dependencies: {} }),
+      'packages/app/src/services/foo.ts': `export const foo = 2;\n`,
+      'packages/app/src/ok-hash.ts': `import { foo } from '#services/foo';\nexport const ok = foo;\n`,
+      'packages/app/src/bad-prod.ts': `import { secret } from '@ws/secret';\nexport const bad = secret;\n`,
+      'packages/app/src/ok.test.ts': `import { secret } from '@ws/secret';\nexport const ok = secret;\n`,
+      'packages/app/tests/helper.ts': `import { secret } from '@ws/secret';\nexport const ok = secret;\n`,
+    });
+
+    const { diagnostics } = runCheckJson(ws);
+    const e522 = diagnostics.filter(d => d.code === 'E522');
+    expect(e522.map(d => d.file)).toEqual(['packages/app/src/bad-prod.ts']);
+  });
+
+  test('barrel supports mixed string and inline table entries and never matches the parent dir of a glob wildcard', () => {
+    const cfg = parseCanonConfig(`[project]
+spec_version = "1.0"
+
+[boundaries]
+barrel = ["packages/ui/src/*/", { file = "public.ts", folders = ["src/api/"], except = ["src/api/internal/"] }]
+`);
+    expect(cfg.boundaries.barrel_rules).toEqual([
+      { file: 'index.ts', folders: ['packages/ui/src/*/'], except: [] },
+      { file: 'public.ts', folders: ['src/api/'], except: ['src/api/internal/'] },
+    ]);
+
+    const ws = makeWs('barrel-mixed-parent', {
+      'canon.toml': `[project]
+spec_version = "1.0"
+specs_dir = "specs"
+target = "typescript"
+
+[targets.typescript]
+tsconfig = "tsconfig.json"
+
+[boundaries]
+barrel = ["packages/ui/src/*/", { file = "public.ts", folders = ["src/api/"] }]
+`,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true },
+        include: ['packages/**/*', 'src/**/*'],
+      }),
+      'specs/app.canon': `canon 1.0\n\narea app\n`,
+      'packages/ui/src/index.ts': `export const parentRoot = 'root';\n`,
+      'packages/ui/src/root-helper.ts': `export const rootHelper = 'h';\n`,
+      'packages/ui/src/theme/tokens.ts': `export const token = 't';\n`,
+      'packages/ui/src/theme/index.ts': `export { token } from './tokens.ts';\n`,
+      'src/api/secret.ts': `export const apiSecret = 's';\n`,
+      'src/api/public.ts': `export { apiSecret } from './secret.ts';\n`,
+      'src/consumer/ok-parent.ts': `import { rootHelper } from '../../packages/ui/src/root-helper.ts';\nimport { token } from '../../packages/ui/src/theme/index.ts';\nimport { apiSecret } from '../api/public.ts';\nexport const ok = rootHelper + token + apiSecret;\n`,
+      'src/consumer/bad-child.ts': `import { token } from '../../packages/ui/src/theme/tokens.ts';\nexport const bad = token;\n`,
+      'src/consumer/bad-api.ts': `import { apiSecret } from '../api/secret.ts';\nexport const bad = apiSecret;\n`,
+    });
+
+    const { diagnostics } = runCheckJson(ws);
+    const e517 = diagnostics.filter(d => d.code === 'E517');
+    expect(e517.map(d => d.file).sort()).toEqual(['src/consumer/bad-api.ts', 'src/consumer/bad-child.ts']);
+  });
 });

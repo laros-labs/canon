@@ -69,7 +69,12 @@ pub extern fn convert_mass(value: Decimal(18, 6), from_unit: UnitCode, to_unit: 
 Offline checking matches deterministic stubs without invoking host code:
 
 ```canon
-given fn convert_mass(1000.000000, "mg", "g") = ok(1.000000)
+example "convert_mass stub"
+  because "Offline checking matches deterministic stubs without invoking host code."
+{
+  given fn convert_mass(1000.000000, "mg", "g") = ok(1.000000)
+  expect convert_mass(1000.000000, "mg", "g") == ok(1.000000)
+}
 ```
 
 ### Synthetic `port` example
@@ -127,13 +132,13 @@ ffi = { allow_packages = ["bun:ffi"] }
 
 [hygiene]
 preset = "progressive"
-max_glue_lines = 250
+max_glue_lines = 400
 max_glue_branch_depth = 5
 ```
 
 Valid presets are `"none" | "progressive" | "full" | "strict"`. Explicit hygiene settings override preset defaults.
 
-Role grants never override an explicit ban. Role-restricted packages imported outside an `owns glue` path carrying the matching role fail with `E827`. Oversized or deeply nested glue files emit `W829` (defaults: `250` lines, branch depth `5`).
+Role grants never override an explicit ban. Role-restricted packages imported outside an `owns glue` path carrying the matching role fail with `E827`. Oversized or deeply nested glue files emit `W829` (defaults: `400` lines, branch depth `5`).
 
 ## Task selectors
 

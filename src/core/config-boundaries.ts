@@ -230,11 +230,20 @@ function parseBarrelConfig(raw: TomlValue | undefined): { barrel?: string; barre
   }
   if (Array.isArray(raw)) {
     if (raw.length === 0) throw new CanonConfigError('Expected "boundaries.barrel" array to be non-empty.');
-    if (raw.every(item => typeof item === 'string')) {
-      const folders = asNonEmptyStringArray(raw, 'boundaries.barrel', []);
-      return { barrel: 'index.ts', barrel_rules: [{ file: 'index.ts', folders, except: [] }] };
+    const stringFolders: string[] = [];
+    const rules: BarrelBoundaryRule[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i]!;
+      if (typeof item === 'string') {
+        if (item.trim() === '') throw new CanonConfigError(`boundaries.barrel[${i}] must not be empty`);
+        stringFolders.push(item);
+      } else {
+        rules.push(mapOne(item, `boundaries.barrel[${i}]`));
+      }
     }
-    const rules = raw.map((item, i) => mapOne(item, `boundaries.barrel[${i}]`));
+    if (stringFolders.length > 0) {
+      rules.unshift({ file: 'index.ts', folders: stringFolders, except: [] });
+    }
     return { barrel: rules[0]!.file, barrel_rules: rules };
   }
   throw new CanonConfigError(

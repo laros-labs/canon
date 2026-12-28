@@ -10,7 +10,7 @@
 import type { Decl, Expr, ExternFnDecl, Param } from '../ast.ts';
 import { visitExpr } from '../ast-visit.ts';
 import type { Diagnostic } from '../diagnostics.ts';
-import { addDiag, resolveTypeExpr, type AreaEnv, type ParamInfo, type ProgramEnv } from '../env.ts';
+import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type ParamInfo, type ProgramEnv } from '../env.ts';
 import { synthExpr } from '../expr.ts';
 import { makeBaseContext } from '../expr/context.ts';
 import { emitContractPredicateExpr } from '../glue/contract-expr-emit.ts';
@@ -270,7 +270,7 @@ export function buildAreaExternPlans(area: AreaEnv, program: ProgramEnv, diags: 
         params,
         returnType,
         contracts: decl.contracts,
-        file: area.file,
+        file: fileForSpan(area, decl.span),
         span: decl.span,
       }),
     );
@@ -504,7 +504,7 @@ export function checkAreaExterns(
     const hitExterns = [...reachable].filter(r => externKeys.has(r));
     if (hitExterns.length === 0) return;
     if (decl.kind === 'ConstDecl') {
-      const d = evaluateExternCallSite('site_const_init', false, area.file, decl.span, hitExterns[0]!, area.areaName);
+      const d = evaluateExternCallSite('site_const_init', false, fileForSpan(area, decl.span), decl.span, hitExterns[0]!, area.areaName);
       if (d !== null) diags.push(d);
     }
     const directEdges: DependencyPath[] = hitExterns.map(t => ({ helpers: [], terminal: t, kind: 'dep_extern' }));

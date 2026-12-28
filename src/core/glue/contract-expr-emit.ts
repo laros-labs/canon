@@ -13,6 +13,7 @@ import type { Expr, RuleDecl } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
 import { pyDeepCopyBytesExpr, rsDeepCopyBytesExpr, tsDeepCopyBytesExpr } from './bytes-copy.ts';
+import { emitContractMatchExpr } from './contract-match-emit.ts';
 import { emitRecursiveRefinementChecks, type RefinementCheck } from './contract-refinement-emit.ts';
 import type { ContractSpecPlan } from './contracts.ts';
 import { inferSimpleExprType, isDecimalSemType, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
@@ -26,7 +27,14 @@ export interface PureHelperDef {
   readonly bodyExpr: string;
 }
 
-export interface ContractPredicateOptions {
+export interface ContractModeOptions {
+  readonly resultErrKey?: 'value' | 'error';
+  readonly intMode?: 'bigint' | 'number';
+  readonly optionMode?: 'null' | 'undefined';
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
+}
+
+export interface ContractPredicateOptions extends ContractModeOptions {
   readonly typeEnv?: ReadonlyMap<string, SemType>;
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
@@ -35,6 +43,7 @@ export interface ContractPredicateOptions {
   readonly usedHelpers?: Map<string, PureHelperDef>;
   readonly visitingHelpers?: ReadonlySet<string>;
   readonly flags?: { usesDecimal: boolean; usesTypedEq: boolean };
+  readonly boundExprs?: ReadonlyMap<string, string>;
 }
 
 function decArgRust(expr: string): string {
@@ -140,8 +149,10 @@ export function emitContractPredicateExpr(
   switch (expr.kind) {
     case 'bool':
       return dialect === 'python' ? (expr.value ? 'True' : 'False') : String(expr.value);
+    case 'none':
+      return dialect === 'ts' ? (options?.optionMode === 'undefined' ? 'undefined' : 'null') : 'None';
     case 'int':
-      return dialect === 'ts' ? `${expr.value}n` : expr.value;
+      return dialect === 'ts' && options?.intMode !== 'number' ? `${expr.value}n` : expr.value;
     case 'string':
       return JSON.stringify(expr.value);
     case 'decimal':
@@ -159,9 +170,34 @@ export function emitContractPredicateExpr(
     }
     case 'ref': {
       const nm = expr.name.segments[expr.name.segments.length - 1]?.name ?? '';
+      const boundExpr = options?.boundExprs?.get(nm);
+      if (boundExpr !== undefined) return boundExpr;
       if (resultVar !== undefined && (nm === binderName || nm === 'result')) return resultVar;
+      const enumCtor = area !== undefined && !typeEnv?.has(nm) ? area.constructors.get(nm)?.find(c => c.kind === 'enum_member') : undefined;
+      if (enumCtor !== undefined) {
+        return JSON.stringify(options?.resolveEnumMember ? options.resolveEnumMember(enumCtor.enumName, nm) : nm);
+      }
       return nm;
     }
+    case 'match':
+      return emitContractMatchExpr({
+        scrutinee: expr.scrutinee,
+        arms: expr.arms,
+        dialect,
+        scrutType: inferType(expr.scrutinee),
+        ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
+        ...(area !== undefined ? { area } : {}),
+        ...(options?.resolveEnumMember !== undefined ? { resolveEnumMember: options.resolveEnumMember } : {}),
+        emitExpr: (e, extraBindings, extraTypes) => {
+          const nextBindings =
+            extraBindings !== undefined ? new Map([...(options?.boundExprs ?? []), ...extraBindings]) : options?.boundExprs;
+          const nextEnv = extraTypes !== undefined ? new Map([...(options?.typeEnv ?? []), ...extraTypes]) : options?.typeEnv;
+          return rec(e, {
+            ...(nextBindings !== undefined ? { boundExprs: nextBindings } : {}),
+            ...(nextEnv !== undefined ? { typeEnv: nextEnv } : {}),
+          });
+        },
+      });
     case 'field': {
       const tgt = rec(expr.target);
       if (tgt === null) return null;
@@ -340,7 +376,7 @@ export function emitContractPredicateExpr(
       const a1 = args[1];
       const t0 = expr.args[0] !== undefined ? inferType(expr.args[0]) : undefined;
       if (fnName === 'len' || fnName === 'byte_len') {
-        if (dialect === 'ts') return `BigInt(${a0}.length)`;
+        if (dialect === 'ts') return options?.intMode === 'number' ? `${a0}.length` : `BigInt(${a0}.length)`;
         if (dialect === 'python') return `len(${a0})`;
         return `(${a0}.len() as i64)`;
       }
@@ -364,7 +400,8 @@ export function emitContractPredicateExpr(
             return dialect === 'ts' ? `(${cmp} ? ${neg} : ${a0})` : `(if ${cmp} { ${neg} } else { (${a0}).clone() })`;
           }
         }
-        return dialect === 'ts' ? `(${a0} < 0n ? -${a0} : ${a0})` : dialect === 'python' ? `abs(${a0})` : `(${a0}).abs()`;
+        const zeroInt = options?.intMode === 'number' ? '0' : '0n';
+        return dialect === 'ts' ? `(${a0} < ${zeroInt} ? -${a0} : ${a0})` : dialect === 'python' ? `abs(${a0})` : `(${a0}).abs()`;
       }
       if ((fnName === 'min' || fnName === 'max') && a1 !== undefined && a1 !== null) {
         const cmpOp = fnName === 'min' ? '<=' : '>=';
@@ -398,7 +435,7 @@ export function emitRefinementGuardChecks(
   valueExpr: string,
   dialect: ContractTargetDialect,
   label: string,
-  options?: {
+  options?: ContractModeOptions & {
     readonly area?: AreaEnv;
     readonly program?: ProgramEnv;
     readonly usedHelpers?: Map<string, PureHelperDef>;
@@ -407,6 +444,12 @@ export function emitRefinementGuardChecks(
   },
 ): readonly RefinementCheck[] {
   const unsupported = options?.unsupported ?? [];
+  const mode = {
+    ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
+    ...(options?.intMode !== undefined ? { intMode: options.intMode } : {}),
+    ...(options?.optionMode !== undefined ? { optionMode: options.optionMode } : {}),
+    ...(options?.resolveEnumMember !== undefined ? { resolveEnumMember: options.resolveEnumMember } : {}),
+  };
   return emitRecursiveRefinementChecks(t, valueExpr, dialect, label, {
     emitPredicate: (expr, d, predOpts) => {
       const env = new Map<string, SemType>();
@@ -419,10 +462,12 @@ export function emitRefinementGuardChecks(
         ...(predOpts?.selfType !== undefined ? { selfType: predOpts.selfType } : {}),
         ...(options?.usedHelpers !== undefined ? { usedHelpers: options.usedHelpers } : {}),
         ...(options?.flags !== undefined ? { flags: options.flags } : {}),
+        ...mode,
       });
     },
     ...(options?.area !== undefined ? { area: options.area } : {}),
     ...(options?.program !== undefined ? { program: options.program } : {}),
+    ...mode,
     unsupported,
   });
 }
@@ -441,7 +486,7 @@ export interface ExternParamGuardStep {
 export function buildExternParamGuardSteps(
   plan: ContractSpecPlan,
   dialect: ContractTargetDialect,
-  context?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
+  context?: ContractModeOptions & { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): {
   readonly steps: readonly ExternParamGuardStep[];
   readonly callArgs: readonly string[];
@@ -454,12 +499,24 @@ export function buildExternParamGuardSteps(
   readonly usesTypedEq: boolean;
   readonly returnSnapshotExpr?: string;
 } {
-  const deepCopy = dialect === 'ts' ? tsDeepCopyBytesExpr : dialect === 'python' ? pyDeepCopyBytesExpr : rsDeepCopyBytesExpr;
+  const errKey = context?.resultErrKey ?? 'error';
+  const deepCopy =
+    dialect === 'ts'
+      ? (t: SemType, v: string) => tsDeepCopyBytesExpr(t, v, errKey)
+      : dialect === 'python'
+        ? pyDeepCopyBytesExpr
+        : rsDeepCopyBytesExpr;
   const unsupportedPredicates: string[] = [];
   const usedHelpers = new Map<string, PureHelperDef>();
   const flags = { usesDecimal: false, usesTypedEq: false };
   const area = context?.area ?? context?.program?.areas.get(plan.area);
   const program = context?.program;
+  const modeOpts = {
+    ...(context?.resultErrKey !== undefined ? { resultErrKey: context.resultErrKey } : {}),
+    ...(context?.intMode !== undefined ? { intMode: context.intMode } : {}),
+    ...(context?.optionMode !== undefined ? { optionMode: context.optionMode } : {}),
+    ...(context?.resolveEnumMember !== undefined ? { resolveEnumMember: context.resolveEnumMember } : {}),
+  };
 
   const baseTypeEnv = new Map<string, SemType>();
   for (const p of plan.params) baseTypeEnv.set(p.name, p.type);
@@ -479,6 +536,7 @@ export function buildExternParamGuardSteps(
         usedHelpers,
         flags,
         unsupported: unsupportedPredicates,
+        ...modeOpts,
       }),
     });
   }
@@ -490,6 +548,7 @@ export function buildExternParamGuardSteps(
       ...(program !== undefined ? { program } : {}),
       usedHelpers,
       flags,
+      ...modeOpts,
     });
     if (cond === null) {
       unsupportedPredicates.push(`requires on ${plan.qualifiedName}`);
@@ -504,6 +563,7 @@ export function buildExternParamGuardSteps(
     usedHelpers,
     flags,
     unsupported: unsupportedPredicates,
+    ...modeOpts,
   });
 
   const ensuresChecks = plan.ensures.flatMap(ens => {
@@ -516,6 +576,7 @@ export function buildExternParamGuardSteps(
       ...(program !== undefined ? { program } : {}),
       usedHelpers,
       flags,
+      ...modeOpts,
     });
     if (cond === null) {
       unsupportedPredicates.push(`ensures on ${plan.qualifiedName}`);

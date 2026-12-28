@@ -298,7 +298,7 @@ export function evaluateWorkspacePackageViolation(
   config: WorkspacePackagesBoundaryConfig,
   packages: readonly WorkspacePackageInfo[],
 ): WorkspacePackageViolation | null {
-  if (packages.length === 0) return null;
+  if (packages.length === 0 || isTestFile || specifier.startsWith('#')) return null;
   const fromPkg = findOwningWorkspacePackage(importerPath, packages);
   if (fromPkg === undefined) return null;
 
@@ -350,6 +350,41 @@ export function matchesAutoBarrelRoots(dir: string, roots: readonly string[]): b
   if (roots.length === 0) return true;
   const clean = toPosixPath(dir).replace(/\/+$/, '');
   return roots.some(r => matchesOwnedPathPattern(clean, r) || matchesOwnedPathPattern(`${clean}/`, r) || matchesGlobPattern(clean, r));
+}
+
+/**
+ * Matches a concrete directory path (without trailing `/`) against a `[boundaries].barrel`
+ * folder pattern. Glob patterns such as `packages/ui/src/<star>/` strictly match concrete child
+ * subdirectories and never match the parent directory `"packages/ui/src"`.
+ */
+export function matchesBarrelDirPattern(dir: string, pattern: string): boolean {
+  const cleanDir = toPosixPath(dir).replace(/\/+$/, '');
+  if (cleanDir === '' || cleanDir === '.') return false;
+  const cleanPat = toPosixPath(pattern).replace(/\/+$/, '');
+  if (cleanPat === '' || cleanPat === '.') return true;
+  return cleanPat.includes('*') || cleanPat.includes('?')
+    ? matchesGlobPattern(cleanDir, cleanPat)
+    : matchesFolderPrefix(cleanDir, cleanPat);
+}
+
+/** Collects concrete directories containing `rule.file` that match `rule.folders` (or all non-root dirs when empty). */
+export function collectBarrelRuleDirs(
+  filePaths: Iterable<string>,
+  rule: { readonly file: string; readonly folders: readonly string[] },
+): Set<string> {
+  const dirs = new Set<string>();
+  for (const rawPath of filePaths) {
+    const normPath = toPosixPath(rawPath);
+    const slashIdx = normPath.lastIndexOf('/');
+    if (slashIdx <= 0) continue;
+    if (normPath.slice(slashIdx + 1) !== rule.file) continue;
+    const dir = normPath.slice(0, slashIdx);
+    if (dir === '' || dir === '.') continue;
+    if (rule.folders.length === 0 || rule.folders.some(pat => matchesBarrelDirPattern(dir, pat))) {
+      dirs.add(dir);
+    }
+  }
+  return dirs;
 }
 
 /**

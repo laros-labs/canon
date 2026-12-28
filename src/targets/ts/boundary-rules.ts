@@ -35,7 +35,12 @@ function matchesAny(normPath: string, patterns: readonly string[], isGlobList: b
 }
 
 function stripImportQueryHash(specifier: string): string {
-  return specifier.split(/[?#]/, 1)[0] ?? specifier;
+  const qIdx = specifier.indexOf('?');
+  const hIdx = specifier.indexOf('#', 1); // Never strip leading '#' (Node.js package.json#imports subpath aliases).
+  if (qIdx === -1 && hIdx === -1) return specifier;
+  if (qIdx === -1) return specifier.slice(0, hIdx);
+  if (hIdx === -1) return specifier.slice(0, qIdx);
+  return specifier.slice(0, Math.min(qIdx, hIdx));
 }
 
 export interface ExtendedBoundaryInput {

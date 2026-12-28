@@ -253,7 +253,9 @@ function collectPatBoundNames(pat: unknown): readonly string[] {
     return [(p.name as { name: string }).name];
   }
   const out: string[] = [];
-  if (p.kind === 'paren' && p.inner) out.push(...collectPatBoundNames(p.inner));
+  if ((p.kind === 'paren' || p.kind === 'ok' || p.kind === 'err' || p.kind === 'some') && p.inner) {
+    out.push(...collectPatBoundNames(p.inner));
+  }
   if (Array.isArray(p.items)) for (const a of p.items) out.push(...collectPatBoundNames(a));
   if (Array.isArray(p.args)) for (const a of p.args) out.push(...collectPatBoundNames(a));
   if (Array.isArray(p.fields)) {
@@ -425,6 +427,7 @@ export function formatExternTargetType(t: SemType, table: ExternTypeTable): stri
     case 'union':
       return table.union !== undefined ? table.union(t.name) : table.fallback;
     case 'enum':
+    case 'subset':
       return table.enum !== undefined ? table.enum(t.name) : table.fallback;
     case 'refined':
       return t.base === 'string' ? table.string : table.int;

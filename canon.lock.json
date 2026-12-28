@@ -15,7 +15,7 @@
       "src/core/canon_registry.rules.canon.ts": "587142a8558152824ba5f82555070169de12fa6b667e1975aa0427a1cbc76b8a",
       "src/core/glue/canon_glue_externs.rules.canon.ts": "49cf60df94aa1e8f5619039c866281daf50826f7a4d23c87f71e5cb0a4f0da86",
       "src/core/glue/canon_glue_externs.types.canon.ts": "a7ec122aa431949359a65e4aa7fdb1a7ded2400a0ba386a8e165474f6c2a4a84",
-      "src/core/glue/canon_glue_ownership.rules.canon.ts": "9cef897f5e7814f8849e1eaa7a478b89f518f7f60d0a4c00def99152ee0e3aed",
+      "src/core/glue/canon_glue_ownership.rules.canon.ts": "530abb0f59e0617e78c8577bc96b9d36d069b0067e2a224a39483869c404b85d",
       "src/core/glue/canon_glue_ownership.types.canon.ts": "9478364321fb65c91d6c32211cab7a4c1c670ac09c4a35d9e86f948eb30b11de",
       "src/core/glue/canon_glue_ports.rules.canon.ts": "4735d0f18691093a02e19f5d6115c47715669ce648e2844a3ff92446f0acb244",
       "src/core/glue/canon_glue_ports.types.canon.ts": "7c322cd1e606bc099fc6b99544c1957e9209cda13f55a836a9607e2743d8b4a3",

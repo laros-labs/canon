@@ -10,7 +10,12 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
-import { evaluateGraphViolation, resolveAllowImportRules, resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
+import {
+  collectBarrelRuleDirs,
+  evaluateGraphViolation,
+  resolveAllowImportRules,
+  resolveForbidImportRules,
+} from '../../core/config-boundaries-ergonomics.ts';
 import { buildGlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
 import {
   collectActiveForbidPackages,
@@ -265,7 +270,18 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
         noCycles: ctx.config.boundaries.no_cycles === true,
         noCyclesRule: ctx.config.boundaries.no_cycles_rule ?? null,
         barrel: ctx.config.boundaries.barrel ?? null,
-        barrelRules: ctx.config.boundaries.barrel_rules ?? [],
+        barrelRules: (
+          ctx.config.boundaries.barrel_rules ??
+          (ctx.config.boundaries.barrel !== undefined ? [{ file: ctx.config.boundaries.barrel, folders: [], except: [] }] : [])
+        ).map(rule => ({
+          ...rule,
+          resolvedDirs: [
+            ...collectBarrelRuleDirs(
+              ctx.files.map(f => f.path),
+              rule,
+            ),
+          ],
+        })),
         enumBranchAllow: ctx.config.boundaries.enum_branch_allow ?? [],
         allowImports: resolveAllowImportRules(
           ctx.config.boundaries.allow_imports,

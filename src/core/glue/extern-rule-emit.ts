@@ -10,11 +10,12 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import type { Expr, Pattern, RuleDecl, WhenClause } from '../ast.ts';
+import type { Expr, RuleDecl, WhenClause } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getAreaRequiredExterns } from '../checker/extern-check.ts';
 import type { SemType } from '../types.ts';
 import { emitContractPredicateExpr, type ContractTargetDialect } from './contract-expr-emit.ts';
+import { emitPatternCond } from './contract-match-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from './contracts.ts';
 import { tsEqShapeLiteral, inferSimpleExprType } from './extern-types.ts';
 
@@ -80,77 +81,10 @@ interface RuleEmitCtx {
   readonly expectedRecordName?: string;
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
-}
-
-function emitPatternCond(
-  pat: Pattern,
-  target: string,
-  dialect: ContractTargetDialect,
-): { readonly cond: string; readonly bindings: readonly [string, string][] } | null {
-  switch (pat.kind) {
-    case 'wildcard':
-      return { cond: dialect === 'python' ? 'True' : 'true', bindings: [] };
-    case 'binder':
-      return { cond: dialect === 'python' ? 'True' : 'true', bindings: [[pat.name.name, target]] };
-    case 'bool': {
-      const lit = dialect === 'python' ? (pat.value ? 'True' : 'False') : String(pat.value);
-      const eqOp = dialect === 'ts' ? '===' : '==';
-      return { cond: `(${target} ${eqOp} ${lit})`, bindings: [] };
-    }
-    case 'none':
-      if (dialect === 'ts') return { cond: `(${target} === null)`, bindings: [] };
-      if (dialect === 'python') return { cond: `(${target} is None)`, bindings: [] };
-      return null;
-    case 'some': {
-      const sub = emitPatternCond(pat.inner, target, dialect);
-      if (sub === null) return null;
-      if (dialect === 'ts') return { cond: `(${target} !== null && ${sub.cond})`, bindings: sub.bindings };
-      if (dialect === 'python') return { cond: `(${target} is not None and ${sub.cond})`, bindings: sub.bindings };
-      return null;
-    }
-    case 'ok': {
-      const sub = emitPatternCond(pat.inner, dialect === 'python' ? `${target}["value"]` : `${target}.value`, dialect);
-      if (sub === null) return null;
-      if (dialect === 'ts') return { cond: `(${target}.ok === true && ${sub.cond})`, bindings: sub.bindings };
-      if (dialect === 'python') return { cond: `(${target}.get("ok") is True and ${sub.cond})`, bindings: sub.bindings };
-      return null;
-    }
-    case 'err': {
-      const sub = emitPatternCond(pat.inner, dialect === 'python' ? `${target}["error"]` : `${target}.error`, dialect);
-      if (sub === null) return null;
-      if (dialect === 'ts') return { cond: `(${target}.ok === false && ${sub.cond})`, bindings: sub.bindings };
-      if (dialect === 'python') return { cond: `(${target}.get("ok") is False and ${sub.cond})`, bindings: sub.bindings };
-      return null;
-    }
-    case 'set': {
-      const eqOp = dialect === 'ts' ? '===' : '==';
-      const orOp = dialect === 'python' ? ' or ' : ' || ';
-      const parts = pat.items.map(it => `(${target} ${eqOp} ${JSON.stringify(it.name)})`);
-      return parts.length > 0 ? { cond: `(${parts.join(orOp)})`, bindings: [] } : null;
-    }
-    case 'any_of': {
-      const orOp = dialect === 'python' ? ' or ' : ' || ';
-      const parts: string[] = [];
-      for (const it of pat.items) {
-        const sub = emitPatternCond(it, target, dialect);
-        if (sub === null || sub.bindings.length > 0) return null;
-        parts.push(sub.cond);
-      }
-      return parts.length > 0 ? { cond: `(${parts.join(orOp)})`, bindings: [] } : null;
-    }
-    case 'paren':
-      return emitPatternCond(pat.inner, target, dialect);
-    case 'variant': {
-      const vName = pat.name.segments[pat.name.segments.length - 1]!.name;
-      if (pat.args.length === 0) {
-        if (dialect === 'rust') return { cond: `matches!(${target}, ${toPascal(vName)} | _::${toPascal(vName)})`, bindings: [] };
-        return { cond: `(${target} ${dialect === 'ts' ? '===' : '=='} ${JSON.stringify(vName)})`, bindings: [] };
-      }
-      return null;
-    }
-    default:
-      return null;
-  }
+  readonly resultErrKey?: 'value' | 'error';
+  readonly intMode?: 'bigint' | 'number';
+  readonly optionMode?: 'null' | 'undefined';
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
 }
 
 function emitCasesBody(whens: readonly WhenClause[], otherwise: import('../ast.ts').Outcome | undefined, ctx: RuleEmitCtx): string | null {
@@ -321,7 +255,12 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
     let chain: string | null = null;
     for (let i = expr.arms.length - 1; i >= 0; i--) {
       const arm = expr.arms[i]!;
-      const pRes = emitPatternCond(arm.pattern, scrutVar, dialect);
+      const pRes = emitPatternCond(arm.pattern, scrutVar, dialect, {
+        ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
+        ...(ctx.area !== undefined ? { area: ctx.area } : {}),
+        ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
+        scrutType: inferSimpleExprType(expr.scrutinee, typeEnv, area, program),
+      });
       if (pRes === null) return null;
       let armBody = rec(arm.expr);
       if (armBody === null) return null;
@@ -354,7 +293,8 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       return `Ok(${args[0]!})`;
     }
     if (rawName === 'err' && args.length === 1) {
-      if (dialect === 'ts') return `{ ok: false, error: ${args[0]!} }`;
+      const errKey = ctx.resultErrKey ?? 'error';
+      if (dialect === 'ts') return `{ ok: false, ${errKey}: ${args[0]!} }`;
       if (dialect === 'python') return `{"ok": False, "error": ${args[0]!}}`;
       return `Err(${args[0]!})`;
     }
@@ -372,13 +312,29 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       const withExt = [...args, '_g'];
       return dialect === 'rust' ? `${fnId}(${withExt.join(', ')})?` : `${fnId}(${withExt.join(', ')})`;
     }
-    return emitContractPredicateExpr(expr, dialect, undefined, undefined, { typeEnv, area, program });
+    return emitContractPredicateExpr(expr, dialect, undefined, undefined, {
+      typeEnv,
+      area,
+      program,
+      ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
+      ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
+      ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
+      ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
+    });
   }
   if (expr.kind === 'paren') {
     const inner = rec(expr.inner);
     return inner !== null ? `(${inner})` : null;
   }
-  return emitContractPredicateExpr(expr, dialect, undefined, undefined, { typeEnv, area, program });
+  return emitContractPredicateExpr(expr, dialect, undefined, undefined, {
+    typeEnv,
+    area,
+    program,
+    ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
+    ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
+    ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
+    ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
+  });
 }
 
 /** Lowers a rule body expression with extern calls dispatched via `_g` and helper calls forwarding `_g`. */
@@ -412,8 +368,12 @@ export function emitExternAwareRuleLines(params: {
   readonly typeTable: ExternTypeTable;
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
+  readonly resultErrKey?: 'value' | 'error';
+  readonly intMode?: 'bigint' | 'number';
+  readonly optionMode?: 'null' | 'undefined';
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
 }): readonly string[] {
-  const { areaName, rules, plans, dialect, typeTable, area, program } = params;
+  const { areaName, rules, plans, dialect, typeTable, area, program, resultErrKey, intMode, optionMode, resolveEnumMember } = params;
   if (rules.length === 0) return [];
   const externNames = new Set(plans.map(p => p.ownerName));
   const helperNames = new Set(rules.map(r => r.name));
@@ -442,6 +402,10 @@ export function emitExternAwareRuleLines(params: {
       ...(r.returnType.kind === 'record' && r.returnType.name !== undefined ? { expectedRecordName: r.returnType.name } : {}),
       ...(area !== undefined ? { area } : {}),
       ...(program !== undefined ? { program } : {}),
+      ...(resultErrKey !== undefined ? { resultErrKey } : {}),
+      ...(intMode !== undefined ? { intMode } : {}),
+      ...(optionMode !== undefined ? { optionMode } : {}),
+      ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
     };
 
     let body: string | null = null;

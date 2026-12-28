@@ -26,6 +26,9 @@ export interface RefinementEmitContext {
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
   readonly unsupported: string[];
+  readonly resultErrKey?: 'value' | 'error';
+  readonly intMode?: 'bigint' | 'number';
+  readonly optionMode?: 'null' | 'undefined';
 }
 
 function andAll(conds: readonly string[], dialect: RefinementDialect): string {
@@ -75,12 +78,13 @@ export function emitRecursiveRefinementChecks(
   if (t.kind === 'refined') {
     if (t.base === 'int') {
       const v = dialect === 'rust' ? rsValExpr(valueExpr, isRustRef, t) : valueExpr;
+      const useBigInt = dialect === 'ts' && ctx.intMode !== 'number';
       if (Number.isFinite(t.min)) {
-        const minLit = dialect === 'ts' ? `${t.min}n` : String(t.min);
+        const minLit = useBigInt ? `${t.min}n` : String(t.min);
         out.push({ cond: `(${v} >= ${minLit})`, msg: `E506: ${label} must be >= ${t.min}.` });
       }
       if (Number.isFinite(t.max)) {
-        const maxLit = dialect === 'ts' ? `${t.max}n` : String(t.max);
+        const maxLit = useBigInt ? `${t.max}n` : String(t.max);
         out.push({ cond: `(${v} <= ${maxLit})`, msg: `E506: ${label} must be <= ${t.max}.` });
       }
     } else if (t.base === 'string') {
@@ -185,9 +189,10 @@ export function emitRecursiveRefinementChecks(
       inner.map(c => c.cond),
       dialect,
     );
+    const absent = ctx.optionMode === 'undefined' ? 'undefined' : 'null';
     const cond =
       dialect === 'ts'
-        ? `(${valueExpr} === null || ${joined})`
+        ? `(${valueExpr} === ${absent} || ${joined})`
         : dialect === 'python'
           ? `(${valueExpr} is None or ${joined})`
           : `${valueExpr}.as_ref().map_or(true, |${ob}| ${joined})`;
@@ -220,9 +225,10 @@ export function emitRecursiveRefinementChecks(
   }
 
   if (t.kind === 'result') {
+    const errKey = ctx.resultErrKey ?? 'error';
     if (dialect === 'ts') {
       out.push({
-        cond: `(${valueExpr} !== null && typeof ${valueExpr} === "object" && typeof ${valueExpr}.ok === "boolean" && (${valueExpr}.ok ? "value" in ${valueExpr} : "error" in ${valueExpr}))`,
+        cond: `(${valueExpr} !== null && typeof ${valueExpr} === "object" && typeof ${valueExpr}.ok === "boolean" && (${valueExpr}.ok ? "value" in ${valueExpr} : ${JSON.stringify(errKey)} in ${valueExpr}))`,
         msg: `E506: ${label} returned malformed Result discriminant/payload.`,
       });
     } else if (dialect === 'python') {
@@ -232,7 +238,7 @@ export function emitRecursiveRefinementChecks(
       });
     }
     const okVar = dialect === 'rust' ? `_ok${depth}` : dialect === 'python' ? `${valueExpr}["value"]` : `${valueExpr}.value`;
-    const errVar = dialect === 'rust' ? `_er${depth}` : dialect === 'python' ? `${valueExpr}["error"]` : `${valueExpr}.error`;
+    const errVar = dialect === 'rust' ? `_er${depth}` : dialect === 'python' ? `${valueExpr}["error"]` : `${valueExpr}.${errKey}`;
     const okChecks = emitRecursiveRefinementChecks(t.ok, okVar, dialect, `${label}.ok`, ctx, depth + 1, dialect === 'rust');
     const errChecks = emitRecursiveRefinementChecks(t.err, errVar, dialect, `${label}.err`, ctx, depth + 1, dialect === 'rust');
     if (okChecks.length === 0 && errChecks.length === 0) return out;

@@ -148,10 +148,10 @@ describe('Release Gate #10: Host conformance (live externs, async port schedules
 import { createGuardedG10ExternsExterns } from ${JSON.stringify(join(dir, 'g10_externs.externs.canon.ts'))};
 const raw = {
   convertMass(value, from_unit) {
-    if (value.startsWith("-")) return { ok: false, error: "negative_value" };
+    if (value.startsWith("-")) return { ok: false, value: "negative_value" };
     if (from_unit === "mg") return { ok: true, value: (Number(value) / 1000).toFixed(6) };
     if (from_unit === "g") return { ok: true, value: Number(value).toFixed(6) };
-    return { ok: false, error: "unknown_unit" };
+    return { ok: false, value: "unknown_unit" };
   },
   echoBytes(data) { return new Uint8Array(data); },
   normalizeTagSet(tags) { return [...new Set(tags)].sort(); },
@@ -207,7 +207,7 @@ except Exception as e: bad_union = "E506" in str(e)
 assert bad_union, "expected E506 on invalid union payload refinement"
 def ser(r):
     if r["ok"]: return {"ok": True, "value": format(r["value"], "f")}
-    return r
+    return {"ok": False, "value": r["error"]}
 print(json.dumps({"r1": ser(r1), "r2": ser(r2), "r3": ser(r3), "bOut": bOut, "sOut": sOut, "u1": str(u1), "u2": str(u2)}))
 `);
       expect(pyRes.stderr).toBe('');

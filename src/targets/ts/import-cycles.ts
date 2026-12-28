@@ -1,6 +1,6 @@
 import { posix as pathPosix } from 'node:path';
 import type ts from 'typescript';
-import { evaluateAutoBarrelViolation, matchesAutoBarrelRoots } from '../../core/config-boundaries-ergonomics.ts';
+import { collectBarrelRuleDirs, evaluateAutoBarrelViolation, matchesAutoBarrelRoots } from '../../core/config-boundaries-ergonomics.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import { topoSortDag } from '../../core/resolver/topo.ts';
@@ -54,17 +54,7 @@ export function checkImportCyclesAndBarrels(ctx: TargetAnalysisContext, ws: TsTa
   if (ncRule === undefined && barrelRules.length === 0 && autoBarrel === undefined) return diags;
 
   const testPatterns = ctx.config.hygiene.test_patterns;
-  const barrelRuleDirs = barrelRules.map(rule => {
-    const dirs = new Set<string>();
-    for (const normPath of ws.sourceFiles.keys()) {
-      const dir = pathPosix.dirname(normPath);
-      if (dir === '.' || dir === '' || pathPosix.basename(normPath) !== rule.file) continue;
-      if (rule.folders.length === 0 || matchesAnyScope(dir, rule.folders) || matchesAnyScope(`${dir}/`, rule.folders)) {
-        dirs.add(dir);
-      }
-    }
-    return { rule, dirs };
-  });
+  const barrelRuleDirs = barrelRules.map(rule => ({ rule, dirs: collectBarrelRuleDirs(ws.sourceFiles.keys(), rule) }));
   const autoBarrelDirs = new Set<string>();
   if (autoBarrel !== undefined) {
     for (const normPath of ws.sourceFiles.keys()) {
