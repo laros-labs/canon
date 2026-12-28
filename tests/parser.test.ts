@@ -511,7 +511,7 @@ rule verify_list(xs: List<Int>) -> Bool because "Nested." = len(xs) >= 0
       expect(ok.ast?.version.minor).toBe(Number(ver.slice(2)));
     }
 
-    for (const bad of ['0.08', '00.8', '0.4', '0.11', '1.0']) {
+    for (const bad of ['0.08', '00.8', '0.4', '0.11']) {
       const res = parse(`canon ${bad}\narea sample\n`, 'sample.canon');
       expect(res.diagnostics.some(d => d.code === 'E103')).toBe(true);
     }

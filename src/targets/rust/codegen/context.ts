@@ -12,7 +12,7 @@ import { typeKey } from '../../../core/ir/name-tables.ts';
 import type { SemType } from '../../../core/types.ts';
 import { rsIdentEscapePolicy } from '../canon_rust.rules.canon.ts';
 
-export type RustFeature = 'app' | 'serde' | 'store' | 'oracle' | 'adapter';
+export type RustFeature = 'app' | 'serde' | 'store' | 'oracle' | 'adapter' | 'port';
 export type RustSplitPart = 'types' | 'rules' | 'transitions' | 'machine';
 export type RustAppExportMode = 'auto' | 'pub_only';
 

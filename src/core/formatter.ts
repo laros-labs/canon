@@ -44,6 +44,23 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
           : '';
       return [head, ...contractLines, `  because ${JSON.stringify(decl.because.value)}${decSuffix}`].join('\n');
     }
+    case 'PortDecl': {
+      const decSuffix =
+        decl.decisions !== undefined && decl.decisions.length > 0
+          ? ` [${decl.decisions.map(d => JSON.stringify(d.value)).join(', ')}]`
+          : '';
+      const opBlocks = decl.ops.map(op => {
+        const tagLines = op.tags.map(t => `  @${t}`);
+        const head = `  op ${op.name.name}(${formatParams(op.params)}) -> ${formatTypeExpr(op.returnType)}`;
+        const contractLines = formatContractClauses(op.contracts, '    ', cc);
+        const opDec =
+          op.decisions !== undefined && op.decisions.length > 0
+            ? ` [${op.decisions.map(d => JSON.stringify(d.value)).join(', ')}]`
+            : '';
+        return [...tagLines, head, ...contractLines, `    because ${JSON.stringify(op.because.value)}${opDec}`].join('\n');
+      });
+      return `port ${decl.name.name} because ${JSON.stringify(decl.because.value)}${decSuffix} {\n${opBlocks.join('\n')}\n}`;
+    }
     case 'MixinDecl': {
       const mixLines = (decl.mixins ?? []).map(m => `  ...${formatTypeExpr(m.target)}`);
       const fLines = decl.fields.map(

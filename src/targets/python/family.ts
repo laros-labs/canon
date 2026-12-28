@@ -15,8 +15,10 @@ import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { TargetFeature } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
 import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
 import { emitPythonExternsModule } from './codegen/glue-externs.ts';
+import { emitPythonPortsModule } from './codegen/glue-ports.ts';
 import { generatePythonAdapterProgram } from './adapter-emitter.ts';
 import { generatePythonAppCode } from './app-emitter.ts';
 import { pyModuleName } from './codegen/context.ts';
@@ -24,7 +26,7 @@ import { generatePythonOracleCode } from './emitter.ts';
 import { pythonPydanticEmitter } from './pydantic-emitter.ts';
 import { generatePythonStoreFiles } from './store-emitter.ts';
 
-export type PyFeature = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter';
+export type PyFeature = 'app' | 'pydantic' | 'store' | 'oracle' | 'adapter' | 'port';
 
 export interface PyFamilyCompileOptions {
   readonly features?: readonly PyFeature[];
@@ -48,7 +50,7 @@ export interface PyFamilyCompileOptions {
   readonly defaultOutDir?: string;
 }
 
-const CANONICAL_PY_FEATURE_ORDER: readonly PyFeature[] = ['oracle', 'app', 'pydantic', 'store', 'adapter'];
+const CANONICAL_PY_FEATURE_ORDER: readonly PyFeature[] = ['oracle', 'app', 'pydantic', 'store', 'adapter', 'port'];
 
 const PY_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
   app: 'feat_app',
@@ -56,6 +58,7 @@ const PY_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = {
   store: 'feat_store',
   oracle: 'feat_oracle',
   adapter: 'feat_adapter',
+  port: 'feat_app',
 };
 
 const FOREIGN_FEATURE_TO_CORE: Readonly<Record<string, TargetFeature>> = { zod: 'feat_zod' };
@@ -238,23 +241,48 @@ function emitPythonFamilyFeatures(
         files.push(...generatePythonAdapterProgram(featureProgram, adapterOpts));
         break;
       }
+      case 'port': {
+        emitPyCompanion(featureProgram.areaOrder, opts, defaultDir, files, '_ports_canon.py', area => {
+          const portPlans = [...ensureAreaPortPlans(area, program).values()];
+          return portPlans.length === 0 ? null : emitPythonPortsModule(area.areaName, portPlans, { area, program });
+        });
+        break;
+      }
     }
   }
   const appAreas = areasByFeature.get('app');
   if (appAreas !== undefined && appAreas.size > 0) {
-    for (const area of program.areaOrder) {
-      if (isExternalArea(area) || !appAreas.has(area.areaName)) continue;
-      const plans = [...getAreaExternPlans(area).values()];
-      if (plans.length === 0) continue;
-      const dir = opts.areas?.[area.areaName] ?? opts.out_dir ?? defaultDir;
-      const baseMod = pyModuleName(area.areaName).replace(/_oracle_gen$/, '');
-      files.push({
-        path: joinDir(dir, `${baseMod}_externs_canon.py`),
-        content: emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
-      });
-    }
+    emitPyCompanion(
+      program.areaOrder.filter(a => appAreas.has(a.areaName)),
+      opts,
+      defaultDir,
+      files,
+      '_externs_canon.py',
+      area => {
+        const plans = [...getAreaExternPlans(area).values()];
+        return plans.length === 0 ? null : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+      },
+    );
   }
   return files;
+}
+
+function emitPyCompanion(
+  areas: readonly ProgramEnv['areaOrder'][number][],
+  opts: PyFamilyCompileOptions,
+  defaultDir: string,
+  files: EmittedFile[],
+  suffix: string,
+  build: (area: ProgramEnv['areaOrder'][number]) => string | null,
+): void {
+  for (const area of areas) {
+    if (isExternalArea(area)) continue;
+    const content = build(area);
+    if (content === null) continue;
+    const dir = opts.areas?.[area.areaName] ?? opts.out_dir ?? defaultDir;
+    const baseMod = pyModuleName(area.areaName).replace(/_oracle_gen$/, '');
+    files.push({ path: joinDir(dir, `${baseMod}${suffix}`), content });
+  }
 }
 
 /** Compiles the requested Python family features for `program` deterministically. */

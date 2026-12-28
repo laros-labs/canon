@@ -246,7 +246,9 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
   });
 
   const glueIdxForW831 = buildGlueOwnershipIndex(staticRes.program, cfgRes.config, { resolveRealPath });
-  const hasAnyExternFn = staticRes.program.areaOrder.some(a => a.spec.decls.some(d => d.kind === 'ExternFnDecl'));
+  const hasAnyExternFn = staticRes.program.areaOrder.some(a =>
+    a.spec.decls.some(d => d.kind === 'ExternFnDecl' || d.kind === 'PortDecl'),
+  );
   if (hasAnyExternFn) {
     const specConsumers = collectSpecExternConsumers(staticRes.program);
     const glueConsumers = new Set<string>();
@@ -280,7 +282,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       const cleaned = content
         .replace(/\/\*[\s\S]*?\*\//g, ' ')
         .replace(/\/\/[^\n]*/g, ' ')
-        .replace(/#[^\n]*/g, ' ')
+        .replace(/(^|\s)#[^\n]*/g, '$1 ')
         .replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, ' ')
         .replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, ' ');
       const re = /\b[A-Za-z_][A-Za-z0-9_]*\b/g;
@@ -294,9 +296,13 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       const idents = isTsFile && collectTsIds !== null ? collectTsIds(fp, text) : stripForNonTs(text);
       for (const a of staticRes.program.areaOrder) {
         for (const d of a.spec.decls) {
-          if (d.kind !== 'ExternFnDecl') continue;
+          if (d.kind !== 'ExternFnDecl' && d.kind !== 'PortDecl') continue;
           const camel = d.name.name.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
-          if (idents.has(d.name.name) || idents.has(camel)) {
+          const matched =
+            idents.has(d.name.name) ||
+            idents.has(camel) ||
+            (d.kind === 'PortDecl' && (idents.has(`${d.name.name}Port`) || idents.has(`guard${d.name.name}Port`)));
+          if (matched) {
             if (isGlue || glueIdxForW831.entries.some(e => e.isGlue && fp.startsWith(e.normalizedPath))) {
               glueConsumers.add(`${a.areaName}::${d.name.name}`);
             } else {

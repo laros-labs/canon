@@ -72,6 +72,8 @@ export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly na
       return { kind: 'sweep', name: decl.name.name };
     case 'ExampleDecl':
       return { kind: 'example', name: decl.name.value };
+    case 'PortDecl':
+      return { kind: 'port', name: decl.name.name };
   }
 }
 

@@ -5,6 +5,7 @@ import { checkAreaAlloySubset } from './checker/alloy-subset.ts';
 import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
 import { checkAreaConsts } from './checker/const-eval.ts';
 import { checkAreaExterns } from './checker/extern-check.ts';
+import { checkAreaPorts } from './checker/port-check.ts';
 import { checkAreaViews } from './checker/views-check.ts';
 import {
   checkAssumeDecl,
@@ -94,6 +95,9 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     }
     for (const area of program.areaOrder) {
       checkAreaExterns(area, program, diags);
+    }
+    for (const area of program.areaOrder) {
+      checkAreaPorts(area, program, diags);
     }
     // Pass 2: check all other declarations across every area.
     for (const area of program.areaOrder) {

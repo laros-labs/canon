@@ -128,6 +128,7 @@ export type Decl =
   | ViewDecl
   | ConstDecl
   | ExternFnDecl
+  | PortDecl
   | TypeDecl
   | AtomDecl
   | EntityDecl
@@ -248,6 +249,29 @@ export type EnumSubDecl =
 export interface SubsetBind {
   readonly name: IdentNode;
   readonly members: readonly IdentNode[];
+  readonly span: Span;
+}
+
+export interface PortOpDecl {
+  readonly name: IdentNode;
+  readonly tags: readonly ('read_only' | 'idempotent')[];
+  readonly params: readonly Param[];
+  readonly returnType: TypeExpr;
+  readonly contracts: readonly ContractClause[];
+  readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
+  readonly span: Span;
+}
+
+export interface PortDecl {
+  readonly kind: 'PortDecl';
+  readonly isPub?: boolean;
+  readonly name: IdentNode;
+  readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
+  readonly ops: readonly PortOpDecl[];
   readonly span: Span;
 }
 

@@ -132,6 +132,34 @@ export function extractValidatedRecordedFixtures(
   return map;
 }
 
+import {
+  buildRecordedResponseDispatcher,
+  type RecordedExternFixtureMap,
+} from '../core/glue/offline-stub-eval.ts';
+import { exampleUsesExternalBindsFn, verifySingleExample } from '../core/runtime/examples.ts';
+import { lowerArea } from '../core/ir/lower.ts';
+import type { ProgramEnv } from '../core/env.ts';
+
+/** Executes reachable examples using validated recorded-response fixtures (`E506` on missing keys). */
+export function runRecordedResponseReplayExamples(
+  program: ProgramEnv,
+  activeAreas: ReadonlySet<string>,
+  fixtureMap: RecordedExternFixtureMap,
+  replayWitnessDir: string,
+  diags: Diagnostic[],
+): void {
+  for (const area of program.areaOrder) {
+    if (!activeAreas.has(area.areaName)) continue;
+    const irArea = lowerArea(area, program);
+    if (irArea.examples.length === 0) continue;
+    for (const ex of irArea.examples) {
+      if (!exampleUsesExternalBindsFn(ex, irArea, program)) continue;
+      const disp = buildRecordedResponseDispatcher(fixtureMap, replayWitnessDir, ex.span, area.areaName, diags);
+      verifySingleExample(ex, irArea, area, program, diags, undefined, { callExternalFn: disp });
+    }
+  }
+}
+
 /** Validates recorded `externProvenance` entries against `policy`, returning `E506` diagnostics and whether execution is simulated. */
 export function validateWitnessExternProvenanceEntries(
   entries: readonly WitnessExternEntry[],

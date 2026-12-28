@@ -55,7 +55,10 @@ function emitDecimalBinary(
 ): string | null {
   if (flags !== undefined) flags.usesDecimal = true;
   if (dialect === 'python') {
-    if (op === 'div') return `(${l} / ${r})`;
+    if (op === '+' || op === '-' || op === '*' || op === 'div') {
+      const fn = op === '+' ? '_canon_dec_add' : op === '-' ? '_canon_dec_sub' : op === '*' ? '_canon_dec_mul' : '_canon_dec_div';
+      return `${fn}(${l}, ${r})`;
+    }
     return `(${l} ${op} ${r})`;
   }
   if (dialect === 'ts') {
@@ -250,78 +253,99 @@ export function emitContractPredicateExpr(
       if (dialect === 'rust') return `vec![${elems.join(', ')}]`;
       return `[${elems.join(', ')}]`;
     }
+    case 'builtin':
     case 'call': {
-      if (expr.callee.kind !== 'ref' || area === undefined) return null;
-      const segs = expr.callee.name.segments.map(s => s.name);
-      const found = findPureRuleDecl(area, program, segs);
-      if (found === null) return null;
-      if (visitingHelpers.has(found.qualName)) return null;
-      const args = expr.args.map(a => rec(a));
-      if (args.some(a => a === null)) return null;
-      const entry = found.ownerArea.callables.get(found.decl.name.name);
-      if (entry === undefined || entry.kind !== 'rule') return null;
-      const helperId = helperFnId(found.qualName);
-      if (usedHelpers === undefined || !usedHelpers.has(helperId)) {
-        const helperEnv = new Map<string, SemType>();
-        for (const p of entry.params) helperEnv.set(p.name, p.type);
-        const nextVisit = new Set(visitingHelpers);
-        nextVisit.add(found.qualName);
-        if (found.decl.body.kind !== 'expr') return null;
-        const bodyExpr = emitContractPredicateExpr(found.decl.body.expr, dialect, undefined, undefined, {
-          ...options,
-          typeEnv: helperEnv,
-          area: found.ownerArea,
-          selfExpr: undefined,
-          selfType: undefined,
-          visitingHelpers: nextVisit,
-        });
-        if (bodyExpr === null) return null;
-        if (usedHelpers !== undefined) {
-          usedHelpers.set(helperId, {
-            fnName: helperId,
-            params: entry.params.map(p => ({ name: p.name, type: p.type })),
-            returnType: entry.returnType,
-            bodyExpr,
+      const fnName =
+        expr.kind === 'builtin'
+          ? expr.name
+          : expr.callee.kind === 'ref' && expr.callee.name.segments.length === 1
+            ? expr.callee.name.segments[0]!.name
+            : null;
+      const isBuiltinName =
+        fnName !== null &&
+        (fnName === 'len' ||
+          fnName === 'byte_len' ||
+          fnName === 'is_empty' ||
+          fnName === 'trim' ||
+          fnName === 'lower' ||
+          fnName === 'upper' ||
+          fnName === 'abs' ||
+          fnName === 'min' ||
+          fnName === 'max' ||
+          fnName === 'is_ok' ||
+          fnName === 'is_err');
+      if (expr.kind === 'call' && !isBuiltinName) {
+        if (expr.callee.kind !== 'ref' || area === undefined) return null;
+        const segs = expr.callee.name.segments.map(s => s.name);
+        const found = findPureRuleDecl(area, program, segs);
+        if (found === null) return null;
+        if (visitingHelpers.has(found.qualName)) return null;
+        const args = expr.args.map(a => rec(a));
+        if (args.some(a => a === null)) return null;
+        const entry = found.ownerArea.callables.get(found.decl.name.name);
+        if (entry === undefined || entry.kind !== 'rule') return null;
+        const helperId = helperFnId(found.qualName);
+        if (usedHelpers === undefined || !usedHelpers.has(helperId)) {
+          const helperEnv = new Map<string, SemType>();
+          for (const p of entry.params) helperEnv.set(p.name, p.type);
+          const nextVisit = new Set(visitingHelpers);
+          nextVisit.add(found.qualName);
+          if (found.decl.body.kind !== 'expr') return null;
+          const bodyExpr = emitContractPredicateExpr(found.decl.body.expr, dialect, undefined, undefined, {
+            ...options,
+            typeEnv: helperEnv,
+            area: found.ownerArea,
+            selfExpr: undefined,
+            selfType: undefined,
+            visitingHelpers: nextVisit,
           });
-        }
-      }
-      if (dialect === 'rust') {
-        const rsArgs = args.map((a, i) => {
-          const pt = entry.params[i]?.type;
-          const u = pt !== undefined ? unwrapRefinedAlias(pt) : undefined;
-          if (u !== undefined && (u.kind === 'string' || u.kind === 'decimal' || u.kind === 'list' || u.kind === 'set' || u.kind === 'record' || u.kind === 'bytes')) {
-            return `(${a}).clone()`;
+          if (bodyExpr === null) return null;
+          if (usedHelpers !== undefined) {
+            usedHelpers.set(helperId, {
+              fnName: helperId,
+              params: entry.params.map(p => ({ name: p.name, type: p.type })),
+              returnType: entry.returnType,
+              bodyExpr,
+            });
           }
-          return a!;
-        });
-        return `${helperId}(${rsArgs.join(', ')})`;
+        }
+        if (dialect === 'rust') {
+          const rsArgs = args.map((a, i) => {
+            const pt = entry.params[i]?.type;
+            const u = pt !== undefined ? unwrapRefinedAlias(pt) : undefined;
+            if (u !== undefined && (u.kind === 'string' || u.kind === 'decimal' || u.kind === 'list' || u.kind === 'set' || u.kind === 'record' || u.kind === 'bytes')) {
+              return `(${a}).clone()`;
+            }
+            return a!;
+          });
+          return `${helperId}(${rsArgs.join(', ')})`;
+        }
+        return `${helperId}(${args.join(', ')})`;
       }
-      return `${helperId}(${args.join(', ')})`;
-    }
-    case 'builtin': {
+      if (fnName === null) return null;
       const args = expr.args.map(a => rec(a));
       if (args.some(a => a === null)) return null;
       const a0 = args[0]!;
       const a1 = args[1];
       const t0 = expr.args[0] !== undefined ? inferType(expr.args[0]) : undefined;
-      if (expr.name === 'len' || expr.name === 'byte_len') {
+      if (fnName === 'len' || fnName === 'byte_len') {
         if (dialect === 'ts') return `BigInt(${a0}.length)`;
         if (dialect === 'python') return `len(${a0})`;
         return `(${a0}.len() as i64)`;
       }
-      if (expr.name === 'is_empty') {
+      if (fnName === 'is_empty') {
         return dialect === 'ts' ? `(${a0}.length === 0)` : dialect === 'python' ? `(len(${a0}) == 0)` : `${a0}.is_empty()`;
       }
-      if (expr.name === 'trim') {
+      if (fnName === 'trim') {
         return dialect === 'ts' ? `${a0}.trim()` : dialect === 'python' ? `${a0}.strip()` : `${a0}.trim()`;
       }
-      if (expr.name === 'lower') {
+      if (fnName === 'lower') {
         return dialect === 'ts' ? `${a0}.toLowerCase()` : dialect === 'python' ? `${a0}.lower()` : `${a0}.to_lowercase()`;
       }
-      if (expr.name === 'upper') {
+      if (fnName === 'upper') {
         return dialect === 'ts' ? `${a0}.toUpperCase()` : dialect === 'python' ? `${a0}.upper()` : `${a0}.to_uppercase()`;
       }
-      if (expr.name === 'abs') {
+      if (fnName === 'abs') {
         if (isDecimalSemType(t0) && dialect !== 'python') {
           const cmp = emitDecimalBinary('<', a0, dialect === 'rust' ? '"0".to_string()' : '"0"', dialect, flags);
           const neg = emitDecimalBinary('-', dialect === 'rust' ? '"0".to_string()' : '"0"', a0, dialect, flags);
@@ -331,8 +355,8 @@ export function emitContractPredicateExpr(
         }
         return dialect === 'ts' ? `(${a0} < 0n ? -${a0} : ${a0})` : dialect === 'python' ? `abs(${a0})` : `(${a0}).abs()`;
       }
-      if ((expr.name === 'min' || expr.name === 'max') && a1 !== undefined && a1 !== null) {
-        const cmpOp = expr.name === 'min' ? '<=' : '>=';
+      if ((fnName === 'min' || fnName === 'max') && a1 !== undefined && a1 !== null) {
+        const cmpOp = fnName === 'min' ? '<=' : '>=';
         if (isDecimalSemType(t0) && dialect !== 'python') {
           const cmp = emitDecimalBinary(cmpOp, a0, a1, dialect, flags);
           if (cmp !== null) return dialect === 'ts' ? `(${cmp} ? ${a0} : ${a1})` : `(if ${cmp} { (${a0}).clone() } else { (${a1}).clone() })`;
@@ -340,13 +364,13 @@ export function emitContractPredicateExpr(
         return dialect === 'ts'
           ? `(${a0} ${cmpOp} ${a1} ? ${a0} : ${a1})`
           : dialect === 'python'
-            ? `${expr.name}(${a0}, ${a1})`
-            : `(${a0}).${expr.name}(${a1})`;
+            ? `${fnName}(${a0}, ${a1})`
+            : `(${a0}).${fnName}(${a1})`;
       }
-      if (expr.name === 'is_ok') {
+      if (fnName === 'is_ok') {
         return dialect === 'ts' ? `(${a0}.ok === true)` : dialect === 'python' ? `(${a0}.get("ok") is True)` : `${a0}.is_ok()`;
       }
-      if (expr.name === 'is_err') {
+      if (fnName === 'is_err') {
         return dialect === 'ts' ? `(${a0}.ok === false)` : dialect === 'python' ? `(${a0}.get("ok") is False)` : `${a0}.is_err()`;
       }
       return null;

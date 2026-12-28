@@ -64,9 +64,19 @@ export function collectDeclaredPortNames(program: ProgramEnv): ReadonlySet<strin
     }
     for (const decl of area.spec.decls) {
       if ((decl as { readonly kind: string }).kind === 'PortDecl') {
-        const nm = (decl as unknown as { readonly name: { readonly name: string } }).name.name;
+        const pd = decl as unknown as {
+          readonly name: { readonly name: string };
+          readonly ops?: readonly { readonly name: { readonly name: string } }[];
+        };
+        const nm = pd.name.name;
         names.add(nm);
         names.add(`${area.areaName}::${nm}`);
+        for (const op of pd.ops ?? []) {
+          names.add(`${nm}.${op.name.name}`);
+          names.add(`${nm}::${op.name.name}`);
+          names.add(`${area.areaName}::${nm}.${op.name.name}`);
+          names.add(`${area.areaName}::${nm}::${op.name.name}`);
+        }
       }
     }
   }
@@ -88,9 +98,16 @@ function resolveExternParams(
 
 function collectCalledNames(expr: Expr, out: Set<string>): void {
   visitExpr(expr, node => {
-    if (node.kind === 'call' && node.callee.kind === 'ref') {
-      const segs = node.callee.name.segments;
-      out.add(segs.length === 1 ? segs[0]!.name : segs.map(s => s.name).join('::'));
+    if (node.kind === 'call') {
+      if (node.callee.kind === 'ref') {
+        const segs = node.callee.name.segments;
+        out.add(segs.length === 1 ? segs[0]!.name : segs.map(s => s.name).join('::'));
+      } else if (node.callee.kind === 'field' && node.callee.target.kind === 'ref') {
+        const segs = node.callee.target.name.segments;
+        const base = segs.map(s => s.name).join('::');
+        out.add(base);
+        out.add(`${base}.${node.callee.field.name}`);
+      }
     }
   });
 }
@@ -337,6 +354,63 @@ function computeReachableFrom(start: string, directCalls: ReadonlyMap<string, Re
   return visited;
 }
 
+/** Shared contract predicate scope, Bool-typecheck, and codegen-lowering validator reused by `extern fn` and `port` `op`. */
+export function validateContractPlanPredicates(params: {
+  readonly plan: ContractSpecPlan;
+  readonly area: AreaEnv;
+  readonly program: ProgramEnv;
+  readonly diags: Diagnostic[];
+  readonly hasCycle: boolean;
+  readonly classifyIdent: (id: string) => DependencyPath | null;
+}): void {
+  const { plan, area, program, diags, hasCycle, classifyIdent } = params;
+  for (const pred of [...plan.requires, ...plan.ensures]) {
+    const free = new Set<string>();
+    collectExprFreeIdents(pred.expr, new Set(plan.params.map(p => p.name)), free);
+    for (const d of validateContractPredicate({ plan, pred, classifyIdent })) {
+      addDiag(diags, d.code, d.file, d.span, d.message, { area: d.area });
+    }
+    const exprCtx = makeBaseContext(area, program, diags, 'pure_rule');
+    for (const p of plan.params) exprCtx.locals.set(p.name, p.type);
+    if (pred.kind === 'ensures') exprCtx.locals.set(pred.binder, plan.returnType);
+    const predType = synthExpr(pred.expr, exprCtx);
+    if (predType.kind !== 'error' && !isSubtype(predType, { kind: 'bool' })) {
+      addDiag(
+        diags,
+        'E824',
+        plan.file,
+        pred.span,
+        `Contract "${pred.kind}" predicate on "${plan.qualifiedName}" must evaluate to Bool, got ${predType.kind}.`,
+        { area: plan.area },
+      );
+    } else if (!hasCycle && predType.kind !== 'error') {
+      const typeEnv = new Map<string, import('../types.ts').SemType>();
+      for (const p of plan.params) typeEnv.set(p.name, p.type);
+      if (pred.kind === 'ensures') {
+        typeEnv.set(pred.binder, plan.returnType);
+        typeEnv.set('result', plan.returnType);
+      }
+      const lowered = emitContractPredicateExpr(
+        pred.expr,
+        'ts',
+        pred.kind === 'ensures' ? '_res' : undefined,
+        pred.kind === 'ensures' ? pred.binder : undefined,
+        { typeEnv, area, program },
+      );
+      if (lowered === null) {
+        addDiag(
+          diags,
+          'E824',
+          plan.file,
+          pred.span,
+          `Contract "${pred.kind}" predicate on "${plan.qualifiedName}" cannot be lowered to runtime guard codegen (refusing to drop guard silently).`,
+          { area: plan.area },
+        );
+      }
+    }
+  }
+}
+
 /**
  * Checks all `extern fn` declarations in `area`:
  * - Builds and caches `ContractSpecPlan`s (`getAreaExternPlans`).
@@ -411,54 +485,14 @@ export function checkAreaExterns(
       if (cycDiag !== null) diags.push(cycDiag);
     }
 
-    const typeParams = new Map<string, import('../types.ts').SemType>();
-    for (const tp of plan.typeParams) typeParams.set(tp, { kind: 'type_param', name: tp });
-
-    for (const pred of [...plan.requires, ...plan.ensures]) {
-      const free = new Set<string>();
-      collectExprFreeIdents(pred.expr, new Set(plan.params.map(p => p.name)), free);
-      for (const d of validateContractPredicate({ plan, pred, classifyIdent: id => classifyIdent(id, plan.ownerName) })) {
-        addDiag(diags, d.code, d.file, d.span, d.message, { area: d.area });
-      }
-      const exprCtx = makeBaseContext(area, program, diags, 'pure_rule');
-      for (const p of plan.params) exprCtx.locals.set(p.name, p.type);
-      if (pred.kind === 'ensures') exprCtx.locals.set(pred.binder, plan.returnType);
-      const predType = synthExpr(pred.expr, exprCtx);
-      if (predType.kind !== 'error' && !isSubtype(predType, { kind: 'bool' })) {
-        addDiag(
-          diags,
-          'E824',
-          plan.file,
-          pred.span,
-          `Contract "${pred.kind}" predicate on "${plan.qualifiedName}" must evaluate to Bool, got ${predType.kind}.`,
-          { area: plan.area },
-        );
-      } else if (!hasCycle && predType.kind !== 'error') {
-        const typeEnv = new Map<string, import('../types.ts').SemType>();
-        for (const p of plan.params) typeEnv.set(p.name, p.type);
-        if (pred.kind === 'ensures') {
-          typeEnv.set(pred.binder, plan.returnType);
-          typeEnv.set('result', plan.returnType);
-        }
-        const lowered = emitContractPredicateExpr(
-          pred.expr,
-          'ts',
-          pred.kind === 'ensures' ? '_res' : undefined,
-          pred.kind === 'ensures' ? pred.binder : undefined,
-          { typeEnv, area, program },
-        );
-        if (lowered === null) {
-          addDiag(
-            diags,
-            'E824',
-            plan.file,
-            pred.span,
-            `Contract "${pred.kind}" predicate on "${plan.qualifiedName}" cannot be lowered to runtime guard codegen (refusing to drop guard silently).`,
-            { area: plan.area },
-          );
-        }
-      }
-    }
+    validateContractPlanPredicates({
+      plan,
+      area,
+      program,
+      diags,
+      hasCycle,
+      classifyIdent: id => classifyIdent(id, plan.ownerName),
+    });
   }
 
   // 2. Full fixed-point transitive extern dependency analysis across ALL decl kinds (including string-named examples & indirect E231).

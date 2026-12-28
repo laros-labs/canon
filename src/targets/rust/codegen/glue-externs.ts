@@ -10,7 +10,7 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
-import { buildRsDecimalHelpers, collectExternReferencedNamedTypes } from '../../../core/glue/extern-types.ts';
+import { buildRsDecimalHelpers, collectExternReferencedNamedTypes, type CollectedNamedTypes } from '../../../core/glue/extern-types.ts';
 import type { SemType } from '../../../core/types.ts';
 
 const RS_TYPE_TABLE: ExternTypeTable = {
@@ -38,13 +38,8 @@ function toPascal(snake: string): string {
   return snake.split(/[_-]/).filter(s => s.length > 0).map(s => s[0]!.toUpperCase() + s.slice(1)).join('');
 }
 
-function emitRsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
-  const extraTypes: SemType[] = [];
-  for (const r of rules) {
-    for (const p of r.params) extraTypes.push(p.type);
-    extraTypes.push(r.returnType);
-  }
-  const named = collectExternReferencedNamedTypes(plans, extraTypes);
+/** Emits standalone Rust Edition 2024 declarations for a collected set of named types. */
+export function emitRsNamedTypeDefs(named: CollectedNamedTypes): readonly string[] {
   const out: string[] = [];
   for (const e of named.enums) {
     out.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]');
@@ -75,6 +70,15 @@ function emitRsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly Ex
     out.push('}', '');
   }
   return out;
+}
+
+function emitRsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
+  const extraTypes: SemType[] = [];
+  for (const r of rules) {
+    for (const p of r.params) extraTypes.push(p.type);
+    extraTypes.push(r.returnType);
+  }
+  return emitRsNamedTypeDefs(collectExternReferencedNamedTypes(plans, extraTypes));
 }
 
 /** Emits a runtime-independent std-only Rust `<Area>Externs` trait and guarded wrapper. */
