@@ -163,6 +163,16 @@ export function deriveAutoCodegenImportsFromPackages(
   return { ...derived, ...(explicitImports ?? {}) };
 }
 
+/** Returns effective `[codegen.ts.areas]`, deriving from single-folder `owns code` when `auto_areas = true`. */
+export function resolveEffectiveTsAreas(
+  config: { readonly codegen: { readonly ts?: TsFamilyCodegenConfig } },
+  program: ProgramEnv,
+): Readonly<Record<string, string>> | undefined {
+  const tsCfg = config.codegen.ts;
+  if (tsCfg === undefined) return undefined;
+  return tsCfg.auto_areas === true ? deriveAutoCodegenAreas(program, tsCfg.areas) : tsCfg.areas;
+}
+
 /**
  * Resolves effective `[codegen.ts]` config once in Core with `auto_areas`, `auto_features`,
  * and `auto_imports` materialized into `areas`, `area_features`, and `imports`.

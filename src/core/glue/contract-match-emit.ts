@@ -68,13 +68,8 @@ export function emitContractMatchExpr(params: {
   return chain;
 }
 
-function toPascal(snake: string): string {
-  return snake
-    .split('_')
-    .filter(s => s.length > 0)
-    .map(s => s[0]!.toUpperCase() + s.slice(1))
-    .join('');
-}
+import { snakeToPascal } from '../naming.ts';
+const toPascal = snakeToPascal;
 
 /**
  * Emits a target guard condition and variable bindings for `pat` matching `target`.

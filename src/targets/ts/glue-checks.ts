@@ -8,7 +8,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
-import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
+import { resolveEffectiveTsAreas } from '../../core/codegen-auto.ts';
 import { resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { requiredExport } from '../../core/glue/canon_glue_ownership.rules.canon.ts';
@@ -111,10 +111,7 @@ export function measureTsBranchDepth(sf: ts.SourceFile): number {
 /** Collects active explicit package bans (`forbid_imports` + module-like `banned_calls`) for `normPath`. */
 function collectExplicitBannedPackages(ctx: TargetAnalysisContext, normPath: string): readonly string[] {
   const banned = new Set<string>();
-  const effectiveTsAreas =
-    ctx.config.codegen.ts?.auto_areas === true
-      ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas)
-      : ctx.config.codegen.ts?.areas;
+  const effectiveTsAreas = resolveEffectiveTsAreas(ctx.config, ctx.program);
   for (const rule of resolveForbidImportRules(ctx.config.boundaries.forbid_imports, ctx.program, ctx.config, effectiveTsAreas)) {
     const inFolders = rule.folders.some(f => matchesOwnedPathPattern(normPath, f));
     const inExcept = rule.except.some(f => matchesOwnedPathPattern(normPath, f));

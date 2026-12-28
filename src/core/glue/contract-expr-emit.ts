@@ -25,7 +25,7 @@ export interface ContractModeOptions {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
-  readonly resolveFieldName?: (name: string) => string;
+  readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
   readonly unionTagKey?: 'kind' | 'tag';
 }
@@ -195,7 +195,8 @@ export function emitContractPredicateExpr(
       const tgt = rec(expr.target);
       if (tgt === null) return null;
       if (dialect === 'python') return `${tgt}[${JSON.stringify(expr.field.name)}]`;
-      return `${tgt}.${dialect === 'ts' && options?.resolveFieldName ? options.resolveFieldName(expr.field.name) : expr.field.name}`;
+      const ownerType = inferType(expr.target);
+      return `${tgt}.${dialect === 'ts' && options?.resolveFieldName ? options.resolveFieldName(expr.field.name, ownerType) : expr.field.name}`;
     }
     case 'unary': {
       const op = rec(expr.operand);
@@ -234,7 +235,7 @@ export function emitContractPredicateExpr(
       }
       if (expr.op === '==' || expr.op === '!=') {
         if (dialect === 'ts') {
-          const shape = tsEqShapeLiteral(lt ?? rt);
+          const shape = tsEqShapeLiteral(lt ?? rt, undefined, options?.resolveFieldName);
           if (shape !== null) {
             if (flags !== undefined) flags.usesTypedEq = true;
             const eq = `_canonEqTyped(${l}, ${r}, ${shape})`;

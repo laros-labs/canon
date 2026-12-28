@@ -10,6 +10,7 @@
 import { buildExternParamGuardSteps, type ContractModeOptions, type ContractTargetDialect } from './contract-expr-emit.ts';
 import { formatExternTargetType, type ExternTypeTable } from './contracts.ts';
 import { collectExternReferencedNamedTypes, unwrapRefinedAlias, type CollectedNamedTypes } from './extern-types.ts';
+import { snakeToCamel, toSnakeCase } from '../naming.ts';
 import type { SemType } from '../types.ts';
 import { FAKE_SCHEDULE_STEP_KIND_MEMBERS } from './canon_glue_ports.types.canon.ts';
 import type { PortOpPlan, PortPlan } from './port-plan.ts';
@@ -167,30 +168,46 @@ export function formatPortInterfaceName(portName: string): string {
   return portName.endsWith('Port') ? portName : `${portName}Port`;
 }
 
+/** Canonical generated TypeScript symbol names for a declared `port`. */
+export function formatPortSymbols(portName: string): {
+  readonly interfaceName: string;
+  readonly guardFn: string;
+  readonly fakeFn: string;
+  readonly allTsSymbols: readonly string[];
+} {
+  const interfaceName = formatPortInterfaceName(portName);
+  const guardFn = `guard${interfaceName}`;
+  const fakeFn = `createFake${interfaceName}`;
+  return {
+    interfaceName,
+    guardFn,
+    fakeFn,
+    allTsSymbols: [...new Set([portName, interfaceName, guardFn, fakeFn, `guard${portName}`, `createFake${portName}`])],
+  };
+}
+
 export function formatIdempotencyKeyExpr(
   keyPlan: IdempotencyKeyPlan,
   wrap: (expr: string) => string,
   emptyLit: string,
-  resolveFieldName?: (name: string) => string,
+  resolveFieldName?: (name: string, ownerType?: SemType) => string,
+  paramType?: SemType,
 ): string {
   if ((keyPlan.mode === 'param' || keyPlan.mode === 'first_scalar') && keyPlan.paramName !== undefined) {
     return wrap(keyPlan.paramName);
   }
   if (keyPlan.mode === 'record_field' && keyPlan.paramName !== undefined && keyPlan.fieldName !== undefined) {
-    const field = resolveFieldName !== undefined ? resolveFieldName(keyPlan.fieldName) : keyPlan.fieldName;
+    const field = resolveFieldName !== undefined ? resolveFieldName(keyPlan.fieldName, paramType) : keyPlan.fieldName;
     return wrap(`${keyPlan.paramName}.${field}`);
   }
   return emptyLit;
 }
 
 export function toCamelPortName(snake: string): string {
-  return snake
-    .split('_')
-    .filter(s => s.length > 0)
-    .map((s, i) => (i === 0 ? s[0]!.toLowerCase() + s.slice(1) : s[0]!.toUpperCase() + s.slice(1)))
-    .join('');
+  const camel = snakeToCamel(snake.replace(/^_+/, ''));
+  return camel.length > 0 ? camel[0]!.toLowerCase() + camel.slice(1) : camel;
 }
 
 export function toSnakePortName(pascal: string): string {
-  return pascal.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+  return toSnakeCase(pascal);
 }

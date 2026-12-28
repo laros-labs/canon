@@ -9,6 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
+import ts from 'typescript';
 import { toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import { collectDiskPackageJsonFiles } from './workspace-pkg-files.ts';
@@ -16,6 +17,60 @@ import { collectDiskPackageJsonFiles } from './workspace-pkg-files.ts';
 const PREFERRED_CONDITIONS = ['bun', 'import', 'module', 'default', 'types', 'require'] as const;
 const SCRIPT_PATH_RE = /(?:^|[\s'"])((?:\.\.?\/|[A-Za-z0-9_.-]+\/)[A-Za-z0-9_./-]*\.(?:[mc]?[jt]sx?))(?=$|[\s'"])/g;
 const HTML_SCRIPT_SRC_RE = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+
+/** Collects all heritage base names (`extends` + `implements`) and `extends`-only names for a TS class declaration. */
+export function extractClassHeritage(
+  stmt: ts.ClassDeclaration,
+  sf: ts.SourceFile,
+): { readonly baseNames: readonly string[]; readonly extendsBaseNames: readonly string[] } {
+  const baseNames: string[] = [];
+  const extendsBaseNames: string[] = [];
+  for (const hc of stmt.heritageClauses ?? []) {
+    const isExt = hc.token === ts.SyntaxKind.ExtendsKeyword;
+    for (const t of hc.types) {
+      const name = t.expression.getText(sf);
+      baseNames.push(name);
+      if (isExt) extendsBaseNames.push(name);
+    }
+  }
+  return { baseNames, extendsBaseNames };
+}
+
+/** Collects class/variable identifiers registered via `customElements.define(tag, Name)` (incl. `window.`/`globalThis.`/`self.`). */
+export function collectCustomElementClassNames(sf: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set<string>();
+  const walk = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'define') {
+      const target = n.expression.expression;
+      const isCustomElReg =
+        (ts.isIdentifier(target) && target.text === 'customElements') ||
+        (ts.isPropertyAccessExpression(target) &&
+          target.name.text === 'customElements' &&
+          ts.isIdentifier(target.expression) &&
+          (target.expression.text === 'window' || target.expression.text === 'globalThis' || target.expression.text === 'self'));
+      if (isCustomElReg && n.arguments.length >= 2) {
+        const clsArg = n.arguments[1]!;
+        if (ts.isIdentifier(clsArg)) names.add(clsArg.text);
+      }
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return names;
+}
+
+/** Returns true if a class declaration carries a `@customElement` decorator or is registered in `customElNames`. */
+export function hasCustomElementDecoratorOrReg(stmt: ts.ClassDeclaration, customElNames: ReadonlySet<string>): boolean {
+  if (stmt.name !== undefined && customElNames.has(stmt.name.text)) return true;
+  if (ts.canHaveDecorators(stmt)) {
+    for (const dec of ts.getDecorators(stmt) ?? []) {
+      const expr = ts.isCallExpression(dec.expression) ? dec.expression.expression : dec.expression;
+      if (ts.isIdentifier(expr) && expr.text === 'customElement') return true;
+      if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'customElement') return true;
+    }
+  }
+  return false;
+}
 
 export interface WorkspacePkgMeta {
   readonly pkgDir: string;
@@ -120,10 +175,7 @@ function matchPatternMap(map: Readonly<Record<string, unknown>>, key: string): s
     const matched = key.slice(prefix.length, key.length - suffix.length);
     const rawTargets: string[] = [];
     pickConditionTargets(val, rawTargets);
-    matches.push({
-      prefixLen: prefix.length,
-      targets: rawTargets.map(t => t.replaceAll('*', matched)),
-    });
+    matches.push({ prefixLen: prefix.length, targets: rawTargets.map(t => t.replaceAll('*', matched)) });
   }
   matches.sort((a, b) => b.prefixLen - a.prefixLen);
   return matches.flatMap(m => m.targets);
@@ -183,10 +235,7 @@ export function loadWorkspacePackages(ctx: TargetAnalysisContext): readonly Work
 }
 
 /** Builds a resolver handling relative paths, `#subpath` `imports`, and workspace package `exports`. */
-export function createWorkspaceImportResolver(
-  pkgs: readonly WorkspacePkgMeta[],
-  knownFiles: ReadonlySet<string>,
-): WorkspaceImportResolver {
+export function createWorkspaceImportResolver(pkgs: readonly WorkspacePkgMeta[], knownFiles: ReadonlySet<string>): WorkspaceImportResolver {
   const byDir = new Map<string, WorkspacePkgMeta>();
   const byName = new Map<string, WorkspacePkgMeta[]>();
   for (const pkg of pkgs) {

@@ -298,7 +298,11 @@ export function emitTsPortsModule(areaName: string, plans: readonly PortPlan[], 
       const fn = toCamelPortName(op.opName);
       const ps = op.params.map(p => `${p.name}: ${p.type}`).join(', ');
       const argNames = op.params.map(p => p.name);
-      const keyExpr = formatIdempotencyKeyExpr(op.idempotencyKey, e => `_canonFrameKey(${e})`, '""', resolveFieldName);
+      const keyParamType =
+        op.idempotencyKey.paramName !== undefined
+          ? plan.ops.find(po => po.opName === op.opName)?.contract.params.find(p => p.name === op.idempotencyKey.paramName)?.type
+          : undefined;
+      const keyExpr = formatIdempotencyKeyExpr(op.idempotencyKey, e => `_canonFrameKey(${e})`, '""', resolveFieldName, keyParamType);
       const frameExpr = `_canonFrameKey([${argNames.join(', ')}])`;
       lines.push(
         `    async ${fn}(${ps}) { return (await runStep(${JSON.stringify(op.opName)}, ${op.isIdempotent}, ${keyExpr}, ${frameExpr}, () => options.handler.${fn}(${argNames.join(', ')}))) as ${op.returnType}; },`,

@@ -7,16 +7,8 @@
  * Pure module: zero `node:*`, `bun:*`, `typescript`, or `src/cli/` imports.
  */
 
-import {
-  classifyAdapterHonesty,
-  classifyCodeLiveness,
-  classifyTestHygiene,
-} from '../canon_guardrails.rules.canon.ts';
-import type {
-  AdapterHonestyVerdict,
-  CodeIslandVerdict,
-  TestHygieneVerdict,
-} from '../canon_guardrails.types.canon.ts';
+import { classifyAdapterHonesty, classifyCodeLiveness, classifyTestHygiene } from '../canon_guardrails.rules.canon.ts';
+import type { AdapterHonestyVerdict, CodeIslandVerdict, TestHygieneVerdict } from '../canon_guardrails.types.canon.ts';
 import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
 import { shouldUseProgressiveBands } from '../config-hygiene.ts';
@@ -27,7 +19,8 @@ import { unwrapType } from '../types.ts';
 import type { CodeExportSymbol, CodeRecordShape, CodeTestBlock } from './code-ast.ts';
 
 const REVISION_SUFFIX_RE = /^(.*?)(?:_v\d+|V\d+|_new|New|_old|Old|_legacy|Legacy|_next|Next|_draft|Draft|_copy|Copy|_alt|Alt)$/;
-const REVISION_PREFIX_RE = /^(?:legacy_|Legacy(?=[A-Z])|old_|Old(?=[A-Z])|new_|New(?=[A-Z])|draft_|Draft(?=[A-Z])|copy_|Copy(?=[A-Z])|alt_|Alt(?=[A-Z]))([A-Za-z0-9].*)$/;
+const REVISION_PREFIX_RE =
+  /^(?:legacy_|Legacy(?=[A-Z])|old_|Old(?=[A-Z])|new_|New(?=[A-Z])|draft_|Draft(?=[A-Z])|copy_|Copy(?=[A-Z])|alt_|Alt(?=[A-Z]))([A-Za-z0-9].*)$/;
 const MIN_SHARED_RECORD_FIELDS = 4;
 const RECORD_JACCARD_THRESHOLD = 0.8;
 const RECORD_CONTAINMENT_THRESHOLD = 0.85;
@@ -35,12 +28,21 @@ const MIN_UNROLLED_TEST_GROUP = 3;
 const MIN_UNROLLED_TEST_NODES = 6;
 const DOM_ELEMENT_BASE_RE = /(?:^|\.)(?:LitElement|ReactiveElement|HTMLElement|HTML[A-Za-z0-9]*Element|SVGElement|Element)$/;
 
-function stripGenericArgs(baseName: string): string {
-  const idx = baseName.indexOf('<');
-  return (idx >= 0 ? baseName.slice(0, idx) : baseName).trim();
+function extractBaseIdentifiers(rawBase: string): readonly string[] {
+  const noGenerics = rawBase.replace(/<[^>]*>/g, '');
+  const out: string[] = [];
+  const clean = noGenerics.trim();
+  if (clean.length > 0 && !clean.includes('(')) out.push(clean);
+  const re = /[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(noGenerics)) !== null) {
+    if (!out.includes(m[0])) out.push(m[0]);
+  }
+  return out;
 }
 
-function isWebComponentOrDomClass(
+/** Returns `true` if `rec` extends a DOM / Web-Component base class directly or transitively (incl. mixin calls). */
+export function isWebComponentOrDomClass(
   rec: CodeRecordShape,
   byName: ReadonlyMap<string, CodeRecordShape>,
   visiting: Set<string> = new Set(),
@@ -49,28 +51,24 @@ function isWebComponentOrDomClass(
   const key = `${rec.file}::${rec.name}`;
   if (visiting.has(key)) return false;
   visiting.add(key);
-  for (const rawBase of rec.baseNames) {
-    const clean = stripGenericArgs(rawBase);
-    if (DOM_ELEMENT_BASE_RE.test(clean)) {
-      visiting.delete(key);
-      return true;
-    }
-    const parent = byName.get(clean);
-    if (parent !== undefined && isWebComponentOrDomClass(parent, byName, visiting)) {
-      visiting.delete(key);
-      return true;
+  for (const rawBase of rec.extendsBaseNames ?? rec.baseNames) {
+    for (const clean of extractBaseIdentifiers(rawBase)) {
+      if (DOM_ELEMENT_BASE_RE.test(clean)) {
+        visiting.delete(key);
+        return true;
+      }
+      const parent = byName.get(clean);
+      if (parent !== undefined && isWebComponentOrDomClass(parent, byName, visiting)) {
+        visiting.delete(key);
+        return true;
+      }
     }
   }
   visiting.delete(key);
   return false;
 }
 
-function isContractAllowlistedTwin(
-  allowlist: readonly string[] | undefined,
-  file: string,
-  declName: string,
-  typeKey: string,
-): boolean {
+function isContractAllowlistedTwin(allowlist: readonly string[] | undefined, file: string, declName: string, typeKey: string): boolean {
   if (allowlist === undefined || allowlist.length === 0) return false;
   const normFile = toPosixPath(file);
   const fullPair = `${normFile}::${declName}|${typeKey}`;
@@ -133,6 +131,11 @@ export interface CodeTwinFinding {
   readonly sharedFields: number;
 }
 
+function hasHeritageBase(rec: CodeRecordShape, targetName: string): boolean {
+  const want = normIdent(targetName);
+  return rec.baseNames.some(b => extractBaseIdentifiers(b).some(id => normIdent(id) === want));
+}
+
 function resolveEffectiveFields(
   rec: CodeRecordShape,
   byName: ReadonlyMap<string, CodeRecordShape>,
@@ -147,10 +150,12 @@ function resolveEffectiveFields(
   if (visiting.has(key)) return own;
   visiting.add(key);
   for (const baseName of rec.baseNames) {
-    const base = byName.get(baseName);
-    if (base !== undefined) {
-      for (const bf of resolveEffectiveFields(base, byName, memo, visiting)) {
-        own.delete(bf);
+    for (const id of extractBaseIdentifiers(baseName)) {
+      const base = byName.get(id);
+      if (base !== undefined) {
+        for (const bf of resolveEffectiveFields(base, byName, memo, visiting)) {
+          own.delete(bf);
+        }
       }
     }
   }
@@ -168,7 +173,9 @@ export function findCodeRecordAndRevisionTwins(
   records: readonly CodeRecordShape[],
   program: ProgramEnv,
   _config?: CanonConfig,
+  allowedW536Keys?: ReadonlySet<string>,
 ): readonly CodeTwinFinding[] {
+  const isAllowed = (r: CodeRecordShape): boolean => allowedW536Keys?.has(`${toPosixPath(r.file)}::${r.name}`) === true;
   const findings: CodeTwinFinding[] = [];
   const seenKeys = new Set<string>();
   const byName = new Map<string, CodeRecordShape>();
@@ -192,6 +199,7 @@ export function findCodeRecordAndRevisionTwins(
       const sb = revisionStem(b.name);
       const dirB = parentDir(b.file);
       if (dirA === dirB && sa.stem === sb.stem && (sa.hasAffix || sb.hasAffix) && a.name !== b.name) {
+        if (isAllowed(a) || isAllowed(b)) continue;
         const key = `${a.file}::${a.name}|${b.file}::${b.name}`;
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
@@ -207,6 +215,7 @@ export function findCodeRecordAndRevisionTwins(
         continue;
       }
       if (isWebComponentOrDomClass(a, byName) && isWebComponentOrDomClass(b, byName)) continue;
+      if (hasHeritageBase(a, b.name) || hasHeritageBase(b, a.name)) continue;
       if (fa.size < MIN_SHARED_RECORD_FIELDS || fb.size < MIN_SHARED_RECORD_FIELDS) continue;
       let shared = 0;
       for (const f of fa) if (fb.has(f)) shared++;
@@ -215,6 +224,7 @@ export function findCodeRecordAndRevisionTwins(
       const jaccard = union === 0 ? 0 : shared / union;
       const containment = shared / Math.min(fa.size, fb.size);
       if (jaccard >= RECORD_JACCARD_THRESHOLD || containment >= RECORD_CONTAINMENT_THRESHOLD) {
+        if (isAllowed(a) || isAllowed(b)) continue;
         const key = `${a.file}::${a.name}|${b.file}::${b.name}`;
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
@@ -240,9 +250,10 @@ export function findCodeRecordAndRevisionTwins(
       const specFields = new Set<string>();
       for (const f of u.fields.keys()) specFields.add(normIdent(f));
       for (const rec of records) {
+        if (isAllowed(rec)) continue;
         const rf = effective.get(rec)!;
         if (rf.size < MIN_SHARED_RECORD_FIELDS) continue;
-        if (normIdent(rec.name) === normIdent(td.name)) continue;
+        if (normIdent(rec.name) === normIdent(td.name) || hasHeritageBase(rec, td.name)) continue;
         let shared = 0;
         for (const f of rf) if (specFields.has(f)) shared++;
         if (shared < MIN_SHARED_RECORD_FIELDS) continue;
@@ -287,6 +298,7 @@ export interface CodeExportLivenessResult {
 export function evaluateCodeExportLiveness(
   exports: readonly CodeExportSymbol[],
   twins: readonly CodeTwinFinding[],
+  allowedW536Keys?: ReadonlySet<string>,
 ): readonly CodeExportLivenessResult[] {
   const twinByKey = new Map<string, CodeTwinFinding>();
   for (const t of twins) {
@@ -294,6 +306,9 @@ export function evaluateCodeExportLiveness(
   }
   return exports.map(sym => {
     const key = `${toPosixPath(sym.file)}::${sym.name}`;
+    if (allowedW536Keys?.has(key) === true) {
+      return { symbol: sym, verdict: 'code_decl_live_ok' };
+    }
     const twin = twinByKey.get(key);
     const verdict = classifyCodeLiveness(
       twin !== undefined,
@@ -355,10 +370,6 @@ export function analyzeCodeTestBlocks(
       t.recitesExhaustiveBoundFn,
       isUnrolled,
     );
-    return {
-      test: t,
-      verdict,
-      ...(isUnrolled && group !== undefined ? { unrolledGroupMembers: group.map(g => g.name).sort() } : {}),
-    };
+    return { test: t, verdict, ...(isUnrolled && group !== undefined ? { unrolledGroupMembers: group.map(g => g.name).sort() } : {}) };
   });
 }

@@ -8,7 +8,12 @@
 import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
 import type { CodeExportSymbol, CodeRecordShape } from '../../core/code-hygiene/code-ast.ts';
-import { evaluateCodeExportLiveness, findCodeRecordAndRevisionTwins } from '../../core/code-hygiene/code-twins-and-tests.ts';
+import { hasValidCanonAllowPragma } from '../../core/code-hygiene/code-pragmas.ts';
+import {
+  evaluateCodeExportLiveness,
+  findCodeRecordAndRevisionTwins,
+  isWebComponentOrDomClass,
+} from '../../core/code-hygiene/code-twins-and-tests.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
@@ -17,9 +22,12 @@ import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
 import { buildOwnedFolders, findOwningArea } from './import-boundaries.ts';
 import {
   collectAdonisPackageDirs,
+  collectCustomElementClassNames,
   collectHtmlScriptEntrypoints,
   collectScriptEntrypoints,
   createWorkspaceImportResolver,
+  extractClassHeritage,
+  hasCustomElementDecoratorOrReg,
   isFrameworkEntrypoint,
   loadWorkspacePackages,
   type WorkspacePkgMeta,
@@ -61,9 +69,19 @@ function collectPackageEntrypoints(pkgs: readonly WorkspacePkgMeta[], knownFiles
       const pkgFile = pkgDir ? `${pkgDir}/package.json` : 'package.json';
       const candidates = [normRaw];
       if (normRaw.includes('/dist/')) {
-        candidates.push(normRaw.replace('/dist/', '/src/').replace(/\.d\.[mc]?ts$/, '.ts').replace(/\.[mc]?js$/, '.ts'));
+        candidates.push(
+          normRaw
+            .replace('/dist/', '/src/')
+            .replace(/\.d\.[mc]?ts$/, '.ts')
+            .replace(/\.[mc]?js$/, '.ts'),
+        );
       } else if (normRaw.startsWith('./dist/')) {
-        candidates.push(normRaw.replace(/^\.\/dist\//, './src/').replace(/\.d\.[mc]?ts$/, '.ts').replace(/\.[mc]?js$/, '.ts'));
+        candidates.push(
+          normRaw
+            .replace(/^\.\/dist\//, './src/')
+            .replace(/\.d\.[mc]?ts$/, '.ts')
+            .replace(/\.[mc]?js$/, '.ts'),
+        );
       }
       for (const cand of candidates) {
         if (cand.includes('*')) {
@@ -120,10 +138,7 @@ function collectBoundTargetsByFile(ctx: TargetAnalysisContext, knownFiles: Reado
   return byFile;
 }
 
-function extractMemberFields(
-  members: readonly (ts.TypeElement | ts.ClassElement)[],
-  sf: ts.SourceFile,
-): Map<string, string> {
+function extractMemberFields(members: readonly (ts.TypeElement | ts.ClassElement)[], sf: ts.SourceFile): Map<string, string> {
   const fields = new Map<string, string>();
   for (const m of members) {
     if ((ts.isPropertySignature(m) || ts.isPropertyDeclaration(m)) && m.name !== undefined) {
@@ -160,16 +175,19 @@ function hasIntraFileReference(name: string, declNode: ts.Node, sf: ts.SourceFil
   return found;
 }
 
-function findLocalDecl(sf: ts.SourceFile, localName: string): { readonly kind: string; readonly node: ts.Node } | null {
+function findLocalDecl(
+  sf: ts.SourceFile,
+  localName: string,
+): { readonly kind: string; readonly node: ts.Node; readonly stmt: ts.Statement } | null {
   for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === localName) return { kind: 'function', node: stmt };
-    if (ts.isClassDeclaration(stmt) && stmt.name?.text === localName) return { kind: 'class', node: stmt };
-    if (ts.isInterfaceDeclaration(stmt) && stmt.name.text === localName) return { kind: 'interface', node: stmt };
-    if (ts.isTypeAliasDeclaration(stmt) && stmt.name.text === localName) return { kind: 'type', node: stmt };
-    if (ts.isEnumDeclaration(stmt) && stmt.name.text === localName) return { kind: 'enum', node: stmt };
+    if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === localName) return { kind: 'function', node: stmt, stmt };
+    if (ts.isClassDeclaration(stmt) && stmt.name?.text === localName) return { kind: 'class', node: stmt, stmt };
+    if (ts.isInterfaceDeclaration(stmt) && stmt.name.text === localName) return { kind: 'interface', node: stmt, stmt };
+    if (ts.isTypeAliasDeclaration(stmt) && stmt.name.text === localName) return { kind: 'type', node: stmt, stmt };
+    if (ts.isEnumDeclaration(stmt) && stmt.name.text === localName) return { kind: 'enum', node: stmt, stmt };
     if (ts.isVariableStatement(stmt)) {
       for (const d of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(d.name) && d.name.text === localName) return { kind: 'const', node: d };
+        if (ts.isIdentifier(d.name) && d.name.text === localName) return { kind: 'const', node: d, stmt };
       }
     }
   }
@@ -191,10 +209,7 @@ export function analyzeTsCodeIslands(
   const pkgs = loadWorkspacePackages(ctx);
   const resolver = createWorkspaceImportResolver(pkgs, knownFiles);
   const adonisDirs = collectAdonisPackageDirs(knownFiles);
-  const pkgEntries = new Set<string>([
-    ...collectPackageEntrypoints(pkgs, knownFiles),
-    ...collectHtmlScriptEntrypoints(ctx, knownFiles),
-  ]);
+  const pkgEntries = new Set<string>([...collectPackageEntrypoints(pkgs, knownFiles), ...collectHtmlScriptEntrypoints(ctx, knownFiles)]);
   const boundTargets = collectBoundTargetsByFile(ctx, knownFiles);
 
   // Build re-export graph ONLY from non-test files, plus non-test caller map.
@@ -266,11 +281,7 @@ export function analyzeTsCodeIslands(
       ) {
         const target = resolver.resolve(normPath, n.arguments[0].text);
         if (target !== null) nonTestWildcards.add(target);
-      } else if (
-        ts.isImportTypeNode(n) &&
-        ts.isLiteralTypeNode(n.argument) &&
-        ts.isStringLiteral(n.argument.literal)
-      ) {
+      } else if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument) && ts.isStringLiteral(n.argument.literal)) {
         const target = resolver.resolve(normPath, n.argument.literal.text);
         if (target !== null) {
           if (n.qualifier === undefined) nonTestWildcards.add(target);
@@ -340,7 +351,11 @@ export function analyzeTsCodeIslands(
   const exportsList: CodeExportSymbol[] = [];
   const records: CodeRecordShape[] = [];
   const exportedKeys = new Set<string>();
-  const exportDeclByKey = new Map<string, { readonly node: ts.Node; readonly sf: ts.SourceFile; readonly refName?: string; readonly specNode?: ts.Node }>();
+  const allowedW536Keys = new Set<string>();
+  const exportDeclByKey = new Map<
+    string,
+    { readonly node: ts.Node; readonly sf: ts.SourceFile; readonly refName?: string; readonly specNode?: ts.Node }
+  >();
 
   for (const file of tsFiles) {
     const normPath = toPosixPath(file.path);
@@ -351,36 +366,72 @@ export function analyzeTsCodeIslands(
     const isEntry = isEntrypointPath(normPath, pkgEntries, adonisDirs);
     const boundHere = boundTargets.get(normPath);
     const sf = sourceCache.get(normPath, file.content);
+    const customElNames = collectCustomElementClassNames(sf);
 
-    const recordExport = (name: string, kind: string, node: ts.Node): void => {
+    const markPragmaAllowed = (name: string, pragmaNode: ts.Node): boolean => {
+      const pos = ts.getLineAndCharacterOfPosition(sf, pragmaNode.getStart(sf, false));
+      if (hasValidCanonAllowPragma(file.content, pos.line + 1, 'W536', pos.character)) {
+        allowedW536Keys.add(`${normPath}::${name}`);
+        return true;
+      }
+      return false;
+    };
+
+    const recordExport = (
+      name: string,
+      kind: string,
+      node: ts.Node,
+      extraEntrypoint = false,
+      pragmaNode: ts.Node | null = node,
+    ): boolean => {
       const line = ts.getLineAndCharacterOfPosition(sf, node.getStart(sf, false)).line + 1;
       const endLine = ts.getLineAndCharacterOfPosition(sf, node.getEnd()).line + 1;
       const key = `${normPath}::${name}`;
       exportedKeys.add(key);
       exportDeclByKey.set(key, { node, sf });
+      const wasAllowed = pragmaNode !== null ? markPragmaAllowed(name, pragmaNode) : false;
       exportsList.push({
         file: normPath,
         name,
         line,
         endLine,
         kind,
-        isEntrypoint: isEntry,
+        isEntrypoint: isEntry || extraEntrypoint,
         isBoundTarget: boundHere?.has(name) ?? false,
         isReexported: liveFileStar.has(normPath) || liveSyms.has(key),
         hasNonTestCaller: nonTestWildcards.has(normPath) || (nonTestCallers.get(normPath)?.has(name) ?? false),
       });
+      return wasAllowed;
     };
 
     for (const stmt of sf.statements) {
       const mods = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
       const exp = hasExportModifier(stmt);
       const isDef = mods?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) ?? false;
-      if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier === undefined && !stmt.isTypeOnly && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-        for (const el of stmt.exportClause.elements) {
+      if (
+        ts.isExportDeclaration(stmt) &&
+        stmt.moduleSpecifier === undefined &&
+        !stmt.isTypeOnly &&
+        stmt.exportClause &&
+        ts.isNamedExports(stmt.exportClause)
+      ) {
+        const elems = stmt.exportClause.elements;
+        for (const el of elems) {
           if (el.isTypeOnly) continue;
           const localName = (el.propertyName ?? el.name).text;
           const localDecl = findLocalDecl(sf, localName);
-          recordExport(el.name.text, localDecl?.kind ?? 'symbol', el);
+          const localIsCustomEl =
+            localDecl !== null &&
+            ((ts.isClassDeclaration(localDecl.stmt) && hasCustomElementDecoratorOrReg(localDecl.stmt, customElNames)) ||
+              customElNames.has(localName));
+          const allowedOnItem = markPragmaAllowed(el.name.text, el);
+          const allowedOnStmt = elems.length === 1 && markPragmaAllowed(el.name.text, stmt);
+          const allowedOnLocal =
+            localDecl !== null && (markPragmaAllowed(el.name.text, localDecl.node) || markPragmaAllowed(el.name.text, localDecl.stmt));
+          if (localName !== el.name.text && (allowedOnItem || allowedOnStmt || allowedOnLocal)) {
+            allowedW536Keys.add(`${normPath}::${localName}`);
+          }
+          recordExport(el.name.text, localDecl?.kind ?? 'symbol', el, localIsCustomEl, null);
           if (localDecl !== null) {
             exportDeclByKey.set(`${normPath}::${el.name.text}`, { node: localDecl.node, sf, refName: localName, specNode: el });
           }
@@ -389,8 +440,12 @@ export function analyzeTsCodeIslands(
         if (isDef) recordExport('default', 'function', stmt);
         else if (stmt.name !== undefined) recordExport(stmt.name.text, 'function', stmt);
       } else if (ts.isVariableStatement(stmt) && exp) {
-        for (const d of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(d.name)) recordExport(d.name.text, 'const', d);
+        const decls = stmt.declarationList.declarations;
+        for (const d of decls) {
+          if (!ts.isIdentifier(d.name)) continue;
+          const isCustomElConst = customElNames.has(d.name.text);
+          const pragmaNode = decls.length === 1 ? stmt : d;
+          recordExport(d.name.text, 'const', d, isCustomElConst, pragmaNode);
         }
       } else if (ts.isEnumDeclaration(stmt) && exp) {
         recordExport(stmt.name.text, 'enum', stmt);
@@ -401,19 +456,36 @@ export function analyzeTsCodeIslands(
         }
         const line = ts.getLineAndCharacterOfPosition(sf, stmt.getStart(sf, false)).line + 1;
         const endLine = ts.getLineAndCharacterOfPosition(sf, stmt.getEnd()).line + 1;
-        records.push({ file: normPath, name: stmt.name.text, line, endLine, kind: 'interface', fields: extractMemberFields(stmt.members, sf), baseNames });
+        markPragmaAllowed(stmt.name.text, stmt);
+        records.push({
+          file: normPath,
+          name: stmt.name.text,
+          line,
+          endLine,
+          kind: 'interface',
+          fields: extractMemberFields(stmt.members, sf),
+          baseNames,
+        });
         if (exp) recordExport(isDef ? 'default' : stmt.name.text, 'interface', stmt);
       } else if (ts.isClassDeclaration(stmt) && (stmt.name !== undefined || isDef)) {
-        const baseNames: string[] = [];
-        for (const hc of stmt.heritageClauses ?? []) {
-          for (const t of hc.types) baseNames.push(t.expression.getText(sf));
-        }
+        const { baseNames, extendsBaseNames } = extractClassHeritage(stmt, sf);
+        const isCustomEl = hasCustomElementDecoratorOrReg(stmt, customElNames);
         if (stmt.name !== undefined) {
           const line = ts.getLineAndCharacterOfPosition(sf, stmt.getStart(sf, false)).line + 1;
           const endLine = ts.getLineAndCharacterOfPosition(sf, stmt.getEnd()).line + 1;
-          records.push({ file: normPath, name: stmt.name.text, line, endLine, kind: 'class', fields: extractMemberFields(stmt.members, sf), baseNames });
+          markPragmaAllowed(stmt.name.text, stmt);
+          records.push({
+            file: normPath,
+            name: stmt.name.text,
+            line,
+            endLine,
+            kind: 'class',
+            fields: extractMemberFields(stmt.members, sf),
+            baseNames,
+            extendsBaseNames,
+          });
         }
-        if (exp) recordExport(isDef ? 'default' : stmt.name!.text, 'class', stmt);
+        if (exp) recordExport(isDef ? 'default' : stmt.name!.text, 'class', stmt, isCustomEl);
       } else if (ts.isTypeAliasDeclaration(stmt)) {
         const fields = new Map<string, string>();
         const baseNames: string[] = [];
@@ -430,6 +502,7 @@ export function analyzeTsCodeIslands(
         if (fields.size > 0 || baseNames.length > 0) {
           const line = ts.getLineAndCharacterOfPosition(sf, stmt.getStart(sf, false)).line + 1;
           const endLine = ts.getLineAndCharacterOfPosition(sf, stmt.getEnd()).line + 1;
+          markPragmaAllowed(stmt.name.text, stmt);
           records.push({ file: normPath, name: stmt.name.text, line, endLine, kind: 'type', fields, baseNames });
         }
         if (exp) recordExport(stmt.name.text, 'type', stmt);
@@ -437,7 +510,20 @@ export function analyzeTsCodeIslands(
     }
   }
 
-  emitIslandDiagnostics(ctx, severity, records, exportsList, exportDeclByKey, exportedKeys, diags);
+  const recordByName = new Map<string, CodeRecordShape>();
+  for (const r of records) {
+    if (!recordByName.has(r.name)) recordByName.set(r.name, r);
+  }
+  const enrichedExports = exportsList.map(sym => {
+    if (sym.isEntrypoint || sym.kind !== 'class') return sym;
+    const rec = recordByName.get(sym.name);
+    if (rec !== undefined && isWebComponentOrDomClass(rec, recordByName)) {
+      return { ...sym, isEntrypoint: true };
+    }
+    return sym;
+  });
+
+  emitIslandDiagnostics(ctx, severity, records, enrichedExports, exportDeclByKey, exportedKeys, allowedW536Keys, diags);
 }
 
 function emitIslandDiagnostics(
@@ -450,10 +536,11 @@ function emitIslandDiagnostics(
     { readonly node: ts.Node; readonly sf: ts.SourceFile; readonly refName?: string; readonly specNode?: ts.Node }
   >,
   exportedKeys: ReadonlySet<string>,
+  allowedW536Keys: ReadonlySet<string>,
   diags: Diagnostic[],
 ): void {
-  const twins = findCodeRecordAndRevisionTwins(records, ctx.program, ctx.config);
-  const results = evaluateCodeExportLiveness(exportsList, twins);
+  const twins = findCodeRecordAndRevisionTwins(records, ctx.program, ctx.config, allowedW536Keys);
+  const results = evaluateCodeExportLiveness(exportsList, twins, allowedW536Keys);
   const emittedTwins = new Set<string>();
 
   for (const r of results) {
@@ -473,8 +560,7 @@ function emitIslandDiagnostics(
     } else if (r.verdict === 'code_test_only_or_dead_export_w536') {
       const declInfo = exportDeclByKey.get(`${symbol.file}::${symbol.name}`);
       const usedLocally =
-        declInfo !== undefined &&
-        hasIntraFileReference(declInfo.refName ?? symbol.name, declInfo.node, declInfo.sf, declInfo.specNode);
+        declInfo !== undefined && hasIntraFileReference(declInfo.refName ?? symbol.name, declInfo.node, declInfo.sf, declInfo.specNode);
       const message = usedLocally
         ? `Exported ${symbol.kind} "${symbol.name}" is used only within its own file (no external non-test callers, re-exports, entrypoints, or Canon binds).`
         : `Exported ${symbol.kind} "${symbol.name}" has no non-test callers, re-exports, entrypoints, or Canon binds.`;
@@ -496,7 +582,7 @@ function emitIslandDiagnostics(
   // Also emit un-exported local record twins not already covered by `exportsList`.
   for (const twin of twins) {
     const key = `${twin.record.file}::${twin.record.name}`;
-    if (emittedTwins.has(key) || exportedKeys.has(key)) continue;
+    if (emittedTwins.has(key) || exportedKeys.has(key) || allowedW536Keys.has(key)) continue;
     emitTsHygieneDiag(diags, ctx, 'W536', twin.record.file, twin.record.name, `W536|${twin.record.file}|twin|${twin.record.name}`, () =>
       makeDiagnostic(
         'W536',

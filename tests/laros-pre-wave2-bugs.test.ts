@@ -707,4 +707,63 @@ export function describeRole(role: string | null | undefined): string {
       expect(rt.cmd.length).toBeGreaterThan(0);
     }
   });
+
+  test('11. port-test-runner triggers IDEM_CONFLICT when idempotency_key is field 0 under field_case = "camel"', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'canon-bug11-idem-field0-'));
+    try {
+      writeFiles(tmp, {
+        'canon.toml': `
+[project]
+spec_version = "1.0"
+specs_dir = "specs"
+target = "typescript"
+
+[codec]
+field_case = "camel"
+
+[codegen.ts]
+features = ["app", "port"]
+out_dir = "src/gen"
+runtime = "shared"
+file_suffix = ".canon.ts"
+split = ["types", "rules"]
+`,
+        'specs/models.canon': `
+canon 1.0
+area models
+
+pub record ModelProviderCallReq {
+  idempotency_key: String,
+  endpoint_id: String,
+  prompt_body: String
+}
+
+pub port ModelProviderPort
+  because "Calls an LLM provider idempotently." ["MP-01"]
+{
+  @idempotent
+  op send(req: ModelProviderCallReq) -> Result<String, String>
+    because "Dispatches an idempotent model call with idempotency_key at field 0." ["MP-02"]
+}
+`,
+      });
+      const res = runCli(tmp, ['test', '--area', 'models', '--json']);
+      expect(res.status, res.stdout + res.stderr).toBe(0);
+      const parsed = JSON.parse(res.stdout) as {
+        readonly diagnostics: readonly Diagnostic[];
+        readonly portResults: readonly {
+          readonly port: string;
+          readonly op: string;
+          readonly ok: boolean;
+          readonly schedulesPassed: readonly string[];
+        }[];
+      };
+      expect(parsed.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      expect(parsed.portResults.length).toBe(1);
+      expect(parsed.portResults[0]!.ok).toBe(true);
+      expect(parsed.portResults[0]!.schedulesPassed).toContain('duplicate_delivery');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

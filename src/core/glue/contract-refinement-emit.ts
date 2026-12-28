@@ -29,7 +29,7 @@ export interface RefinementEmitContext {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
-  readonly resolveFieldName?: (name: string) => string;
+  readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
   readonly unionTagKey?: 'kind' | 'tag';
 }
@@ -235,7 +235,7 @@ export function emitRecursiveRefinementChecks(
   if (t.kind === 'record') {
     for (const [fName, fType] of t.fields.entries()) {
       if (t.restField !== undefined && fName === t.restField.name) continue;
-      const wireField = dialect === 'ts' && ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(fName) : fName;
+      const wireField = dialect === 'ts' && ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(fName, t) : fName;
       const fieldExpr = dialect === 'python' ? `${valueExpr}[${JSON.stringify(fName)}]` : `${valueExpr}.${wireField}`;
       out.push(...emitRecursiveRefinementChecks(fType, fieldExpr, dialect, `${label}.${fName}`, ctx, depth + 1, isRustRef));
     }
@@ -308,7 +308,7 @@ export function emitRecursiveRefinementChecks(
         const rsFieldNames: string[] = [];
         for (const f of namedF) {
           rsFieldNames.push(f.name);
-          const wireField = ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(f.name) : f.name;
+          const wireField = ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(f.name, t) : f.name;
           checksTs.push(
             ...emitRecursiveRefinementChecks(
               f.type,

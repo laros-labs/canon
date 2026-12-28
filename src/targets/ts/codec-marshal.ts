@@ -29,6 +29,7 @@ import {
 } from '../../core/config-codec.ts';
 import { codecForType, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { CanonConfig } from '../../core/config.ts';
+import { resolveExternBytesEncoding } from '../../core/glue/extern-codec-plan.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { makeCanonMap, makeCanonSet, type CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
@@ -143,8 +144,13 @@ export function canonValueToWire(
         return toWireInt(bv, effOpts);
       }
       return val.kind === 'string' ? val.value : '';
-    case 'bytes':
-      return val.kind === 'bytes' ? new Uint8Array(val.value) : new Uint8Array();
+    case 'bytes': {
+      const rawBytes = val.kind === 'bytes' ? val.value : new Uint8Array();
+      const enc = resolveExternBytesEncoding(effOpts);
+      if (enc === 'hex') return Buffer.from(rawBytes).toString('hex');
+      if (enc === 'base64' || enc === 'base64url') return Buffer.from(rawBytes).toString(enc);
+      return new Uint8Array(rawBytes);
+    }
     case 'int': {
       const bv = val.kind === 'int' ? val.value : 0n;
       return toWireInt(bv, effOpts);

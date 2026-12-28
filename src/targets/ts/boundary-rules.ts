@@ -8,7 +8,7 @@ import {
   resolveAllowImportRules,
   resolveForbidImportRules,
 } from '../../core/config-boundaries-ergonomics.ts';
-import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
+import { resolveEffectiveTsAreas } from '../../core/codegen-auto.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import type { Diagnostic, Span } from '../../core/diagnostics.ts';
 import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
@@ -69,10 +69,7 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
     graphs = [],
     workspace_packages,
   } = ctx.config.boundaries;
-  const effectiveTsAreas =
-    ctx.config.codegen.ts?.auto_areas === true
-      ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas)
-      : ctx.config.codegen.ts?.areas;
+  const effectiveTsAreas = resolveEffectiveTsAreas(ctx.config, ctx.program);
   const forbid_imports = resolveForbidImportRules(rawForbidImports, ctx.program, ctx.config, effectiveTsAreas);
   const allow_imports = resolveAllowImportRules(rawAllowImports, ctx.program, ctx.config, effectiveTsAreas);
   if (

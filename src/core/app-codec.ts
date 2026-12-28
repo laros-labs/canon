@@ -30,9 +30,7 @@ function areaMergedCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined)
 function tsAppAreaCodec(area: AreaEnv, manifestCodec: CodecOptions | undefined, tsAppCfg?: TsFamilyCodegenConfig): CodecOptions {
   const effectiveManifest = isExternalArea(area) ? (area.depManifestCodec ?? DEFAULT_CODEC_CONFIG) : manifestCodec;
   const manifestWithGlobalInt =
-    !isExternalArea(area) && tsAppCfg?.int !== undefined
-      ? mergeCodecOptions(effectiveManifest, { int: tsAppCfg.int })
-      : effectiveManifest;
+    !isExternalArea(area) && tsAppCfg?.int !== undefined ? mergeCodecOptions(effectiveManifest, { int: tsAppCfg.int }) : effectiveManifest;
   const base = areaMergedCodec(area, manifestWithGlobalInt);
   if (tsAppCfg === undefined || isExternalArea(area)) return base;
   const bigintAreas = tsAppCfg.bigint_areas ?? [];
@@ -183,16 +181,8 @@ export function wireEnumMembers(t: Extract<SemType, { kind: 'enum' | 'lattice' |
   return t.members.map(m => resolveWireMemberName(m, opts));
 }
 
-/** Converts an area name (snake_case or kebab-case) to PascalCase for contract symbol prefixes. */
-export function pascalAreaName(areaName: string): string {
-  return (
-    areaName
-      .split(/[^A-Za-z0-9]+/)
-      .filter(p => p.length > 0)
-      .map(p => p.charAt(0).toUpperCase() + p.slice(1))
-      .join('') || 'Area'
-  );
-}
+import { pascalAreaName } from './naming.ts';
+export { pascalAreaName };
 
 /** Disambiguates emitted wire type names that collide with public contract symbol names. */
 export function disambiguateAppContractTypeNames<

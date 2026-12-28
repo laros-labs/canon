@@ -4,7 +4,8 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import type { AppCodecMeta } from '../app-codec.ts';
+import { codecForType, type AppCodecMeta } from '../app-codec.ts';
+import { resolveWireFieldName } from '../config-codec.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { makeDiagnostic } from '../diagnostics.ts';
 import type { AreaEnv } from '../env.ts';
@@ -136,6 +137,12 @@ export function buildPortOpDescriptor(
     ? [0, 1, 2, 3].map(idx => enc({ ok: false, [errKey]: adapt(sampleSingleSemType(retU.err, idx), retU.err) }))
     : [];
   const keyPlan = resolveIdempotencyKeyPlan(op);
+  let wireIdempotencyKeyField: string | null = keyPlan.fieldName ?? null;
+  if (keyPlan.mode === 'record_field' && keyPlan.fieldName !== undefined && codecMeta !== undefined) {
+    const keyParam = op.contract.params.find(p => p.name === keyPlan.paramName);
+    const recCodec = keyParam !== undefined ? codecForType(keyParam.type, codecMeta, codecMeta.areaCodec) : codecMeta.areaCodec;
+    wireIdempotencyKeyField = resolveWireFieldName(keyPlan.fieldName, recCodec);
+  }
   return {
     portName: op.portName,
     opName: op.opName,
@@ -145,7 +152,7 @@ export function buildPortOpDescriptor(
     isResult,
     idempotencyKeyMode: keyPlan.mode,
     idempotencyKeyParam: keyPlan.paramName ?? null,
-    idempotencyKeyField: keyPlan.fieldName ?? null,
+    idempotencyKeyField: wireIdempotencyKeyField,
     paramNames: op.contract.params.map(p => p.name),
     hasRequires: op.contract.requires.length > 0,
     validCandidates,

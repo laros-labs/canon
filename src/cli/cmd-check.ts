@@ -26,7 +26,7 @@ import {
 import { loadCheckCache, saveCheckCache } from './check-cache.ts';
 import { collectSpecExternConsumers } from '../core/checker/extern-check.ts';
 import { buildGlueOwnershipIndex } from '../core/glue/ownership-index.ts';
-import { formatPortInterfaceName } from '../core/glue/port-codegen-plan.ts';
+import { formatPortSymbols } from '../core/glue/port-codegen-plan.ts';
 import { checkUnusedPublicExternDecls } from '../core/glue/extern-plan.ts';
 import {
   hasTargetBindingsOrOwnership,
@@ -295,9 +295,10 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
             idents.has(d.name.name) ||
             idents.has(camel) ||
             (d.kind === 'PortDecl' &&
-              (idents.has(formatPortInterfaceName(d.name.name)) ||
-                idents.has(`guard${formatPortInterfaceName(d.name.name)}`) ||
-                idents.has(`createFake${formatPortInterfaceName(d.name.name)}`)));
+              (() => {
+                const ps = formatPortSymbols(d.name.name);
+                return idents.has(ps.interfaceName) || idents.has(ps.guardFn) || idents.has(ps.fakeFn);
+              })());
           if (matched) {
             if (isGlue || glueIdxForW831.entries.some(e => e.isGlue && fp.startsWith(e.normalizedPath))) {
               glueConsumers.add(`${a.areaName}::${d.name.name}`);

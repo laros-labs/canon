@@ -231,40 +231,48 @@ export function typeNeedsTypedEq(t: SemType | undefined, seen = new Set<SemType>
 }
 
 /** Emits a compact JS descriptor literal for `_canonEqTyped(a, b, desc)` (null when plain `_canonEq` suffices). */
-export function tsEqShapeLiteral(t: SemType | undefined, visiting = new Set<SemType>()): string | null {
+export function tsEqShapeLiteral(
+  t: SemType | undefined,
+  visiting = new Set<SemType>(),
+  resolveFieldName?: (canonField: string, ownerType?: SemType) => string,
+): string | null {
   if (t === undefined || !typeNeedsTypedEq(t) || visiting.has(t)) return null;
   visiting.add(t);
   try {
     const u = unwrapRefinedAlias(t);
+    const rec = (sub: SemType | undefined): string | null => tsEqShapeLiteral(sub, visiting, resolveFieldName);
     switch (u.kind) {
       case 'set': {
-        const inner = tsEqShapeLiteral(u.elem, visiting);
+        const inner = rec(u.elem);
         return inner !== null ? `{ k: "set", e: ${inner} }` : '"set"';
       }
       case 'decimal':
         return '"dec"';
       case 'option': {
-        const inner = tsEqShapeLiteral(u.elem, visiting);
+        const inner = rec(u.elem);
         return inner !== null ? `{ k: "opt", e: ${inner} }` : null;
       }
       case 'list': {
-        const inner = tsEqShapeLiteral(u.elem, visiting);
+        const inner = rec(u.elem);
         return inner !== null ? `{ k: "list", e: ${inner} }` : null;
       }
       case 'map': {
-        const ks = tsEqShapeLiteral(u.key, visiting);
-        const vs = tsEqShapeLiteral(u.value, visiting);
+        const ks = rec(u.key);
+        const vs = rec(u.value);
         return `{ k: "map", ek: ${ks ?? 'null'}, ev: ${vs ?? 'null'} }`;
       }
       case 'result': {
-        const okS = tsEqShapeLiteral(u.ok, visiting);
-        const errS = tsEqShapeLiteral(u.err, visiting);
+        const okS = rec(u.ok);
+        const errS = rec(u.err);
         return `{ k: "res", ok: ${okS ?? 'null'}, err: ${errS ?? 'null'} }`;
       }
       case 'tuple':
-        return `{ k: "tup", es: [${u.elems.map(el => tsEqShapeLiteral(el, visiting) ?? 'null').join(', ')}] }`;
+        return `{ k: "tup", es: [${u.elems.map(el => rec(el) ?? 'null').join(', ')}] }`;
       case 'record': {
-        const entries = [...u.fields.entries()].map(([k, v]) => `${JSON.stringify(k)}: ${tsEqShapeLiteral(v, visiting) ?? 'null'}`);
+        const restName = u.restField?.name;
+        const entries = [...u.fields.entries()]
+          .filter(([k]) => restName === undefined || k !== restName)
+          .map(([k, v]) => `${JSON.stringify(resolveFieldName ? resolveFieldName(k, u) : k)}: ${rec(v) ?? 'null'}`);
         return `{ k: "rec", fs: { ${entries.join(', ')} } }`;
       }
       default:

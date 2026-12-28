@@ -5,19 +5,7 @@
 
 export type CodeUnaryOp = 'not' | '-';
 
-export type CodeBinaryOp =
-  | '=='
-  | '!='
-  | '<'
-  | '<='
-  | '>'
-  | '>='
-  | 'and'
-  | 'or'
-  | 'implies'
-  | '+'
-  | '-'
-  | '*';
+export type CodeBinaryOp = '==' | '!=' | '<' | '<=' | '>' | '>=' | 'and' | 'or' | 'implies' | '+' | '-' | '*';
 
 export interface CodeSwitchCase {
   readonly values: readonly CodeExprAst[];
@@ -42,7 +30,13 @@ export type CodeExprAst =
       readonly cases: readonly CodeSwitchCase[];
       readonly defaultExpr?: CodeExprAst;
     }
-  | { readonly kind: 'list_quant'; readonly op: 'any' | 'all'; readonly list: CodeExprAst; readonly item: string; readonly predicate: CodeExprAst }
+  | {
+      readonly kind: 'list_quant';
+      readonly op: 'any' | 'all';
+      readonly list: CodeExprAst;
+      readonly item: string;
+      readonly predicate: CodeExprAst;
+    }
   | { readonly kind: 'call'; readonly name: string; readonly args: readonly CodeExprAst[] };
 
 export interface CodeFnInput {
@@ -67,6 +61,7 @@ export interface CodeRecordShape {
   readonly kind: CodeRecordKind;
   readonly fields: ReadonlyMap<string, string>;
   readonly baseNames: readonly string[];
+  readonly extendsBaseNames?: readonly string[];
 }
 
 export interface CodeExportSymbol {

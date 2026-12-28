@@ -8,11 +8,8 @@
 
 import type { CodeExportSymbol, CodeFnInput, CodeRecordShape, CodeTestBlock } from '../../core/code-hygiene/code-ast.ts';
 import { buildSpecPolicyEgraphIndex, matchCodeFnAgainstSpecPolicies } from '../../core/code-hygiene/code-egraph.ts';
-import {
-  formatPolicyShadowMessage,
-  recordCodeHygieneDiag,
-  runCodeHygienePipeline,
-} from '../../core/code-hygiene/code-hygiene-pipeline.ts';
+import { collectAllowedW536Keys } from '../../core/code-hygiene/code-pragmas.ts';
+import { formatPolicyShadowMessage, recordCodeHygieneDiag, runCodeHygienePipeline } from '../../core/code-hygiene/code-hygiene-pipeline.ts';
 import {
   analyzeCodeTestBlocks,
   evaluateAdapterHonesty,
@@ -130,7 +127,11 @@ export function analyzeRustCodeHygiene(
           }
         }
         const bindsFnNonOwned = inBindsFnOnly && !inOwned;
-        const hasFlaggedImport = inAdapter ? (importsOracle || importsRules) : bindsFnNonOwned ? (importsOracle || importsRules) : (inBindsFnOnly && importsOracle);
+        const hasFlaggedImport = inAdapter
+          ? importsOracle || importsRules
+          : bindsFnNonOwned
+            ? importsOracle || importsRules
+            : inBindsFnOnly && importsOracle;
         if (inAnyBind && hasFlaggedImport) {
           const verdict = evaluateAdapterHonesty({
             inAdapterOrBindsFile: true,
@@ -142,10 +143,13 @@ export function analyzeRustCodeHygiene(
           if (verdict === 'adapter_oracle_echo_w535') {
             const label = inAdapter || bindsFnNonOwned ? 'oracle/rules' : 'oracle';
             recordCodeHygieneDiag(diags, hygiene, 'W535', file.path, file.path.split('/').pop() ?? '*', 'adapter_oracle_echo_w535', () =>
-              makeRsDiag('W535', file.path, { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 }, `Adapter file "${file.path}" imports generated Canon ${label} (oracle echo).`, {
-                severity,
-                hint: 'Drive the real system under test instead of echoing generated Canon rules.',
-              }),
+              makeRsDiag(
+                'W535',
+                file.path,
+                { start: 0, end: 0, line: 1, col: 1, endLine: 1, endCol: 1 },
+                `Adapter file "${file.path}" imports generated Canon ${label} (oracle echo).`,
+                { severity, hint: 'Drive the real system under test instead of echoing generated Canon rules.' },
+              ),
             );
           }
         }
@@ -160,9 +164,13 @@ export function analyzeRustCodeHygiene(
               : undefined;
           if (passthroughTarget !== undefined) {
             recordCodeHygieneDiag(diags, hygiene, 'W535', file.path, item.name, 'adapter_oracle_echo_w535', () =>
-              makeRsDiag('W535', file.path, item.span, `Bound function "${item.name}" is a direct 1-call passthrough to generated rule "${passthroughTarget}" (oracle echo).`, {
-                severity,
-              }),
+              makeRsDiag(
+                'W535',
+                file.path,
+                item.span,
+                `Bound function "${item.name}" is a direct 1-call passthrough to generated rule "${passthroughTarget}" (oracle echo).`,
+                { severity },
+              ),
             );
           }
           const verdict = evaluateAdapterHonesty({
@@ -216,20 +224,35 @@ export function analyzeRustCodeHygiene(
       for (const file of parsed) {
         if (isGeneratedExempt(file.path, file.content, genDirs, lockMap)) continue;
         if (isTestRustFile(file.path, testPatterns)) continue;
-        const isCrateRoot = file.path === 'src/lib.rs' || file.path === 'src/main.rs' || file.path.endsWith('/src/lib.rs') || file.path.endsWith('/src/main.rs');
+        const isCrateRoot =
+          file.path === 'src/lib.rs' ||
+          file.path === 'src/main.rs' ||
+          file.path.endsWith('/src/lib.rs') ||
+          file.path.endsWith('/src/main.rs');
         const inOwned = isOwnedProdFile(file.path, ownedPatterns);
         for (const { item, inCfgTest } of collectRustItemsRecursive(file.ast.items)) {
           if (inCfgTest) continue;
           if (item.kind === 'struct' && item.structKind === 'named' && item.fields.length >= 2) {
             const fields = new Map<string, string>();
             for (const f of item.fields) if (f.name) fields.set(f.name, f.typeText);
-            records.push({ file: file.path, name: item.name, line: item.span.line, endLine: item.span.endLine, kind: 'struct', fields, baseNames: [] });
+            records.push({
+              file: file.path,
+              name: item.name,
+              line: item.span.line,
+              endLine: item.span.endLine,
+              kind: 'struct',
+              fields,
+              baseNames: [],
+            });
           }
           if (inOwned && (item.kind === 'fn' || item.kind === 'struct' || item.kind === 'enum') && item.vis.kind === 'pub') {
             let hasNonTestCaller = false;
             for (const [otherPath, refs] of refsByFile) {
               if (otherPath === file.path || isTestRustFile(otherPath, testPatterns)) continue;
-              if (refs.has(item.name)) { hasNonTestCaller = true; break; }
+              if (refs.has(item.name)) {
+                hasNonTestCaller = true;
+                break;
+              }
             }
             exports.push({
               file: file.path,
@@ -246,7 +269,24 @@ export function analyzeRustCodeHygiene(
         }
       }
 
-      const twins = findCodeRecordAndRevisionTwins(records, ctx.program, ctx.config);
+      const fileContents = new Map(ctx.files.map(f => [toPosixPath(f.path), f.content]));
+      const rsDeclLine = (file: string, line: number): number => {
+        const text = fileContents.get(toPosixPath(file));
+        if (text === undefined) return line;
+        const ls = text.split(/\r?\n/);
+        let cur = line;
+        while (cur <= ls.length) {
+          const t = ls[cur - 1]!.trim();
+          if (t.startsWith('///') || t.startsWith('//')) cur += 1;
+          else break;
+        }
+        return cur;
+      };
+      const allowedW536Keys = collectAllowedW536Keys(
+        fileContents,
+        [...exports, ...records].map(d => ({ file: d.file, name: d.name, line: rsDeclLine(d.file, d.line) })),
+      );
+      const twins = findCodeRecordAndRevisionTwins(records, ctx.program, ctx.config, allowedW536Keys);
       for (const tw of twins) {
         recordCodeHygieneDiag(diags, hygiene, 'W536', tw.record.file, tw.record.name, 'twin', () =>
           makeRsDiag(
@@ -258,7 +298,7 @@ export function analyzeRustCodeHygiene(
           ),
         );
       }
-      for (const res of evaluateCodeExportLiveness(exports, twins)) {
+      for (const res of evaluateCodeExportLiveness(exports, twins, allowedW536Keys)) {
         if (res.verdict !== 'code_test_only_or_dead_export_w536') continue;
         recordCodeHygieneDiag(diags, hygiene, 'W536', res.symbol.file, res.symbol.name, 'island', () =>
           makeRsDiag(
@@ -287,7 +327,9 @@ export function analyzeRustCodeHygiene(
           const shouldPanic = hasShouldPanicAttr(item);
           const total = counted.total + (shouldPanic ? 1 : 0);
           const onlyTrivial = !shouldPanic && counted.onlyTrivial;
-          const hasLoop = item.bodyTokens.some(t => t.kind === 'keyword' && (t.value === 'for' || t.value === 'while' || t.value === 'loop'));
+          const hasLoop = item.bodyTokens.some(
+            t => t.kind === 'keyword' && (t.value === 'for' || t.value === 'while' || t.value === 'loop'),
+          );
           const stmtCount = countTopLevelStatements(item.bodyTokens);
           const recites = findConstBoundFnRecitations(item.bodyTokens, info.boundExhaustiveFns);
           const isSmallRecitation = recites.allCallsConst.length > 0 && !hasLoop && stmtCount <= 15 && total > 0;
@@ -326,18 +368,17 @@ export function analyzeRustCodeHygiene(
             ? `Rust test "${res.test.name}" has zero or only trivial assertions.`
             : `Rust test "${res.test.name}" recites exhaustively bound rule(s) (${res.test.calledBoundFns.join(', ')}).`;
         recordCodeHygieneDiag(diags, hygiene, 'W537', res.test.file, res.test.name, res.verdict, () =>
-          makeRsDiag(
-            'W537',
-            res.test.file,
-            { start: 0, end: 0, line: res.test.line, col: 1, endLine: res.test.endLine, endCol: 1 },
-            msg,
-            { severity },
-          ),
+          makeRsDiag('W537', res.test.file, { start: 0, end: 0, line: res.test.line, col: 1, endLine: res.test.endLine, endCol: 1 }, msg, {
+            severity,
+          }),
         );
       }
       for (const list of unrolledByGroup.values()) {
         const anchor = list[0]!;
-        const csv = list.map(t => t.name).sort().join(',');
+        const csv = list
+          .map(t => t.name)
+          .sort()
+          .join(',');
         recordCodeHygieneDiag(diags, hygiene, 'W537', anchor.file, csv, 'unrolled', () =>
           makeRsDiag(
             'W537',

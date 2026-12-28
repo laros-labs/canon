@@ -13,6 +13,7 @@
 import type { Expr, RuleDecl, WhenClause } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { getAreaRequiredExterns } from '../checker/extern-check.ts';
+import { snakeToCamel, snakeToPascal } from '../naming.ts';
 import type { SemType } from '../types.ts';
 import { emitContractPredicateExpr, type ContractTargetDialect } from './contract-expr-emit.ts';
 import { emitPatternCond } from './contract-match-emit.ts';
@@ -59,18 +60,8 @@ export function collectExternDependentRules(
   return out;
 }
 
-function toPascal(snake: string): string {
-  return snake
-    .split('_')
-    .filter(s => s.length > 0)
-    .map(s => s[0]!.toUpperCase() + s.slice(1))
-    .join('');
-}
-
-function toCamel(snake: string): string {
-  const p = toPascal(snake);
-  return p.length > 0 ? p[0]!.toLowerCase() + p.slice(1) : p;
-}
+const toPascal = snakeToPascal;
+const toCamel = snakeToCamel;
 
 interface RuleEmitCtx {
   readonly dialect: ContractTargetDialect;
@@ -85,7 +76,7 @@ interface RuleEmitCtx {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
-  readonly resolveFieldName?: (name: string) => string;
+  readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly unionTagKey?: 'kind' | 'tag';
 }
 
@@ -140,7 +131,7 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       if (dialect === 'ts') {
         const lt = inferSimpleExprType(expr.left, typeEnv, area, program);
         const rt = inferSimpleExprType(expr.right, typeEnv, area, program);
-        const shape = tsEqShapeLiteral(lt ?? rt);
+        const shape = tsEqShapeLiteral(lt ?? rt, undefined, ctx.resolveFieldName);
         const eq = shape !== null ? `_canonEqTyped(${l}, ${r}, ${shape})` : `_canonEq(${l}, ${r})`;
         return expr.op === '==' ? eq : `(!${eq})`;
       }
@@ -168,18 +159,22 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
     if (expr.op === 'not') return dialect === 'python' ? `(not (${op}))` : `(!(${op}))`;
     return `(-(${op}))`;
   }
-  const emitFields = (inits: readonly { readonly name: { readonly name: string }; readonly value: Expr }[]): string[] | null => {
+  const emitFields = (
+    inits: readonly { readonly name: { readonly name: string }; readonly value: Expr }[],
+    ownerType?: SemType,
+  ): string[] | null => {
     const out: string[] = [];
     for (const f of inits) {
       const v = rec(f.value);
       if (v === null) return null;
-      const wf = dialect === 'ts' && ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(f.name.name) : f.name.name;
+      const wf = dialect === 'ts' && ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(f.name.name, ownerType) : f.name.name;
       out.push(dialect === 'python' ? `${JSON.stringify(f.name.name)}: ${v}` : `${wf}: ${v}`);
     }
     return out;
   };
   if (expr.kind === 'record_lit') {
-    const fields = emitFields(expr.fields);
+    const ownerT = inferSimpleExprType(expr, typeEnv, area, program);
+    const fields = emitFields(expr.fields, ownerT);
     if (fields === null) return null;
     if (dialect === 'rust') {
       const typeName = expr.typeRef?.name.name ?? ctx.expectedRecordName;
@@ -190,7 +185,8 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
   }
   if (expr.kind === 'with') {
     const base = rec(expr.target);
-    const fields = emitFields(expr.fields);
+    const ownerT = inferSimpleExprType(expr.target, typeEnv, area, program);
+    const fields = emitFields(expr.fields, ownerT);
     if (base === null || fields === null) return null;
     if (dialect === 'ts') return `({ ...(${base}), ${fields.join(', ')} })`;
     if (dialect === 'python') return `{ **(${base}), ${fields.join(', ')} }`;
@@ -380,7 +376,7 @@ export function emitExternAwareRuleLines(params: {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
-  readonly resolveFieldName?: (name: string) => string;
+  readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly unionTagKey?: 'kind' | 'tag';
 }): readonly string[] {
   const {

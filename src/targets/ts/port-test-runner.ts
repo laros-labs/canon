@@ -239,6 +239,7 @@ export function runTsPortScenarios(params: {
     const portEmitOpts = {
       area,
       program,
+      areaMeta: codecMeta,
       codec: codecMeta.areaCodec,
       ...(enumStripPrefix !== undefined ? { enumStripPrefix } : {}),
       ...(enumPrefixes !== undefined ? { enumPrefixes } : {}),

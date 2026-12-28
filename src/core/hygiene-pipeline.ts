@@ -16,7 +16,6 @@ import {
   type PipelineFunctionProfile,
   type SubBlockCloneSkeleton,
 } from './clone-pipeline.ts';
-import { deriveAutoCodegenAreas } from './codegen-auto.ts';
 import { collectCodegenOutputDirs } from './config-codegen.ts';
 import {
   resolveDefaultCloneFloor,
@@ -106,9 +105,7 @@ export function runTargetHygienePipeline(
     near_clone_pct,
   } = ctx.config.hygiene;
   const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, extractor.targetId);
-  const derivedTsAreas =
-    ctx.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas) : undefined;
-  const genDirs = collectCodegenOutputDirs(ctx.config, derivedTsAreas);
+  const genDirs = collectCodegenOutputDirs(ctx.config, ctx.program);
   const lockMap = extractor.lockMap ?? null;
   const isTest = extractor.isTestFile ?? ((normPath, pats) => pats.some(pat => matchesGlobPattern(normPath, pat)));
   const labels = extractor.fileKindLabels ?? DEFAULT_LABELS;

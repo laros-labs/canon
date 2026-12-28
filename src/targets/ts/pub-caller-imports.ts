@@ -4,6 +4,7 @@
  */
 
 import ts from 'typescript';
+import { TS_GENERATED_COMPANION_KINDS } from '../../core/config-codegen.ts';
 import type { AreaEnv } from '../../core/env.ts';
 import type { OrderedTypeEntry } from '../../core/ir/name-tables.ts';
 import type { EnumCompanionNames } from './codegen/enum-companion-names.ts';
@@ -31,7 +32,7 @@ export function buildGeneratedModuleRegex(fileSuffix: string): RegExp {
     fileSuffix === '.canon.ts'
       ? suffixAlternatives(fileSuffix)
       : `(?:${suffixAlternatives(fileSuffix)}|${suffixAlternatives('.canon.ts')})`;
-  return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(rules|transitions|contract|machine|types|ports|externs)${sfx}$`);
+  return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(${TS_GENERATED_COMPANION_KINDS.join('|')})${sfx}$`);
 }
 
 export function buildZodModuleRegexes(fileSuffix: string, defaultZodSuffix: string, zodFileSuffix?: string): readonly RegExp[] {

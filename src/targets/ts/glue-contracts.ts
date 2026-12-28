@@ -3,7 +3,8 @@
  * for TypeScript Host Glue `E826` structural evidence.
  */
 
-import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
+import { resolveEffectiveTsAreas } from '../../core/codegen-auto.ts';
+import { collectTsGeneratedSuffixes } from '../../core/config-codegen.ts';
 import type { CanonConfig } from '../../core/config.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { isConventionalGeneratedFilePath, matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
@@ -50,30 +51,7 @@ const GENERIC_CONTRACT_NAMES = new Set([
 
 /** Collects normalized custom TypeScript generated file suffixes configured in `[codegen.ts]`. */
 function collectConfiguredTsSuffixes(config: CanonConfig): readonly string[] {
-  const tsCfg = config.codegen.ts;
-  const out = new Set<string>([
-    '.store.canon.ts',
-    '.zod-codec.canon.ts',
-    '.zod.canon.ts',
-    '.ports.canon.ts',
-    '.externs.canon.ts',
-    '.adapter.canon.ts',
-    '.canon.ts',
-    '.canon.mts',
-    '.canon.cts',
-    '.gen.ts',
-    '.gen.mts',
-    '.gen.cts',
-  ]);
-  const add = (s: string | undefined): void => {
-    if (s !== undefined && s.trim().length > 0) out.add(s.trim().toLowerCase());
-  };
-  add(tsCfg?.file_suffix);
-  add(tsCfg?.zod_file_suffix);
-  add(tsCfg?.zod_codec_file_suffix);
-  add(tsCfg?.store_file_suffix);
-  add(tsCfg?.adapter_file_suffix);
-  return [...out].sort((a, b) => b.length - a.length);
+  return collectTsGeneratedSuffixes(config.codegen.ts);
 }
 
 function matchConfiguredAreaDir(normPath: string, config: CanonConfig, derivedTsAreas?: Readonly<Record<string, string>>): string | null {
@@ -114,17 +92,13 @@ export function isGeneratedContractPath(normPath: string, env: ContractResolutio
     if (lower.endsWith(suf)) return true;
   }
   if (/\.(?:[a-z0-9_-]+\.)?canon\.(?:[cm]?ts)$/i.test(lower)) return true;
-  const derivedAreas =
-    env.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(env.program, env.config.codegen.ts.areas) : undefined;
-  return matchConfiguredAreaDir(clean, env.config, derivedAreas) !== null;
+  return matchConfiguredAreaDir(clean, env.config, resolveEffectiveTsAreas(env.config, env.program)) !== null;
 }
 
 /** Infers the declaring Canon area for a resolved generated contract path. */
 export function inferContractDeclaredArea(normPath: string, env: ContractResolutionEnv): string | null {
   const clean = toPosixPath(normPath).replace(/^(?:\.\/)+/, '');
-  const derivedAreas =
-    env.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(env.program, env.config.codegen.ts.areas) : undefined;
-  const cfgArea = matchConfiguredAreaDir(clean, env.config, derivedAreas);
+  const cfgArea = matchConfiguredAreaDir(clean, env.config, resolveEffectiveTsAreas(env.config, env.program));
   if (cfgArea !== null) return cfgArea;
 
   const segments = clean.split('/').filter(s => s.length > 0);

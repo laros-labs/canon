@@ -24,18 +24,9 @@ import {
 export { emitTsNamedTypeDefs, TS_CANON_EQ_LINES, TS_DEEP_COPY_BYTES_LINES };
 export type { TsGlueEmitOptions };
 
-function toPascal(snake: string): string {
-  return snake
-    .split('_')
-    .filter(s => s.length > 0)
-    .map(s => s[0]!.toUpperCase() + s.slice(1))
-    .join('');
-}
-
-function toCamel(snake: string): string {
-  const p = toPascal(snake);
-  return p.length > 0 ? p[0]!.toLowerCase() + p.slice(1) : p;
-}
+import { snakeToCamel, snakeToPascal } from '../../../core/naming.ts';
+const toPascal = snakeToPascal;
+const toCamel = snakeToCamel;
 
 /** Emits a host-import-free TypeScript `<Area>Externs` interface and guarded wrapper. */
 export function emitTsExternsModule(

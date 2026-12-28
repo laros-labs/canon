@@ -155,10 +155,8 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
   };
 }
 
-/** Converts a Canon `snake_case` field name to `camelCase`. */
-export function snakeToCamel(name: string): string {
-  return name.replace(/(?!^)_+([a-zA-Z0-9])/g, (_, ch: string) => ch.toUpperCase());
-}
+import { snakeToCamel } from './naming.ts';
+export { snakeToCamel };
 
 const BYTES_ENCODING_SPEC: Readonly<Record<CodecBytesEncoding, BytesEncoding>> = {
   base64: 'bytes_base64',

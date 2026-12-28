@@ -50,6 +50,9 @@ import {
   DEFAULT_TS_ZOD_PUB_ONLY,
 } from './config-codegen-schemas.ts';
 import { asTable, assertKnownKeys } from './config-sections.ts';
+import { resolveEffectiveTsAreas } from './codegen-auto.ts';
+import type { ProgramEnv } from './env.ts';
+import { toCamelFunctionName } from './naming.ts';
 import { toPosixPath } from './paths.ts';
 import { type TomlValue } from './toml.ts';
 
@@ -166,10 +169,48 @@ export function resolveTsAppRuntimeDir(areaOutDir: string, runtimeRoots: readonl
   return best.length > 0 ? best : areaOutDir;
 }
 
+/** Canonical generated TypeScript companion module kinds emitted under `[codegen.ts]`. */
+export const TS_GENERATED_COMPANION_KINDS = Object.freeze([
+  'rules',
+  'transitions',
+  'contract',
+  'machine',
+  'types',
+  'ports',
+  'externs',
+] as const);
+
+/** Collects normalized custom TypeScript generated file suffixes configured in `[codegen.ts]`. */
+export function collectTsGeneratedSuffixes(tsCfg?: TsFamilyCodegenConfig): readonly string[] {
+  const out = new Set<string>([
+    '.store.canon.ts',
+    '.zod-codec.canon.ts',
+    '.zod.canon.ts',
+    '.ports.canon.ts',
+    '.externs.canon.ts',
+    '.adapter.canon.ts',
+    '.canon.ts',
+    '.canon.mts',
+    '.canon.cts',
+    '.gen.ts',
+    '.gen.mts',
+    '.gen.cts',
+  ]);
+  const add = (s: string | undefined): void => {
+    if (s !== undefined && s.trim().length > 0) out.add(s.trim().toLowerCase());
+  };
+  add(tsCfg?.file_suffix);
+  add(tsCfg?.zod_file_suffix);
+  add(tsCfg?.zod_codec_file_suffix);
+  add(tsCfg?.store_file_suffix);
+  add(tsCfg?.adapter_file_suffix);
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
 /** Collects normalized relative output directory prefixes configured for generated code (including `auto_areas`). */
 export function collectCodegenOutputDirs(
   config: { readonly project: { readonly gen_dir: string }; readonly codegen: CodegenConfig },
-  derivedTsAreas?: Readonly<Record<string, string>>,
+  programOrDerivedTsAreas?: ProgramEnv | Readonly<Record<string, string>>,
 ): readonly string[] {
   const dirs = new Set<string>();
   const addDir = (raw: string | undefined): void => {
@@ -184,6 +225,12 @@ export function collectCodegenOutputDirs(
     for (const dir of Object.values(cfg.areas)) addDir(dir);
   };
   addFamilyCfg(config.codegen.ts);
+  const derivedTsAreas =
+    programOrDerivedTsAreas === undefined
+      ? undefined
+      : 'areaOrder' in programOrDerivedTsAreas && Array.isArray(programOrDerivedTsAreas.areaOrder)
+        ? resolveEffectiveTsAreas(config, programOrDerivedTsAreas as ProgramEnv)
+        : (programOrDerivedTsAreas as Readonly<Record<string, string>>);
   if (derivedTsAreas !== undefined) {
     for (const dir of Object.values(derivedTsAreas)) addDir(dir);
   }
@@ -192,12 +239,4 @@ export function collectCodegenOutputDirs(
   return [...dirs].sort();
 }
 
-/** Converts a `snake_case` Canon symbol name to `camelCase` while keeping leading/trailing `_` intact. */
-export function toCamelFunctionName(name: string): string {
-  const lead = name.match(/^_+/)?.[0] ?? '';
-  const trail = name.slice(lead.length).match(/_+$/)?.[0] ?? '';
-  const core = name.slice(lead.length, name.length - trail.length);
-  if (core.length === 0) return name;
-  const camel = core.replace(/_+([a-zA-Z0-9])/g, (_, ch: string) => ch.toUpperCase());
-  return `${lead}${camel}${trail}`;
-}
+export { toCamelFunctionName };

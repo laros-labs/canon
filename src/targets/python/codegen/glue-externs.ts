@@ -34,13 +34,8 @@ const PY_TYPE_TABLE: ExternTypeTable = {
 
 const pyTypeFor = (t: SemType): string => formatExternTargetType(t, PY_TYPE_TABLE);
 
-function toPascal(snake: string): string {
-  return snake
-    .split('_')
-    .filter(s => s.length > 0)
-    .map(s => s[0]!.toUpperCase() + s.slice(1))
-    .join('');
-}
+import { snakeToPascal } from '../../../core/naming.ts';
+const toPascal = snakeToPascal;
 
 function emitPyNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
   const extraTypes: SemType[] = [];

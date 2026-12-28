@@ -9,6 +9,7 @@ import {
 import { resolvePresetUnusedPubMode } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { formatPortSymbols } from '../../core/glue/port-codegen-plan.ts';
 import { collectAreaPubDeclsAndMixinEdges, collectTransitiveViewTypeKeys, getViewProjectionSymbols } from '../../core/pub-inventory.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
@@ -153,14 +154,7 @@ export function analyzeUnusedPubCallers(
       const declName = getDeclName(decl);
       if (declName === undefined) continue;
       if (decl.kind === 'PortDecl') {
-        const portSyms = [
-          declName,
-          `${declName}Port`,
-          `guard${declName}Port`,
-          `createFake${declName}Port`,
-          `guard${declName}`,
-          `createFake${declName}`,
-        ];
+        const portSyms = formatPortSymbols(declName).allTsSymbols;
         if (hasPortsWildcard || portSyms.some(sym => (typeImported?.has(sym) ?? false) || (imported?.has(sym) ?? false))) {
           usedPorts.add(declName);
         }

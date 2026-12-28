@@ -248,7 +248,7 @@ function buildTsGlueEmitOptions(params: {
     if (content === undefined) return true;
     return new RegExp(`^export (?:type|interface) ${typeName}\\b`, 'm').test(content);
   };
-  const areaCodec = resolveAreaAppCodec(area, codec, 'typescript', program, {
+  const areaMeta = resolveAreaAppCodec(area, codec, 'typescript', program, {
     runtime_roots: rtRoots,
     areas: {},
     imports: importsCfg,
@@ -259,11 +259,12 @@ function buildTsGlueEmitOptions(params: {
     ...(cfg?.int === 'bigint' || cfg?.int === 'number' ? { int: cfg.int } : {}),
     ...(Array.isArray(cfg?.bigint_types) ? { bigint_types: cfg.bigint_types as readonly string[] } : {}),
     ...(Array.isArray(cfg?.bigint_areas) ? { bigint_areas: cfg.bigint_areas as readonly string[] } : {}),
-  }).areaCodec;
+  });
   return {
     area,
     program,
-    codec: areaCodec,
+    areaMeta,
+    codec: areaMeta.areaCodec,
     ...(emittedPaths.has(typesPath) ? { importTypesFrom: `./${typesFile}` } : {}),
     ...(emittedPaths.has(rtPath) ? { runtimeImportFrom: rtImport } : {}),
     resolveCrossAreaTypesFrom,

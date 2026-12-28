@@ -41,6 +41,7 @@ export * from './hygiene-secrets.ts';
 export * from './code-hygiene/code-ast.ts';
 export * from './code-hygiene/code-egraph.ts';
 export * from './code-hygiene/code-twins-and-tests.ts';
+export * from './code-hygiene/code-pragmas.ts';
 export {
   effectiveCodeHygieneMode,
   effectiveSpecHygieneMode,
@@ -53,6 +54,7 @@ export * from './law-coverage.ts';
 export * from './law-obligations.ts';
 export * from './ir/index.ts';
 export * from './lexer.ts';
+export * from './naming.ts';
 export * from './parser.ts';
 export * from './paths.ts';
 export * from './pub-reach.ts';

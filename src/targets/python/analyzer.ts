@@ -237,7 +237,7 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
   const codeAreas: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(ctx.config.code_areas)) codeAreas[k] = sortPatterns(v);
 
-  const genDirs = collectCodegenOutputDirs(ctx.config);
+  const genDirs = collectCodegenOutputDirs(ctx.config, ctx.program);
   const lockMap = (ctx.config.boundaries.require_owned?.length ?? 0) > 0 ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const exemptGenFiles =
     (ctx.config.boundaries.require_owned?.length ?? 0) > 0
@@ -376,7 +376,7 @@ export function analyzePythonHygiene(ctx: TargetAnalysisContext): readonly Diagn
 
 /** Computes newly added Python exports, classes, DB tables, and patch warnings for `canon diff`. */
 export function analyzePythonCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurfaceDelta {
-  const genDirs = collectCodegenOutputDirs(ctx.config);
+  const genDirs = collectCodegenOutputDirs(ctx.config, ctx.program);
   const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const filteredChanged = ctx.changedFiles.filter(cf => !isGeneratedExempt(cf.path, cf.headContent, genDirs, lockMap));
   const filteredWorkspace = (ctx.workspaceFiles ?? []).filter(f => !isGeneratedExempt(f.path, f.content, genDirs, lockMap));
@@ -413,7 +413,7 @@ export function analyzePythonReuse(ctx: TargetReuseContext): TargetReuseResult {
     };
   });
   const adapterFiles = [...collectBoundAdapterCandidatePaths(ctx.program, true)];
-  const genDirs = collectCodegenOutputDirs(ctx.config);
+  const genDirs = collectCodegenOutputDirs(ctx.config, ctx.program);
   const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const filteredFiles = ctx.files.filter(f => !isGeneratedExempt(f.path, f.content, genDirs, lockMap));
   const filteredChanged = ctx.changedFiles.filter(cf => !isGeneratedExempt(cf.path, cf.headContent, genDirs, lockMap));
