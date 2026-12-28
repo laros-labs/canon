@@ -492,6 +492,23 @@ if (needs_heavy_freight(1000000) !== true) throw new Error('expected true');
         removedReport.affected_witnesses?.some(w => w.obligationId === 'ob-removed-1' && w.reason.includes('removed or replaced')),
       ).toBe(true);
 
+      // 3b-cli. Deleting gen/extern-profiles.json via CLI also flags affected witnesses incompatible; malformed JSON fails loudly (exit 2).
+      rmSync(join(repo, 'gen/extern-profiles.json'));
+      const deletedRes = runCli(['diff', 'HEAD', '--json'], repo);
+      expect(deletedRes.stderr).toBe('');
+      expect(deletedRes.status).toBe(0);
+      const deletedParsed = JSON.parse(deletedRes.stdout) as {
+        affected_witnesses?: { area: string; obligationId?: string; reason: string }[];
+      };
+      expect(deletedParsed.affected_witnesses?.some(w => w.obligationId === 'ob-cli-1' && w.reason.includes('removed or replaced'))).toBe(
+        true,
+      );
+      writeFiles(repo, { 'gen/extern-profiles.json': '{not json' });
+      const badJsonRes = runCli(['diff', 'HEAD', '--json'], repo);
+      expect(badJsonRes.status).toBe(2);
+      expect(badJsonRes.stderr).toContain('failed to parse extern profiles');
+      writeFiles(repo, { 'gen/extern-profiles.json': JSON.stringify({ unit_host: provV2 }) });
+
       // 3c. Contract edit also surfaces changed extern_fn + affected witness.
       writeFiles(repo, { 'specs/unit_host.canon': HOST_PKG_SPEC_V2 });
       const diffRes = runCli(['diff', 'HEAD', '--json'], repo);

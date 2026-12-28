@@ -141,17 +141,22 @@ function loadDiffWitnesses(workspaceRoot: string, genDir: string): readonly Diff
   return out;
 }
 
-function parseExternProfilesJson(raw: string, label: string): Record<string, ExternProvenance> | undefined {
+function parseExternProfilesJson(
+  raw: string,
+  label: string,
+): { ok: true; profiles: Record<string, ExternProvenance> } | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: `invalid extern profiles JSON in "${label}": expected an object map` };
+    }
     const out: Record<string, ExternProvenance> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       out[k] = parseExternProvenance(v, `${label}#${k}`);
     }
-    return out;
-  } catch {
-    return undefined;
+    return { ok: true, profiles: out };
+  } catch (err) {
+    return { ok: false, error: `failed to parse extern profiles in "${label}": ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -159,16 +164,33 @@ function loadDiffExternProfiles(
   workspaceRoot: string,
   ref: string,
   genDir: string,
-): {
-  readonly baseExternProfiles?: Readonly<Record<string, ExternProvenance>>;
-  readonly headExternProfiles?: Readonly<Record<string, ExternProvenance>>;
-} {
+):
+  | {
+      readonly ok: true;
+      readonly baseExternProfiles?: Readonly<Record<string, ExternProvenance>>;
+      readonly headExternProfiles?: Readonly<Record<string, ExternProvenance>>;
+    }
+  | { readonly ok: false; readonly error: string } {
   const relPath = `${genDir}/extern-profiles.json`;
   const gitRes = runGit(workspaceRoot, ['show', `${ref}:${relPath}`]);
-  const baseExternProfiles = gitRes.ok ? parseExternProfilesJson(gitRes.stdout, `${ref}:${relPath}`) : undefined;
+  let baseExternProfiles: Record<string, ExternProvenance> | undefined;
+  if (gitRes.ok) {
+    const parsed = parseExternProfilesJson(gitRes.stdout, `${ref}:${relPath}`);
+    if (!parsed.ok) return parsed;
+    baseExternProfiles = parsed.profiles;
+  }
   const fullHead = resolve(workspaceRoot, relPath);
-  const headExternProfiles = existsSync(fullHead) ? parseExternProfilesJson(readFileSync(fullHead, 'utf8'), relPath) : undefined;
+  let headExternProfiles: Record<string, ExternProvenance> | undefined;
+  if (existsSync(fullHead)) {
+    const parsed = parseExternProfilesJson(readFileSync(fullHead, 'utf8'), relPath);
+    if (!parsed.ok) return parsed;
+    headExternProfiles = parsed.profiles;
+  } else if (baseExternProfiles !== undefined) {
+    // Deleting the baseline profiles file removes every provider profile rather than disabling checks.
+    headExternProfiles = {};
+  }
   return {
+    ok: true,
     ...(baseExternProfiles !== undefined ? { baseExternProfiles } : {}),
     ...(headExternProfiles !== undefined ? { headExternProfiles } : {}),
   };
@@ -243,6 +265,10 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   const headChecked = checkInMemorySpecs([...headFiles, ...depSourceFiles], headCheckOpts);
   const witnesses = loadDiffWitnesses(workspaceRoot, cfgRes.config.project.gen_dir);
   const profiles = loadDiffExternProfiles(workspaceRoot, ref, cfgRes.config.project.gen_dir);
+  if (!profiles.ok) {
+    console.error(`canon diff: ${profiles.error}`);
+    return 2;
+  }
   const diffOpts = {
     ...(witnesses.length > 0 ? { witnesses } : {}),
     ...(profiles.baseExternProfiles !== undefined ? { baseExternProfiles: profiles.baseExternProfiles } : {}),

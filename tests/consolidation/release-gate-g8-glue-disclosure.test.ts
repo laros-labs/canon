@@ -17,6 +17,7 @@ import { checkProgram, parse } from '../../src/core/index.ts';
 import { ensureAreaExternPlans } from '../../src/core/checker/extern-check.ts';
 import { buildAreaPortPlans } from '../../src/core/checker/port-check.ts';
 import { evalIrExpr } from '../../src/core/eval/ir-exec.ts';
+import { viewToRecordExpr } from '../../src/core/ir/egraph-inline.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import type { CanonValue } from '../../src/core/eval/values.ts';
 import { checkView2SafetyPair } from '../../src/core/runtime/view-safety.ts';
@@ -213,6 +214,7 @@ describe('Release Gate #8 (Extended): Glue disclosure & two-world non-interferen
       const coreIrArea = getOrLowerArea(area, program);
       const accountViewIr = (coreIrArea.views ?? []).find(v => v.name === 'AccountView')!;
       expect(accountViewIr).toBeDefined();
+      const viewRecordExpr = viewToRecordExpr(accountViewIr);
       const evalCoreView = (w: AccountWorld): Record<string, unknown> => {
         const fieldList: readonly { readonly name: string; readonly value: CanonValue }[] = [
           { name: 'id', value: { kind: 'string', value: w.id } },
@@ -222,30 +224,22 @@ describe('Release Gate #8 (Extended): Glue disclosure & two-world non-interferen
           { name: 'internal_audit_token', value: { kind: 'int', value: BigInt(w.internal_audit_token) } },
         ];
         const selfVal: CanonValue = { kind: 'record', typeName: 'Account', fields: fieldList };
-        const fieldMap = new Map(fieldList.map(f => [f.name, f.value] as const));
         const env = new Map<string, CanonValue>([
           ['self', selfVal],
           ['role', { kind: 'enum', area: 'g8_glue', name: 'Role', member: 'guest', ordinal: 0 }],
         ]);
-        const out: Record<string, unknown> = {};
         const unwrap = (v: CanonValue): unknown => {
           if (v.kind === 'option') return v.value === null ? null : unwrap(v.value);
           if (v.kind === 'int') return String(v.value);
           if ('value' in v) return v.value;
           return v;
         };
-        for (const cl of accountViewIr.clauses) {
-          if (cl.kind === 'drop') continue;
-          if (cl.kind === 'keep') {
-            out[cl.wireName] = unwrap(fieldMap.get(cl.field)!);
-          } else if (cl.kind === 'redact') {
-            const cond = evalIrExpr(cl.whenExpr, env, coreIrArea, area, program, selfVal, 0);
-            const chosen = cond.kind === 'bool' && cond.value ? cl.thenExpr : cl.elseExpr;
-            out[cl.wireName] = unwrap(evalIrExpr(chosen, env, coreIrArea, area, program, selfVal, 0));
-          } else if (cl.kind === 'compute') {
-            out[cl.wireName] = unwrap(evalIrExpr(cl.expr, env, coreIrArea, area, program, selfVal, 0));
-          }
+        const projected = evalIrExpr(viewRecordExpr, env, coreIrArea, area, program, selfVal, 0);
+        if (projected.kind !== 'record') {
+          throw new Error(`Expected record from production viewToRecordExpr, got ${projected.kind}`);
         }
+        const out: Record<string, unknown> = {};
+        for (const f of projected.fields) out[f.name] = unwrap(f.value);
         return out;
       };
       const core1 = evalCoreView(w1);
