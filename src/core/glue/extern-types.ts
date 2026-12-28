@@ -305,7 +305,7 @@ export function buildTsDecimalAndSetHelpers(): readonly string[] {
     '  if (typeof shape === "object") {',
     '    const sh = shape as Record<string, unknown>;',
     '    if (sh.k === "set") return _canonSetEq(a, b, sh.e ?? null);',
-    '    if (sh.k === "opt") return a === null && b === null ? true : a !== null && b !== null && _canonEqTyped(a, b, sh.e);',
+    '    if (sh.k === "opt") { const aN = a === null || a === undefined; const bN = b === null || b === undefined; return aN && bN ? true : !aN && !bN && _canonEqTyped(a, b, sh.e); }',
     '    if (sh.k === "list") return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => _canonEqTyped(v, b[i], sh.e));',
     '    if (sh.k === "tup") { const es = sh.es as unknown[]; return Array.isArray(a) && Array.isArray(b) && a.length === b.length && es.every((e, i) => _canonEqTyped(a[i], b[i], e)); }',
     '    if (sh.k === "rec") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const fs = sh.fs as Record<string, unknown>; const ks = Object.keys(fs); return ks.every(k => _canonEqTyped((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], fs[k])); }',

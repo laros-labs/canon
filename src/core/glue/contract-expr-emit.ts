@@ -27,7 +27,14 @@ export interface PureHelperDef {
   readonly bodyExpr: string;
 }
 
-export interface ContractPredicateOptions {
+export interface ContractModeOptions {
+  readonly resultErrKey?: 'value' | 'error';
+  readonly intMode?: 'bigint' | 'number';
+  readonly optionMode?: 'null' | 'undefined';
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
+}
+
+export interface ContractPredicateOptions extends ContractModeOptions {
   readonly typeEnv?: ReadonlyMap<string, SemType>;
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
@@ -36,10 +43,6 @@ export interface ContractPredicateOptions {
   readonly usedHelpers?: Map<string, PureHelperDef>;
   readonly visitingHelpers?: ReadonlySet<string>;
   readonly flags?: { usesDecimal: boolean; usesTypedEq: boolean };
-  readonly resultErrKey?: 'value' | 'error';
-  readonly intMode?: 'bigint' | 'number';
-  readonly optionMode?: 'null' | 'undefined';
-  readonly resolveEnumMember?: (enumName: string, member: string) => string;
   readonly boundExprs?: ReadonlyMap<string, string>;
 }
 
@@ -183,6 +186,8 @@ export function emitContractPredicateExpr(
         dialect,
         scrutType: inferType(expr.scrutinee),
         ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
+        ...(area !== undefined ? { area } : {}),
+        ...(options?.resolveEnumMember !== undefined ? { resolveEnumMember: options.resolveEnumMember } : {}),
         emitExpr: (e, extraBindings, extraTypes) => {
           const nextBindings =
             extraBindings !== undefined ? new Map([...(options?.boundExprs ?? []), ...extraBindings]) : options?.boundExprs;
@@ -430,17 +435,21 @@ export function emitRefinementGuardChecks(
   valueExpr: string,
   dialect: ContractTargetDialect,
   label: string,
-  options?: {
+  options?: ContractModeOptions & {
     readonly area?: AreaEnv;
     readonly program?: ProgramEnv;
     readonly usedHelpers?: Map<string, PureHelperDef>;
     readonly flags?: { usesDecimal: boolean; usesTypedEq: boolean };
     readonly unsupported?: string[];
-    readonly resultErrKey?: 'value' | 'error';
-    readonly intMode?: 'bigint' | 'number';
   },
 ): readonly RefinementCheck[] {
   const unsupported = options?.unsupported ?? [];
+  const mode = {
+    ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
+    ...(options?.intMode !== undefined ? { intMode: options.intMode } : {}),
+    ...(options?.optionMode !== undefined ? { optionMode: options.optionMode } : {}),
+    ...(options?.resolveEnumMember !== undefined ? { resolveEnumMember: options.resolveEnumMember } : {}),
+  };
   return emitRecursiveRefinementChecks(t, valueExpr, dialect, label, {
     emitPredicate: (expr, d, predOpts) => {
       const env = new Map<string, SemType>();
@@ -453,14 +462,12 @@ export function emitRefinementGuardChecks(
         ...(predOpts?.selfType !== undefined ? { selfType: predOpts.selfType } : {}),
         ...(options?.usedHelpers !== undefined ? { usedHelpers: options.usedHelpers } : {}),
         ...(options?.flags !== undefined ? { flags: options.flags } : {}),
-        ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
-        ...(options?.intMode !== undefined ? { intMode: options.intMode } : {}),
+        ...mode,
       });
     },
     ...(options?.area !== undefined ? { area: options.area } : {}),
     ...(options?.program !== undefined ? { program: options.program } : {}),
-    ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
-    ...(options?.intMode !== undefined ? { intMode: options.intMode } : {}),
+    ...mode,
     unsupported,
   });
 }
@@ -479,14 +486,7 @@ export interface ExternParamGuardStep {
 export function buildExternParamGuardSteps(
   plan: ContractSpecPlan,
   dialect: ContractTargetDialect,
-  context?: {
-    readonly area?: AreaEnv;
-    readonly program?: ProgramEnv;
-    readonly resultErrKey?: 'value' | 'error';
-    readonly intMode?: 'bigint' | 'number';
-    readonly optionMode?: 'null' | 'undefined';
-    readonly resolveEnumMember?: (enumName: string, member: string) => string;
-  },
+  context?: ContractModeOptions & { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): {
   readonly steps: readonly ExternParamGuardStep[];
   readonly callArgs: readonly string[];

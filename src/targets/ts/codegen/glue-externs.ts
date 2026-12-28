@@ -183,6 +183,7 @@ export function emitTsExternsModule(
     resultErrKey: 'value',
     intMode,
     optionMode,
+    ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
     ...(options?.area !== undefined ? { area: options.area } : {}),
     ...(options?.program !== undefined ? { program: options.program } : {}),
   });

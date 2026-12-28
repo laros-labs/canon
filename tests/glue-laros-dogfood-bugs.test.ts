@@ -298,4 +298,115 @@ example "double works"
     expect(resolveDefaultMaxGlueLines(null)).toBe(400);
     expect(resolveDefaultMaxGlueLines(250)).toBe(250);
   });
+
+  test('P1 codex regressions: optionMode=undefined refinements, enum_strip_prefix match/set/any_of, and extern-rule/refinement enum lowering under tsc --strict + runtime', () => {
+    const spec = `canon 1.0
+
+area p1_codex
+
+pub enum StatusCode = status_ok | status_bad_input | status_timeout
+
+pub type TaggedStatus = StatusCode where self != status_timeout
+
+pub extern fn check_status(label: String(len: 1..10)?, code: StatusCode) -> Result<TaggedStatus, StatusCode>
+  ensures res => match res {
+    | ok(let s) => s == status_ok
+    | err(status_bad_input, status_timeout) => true
+    | err(status_ok) => false
+  }
+  because "Checks optional refined label and stripped enum match/set/any_of patterns."
+
+pub rule classify_status(label: String(len: 1..10)?, code: StatusCode) -> StatusCode
+  because "Extern-dependent rule returning and matching stripped enum literals."
+  = match check_status(label, code) {
+    | ok(let s) => s
+    | err(status_bad_input) => status_bad_input
+    | err(status_timeout) => status_timeout
+    | err(status_ok) => status_bad_input
+  }
+
+pub rule is_failure_status(label: String(len: 1..10)?, code: StatusCode) -> Bool
+  because "Tests any_of pattern with stripped enum literals."
+  = match check_status(label, code) {
+    | ok(_) => false
+    | err(status_bad_input, status_timeout) => true
+    | err(status_ok) => false
+  }
+`;
+    const checked = parseAndCheck([{ path: 'p1_codex.canon', content: spec }]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+
+    const files = compileTsFamily(checked.program, {
+      features: ['app'],
+      codec: { int: 'number', option: 'undefined' },
+      codegen: { split: ['types', 'rules'], file_suffix: '.canon.ts', enum_strip_prefix: true },
+    });
+    const ext = files.find(f => f.path.endsWith('p1_codex.externs.canon.ts'))!;
+    expect(ext.content).toContain('label === undefined ||');
+    expect(ext.content).not.toContain('label === null ||');
+    expect(ext.content).toContain('"ok"');
+    expect(ext.content).toContain('"bad_input"');
+    expect(ext.content).toContain('"timeout"');
+    expect(ext.content).not.toContain('"status_ok"');
+    expect(ext.content).not.toContain('"status_bad_input"');
+    expect(ext.content).not.toContain('"status_timeout"');
+
+    const dir = mkdtempSync(join(tmpdir(), 'canon-p17-codex-p1-'));
+    try {
+      writeFiles(dir, files);
+      writeFileSync(
+        join(dir, 'run.ts'),
+        [
+          `import { classifyStatus, isFailureStatus, createGuardedP1CodexExterns, CanonExternContractError, type P1CodexExterns } from './p1_codex.externs.canon.ts';`,
+          `const raw: P1CodexExterns = {`,
+          `  checkStatus(_label, code) {`,
+          `    if (code === 'ok') return { ok: true, value: 'ok' };`,
+          `    return { ok: false, value: code };`,
+          `  },`,
+          `};`,
+          `const g = createGuardedP1CodexExterns(raw);`,
+          `const okRes = g.checkStatus(undefined, 'ok');`,
+          `if (!okRes.ok || okRes.value !== 'ok') throw new Error('expected ok with undefined option');`,
+          `const errRes = g.checkStatus('abc', 'bad_input');`,
+          `if (errRes.ok || errRes.value !== 'bad_input') throw new Error('expected stripped bad_input err');`,
+          `const errTimeout = g.checkStatus(undefined, 'timeout');`,
+          `if (errTimeout.ok || errTimeout.value !== 'timeout') throw new Error('expected stripped timeout err');`,
+          `if (classifyStatus(undefined, 'ok', raw) !== 'ok') throw new Error('expected classifyStatus ok');`,
+          `if (classifyStatus('hi', 'bad_input', raw) !== 'bad_input') throw new Error('expected classifyStatus bad_input');`,
+          `if (classifyStatus(undefined, 'timeout', raw) !== 'timeout') throw new Error('expected classifyStatus timeout');`,
+          `if (isFailureStatus(undefined, 'ok', raw) !== false) throw new Error('expected isFailureStatus false for ok');`,
+          `if (isFailureStatus(undefined, 'timeout', raw) !== true) throw new Error('expected isFailureStatus true for timeout');`,
+          `let caughtEmpty = false;`,
+          `try { g.checkStatus('', 'ok'); } catch (e) { caughtEmpty = e instanceof CanonExternContractError; }`,
+          `if (!caughtEmpty) throw new Error('expected E506 for empty label');`,
+          `let caughtBadTimeout = false;`,
+          `try { createGuardedP1CodexExterns({ checkStatus: () => ({ ok: true, value: 'timeout' }) }).checkStatus(undefined, 'ok'); } catch (e) { caughtBadTimeout = e instanceof CanonExternContractError; }`,
+          `if (!caughtBadTimeout) throw new Error('expected E506 for TaggedStatus where self != timeout');`,
+          ``,
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'ESNext',
+            moduleResolution: 'bundler',
+            strict: true,
+            declaration: true,
+            noEmit: true,
+            skipLibCheck: true,
+            allowImportingTsExtensions: true,
+          },
+          include: ['./p1_codex.types.canon.ts', './p1_codex.externs.canon.ts', './run.ts'],
+        }),
+        'utf8',
+      );
+      execFileSync(resolve(import.meta.dir, '../node_modules/.bin/tsc'), ['-p', join(dir, 'tsconfig.json')], { stdio: 'pipe' });
+      execFileSync(process.execPath, [join(dir, 'run.ts')], { stdio: 'pipe' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

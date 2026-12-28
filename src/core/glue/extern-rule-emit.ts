@@ -84,6 +84,7 @@ interface RuleEmitCtx {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined';
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
 }
 
 function emitCasesBody(whens: readonly WhenClause[], otherwise: import('../ast.ts').Outcome | undefined, ctx: RuleEmitCtx): string | null {
@@ -256,6 +257,9 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       const arm = expr.arms[i]!;
       const pRes = emitPatternCond(arm.pattern, scrutVar, dialect, {
         ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
+        ...(ctx.area !== undefined ? { area: ctx.area } : {}),
+        ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
+        scrutType: inferSimpleExprType(expr.scrutinee, typeEnv, area, program),
       });
       if (pRes === null) return null;
       let armBody = rec(arm.expr);
@@ -315,6 +319,7 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
       ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
       ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
+      ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
     });
   }
   if (expr.kind === 'paren') {
@@ -328,6 +333,7 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
     ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
     ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
     ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
+    ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
   });
 }
 
@@ -365,8 +371,9 @@ export function emitExternAwareRuleLines(params: {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined';
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
 }): readonly string[] {
-  const { areaName, rules, plans, dialect, typeTable, area, program, resultErrKey, intMode, optionMode } = params;
+  const { areaName, rules, plans, dialect, typeTable, area, program, resultErrKey, intMode, optionMode, resolveEnumMember } = params;
   if (rules.length === 0) return [];
   const externNames = new Set(plans.map(p => p.ownerName));
   const helperNames = new Set(rules.map(r => r.name));
@@ -398,6 +405,7 @@ export function emitExternAwareRuleLines(params: {
       ...(resultErrKey !== undefined ? { resultErrKey } : {}),
       ...(intMode !== undefined ? { intMode } : {}),
       ...(optionMode !== undefined ? { optionMode } : {}),
+      ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
     };
 
     let body: string | null = null;
