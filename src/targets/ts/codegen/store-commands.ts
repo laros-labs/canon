@@ -8,6 +8,7 @@
  */
 
 import type { ProgramEnv } from '../../../core/env.ts';
+import { buildProgramExternDepPlan, externsParamTypeTs, getAreaExternDepPlan } from '../../../core/glue/extern-deps.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
 import type { TransactionPlan } from '../../../core/ir/plan-types.ts';
@@ -15,15 +16,8 @@ import type { IrAction, IrExpr, IrQuery, IrRule } from '../../../core/ir/types.t
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { enumOrderCmpFnExpr, lookupEnumOrder } from '../shared/emit-value.ts';
 import { typeKey } from './names.ts';
-import {
-  cloneCmdCtx,
-  collectStoreReachable,
-  compilePatCondition,
-  emitBatchBuilder,
-  emitStoreEffects,
-  vIdent,
-  type CmdCtx,
-} from './store-batch-emit.ts';
+import { collectStoreExternImportLines, emitStoreExternPrelude, makeStoreCmdCtx } from './store-pat-emit.ts';
+import { cloneCmdCtx, collectStoreReachable, compilePatCondition, emitBatchBuilder, emitStoreEffects, vIdent } from './store-batch-emit.ts';
 import { findStoreEntityPlan, txCmpCallExpr, txCmpFnExpr } from './store-combinators-emit.ts';
 import { compileAccessPathRowsExpr, compileStoreExpr as compileExpr } from './store-expr-emit.ts';
 import {
@@ -36,7 +30,14 @@ import {
   type StoreAreaPlan,
 } from './store-types.ts';
 
-function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan, txPlan: TransactionPlan, isExported: boolean): void {
+function emitQueryFn(
+  lines: string[],
+  q: IrQuery,
+  plan: StoreAreaPlan,
+  txPlan: TransactionPlan,
+  isExported: boolean,
+  program: ProgramEnv,
+): void {
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
@@ -47,9 +48,12 @@ function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan, txPlan: T
     return `${vn}: ${storeTypeToTS(p.type, plan)}`;
   });
   const paramNames = q.params.map(p => vIdent(p.name));
+  const extPlan = getAreaExternDepPlan(plan.area, program);
+  const ownerAreas = extPlan.ownerAreasForDecl(q.name);
+  const hasExt = ownerAreas.length > 0;
   const retTs = storeTypeToTS(q.returnType, plan);
   const outTs = q.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(q.errorType, plan)}>` : retTs;
-  const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
+  const ctx = makeStoreCmdCtx(plan, txPlan, vars, varTypes, usesBigInt, program, extPlan, ownerAreas);
   const body: string[] = [];
   for (const req of q.requires)
     body.push(
@@ -71,23 +75,27 @@ function emitQueryFn(lines: string[], q: IrQuery, plan: StoreAreaPlan, txPlan: T
     const used = new RegExp(`\\b${vn}\\b`).test(qBodyText);
     return used ? paramDecls[i]! : `_${paramDecls[i]!}`;
   });
+  const extParamDecl = hasExt ? `, _externs: ${externsParamTypeTs(ownerAreas)}` : '';
   lines.push(
-    `async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${qHelperParams.length > 0 ? ', ' + qHelperParams.join(', ') : ''}): Promise<${outTs}> {`,
+    `async function _query_${camelIdent(q.name)}(_batch: SimultaneousBatchBuilder${qHelperParams.length > 0 ? ', ' + qHelperParams.join(', ') : ''}${extParamDecl}): Promise<${outTs}> {`,
   );
   lines.push(...body);
   lines.push('}', '');
   if (!isExported) return;
+  const pubExtDecl = hasExt ? `, externs?: ${externsParamTypeTs(ownerAreas)}` : '';
   lines.push(
-    `export async function ${camelIdent(q.name)}(portOrTx: ${plan.pascal}StorePort | ${plan.pascal}StoreTx${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}): Promise<${outTs}> {`,
+    `export async function ${camelIdent(q.name)}(portOrTx: ${plan.pascal}StorePort | ${plan.pascal}StoreTx${paramDecls.length > 0 ? ', ' + paramDecls.join(', ') : ''}${pubExtDecl}): Promise<${outTs}> {`,
   );
+  if (hasExt) emitStoreExternPrelude(lines, 'query', plan.area.areaName, q.name, 'portOrTx', ownerAreas);
+  const fwdExt = hasExt ? ', _externs' : '';
   lines.push(
-    `  const _exec = (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => _query_${camelIdent(q.name)}(new SimultaneousBatchBuilder(tx)${paramNames.length > 0 ? ', ' + paramNames.join(', ') : ''});`,
+    `  const _exec = (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => _query_${camelIdent(q.name)}(new SimultaneousBatchBuilder(tx)${paramNames.length > 0 ? ', ' + paramNames.join(', ') : ''}${fwdExt});`,
   );
   lines.push(`  return "transact" in portOrTx ? portOrTx.transact(_exec) : _exec(portOrTx);`);
   lines.push('}', '');
 }
 
-function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPlan: TransactionPlan): void {
+function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPlan: TransactionPlan, program: ProgramEnv): void {
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
@@ -97,12 +105,17 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
     varTypes.set(p.name, p.type);
     return `${vn}: ${storeTypeToTS(p.type, plan)}`;
   });
+  const extPlan = getAreaExternDepPlan(plan.area, program);
+  const ownerAreas = extPlan.ownerAreasForDecl(act.name);
+  const hasExt = ownerAreas.length > 0;
   const hasChoose = act.preEffects.some(pe => pe.kind === 'choose');
-  const sigParams = hasChoose ? [...paramDecls, '_witnesses?: Readonly<Record<string, unknown>>'] : paramDecls;
+  const sigParams = hasChoose ? [...paramDecls, '_witnesses?: Readonly<Record<string, unknown>>'] : [...paramDecls];
+  if (hasExt) sigParams.push(`externs?: ${externsParamTypeTs(ownerAreas)}`);
   const retTs = storeTypeToTS(act.returnType, plan);
   const outTs = act.errorType.kind !== 'never' ? `CanonResult<${retTs}, ${storeTypeToTS(act.errorType, plan)}>` : retTs;
-  const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
+  const ctx = makeStoreCmdCtx(plan, txPlan, vars, varTypes, usesBigInt, program, extPlan, ownerAreas);
   const bodyStart = lines.length;
+  if (hasExt) emitStoreExternPrelude(lines, 'action', plan.area.areaName, act.name, 'port', ownerAreas);
   lines.push(`  return port.transact(async (tx: ${plan.pascal}StoreTx): Promise<${outTs}> => {`);
   lines.push('    const _batch = new SimultaneousBatchBuilder(tx);');
   for (const req of act.requires)
@@ -247,7 +260,7 @@ function emitActionFn(lines: string[], act: IrAction, plan: StoreAreaPlan, txPla
   lines.push('}', '');
 }
 
-function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPlan: TransactionPlan): void {
+function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPlan: TransactionPlan, program: ProgramEnv): void {
   const usesBigInt = storeIntUsesBigInt(plan.area.areaName, undefined, plan.cfg);
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
@@ -257,7 +270,9 @@ function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPl
     varTypes.set(p.name, p.type);
     return `${vn}: ${storeTypeToTS(p.type, plan)}`;
   });
-  const ctx: CmdCtx = { plan, txPlan, vars, varTypes, inNext: false, usesBigInt, tmp: { value: 0 } };
+  const extPlan = buildProgramExternDepPlan(program).get(rule.area);
+  const ownerAreas = extPlan?.ownerAreasForDecl(rule.name) ?? [];
+  const ctx = makeStoreCmdCtx(plan, txPlan, vars, varTypes, usesBigInt, program, extPlan, ownerAreas);
   const ruleBodyStart = lines.length;
   if (rule.body.kind === 'expr') lines.push(`  return ${compileExpr(rule.body.expr, ctx)};`);
   else {
@@ -295,10 +310,11 @@ function emitHelperRule(lines: string[], rule: IrRule, plan: StoreAreaPlan, txPl
     const vn = vIdent(p.name);
     return new RegExp(`\\b${vn}\\b`).test(ruleBodyText) ? paramDecls[i]! : `_${paramDecls[i]!}`;
   });
+  const extParamDecl = ownerAreas.length > 0 ? `, _externs: ${externsParamTypeTs(ownerAreas)}` : '';
   lines.splice(
     ruleBodyStart,
     0,
-    `async function ${camelIdent(rule.name)}(_batch: SimultaneousBatchBuilder${ruleParams.length > 0 ? ', ' + ruleParams.join(', ') : ''}): Promise<${storeTypeToTS(rule.returnType, plan)}> {`,
+    `async function ${camelIdent(rule.name)}(_batch: SimultaneousBatchBuilder${ruleParams.length > 0 ? ', ' + ruleParams.join(', ') : ''}${extParamDecl}): Promise<${storeTypeToTS(rule.returnType, plan)}> {`,
   );
   lines.push('}', '');
 }
@@ -336,8 +352,10 @@ function collectCrossAreaStoreRules(
         for (const item of v) {
           if (item !== null && typeof item === 'object') {
             if ('kind' in item && typeof item.kind === 'string') visitExpr(item as IrExpr);
-            else if ('value' in item && item.value !== null && typeof item.value === 'object' && 'kind' in item.value) visitExpr(item.value as IrExpr);
-            else if ('expr' in item && item.expr !== null && typeof item.expr === 'object' && 'kind' in item.expr) visitExpr(item.expr as IrExpr);
+            else if ('value' in item && item.value !== null && typeof item.value === 'object' && 'kind' in item.value)
+              visitExpr(item.value as IrExpr);
+            else if ('expr' in item && item.expr !== null && typeof item.expr === 'object' && 'kind' in item.expr)
+              visitExpr(item.expr as IrExpr);
           }
         }
       } else if (v !== null && typeof v === 'object' && 'kind' in v && typeof v.kind === 'string' && v !== e) {
@@ -358,14 +376,20 @@ function collectCrossAreaStoreRules(
   for (const q of queries) {
     for (const pe of q.preEffects) {
       if (pe.kind === 'let_expr') visitExpr(pe.value);
-      else if (pe.kind === 'refuse') { visitExpr(pe.condition); visitExpr(pe.errorExpr); }
+      else if (pe.kind === 'refuse') {
+        visitExpr(pe.condition);
+        visitExpr(pe.errorExpr);
+      }
     }
     visitExpr(q.returnExpr);
   }
   for (const a of actions) {
     for (const pe of a.preEffects) {
       if (pe.kind === 'let_expr') visitExpr(pe.value);
-      else if (pe.kind === 'refuse') { visitExpr(pe.condition); visitExpr(pe.errorExpr); }
+      else if (pe.kind === 'refuse') {
+        visitExpr(pe.condition);
+        visitExpr(pe.errorExpr);
+      }
     }
     visitEffects(a.effects);
     visitExpr(a.returnExpr);
@@ -457,9 +481,9 @@ export function emitStoreCommandsFile(
 
   const bodyLines: string[] = [];
   emitBatchBuilder(bodyLines, plan, txPlan.enumOrders);
-  for (const r of reachable.rules) emitHelperRule(bodyLines, r, plan, txPlan);
-  for (const q of reachable.queries) emitQueryFn(bodyLines, q, plan, txPlan, exportedQueryNames.has(q.name));
-  for (const a of actions) emitActionFn(bodyLines, a, plan, txPlan);
+  for (const r of reachable.rules) emitHelperRule(bodyLines, r, plan, txPlan, program);
+  for (const q of reachable.queries) emitQueryFn(bodyLines, q, plan, txPlan, exportedQueryNames.has(q.name), program);
+  for (const a of actions) emitActionFn(bodyLines, a, plan, txPlan, program);
   const bodyText = bodyLines.join('\n').trimEnd() + '\n';
 
   const hasBody = (sym: string): boolean => new RegExp(`\\b${sym}\\b`).test(bodyText);
@@ -511,9 +535,7 @@ export function emitStoreCommandsFile(
     'intervalSpanDecimal',
   ];
   const CALL_ONLY_HELPERS = new Set(['ok', 'err', 'canonSome', 'canonNone']);
-  const rtImports = rtCandidates.filter(sym =>
-    CALL_ONLY_HELPERS.has(sym) ? new RegExp(`\\b${sym}\\(`).test(bodyText) : hasBody(sym),
-  );
+  const rtImports = rtCandidates.filter(sym => (CALL_ONLY_HELPERS.has(sym) ? new RegExp(`\\b${sym}\\(`).test(bodyText) : hasBody(sym)));
   const rtTypeExtras: string[] = [];
   if (hasBody('RangeBound')) rtTypeExtras.push('type RangeBound');
   const lines: string[] = [`// Generated by Canon — ${plan.area.areaName} StorePort commands (do not edit).`];
@@ -530,6 +552,7 @@ export function emitStoreCommandsFile(
   } else if (plan.usesDecimal && hasBody('CanonDecimal')) {
     lines.push(`import type { CanonDecimal } from ${JSON.stringify(runtimeImportPath)};`);
   }
+  lines.push(...collectStoreExternImportLines(plan, program, bodyText));
   lines.push('');
   return lines.join('\n') + bodyText;
 }

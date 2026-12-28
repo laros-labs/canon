@@ -8,6 +8,7 @@ import { type AppCodecMeta } from '../../../core/app-codec.ts';
 import { mergeCodecOptions, resolveCodecBytesEncoding, type CodecOptions } from '../../../core/config-codec.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import type { IrConst, IrExpr, IrView } from '../../../core/ir/types.ts';
+import { buildProgramExternDepPlan, externGuardWrapExpr, externsParamTypePy } from '../../../core/glue/extern-deps.ts';
 import { buildViewWirePlan } from '../../../core/ir/view-wire-plan.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import {
@@ -83,8 +84,7 @@ export function emitPyViews(
   const items = [...foreignViews, ...localItems];
   if (items.length === 0) return;
   for (const v of items) {
-    const clsName =
-      v.area !== ctx.area.areaName ? (ctx.pyNameByKey.get(pyTypeKey(v.area, v.name)) ?? pyIdent(v.name)) : pyIdent(v.name);
+    const clsName = v.area !== ctx.area.areaName ? (ctx.pyNameByKey.get(pyTypeKey(v.area, v.name)) ?? pyIdent(v.name)) : pyIdent(v.name);
     const fnName = `project_${snakeViewName(v.name)}`;
     const outEntries = [...v.outputFields.entries()];
     lines.push('@dataclass(frozen=True)', `class ${clsName}:`);
@@ -110,11 +110,16 @@ export function emitPyViews(
       paramTypes.set(p.name, p.type);
       sigParams.push(`${pn}: ${resolveTypeNamePy(p.type, ctx)}`);
     }
+    const ownerAreas =
+      ctx.externDepPlan !== undefined ? (buildProgramExternDepPlan(ctx.program).get(v.area)?.ownerAreasForDecl(v.name) ?? []) : [];
+    if (ownerAreas.length > 0) sigParams.push(`externs: ${externsParamTypePy(ownerAreas)}`);
     const vCtx = clonePyCtx(ctx, {
       vars: paramVars,
       varTypes: paramTypes,
       selfType: v.sourceType,
       readEntityFn: '__direct__',
+      activeExternVar: ownerAreas.length > 0 ? '_externs' : undefined,
+      activeExternOwners: ownerAreas.length > 0 ? ownerAreas : undefined,
     });
     const kwargs: string[] = [];
     for (const cl of v.clauses) {
@@ -134,6 +139,9 @@ export function emitPyViews(
       }
     }
     lines.push(`def ${fnName}(${sigParams.join(', ')}) -> ${clsName}:`);
+    if (ownerAreas.length > 0) {
+      lines.push(`    _externs = ${externGuardWrapExpr('externs', ownerAreas, 'python')}`);
+    }
     lines.push(`    return ${clsName}(${kwargs.join(', ')})`);
     lines.push('');
 
@@ -159,8 +167,7 @@ export function emitPyPydanticViews(
     const clsName = pyIdent(v.name);
     const vOpts = mergeCodecOptions(baseOpts, v.codecOpts);
     const ownerArea = program?.areas.get(v.area) ?? area;
-    const plan =
-      program !== undefined && ownerArea !== undefined ? buildViewWirePlan(v, ownerArea, program, vOpts, state.meta) : [];
+    const plan = program !== undefined && ownerArea !== undefined ? buildViewWirePlan(v, ownerArea, program, vOpts, state.meta) : [];
     state.usedPydanticImports.add('BaseModel');
     state.usedPydanticImports.add('ConfigDict');
     bodyLines.push(`class ${clsName}(BaseModel):`);
@@ -188,11 +195,7 @@ export function emitPyPydanticViews(
 }
 
 /** Emits a strict RFC 4648 / hex `Bytes` Pydantic v2 `Annotated[bytes, ...]` type honoring `bytes_encoding` + `lenBounds`. */
-export function emitPyPydanticBytesType(
-  sem: Extract<SemType, { kind: 'bytes' }>,
-  opts: CodecOptions,
-  state: PydanticEmitState,
-): string {
+export function emitPyPydanticBytesType(sem: Extract<SemType, { kind: 'bytes' }>, opts: CodecOptions, state: PydanticEmitState): string {
   const enc = resolveCodecBytesEncoding(opts);
   const lo = sem.lenBounds?.min ?? 0;
   const hi = sem.lenBounds?.max ?? null;

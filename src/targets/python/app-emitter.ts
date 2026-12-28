@@ -9,6 +9,7 @@ import { emitPyPreamble } from './codegen/preamble.ts';
 import { buildPyMappedAppDepPlan } from './codegen/dep-links.ts';
 import { emitPyAppCodecDecls } from './codegen/app-codec-decls.ts';
 import { emitPyAppContracts, emitPyCodecPrimitives } from './codegen/app-contracts.ts';
+import { buildPyExternImportLines, getAreaExternDepPlan } from '../../core/glue/extern-deps.ts';
 import { buildPyAppRuntime } from './codegen/app-runtime.ts';
 import { compilePyExpr } from './codegen/expr.ts';
 import { emitPyConsts, emitPyViews } from './codegen/v010-emit.ts';
@@ -113,27 +114,37 @@ export function generatePythonAppCode(ctx: EmitContext): string {
   lines.push('from types import SimpleNamespace', 'from typing import Protocol', '');
   if (depPlan.importLines.length > 0) lines.push(...depPlan.importLines, '');
 
+  const extDepPlan = getAreaExternDepPlan(area, program);
+  const extOracleCtx = extDepPlan.hasAnyExtern ? { ...oracleCtx, externDepPlan: extDepPlan } : oracleCtx;
   const rtOut = buildPyAppRuntime(
     area,
     program,
     irArea,
     tables,
     wireCtx,
-    oracleCtx,
+    extOracleCtx,
     meta,
     usedPublicNames,
     depPlan.externalTypeKeys,
     depPlan.externalRuleKeys,
     depPlan.externalQueryKeys,
   );
-  lines.push(...rtOut.oracleLines);
+  const bodyLines: string[] = [...rtOut.oracleLines];
+  const codecTail: string[] = [];
+  emitPyCodecPrimitives(codecTail);
+  bodyLines.push(...codecTail, ...codecDeclLines);
+  const contractTail: string[] = [];
+  emitPyAppContracts(contractTail, area.areaName, irArea.actions, irArea.queries, wireCtx, meta);
+  bodyLines.push(...contractTail, ...rtOut.publicLines);
+  const constViewTail: string[] = [];
+  emitPyConsts(constViewTail, irArea.consts, extOracleCtx, compilePyExpr);
+  emitPyViews(constViewTail, irArea.views, extOracleCtx, compilePyExpr, false, meta.areaCodec, meta);
+  bodyLines.push(...constViewTail);
 
-  emitPyCodecPrimitives(lines);
-  lines.push(...codecDeclLines);
-  emitPyAppContracts(lines, area.areaName, irArea.actions, irArea.queries, wireCtx, meta);
-  lines.push(...rtOut.publicLines);
-  emitPyConsts(lines, irArea.consts, oracleCtx, compilePyExpr);
-  emitPyViews(lines, irArea.views, oracleCtx, compilePyExpr, false, meta.areaCodec, meta);
+  if (extDepPlan.hasAnyExtern) {
+    lines.push(...buildPyExternImportLines(extDepPlan.allOwnerAreas, bodyLines.join('\n')));
+  }
+  lines.push(...bodyLines);
 
   return lines.join('\n');
 }

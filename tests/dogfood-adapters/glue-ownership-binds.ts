@@ -48,7 +48,10 @@ export function liveCheckOwnershipOverlap(
       .join('\n'),
     'alpha.canon',
   );
-  const files = [{ file: 'alpha.canon', ast: areaA.ast! }];
+  if (areaA.ast === null || areaA.diagnostics.some(d => d.severity === 'error')) {
+    throw new Error(`parse_error in alpha.canon: ${areaA.diagnostics.map(d => `${d.code}:${d.message}`).join('; ')}`);
+  }
+  const files = [{ file: 'alpha.canon', ast: areaA.ast }];
   if (!sameArea) {
     const areaB = parse(
       [
@@ -58,12 +61,16 @@ export function liveCheckOwnershipOverlap(
       ].join('\n'),
       'beta.canon',
     );
-    files.push({ file: 'beta.canon', ast: areaB.ast! });
+    if (areaB.ast === null || areaB.diagnostics.some(d => d.severity === 'error')) {
+      throw new Error(`parse_error in beta.canon: ${areaB.diagnostics.map(d => `${d.code}:${d.message}`).join('; ')}`);
+    }
+    files.push({ file: 'beta.canon', ast: areaB.ast });
   }
   const checked = checkProgram(files);
   const idx = buildGlueOwnershipIndex(checked.program);
   const diags = checkGlueOwnershipDiagnostics(idx);
-  return diags.some(d => d.code === 'E825') ? 'ownership_reject_e825' : 'ownership_ok';
+  if (diags.some(d => d.code === 'E825')) return 'ownership_reject_e825';
+  return 'ownership_ok';
 }
 
 /** Runs production `evaluateGlueBudgetDiagnostic` and returns its real emitted verdict. */
@@ -78,6 +85,9 @@ export function liveCheckGlueBudget(lines: number, maxLines: number, depth: numb
     contentLength: lines * 10,
     hygiene: cfg.hygiene,
   });
+  if (diag !== null && diag.code !== 'W829') {
+    throw new Error(`Unexpected diagnostic code "${diag.code}" from evaluateGlueBudgetDiagnostic`);
+  }
   return { emittedW829: diag?.code === 'W829', severity: diag?.severity ?? null };
 }
 
@@ -91,7 +101,10 @@ export function liveCheckGluePackageImport(chain: readonly string[], banned: rea
     ].join('\n'),
     'sample.canon',
   );
-  const checked = checkProgram([{ file: 'sample.canon', ast: spec.ast! }]);
+  if (spec.ast === null || spec.diagnostics.some(d => d.severity === 'error')) {
+    throw new Error(`parse_error in sample.canon: ${spec.diagnostics.map(d => `${d.code}:${d.message}`).join('; ')}`);
+  }
+  const checked = checkProgram([{ file: 'sample.canon', ast: spec.ast }]);
   const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[boundaries.glue_roles]\nstore = { allow_packages = ["pg"] }\n');
   const index = buildGlueOwnershipIndex(checked.program, cfg);
   return evaluateGluePackageImport({

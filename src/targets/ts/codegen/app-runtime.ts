@@ -1,5 +1,6 @@
 import { toCamelFunctionName } from '../../../core/config-codegen.ts';
 import { resolveFieldOptionMode, resolveWireFieldName } from '../../../core/config-codec.ts';
+import { buildProgramExternDepPlan, externGuardWrapExpr, externPassArgExpr, externsParamTypeTs } from '../../../core/glue/extern-deps.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { callableKey, type NameTables } from '../../../core/ir/name-tables.ts';
@@ -165,6 +166,15 @@ export function emitPublicPureRules(
 ): void {
   let emitted = false;
   const usedNames = new Set(reservedPublicNames ?? []);
+  const externPlans = oracleCtx.externDepPlan !== undefined ? buildProgramExternDepPlan(oracleCtx.program) : undefined;
+  const boundRuleEntries: {
+    readonly pubName: string;
+    readonly params: readonly string[];
+    readonly paramNames: readonly string[];
+    readonly retW: string;
+    readonly ownerAreas: readonly string[];
+  }[] = [];
+  const allExternOwners = new Set<string>();
   for (const r of tables.rulesToEmit) {
     const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.exportedName === null) continue;
@@ -183,19 +193,39 @@ export function emitPublicPureRules(
     );
     const paramOptsList = r.irRule.params.map(p => codecForType(p.type, meta));
     const params = r.irRule.params.map((p, idx) => `${paramNames[idx]}: ${wireTypeTS(p.type, wireCtx, paramOptsList[idx]!, false, meta)}`);
+    const ownerAreas = externPlans?.get(r.irRule.area)?.ownerAreasForDecl(r.irRule.name) ?? [];
+    for (const oa of ownerAreas) allExternOwners.add(oa);
     const retOpts = codecForType(r.irRule.returnType, meta);
     const retW = wireTypeTS(r.irRule.returnType, wireCtx, retOpts, true, meta);
     const args = r.irRule.params.map((p, idx) =>
       compileCodecConvertExpr(paramNames[idx]!, p.type, wireCtx, meta, paramOptsList[idx]!, 'to', oracleCtx),
     );
-    const call = `${r.fnName}(${args.join(', ')})`;
+    const sigParams = ownerAreas.length > 0 ? [...params, `externs: ${externsParamTypeTs(ownerAreas)}`] : params;
+    const callArgs = ownerAreas.length > 0 ? [...args, externGuardWrapExpr('externs', ownerAreas, 'ts')] : args;
+    const call = `${r.fnName}(${callArgs.join(', ')})`;
     if (retW === 'void') {
-      lines.push(`export function ${pubName}(${params.join(', ')}): void { ${call}; }`);
+      lines.push(`export function ${pubName}(${sigParams.join(', ')}): void { ${call}; }`);
     } else {
       lines.push(
-        `export function ${pubName}(${params.join(', ')}): ${retW} { return ${compileCodecConvertExpr(call, r.irRule.returnType, wireCtx, meta, retOpts, 'from', oracleCtx)}; }`,
+        `export function ${pubName}(${sigParams.join(', ')}): ${retW} { return ${compileCodecConvertExpr(call, r.irRule.returnType, wireCtx, meta, retOpts, 'from', oracleCtx)}; }`,
       );
     }
+    boundRuleEntries.push({ pubName, params, paramNames, retW, ownerAreas });
+  }
+  if (allExternOwners.size > 0) {
+    const sortedOwners = [...allExternOwners].sort();
+    const factoryName = `create${pascalAreaName(localAreaOnly ?? oracleCtx.area.areaName)}Rules`;
+    lines.push('');
+    lines.push(`export function ${factoryName}(rawExterns: ${externsParamTypeTs(sortedOwners)}) {`);
+    lines.push(`  const _externs = ${externGuardWrapExpr('rawExterns', sortedOwners, 'ts')};`);
+    lines.push('  return {');
+    for (const b of boundRuleEntries) {
+      const fwd =
+        b.ownerAreas.length > 0 ? [...b.paramNames, externPassArgExpr('_externs', sortedOwners, b.ownerAreas, 'ts')] : b.paramNames;
+      lines.push(`    ${b.pubName}(${b.params.join(', ')}): ${b.retW} { return ${b.pubName}(${fwd.join(', ')}); },`);
+    }
+    lines.push('  };');
+    lines.push('}');
   }
   if (emitted) lines.push('');
 }
@@ -262,7 +292,15 @@ export function emitPublicStatefulApi(
       ];
       const qCall = `${qFn}(${argsList.join(', ')})`;
       if (iq.errorType.kind !== 'never') {
-        const okC = compileCodecConvertExpr('_qr.value', iq.returnType, wireCtx, meta, codecForType(iq.returnType, meta), 'from', oracleCtx);
+        const okC = compileCodecConvertExpr(
+          '_qr.value',
+          iq.returnType,
+          wireCtx,
+          meta,
+          codecForType(iq.returnType, meta),
+          'from',
+          oracleCtx,
+        );
         const errC = compileCodecConvertExpr('_qr.value', iq.errorType, wireCtx, meta, codecForType(iq.errorType, meta), 'from', oracleCtx);
         lines.push(
           `    case ${JSON.stringify(iq.name)}: { const _qr = ${qCall}; return { query: ${JSON.stringify(iq.name)}, result: _qr.ok ? ok(${okC}) : err(${errC}) }; }`,

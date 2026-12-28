@@ -1,3 +1,4 @@
+import { buildProgramExternDepPlan, externsParamTypeTs } from '../../../core/glue/extern-deps.ts';
 import type { IrExpr, IrOutcome } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
 import { cloneCompileCtx, formatAreaReaderCtxParam, hasIdentUsage, type CompileContext } from './context.ts';
@@ -22,7 +23,18 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
     rTypes.set(p.name, p.type);
     paramDecls.push(`${pn}: ${resolveTypeNameTS(p.type, baseCtx)}`);
   }
-  const rCtx = cloneCompileCtx(baseCtx, { ctxVar: 'ctx', vars: rVars, varTypes: rTypes });
+  const ownerAreas =
+    baseCtx.externDepPlan !== undefined ? (buildProgramExternDepPlan(baseCtx.program).get(ir.area)?.ownerAreasForDecl(ir.name) ?? []) : [];
+  if (ownerAreas.length > 0) {
+    paramDecls.push(`_externs: ${externsParamTypeTs(ownerAreas)}`);
+  }
+  const rCtx = cloneCompileCtx(baseCtx, {
+    ctxVar: 'ctx',
+    vars: rVars,
+    varTypes: rTypes,
+    activeExternVar: ownerAreas.length > 0 ? '_externs' : undefined,
+    activeExternOwners: ownerAreas.length > 0 ? ownerAreas : undefined,
+  });
   const retTs = resolveTypeNameTS(ir.returnType, baseCtx);
   lines.push(`function ${r.fnName}(${paramDecls.join(', ')}): ${retTs} {`);
 

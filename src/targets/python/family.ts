@@ -14,7 +14,7 @@ import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/o
 import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
 import type { TargetFeature } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
-import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { ensureAreaExternPlans } from '../../core/checker/extern-check.ts';
 import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
 import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
 import { emitPythonExternsModule } from './codegen/glue-externs.ts';
@@ -252,20 +252,18 @@ function emitPythonFamilyFeatures(
     }
   }
   const appAreas = areasByFeature.get('app');
-  if (appAreas !== undefined && appAreas.size > 0) {
-    emitPyCompanion(
-      program.areaOrder.filter(a => appAreas.has(a.areaName)),
-      opts,
-      defaultDir,
-      files,
-      '_externs_canon.py',
-      area => {
-        const plans = [...getAreaExternPlans(area).values()];
-        return plans.length === 0
-          ? null
-          : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
-      },
-    );
+  const storeAreas = areasByFeature.get('store');
+  if ((appAreas !== undefined && appAreas.size > 0) || (storeAreas !== undefined && storeAreas.size > 0)) {
+    const extAreas =
+      storeAreas !== undefined && storeAreas.size > 0
+        ? program.areaOrder
+        : program.areaOrder.filter(a => appAreas?.has(a.areaName) ?? false);
+    emitPyCompanion(extAreas, opts, defaultDir, files, '_externs_canon.py', area => {
+      const plans = [...ensureAreaExternPlans(area, program).values()];
+      return plans.length === 0
+        ? null
+        : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+    });
   }
   return files;
 }

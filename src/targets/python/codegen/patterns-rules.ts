@@ -1,6 +1,7 @@
 import { enumerateFiniteValues } from '../../../core/eval/enumerate.ts';
 import type { CanonValue } from '../../../core/eval/values.ts';
 import type { ParamInfo } from '../../../core/env.ts';
+import { buildProgramExternDepPlan, externsParamTypePy } from '../../../core/glue/extern-deps.ts';
 import { extractLinearIntBounds, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrOutcome, IrPreEffect, IrQuery, IrRule } from '../../../core/ir/types.ts';
 import { containsEntityType, unwrapType, type SemType } from '../../../core/types.ts';
@@ -66,8 +67,17 @@ export function emitPyRuleFunction(
   const ir = ruleToEmit.irRule;
   const isReader = baseCtx.isReaderByKey.get(pyCallableKey(ir.area, ir.name)) ?? ir.purity === 'state_reader';
   const { vars: rVars, types: rTypes, decls } = initParamScope(ir.params, baseCtx);
-  const pDecls = isReader ? ['ctx: EvalCtx', ...decls] : decls;
-  const rCtx = clonePyCtx(baseCtx, { ctxVar: 'ctx', vars: rVars, varTypes: rTypes });
+  const ownerAreas =
+    baseCtx.externDepPlan !== undefined ? (buildProgramExternDepPlan(baseCtx.program).get(ir.area)?.ownerAreasForDecl(ir.name) ?? []) : [];
+  const pDecls = isReader ? ['ctx: EvalCtx', ...decls] : [...decls];
+  if (ownerAreas.length > 0) pDecls.push(`_externs: ${externsParamTypePy(ownerAreas)}`);
+  const rCtx = clonePyCtx(baseCtx, {
+    ctxVar: 'ctx',
+    vars: rVars,
+    varTypes: rTypes,
+    activeExternVar: ownerAreas.length > 0 ? '_externs' : undefined,
+    activeExternOwners: ownerAreas.length > 0 ? ownerAreas : undefined,
+  });
   const retPy = resolveTypeNamePy(ir.returnType, baseCtx);
   lines.push(`def ${ruleToEmit.fnName}(${pDecls.join(', ')}) -> ${retPy}:`);
   const retRf = compilePyRefinementExpr('_ret', ir.returnType, `return of ${ir.name}`, baseCtx);
@@ -169,8 +179,7 @@ function compilePyLivenessExprInner(
     const cond = joinAnd([recur(kv, t.key), recur(vv, t.value)]);
     return cond !== null ? `all(${cond} for ${kv}, ${vv} in ${valExpr})` : null;
   }
-  if (t.kind === 'record')
-    return joinAnd([...t.fields.entries()].map(([fn, ft]) => recur(`${valExpr}.${pyFieldForType(fn, t)}`, ft)));
+  if (t.kind === 'record') return joinAnd([...t.fields.entries()].map(([fn, ft]) => recur(`${valExpr}.${pyFieldForType(fn, t)}`, ft)));
   if (t.kind === 'tuple') return joinAnd(t.elems.map((et, i) => recur(`${valExpr}[${i}]`, et)));
   if (t.kind === 'union')
     return joinAnd(

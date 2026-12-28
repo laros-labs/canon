@@ -18,6 +18,8 @@ export interface CmdCtx {
   readonly dynamicInNext?: boolean;
   readonly stateVar: string;
   readonly hasWitnessesVar: boolean;
+  readonly externVar?: string;
+  readonly externOwners?: readonly string[];
 }
 
 export type ExprCompiler = (lines: string[], pad: string, expr: IrExpr, ctx: CmdCtx) => string;

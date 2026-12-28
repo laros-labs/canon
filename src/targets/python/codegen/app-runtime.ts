@@ -1,5 +1,6 @@
 import { pascalAreaName, type AppCodecMeta, codecForType } from '../../../core/app-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { buildProgramExternDepPlan, externGuardWrapExpr, externPassArgExpr, externsParamTypePy } from '../../../core/glue/extern-deps.ts';
 import { callableKey, type NameTables } from '../../../core/ir/name-tables.ts';
 import type { IrArea } from '../../../core/ir/types.ts';
 import { getAreaAssumes } from '../../../core/runtime/assumes.ts';
@@ -34,10 +35,7 @@ export function buildPyAppRuntime(
 
   const oracleOrderedTypes = tables.orderedTypes
     .filter(td => !skipTypeKeys?.has(td.key))
-    .map(td => ({
-      ...td,
-      tsName: oracleCtx.pyNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}`,
-    }));
+    .map(td => ({ ...td, tsName: oracleCtx.pyNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}` }));
 
   const isStateful =
     irArea.stateFields.length > 0 ||
@@ -110,6 +108,15 @@ function emitPyPublicPureRules(
   meta: AppCodecMeta,
   reservedPublicNames: Set<string>,
 ): void {
+  const externPlans = oracleCtx.externDepPlan !== undefined ? buildProgramExternDepPlan(oracleCtx.program) : undefined;
+  const boundRules: {
+    readonly fnName: string;
+    readonly params: readonly string[];
+    readonly pyParamNames: readonly string[];
+    readonly retAnn: string;
+    readonly ownerAreas: readonly string[];
+  }[] = [];
+  const allOwners = new Set<string>();
   for (const r of tables.rulesToEmit) {
     if (oracleCtx.stripGhost === true && r.irRule.isGhost === true) continue;
     const isReader = tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
@@ -129,22 +136,49 @@ function emitPyPublicPureRules(
       const po = codecForType(p.type, meta);
       return `${name}: ${wireTypePy(p.type, wireCtx, po, meta)}`;
     });
+    const ownerAreas = externPlans?.get(r.irRule.area)?.ownerAreasForDecl(r.irRule.name) ?? [];
+    for (const oa of ownerAreas) allOwners.add(oa);
+    const sigParams = ownerAreas.length > 0 ? [...params, `externs: ${externsParamTypePy(ownerAreas)}`] : params;
     const ro = codecForType(r.irRule.returnType, meta);
-    const retAnn = wireTypePy(r.irRule.returnType, wireCtx, ro, meta);
+    const retAnn = unwrapType(r.irRule.returnType).kind === 'unit' ? 'None' : wireTypePy(r.irRule.returnType, wireCtx, ro, meta);
     const callArgs = pyParamNames.map((name, idx) => {
       const p = r.irRule.params[idx]!;
       return compilePyCodecConvertExpr(name, p.type, wireCtx, meta, codecForType(p.type, meta), 'to', oracleCtx);
     });
+    if (ownerAreas.length > 0) callArgs.push(externGuardWrapExpr('externs', ownerAreas, 'python'));
     const callExpr = `${r.fnName}(${callArgs.join(', ')})`;
-    if (unwrapType(r.irRule.returnType).kind === 'unit') {
-      lines.push(`def ${fnName}(${params.join(', ')}) -> None:`, `    ${callExpr}`, '    return None', '');
+    if (retAnn === 'None') {
+      lines.push(`def ${fnName}(${sigParams.join(', ')}) -> None:`, `    ${callExpr}`, '    return None', '');
     } else {
       lines.push(
-        `def ${fnName}(${params.join(', ')}) -> ${retAnn}:`,
+        `def ${fnName}(${sigParams.join(', ')}) -> ${retAnn}:`,
         `    return ${compilePyCodecConvertExpr(callExpr, r.irRule.returnType, wireCtx, meta, ro, 'from', oracleCtx)}`,
         '',
       );
     }
+    boundRules.push({ fnName, params, pyParamNames, retAnn, ownerAreas });
+  }
+  if (allOwners.size > 0) {
+    const sortedOwners = [...allOwners].sort();
+    const areaPascal = pascalAreaName(oracleCtx.area.areaName);
+    const areaSnake = oracleCtx.area.areaName.replace(/[^A-Za-z0-9_]/g, '_');
+    lines.push(`class _Bound${areaPascal}App:`);
+    lines.push(`    def __init__(self, raw_externs: ${externsParamTypePy(sortedOwners)}) -> None:`);
+    lines.push(`        self._externs = ${externGuardWrapExpr('raw_externs', sortedOwners, 'python')}`);
+    for (const b of boundRules) {
+      const mParams = ['self', ...b.params].join(', ');
+      const fwd =
+        b.ownerAreas.length > 0
+          ? [...b.pyParamNames, externPassArgExpr('self._externs', sortedOwners, b.ownerAreas, 'python')]
+          : b.pyParamNames;
+      lines.push(`    def ${b.fnName}(${mParams}) -> ${b.retAnn}:`, `        return ${b.fnName}(${fwd.join(', ')})`);
+    }
+    lines.push(
+      '',
+      `def bind_${areaSnake}_app(raw_externs: ${externsParamTypePy(sortedOwners)}) -> _Bound${areaPascal}App:`,
+      `    return _Bound${areaPascal}App(raw_externs)`,
+      '',
+    );
   }
 }
 

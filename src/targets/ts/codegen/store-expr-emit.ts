@@ -4,6 +4,7 @@
 
 import { isDecimalType } from '../../../core/checker/decimal-check.ts';
 import { DEFAULT_ACYCLIC_HOPS } from '../../../core/checker/store-plan.ts';
+import { buildProgramExternDepPlan, externCallTargetExpr, externMethodCamel, externPassArgExpr } from '../../../core/glue/extern-deps.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrExpr, ResolvedAccessPath } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -281,11 +282,42 @@ export function compileStoreExpr(expr: IrExpr, ctx: CmdCtx): string {
     case 'call': {
       if (expr.target.kind === 'builtin') return compileBuiltin(expr.target.name, expr.args, expr.type, ctx);
       const argsCode = expr.args.map(a => compileStoreExpr(a, ctx));
-      if (expr.target.kind === 'rule' || expr.target.kind === 'grid') {
-        return `(await ${camelIdent(expr.target.name)}(_batch${argsCode.length > 0 ? ', ' + argsCode.join(', ') : ''}))`;
+      if (expr.target.kind === 'binds_fn') {
+        if (ctx.externVar !== undefined) {
+          const ownerArea = expr.target.area ?? ctx.plan.area.areaName;
+          const target = externCallTargetExpr(
+            ctx.externVar,
+            ownerArea,
+            externMethodCamel(expr.target.name),
+            ctx.externOwners ?? [ownerArea],
+            'ts',
+          );
+          const convertedArgs = argsCode.map((ac, i) =>
+            unwrapType(expr.args[i]!.type).kind === 'decimal' ? `formatCanonDecimal(${ac})` : ac,
+          );
+          const uRet = unwrapType(expr.type);
+          const rawCall = `${target}(${convertedArgs.join(', ')})`;
+          if (uRet.kind === 'decimal') return `parseCanonDecimalLiteral(${rawCall})`;
+          if (uRet.kind === 'result') {
+            return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.error })(${rawCall})`;
+          }
+          if (uRet.kind === 'option') {
+            return `((_o) => _o === null ? { tag: "none" as const } : { tag: "some" as const, value: _o })(${rawCall})`;
+          }
+          return rawCall;
+        }
+        throw new Error(`External binds fn "${expr.target.name}" requires StorePort externs injection.`);
       }
-      if (expr.target.kind === 'query') {
-        return `(await _query_${camelIdent(expr.target.name)}(_batch${argsCode.length > 0 ? ', ' + argsCode.join(', ') : ''}))`;
+      if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
+        const cArea = expr.target.area ?? ctx.plan.area.areaName;
+        const cOwners =
+          ctx.program !== undefined ? (buildProgramExternDepPlan(ctx.program).get(cArea)?.ownerAreasForDecl(expr.target.name) ?? []) : [];
+        const extArg =
+          cOwners.length > 0 && ctx.externVar !== undefined
+            ? ', ' + externPassArgExpr(ctx.externVar, ctx.externOwners ?? [], cOwners, 'ts')
+            : '';
+        const calleeFn = expr.target.kind === 'query' ? `_query_${camelIdent(expr.target.name)}` : camelIdent(expr.target.name);
+        return `(await ${calleeFn}(_batch${argsCode.length > 0 ? ', ' + argsCode.join(', ') : ''}${extArg}))`;
       }
       if (expr.target.kind === 'union_variant') {
         const resU = unwrapType(expr.type);

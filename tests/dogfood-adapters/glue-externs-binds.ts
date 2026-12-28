@@ -21,7 +21,9 @@ export function liveClassifyExternCallSite(
 ): 'extern_site_ok' | 'extern_site_reject_e231' | 'extern_site_reject_e824' {
   const diag = evaluateExternCallSite(site, hasContractCycle, 'sample.canon', ZERO_SPAN, 'ext_fn');
   if (diag === null) return 'extern_site_ok';
-  return diag.code === 'E231' ? 'extern_site_reject_e231' : 'extern_site_reject_e824';
+  if (diag.code === 'E231') return 'extern_site_reject_e231';
+  if (diag.code === 'E824') return 'extern_site_reject_e824';
+  throw new Error(`Unexpected diagnostic code "${diag.code}" from evaluateExternCallSite(${site}, ${hasContractCycle})`);
 }
 
 export function liveClassifyExternReplay(

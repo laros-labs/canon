@@ -3,6 +3,7 @@ import { DEFAULT_TS_APP_FILE_SUFFIX, DEFAULT_TS_APP_SPLITS } from '../../../core
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { EmittedFile } from '../../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../../core/env.ts';
+import { getAreaExternDepPlan } from '../../../core/glue/extern-deps.ts';
 import { callableKey, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { tsAppRuntimeShakePolicy } from '../canon_typescript.rules.canon.ts';
 import { emitAppCodecDecls } from './app-codec-decls.ts';
@@ -142,10 +143,18 @@ function buildPendingTypesFile(
   );
   for (const blk of codecOut.internalCodecBlocks) internalBlocks.push(blk);
   for (const blk of collectInlineRuleBlocksForMissingRules(entry, catalog)) internalBlocks.push(blk);
-  const constLines = emitTsConstDecls(entry.irArea.consts, entry.wireCtx, entry.filtered ? entry.pubSurface.pubRules : undefined, entry.meta, entry.meta.areaCodec);
+  const constLines = emitTsConstDecls(
+    entry.irArea.consts,
+    entry.wireCtx,
+    entry.filtered ? entry.pubSurface.pubRules : undefined,
+    entry.meta,
+    entry.meta.areaCodec,
+  );
   const allowedViewNames = entry.filtered ? entry.pubSurface.pubTypes : undefined;
+  const extDepPlan = getAreaExternDepPlan(entry.area, entry.program);
+  const viewOracleCtx = extDepPlan.hasAnyExtern ? { ...entry.oracleCtx, externDepPlan: extDepPlan } : entry.oracleCtx;
   const viewLines = emitTsViewDecls(entry.irArea.views, entry.wireCtx, fnCase, allowedViewNames, {
-    oracleCtx: entry.oracleCtx,
+    oracleCtx: viewOracleCtx,
     meta: entry.meta,
     baseOpts: entry.meta.areaCodec,
   });
@@ -160,11 +169,13 @@ function buildPendingRulesFile(
 ): PendingRulesFile {
   const pubLines: string[] = [];
   const reserved = buildReservedPublicNames(entry.areaName, entry.tables);
+  const extDepPlan = getAreaExternDepPlan(entry.area, entry.program);
+  const ruleBaseOracleCtx = extDepPlan.hasAnyExtern ? { ...entry.oracleCtx, externDepPlan: extDepPlan } : entry.oracleCtx;
   emitPublicPureRules(
     pubLines,
     entry.tables,
     entry.wireCtx,
-    entry.oracleCtx,
+    ruleBaseOracleCtx,
     entry.meta,
     reserved,
     fnCase,
@@ -173,7 +184,7 @@ function buildPendingRulesFile(
   );
   const localBlocks: NamedHelperBlock[] = [];
   const ruleRefHelpers = new Map<string, { readonly name: string; readonly lines: readonly string[] }>();
-  const rulesOracleCtx = { ...entry.oracleCtx, refinementHelpers: ruleRefHelpers };
+  const rulesOracleCtx = { ...ruleBaseOracleCtx, refinementHelpers: ruleRefHelpers };
   for (const r of entry.tables.rulesToEmit) {
     const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader || r.irRule.area !== entry.areaName || r.exportedName === null) continue;

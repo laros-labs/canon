@@ -1,3 +1,4 @@
+import { buildProgramExternDepPlan, externCallTargetExpr, externPassArgExpr } from '../../../core/glue/extern-deps.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -43,16 +44,38 @@ function subCtxWithItem(
 function compilePyCallExpr(expr: Extract<IrExpr, { kind: 'call' }>, ctx: PyCompileContext): string {
   const t = expr.target;
   switch (t.kind) {
-    case 'binds_fn':
+    case 'binds_fn': {
+      if (ctx.activeExternVar !== undefined) {
+        const ownerArea = t.area ?? ctx.area.areaName;
+        const target = externCallTargetExpr(ctx.activeExternVar, ownerArea, t.name, ctx.activeExternOwners ?? [ownerArea], 'python');
+        const argCodes = expr.args.map(a => compilePyExpr(a, ctx));
+        const rawCall = `${target}(${argCodes.join(', ')})`;
+        const uRet = unwrapType(expr.type);
+        if (uRet.kind === 'result') {
+          return `(lambda _r: ok(_r["value"]) if _r.get("ok") is True else err(_r["error"]))(${rawCall})`;
+        }
+        if (uRet.kind === 'option') {
+          return `(lambda _o: canon_none() if _o is None else canon_some(_o))(${rawCall})`;
+        }
+        return rawCall;
+      }
       return `_call_binds_fn(${JSON.stringify(t.name)}, ${pyTupleLit(expr.args.map(a => compilePyExpr(a, ctx)))})`;
+    }
     case 'rule':
     case 'grid':
     case 'query': {
-      const fnKey = pyCallableKey(t.area ?? ctx.area.areaName, t.name);
+      const calleeArea = t.area ?? ctx.area.areaName;
+      const fnKey = pyCallableKey(calleeArea, t.name);
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${pyIdent(t.name)}`;
       const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
       const argCodes = expr.args.map(a => compilePyExpr(a, ctx));
-      const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : argCodes;
+      const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : [...argCodes];
+      if (ctx.activeExternVar !== undefined) {
+        const calleeOwners = buildProgramExternDepPlan(ctx.program).get(calleeArea)?.ownerAreasForDecl(t.name) ?? [];
+        if (calleeOwners.length > 0) {
+          fullArgs.push(externPassArgExpr(ctx.activeExternVar, ctx.activeExternOwners ?? [], calleeOwners, 'python'));
+        }
+      }
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {
@@ -105,8 +128,8 @@ function compilePyMembershipExpr(expr: Extract<IrExpr, { kind: 'binary' }>, ctx:
     rt.kind === 'string'
       ? `((${l}) in (${r}))`
       : rt.kind === 'map'
-        ? ((kv) => `any(canon_eq((${l}), ${kv}) for ${kv}, _ in (${r}))`)(nextPyTmp(ctx, '_in_k'))
-        : ((ev) => `any(canon_eq((${l}), ${ev}) for ${ev} in (${r}))`)(nextPyTmp(ctx, '_in_e'));
+        ? (kv => `any(canon_eq((${l}), ${kv}) for ${kv}, _ in (${r}))`)(nextPyTmp(ctx, '_in_k'))
+        : (ev => `any(canon_eq((${l}), ${ev}) for ${ev} in (${r}))`)(nextPyTmp(ctx, '_in_e'));
   return expr.op === 'in' ? check : `(not (${check}))`;
 }
 

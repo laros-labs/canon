@@ -1,3 +1,4 @@
+import { buildProgramExternDepPlan, externCallTargetExpr, externPassArgExpr } from '../../../core/glue/extern-deps.ts';
 import { storeRuleHelperStem } from '../../../core/ir/store-reach.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType } from '../../../core/types.ts';
@@ -308,17 +309,36 @@ export function compileExprAsync(lines: string[], pad: string, expr: IrExpr, ctx
           ? `CanonVariant(kind=${JSON.stringify(expr.target.name)})`
           : `CanonVariant(kind=${JSON.stringify(expr.target.name)}, args=${tupleLit(av)})`;
       }
+      if (expr.target.kind === 'binds_fn') {
+        if (ctx.externVar !== undefined) {
+          const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx));
+          const ownerArea = expr.target.area ?? ctx.meta.irArea.areaName;
+          const target = externCallTargetExpr(ctx.externVar, ownerArea, expr.target.name, ctx.externOwners ?? [ownerArea], 'python');
+          const resVar = nextTmp(ctx, '_ext');
+          lines.push(`${pad}${resVar} = ${target}(${av.join(', ')})`);
+          const uRet = unwrapType(expr.type);
+          if (uRet.kind === 'result') {
+            return `({"ok": True, "value": ${resVar}["value"]} if ${resVar}.get("ok") is True else {"ok": False, "value": ${resVar}["error"]})`;
+          }
+          return resVar;
+        }
+        throw new Error(`External binds fn "${expr.target.name}" requires StorePort externs injection.`);
+      }
       if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
         const av = expr.args.map(a => compileExprAsync(lines, pad, a, ctx)),
           resVar = nextTmp(ctx, '_call'),
           nextKw = ctx.inNext ? ', _in_next=True' : ctx.dynamicInNext ? ', _in_next=_in_next' : '';
+        const calleeArea = expr.target.area ?? ctx.meta.irArea.areaName;
+        const calleeOwners = buildProgramExternDepPlan(ctx.program).get(calleeArea)?.ownerAreasForDecl(expr.target.name) ?? [];
+        const extKw =
+          calleeOwners.length > 0 && ctx.externVar !== undefined
+            ? `, _externs=${externPassArgExpr(ctx.externVar, ctx.externOwners ?? [], calleeOwners, 'python')}`
+            : '';
         const helperStem =
           expr.target.kind === 'query'
             ? `_query_${toSnake(expr.target.name)}`
-            : `_rule_${toSnake(storeRuleHelperStem(ctx.meta.irArea.areaName, { area: expr.target.area ?? ctx.meta.irArea.areaName, name: expr.target.name }))}`;
-        lines.push(
-          `${pad}${resVar} = await ${helperStem}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''}${nextKw})`,
-        );
+            : `_rule_${toSnake(storeRuleHelperStem(ctx.meta.irArea.areaName, { area: calleeArea, name: expr.target.name }))}`;
+        lines.push(`${pad}${resVar} = await ${helperStem}(_batch${av.length > 0 ? ', ' + av.join(', ') : ''}${nextKw}${extKw})`);
         return resVar;
       }
       return 'None';

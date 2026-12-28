@@ -204,8 +204,10 @@ export function emitTsExternsModule(
   }
   lines.push('}', '');
 
+  lines.push(`const _guarded${iface} = new WeakSet<object>();`);
   lines.push(`export function createGuarded${iface}(raw: ${iface}): ${iface} {`);
-  lines.push('  return {');
+  lines.push(`  if (_guarded${iface}.has(raw as unknown as object)) return raw;`);
+  lines.push(`  const _wrapped: ${iface} = {`);
   for (const { plan, guard: g } of guardPlans) {
     const fnName = toCamel(plan.ownerName);
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
@@ -234,6 +236,8 @@ export function emitTsExternsModule(
     lines.push('    },');
   }
   lines.push('  };');
+  lines.push(`  _guarded${iface}.add(_wrapped as unknown as object);`);
+  lines.push('  return _wrapped;');
   lines.push('}', '');
   lines.push(...ruleLines);
   return lines.join('\n');
