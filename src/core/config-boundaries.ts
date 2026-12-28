@@ -1,8 +1,10 @@
 import {
   parseAutoBarrelConfig,
+  parseGraphsConfig,
   parseLayersConfig,
   parseWorkspacePackagesConfig,
   type AutoBarrelBoundaryConfig,
+  type BoundaryGraphRule,
   type LayerBoundaryRule,
   type WorkspacePackagesBoundaryConfig,
 } from './config-boundaries-ergonomics.ts';
@@ -11,6 +13,8 @@ import { CanonConfigError, isTomlTable, type TomlValue } from './toml.ts';
 
 export type {
   AutoBarrelBoundaryConfig,
+  BoundaryGraphRule,
+  GraphViolation,
   LayerBoundaryRule,
   WorkspacePackageInfo,
   WorkspacePackagesBoundaryConfig,
@@ -39,6 +43,8 @@ export interface ForbidImportRule {
   readonly targets: readonly string[];
   readonly packages: readonly string[];
   readonly except: readonly string[];
+  readonly from_areas?: readonly string[];
+  readonly to_areas?: readonly string[];
 }
 
 export interface NoCyclesBoundaryRule {
@@ -66,6 +72,7 @@ export interface AllowImportRule {
   readonly allow_packages: readonly string[];
   readonly allow_dynamic: boolean;
   readonly except: readonly string[];
+  readonly from_areas?: readonly string[];
 }
 
 export type GlueRoleConfigKey = 'store' | 'externs' | 'ffi' | 'surface' | 'port' | 'component';
@@ -93,6 +100,7 @@ export interface BoundariesConfig {
   readonly barrel?: string;
   readonly barrel_rules?: readonly BarrelBoundaryRule[];
   readonly layers?: readonly LayerBoundaryRule[];
+  readonly graphs?: readonly BoundaryGraphRule[];
   readonly workspace_packages?: WorkspacePackagesBoundaryConfig;
   readonly auto_barrel?: AutoBarrelBoundaryConfig;
 }
@@ -116,6 +124,7 @@ export function hasConfiguredBoundaries(b: BoundariesConfig): boolean {
     b.barrel !== undefined ||
     (b.barrel_rules?.length ?? 0) > 0 ||
     (b.layers?.length ?? 0) > 0 ||
+    (b.graphs?.length ?? 0) > 0 ||
     b.workspace_packages !== undefined ||
     b.auto_barrel !== undefined
   );
@@ -154,6 +163,7 @@ const ALLOWED_BOUNDARIES_KEYS = new Set([
   'no_cycles',
   'barrel',
   'layers',
+  'graphs',
   'workspace_packages',
   'auto_barrel',
 ]);
@@ -162,9 +172,9 @@ const ALLOWED_GLUE_ROLE_RULE_KEYS = new Set(['allow_packages']);
 const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders', 'except']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns', 'except']);
 const ALLOWED_REQUIRE_EXT_KEYS = new Set(['folders', 'extensions', 'except']);
-const ALLOWED_FORBID_IMPORTS_KEYS = new Set(['folders', 'targets', 'packages', 'except']);
+const ALLOWED_FORBID_IMPORTS_KEYS = new Set(['folders', 'targets', 'packages', 'except', 'from_areas', 'to_areas']);
 const ALLOWED_ENUM_BRANCH_KEYS = new Set(['enum', 'area', 'folders', 'areas', 'except']);
-const ALLOWED_ALLOW_IMPORTS_KEYS = new Set(['folders', 'local_only', 'allow_packages', 'allow_dynamic', 'except']);
+const ALLOWED_ALLOW_IMPORTS_KEYS = new Set(['folders', 'local_only', 'allow_packages', 'allow_dynamic', 'except', 'from_areas']);
 const ALLOWED_NO_CYCLES_KEYS = new Set(['folders', 'except']);
 const ALLOWED_BARREL_KEYS = new Set(['file', 'folders', 'except']);
 
@@ -252,6 +262,7 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
   const ncCfg = parseNoCyclesConfig(bndT.no_cycles);
   const barrelCfg = parseBarrelConfig(bndT.barrel);
   const layers = parseLayersConfig(bndT.layers);
+  const graphs = parseGraphsConfig(bndT.graphs);
   const workspacePackages = parseWorkspacePackagesConfig(bndT.workspace_packages);
   const autoBarrel = parseAutoBarrelConfig(bndT.auto_barrel);
   const glueRoles = parseGlueRolesConfig(bndT.glue_roles);
@@ -288,12 +299,22 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
       };
     }),
     test_location_strict: readTomlScalar(bndT.test_location_strict, 'boundaries.test_location_strict', 'boolean', false),
-    forbid_imports: parseRuleArray(bndT.forbid_imports, 'boundaries.forbid_imports', ALLOWED_FORBID_IMPORTS_KEYS, (ruleT, p) => ({
-      folders: asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []),
-      targets: asNonEmptyStringArray(ruleT.targets, `${p}.targets`, []),
-      packages: asNonEmptyStringArray(ruleT.packages, `${p}.packages`, []),
-      except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
-    })),
+    forbid_imports: parseRuleArray(bndT.forbid_imports, 'boundaries.forbid_imports', ALLOWED_FORBID_IMPORTS_KEYS, (ruleT, p) => {
+      const folders = asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []);
+      const fromAreas = ruleT.from_areas !== undefined ? asNonEmptyStringArray(ruleT.from_areas, `${p}.from_areas`, []) : undefined;
+      const toAreas = ruleT.to_areas !== undefined ? asNonEmptyStringArray(ruleT.to_areas, `${p}.to_areas`, []) : undefined;
+      if (folders.length === 0 && (fromAreas === undefined || fromAreas.length === 0)) {
+        throw new CanonConfigError(`${p} requires non-empty "folders" or "from_areas"`);
+      }
+      return {
+        folders,
+        targets: asNonEmptyStringArray(ruleT.targets, `${p}.targets`, []),
+        packages: asNonEmptyStringArray(ruleT.packages, `${p}.packages`, []),
+        except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
+        ...(fromAreas !== undefined ? { from_areas: fromAreas } : {}),
+        ...(toAreas !== undefined ? { to_areas: toAreas } : {}),
+      };
+    }),
     enum_branch_allow: parseRuleArray(bndT.enum_branch_allow, 'boundaries.enum_branch_allow', ALLOWED_ENUM_BRANCH_KEYS, (ruleT, p) => {
       const enumName = readTomlScalar(ruleT.enum, `${p}.enum`, 'opt_string');
       if (enumName === undefined || enumName.trim() === '') throw new CanonConfigError(`${p}.enum must be a non-empty string`);
@@ -314,13 +335,17 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
     }),
     allow_imports: parseRuleArray(bndT.allow_imports, 'boundaries.allow_imports', ALLOWED_ALLOW_IMPORTS_KEYS, (ruleT, p) => {
       const folders = asNonEmptyStringArray(ruleT.folders, `${p}.folders`, []);
-      if (folders.length === 0) throw new CanonConfigError(`${p}.folders must not be empty`);
+      const fromAreas = ruleT.from_areas !== undefined ? asNonEmptyStringArray(ruleT.from_areas, `${p}.from_areas`, []) : undefined;
+      if (folders.length === 0 && (fromAreas === undefined || fromAreas.length === 0)) {
+        throw new CanonConfigError(`${p} requires non-empty "folders" or "from_areas"`);
+      }
       return {
         folders,
         local_only: readTomlScalar(ruleT.local_only, `${p}.local_only`, 'boolean', false),
         allow_packages: asNonEmptyStringArray(ruleT.allow_packages, `${p}.allow_packages`, []),
         allow_dynamic: readTomlScalar(ruleT.allow_dynamic, `${p}.allow_dynamic`, 'boolean', true),
         except: asNonEmptyStringArray(ruleT.except, `${p}.except`, []),
+        ...(fromAreas !== undefined ? { from_areas: fromAreas } : {}),
       };
     }),
     glue_roles: glueRoles,
@@ -329,6 +354,7 @@ export function parseBoundariesConfig(rawBoundaries: TomlValue | undefined): Bou
     ...(barrelCfg.barrel !== undefined ? { barrel: barrelCfg.barrel } : {}),
     ...(barrelCfg.barrel_rules !== undefined ? { barrel_rules: barrelCfg.barrel_rules } : {}),
     ...(layers.length > 0 ? { layers } : {}),
+    ...(graphs.length > 0 ? { graphs } : {}),
     ...(workspacePackages !== undefined ? { workspace_packages: workspacePackages } : {}),
     ...(autoBarrel !== undefined ? { auto_barrel: autoBarrel } : {}),
   };

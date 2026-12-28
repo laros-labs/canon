@@ -10,6 +10,7 @@ import {
   type CodecOptions,
 } from '../../core/config-codec.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Severity } from '../../core/diagnostics.ts';
+import { evaluateGraphViolation, resolveAllowImportRules, resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import { buildGlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
 import {
   collectActiveForbidPackages,
@@ -254,14 +255,24 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
         sharedAreas: ctx.config.boundaries.shared_areas ?? [],
         requireOwned: ctx.config.boundaries.require_owned ?? [],
         testLocationStrict: ctx.config.boundaries.test_location_strict === true,
-        forbidImports: ctx.config.boundaries.forbid_imports ?? [],
+        forbidImports: resolveForbidImportRules(
+          ctx.config.boundaries.forbid_imports,
+          ctx.program,
+          ctx.config,
+          ctx.config.codegen.python?.areas,
+        ),
         exemptGenFiles,
         noCycles: ctx.config.boundaries.no_cycles === true,
         noCyclesRule: ctx.config.boundaries.no_cycles_rule ?? null,
         barrel: ctx.config.boundaries.barrel ?? null,
         barrelRules: ctx.config.boundaries.barrel_rules ?? [],
         enumBranchAllow: ctx.config.boundaries.enum_branch_allow ?? [],
-        allowImports: ctx.config.boundaries.allow_imports ?? [],
+        allowImports: resolveAllowImportRules(
+          ctx.config.boundaries.allow_imports,
+          ctx.program,
+          ctx.config,
+          ctx.config.codegen.python?.areas,
+        ),
         testPatterns: ctx.config.hygiene.test_patterns,
       },
       codec: ctx.config.codec,
@@ -271,16 +282,50 @@ export function analyzePythonBoundaries(ctx: TargetAnalysisContext): readonly Di
   );
   const pyDiags = out.diagnostics.map(toDiagnostic);
   if (ctx.skipImportBoundaries !== true) {
+    const resolvedForbid = resolveForbidImportRules(
+      ctx.config.boundaries.forbid_imports,
+      ctx.program,
+      ctx.config,
+      ctx.config.codegen.python?.areas,
+    );
+    const graphs = ctx.config.boundaries.graphs ?? [];
     const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config);
     const pyFiles: TargetGlueFileImports[] = [];
     const pyPaths: string[] = [];
+    const pyPathSet = new Set(ctx.files.map(f => toPosixPath(f.path)));
     for (const file of ctx.files) {
       const normPath = toPosixPath(file.path);
       if (!normPath.endsWith('.py')) continue;
       pyPaths.push(file.path);
       if (ctx.config.hygiene.test_patterns.some(tp => matchesGlobPattern(normPath, tp))) continue;
-      const bannedPackages = collectActiveForbidPackages(ctx.config.boundaries.forbid_imports, normPath);
+      const bannedPackages = collectActiveForbidPackages(resolvedForbid, normPath);
       const imports = parsePythonImportedPackages(file.content);
+      if (graphs.length > 0) {
+        const importerDir = normPath.includes('/') ? normPath.slice(0, normPath.lastIndexOf('/')) : '';
+        for (const imp of imports) {
+          const modPath = imp.specifier.replace(/\./g, '/');
+          const candidates = [
+            `${modPath}.py`,
+            `${modPath}/__init__.py`,
+            `${importerDir}/${modPath}.py`,
+            `${importerDir}/${modPath}/__init__.py`,
+          ];
+          const targetPath = candidates.find(c => pyPathSet.has(c.replace(/^\/+/, '')));
+          if (targetPath !== undefined) {
+            const gViolation = evaluateGraphViolation(normPath, targetPath.replace(/^\/+/, ''), graphs);
+            if (gViolation !== null) {
+              pyDiags.push(
+                makeDiagnostic(
+                  'E522',
+                  normPath,
+                  imp.span,
+                  `Graph boundary violation under "${gViolation.root}": "${gViolation.fromNode}" cannot import "${gViolation.toNode}" (allowed: [${gViolation.allowed.join(', ')}]).`,
+                ),
+              );
+            }
+          }
+        }
+      }
       pyFiles.push({ filePath: normPath, imports, bannedPackages });
     }
     pyDiags.push(

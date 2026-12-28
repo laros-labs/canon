@@ -8,6 +8,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { requiredExport } from '../../core/glue/canon_glue_ownership.rules.canon.ts';
 import {
@@ -107,7 +108,12 @@ export function measureTsBranchDepth(sf: ts.SourceFile): number {
 /** Collects active explicit package bans (`forbid_imports` + module-like `banned_calls`) for `normPath`. */
 function collectExplicitBannedPackages(ctx: TargetAnalysisContext, normPath: string): readonly string[] {
   const banned = new Set<string>();
-  for (const rule of ctx.config.boundaries.forbid_imports ?? []) {
+  for (const rule of resolveForbidImportRules(
+    ctx.config.boundaries.forbid_imports,
+    ctx.program,
+    ctx.config,
+    ctx.config.codegen.ts?.areas,
+  )) {
     const inFolders = rule.folders.some(f => matchesOwnedPathPattern(normPath, f));
     const inExcept = rule.except.some(f => matchesOwnedPathPattern(normPath, f));
     if (boundaryRuleApplies(inFolders, inExcept)) {

@@ -1,6 +1,7 @@
 import { hasConfiguredBoundaries } from '../../core/config-boundaries.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { evaluateGraphViolation, resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import { buildGlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
 import { collectActiveForbidPackages, evaluateTargetGlueBoundaries, type TargetGlueFileImports } from '../../core/glue/role-checks.ts';
 import { normalizeOwnedPattern, ownedPathSpecificity, toPosixPath } from '../../core/paths.ts';
@@ -255,12 +256,19 @@ export function analyzeRustBoundaries(ctx: TargetAnalysisContext): readonly Diag
     diags.push(...checkRustBarrels(ctx, parsed, fileSet));
     diags.push(...checkRustUnusedPub(ctx, parsed, sortedAreas));
     diags.push(...checkRustExtendedBoundaries(ctx, parsed, sortedAreas, glueIndex));
+    const resolvedForbid = resolveForbidImportRules(
+      ctx.config.boundaries.forbid_imports,
+      ctx.program,
+      ctx.config,
+      ctx.config.codegen.rust?.areas,
+    );
+    const graphs = ctx.config.boundaries.graphs ?? [];
     const rsFiles: TargetGlueFileImports[] = [];
     const rsPaths: string[] = [];
     for (const file of parsed) {
       if (isGeneratedRustPath(file.path)) continue;
       rsPaths.push(file.path);
-      const bannedPackages = collectActiveForbidPackages(ctx.config.boundaries.forbid_imports, file.path);
+      const bannedPackages = collectActiveForbidPackages(resolvedForbid, file.path);
       const imports: {
         specifier: string;
         span: { start: { line: number; col: number; offset: number }; end: { line: number; col: number; offset: number } };
@@ -268,7 +276,23 @@ export function analyzeRustBoundaries(ctx: TargetAnalysisContext): readonly Diag
       for (const { item, inCfgTest } of collectRustItemsRecursive(file.ast.items)) {
         if (inCfgTest || item.kind !== 'use') continue;
         for (const u of flattenUseTree(item.tree, item.leadingColon)) {
-          if (resolveRustUseTarget(file.path, u, fileSet) !== null) continue;
+          const resolvedUse = resolveRustUseTarget(file.path, u, fileSet);
+          if (resolvedUse != null) {
+            if (graphs.length > 0) {
+              const gViolation = evaluateGraphViolation(file.path, resolvedUse, graphs);
+              if (gViolation !== null) {
+                diags.push(
+                  makeRsDiag(
+                    'E522',
+                    file.path,
+                    u.span,
+                    `Graph boundary violation under "${gViolation.root}": "${gViolation.fromNode}" cannot import "${gViolation.toNode}" (allowed: [${gViolation.allowed.join(', ')}]).`,
+                  ),
+                );
+              }
+            }
+            continue;
+          }
           imports.push({
             specifier: u.fullPath.replace(/^::/, '').split('::')[0] ?? u.fullPath,
             span: {
