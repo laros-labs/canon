@@ -79,6 +79,7 @@ canon_rust = "src/targets/rust"
 canon_glue_ownership = "src/core/glue"
 canon_glue_externs = "src/core/glue"
 canon_glue_ports = "src/core/glue"
+canon_glue_store_driver = "src/core/glue"
 
 [codegen.ts.area_features]
 canon_cli_workspace = ["app", "adapter"]

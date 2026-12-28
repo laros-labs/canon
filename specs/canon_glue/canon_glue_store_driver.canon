@@ -1,0 +1,190 @@
+canon 1.0
+
+area canon_glue_store_driver
+  binds fn live_slice_loaded(load_state: SliceLoadState) -> Bool = "../../tests/dogfood-adapters/glue-store-driver-binds.ts"::liveIsSliceLoaded
+  binds fn live_extern_bridge_mode(has_native: Bool, args_known: Bool, depends_on_row: Bool) -> ExternBridgeMode = "../../tests/dogfood-adapters/glue-store-driver-binds.ts"::liveClassifyExternBridgeMode
+  binds fn live_turn_step(is_protocol_failure: Bool, is_need_reads: Bool, request_valid: Bool, has_new_ticket: Bool, rounds: Int, max_rounds: Int, is_refusal: Bool, is_mutating: Bool, batch_empty: Bool) -> TurnPhaseVerdict = "../../tests/dogfood-adapters/glue-store-driver-binds.ts"::liveClassifyTurnStep
+  binds fn live_commit_conflict(commit_uncertain: Bool, has_receipt: Bool, confirmed_conflict: Bool, retries_used: Int, max_retries: Int) -> ConflictAction = "../../tests/dogfood-adapters/glue-store-driver-binds.ts"::liveClassifyCommitConflict
+
+pub const DEFAULT_MAX_FFI_ROUNDS: Int = 16
+
+pub enum SliceLoadState = slice_unloaded | slice_loaded_empty | slice_missing_row | slice_loaded_rows
+
+pub enum ReadTicketKind = ticket_state_field | ticket_get_by_key | ticket_index_query | ticket_list_all
+
+pub enum ExternBridgeMode = extern_mode_native | extern_mode_supplied | extern_mode_unsupported
+
+pub enum TurnPhaseVerdict = turn_fetch_next_round | turn_abort_nonprogress_e828 | turn_abort_round_limit_e828 | turn_abort_protocol_failure | turn_rollback_refusal | turn_commit_and_return | turn_return_readonly
+
+pub enum ConflictAction = conflict_retry_fresh_snapshot | conflict_recover_receipt | conflict_abort
+
+pub record AttemptPolicy {
+  max_ffi_rounds: Int
+  max_conflict_retries: Int
+}
+
+pub grid is_slice_loaded(load_state: SliceLoadState) -> Bool
+  because "Unloaded slices suspend evaluation and must never collapse into loaded empty or missing row states."
+{
+  | load_state                                               | => loaded |
+  | slice_unloaded                                           | => false  |
+  | slice_loaded_empty, slice_missing_row, slice_loaded_rows | => true   |
+}
+
+pub grid slice_proves_absence(load_state: SliceLoadState, truncated: Bool) -> Bool
+  because "Only complete loaded-empty or missing-row slices prove absence; unloaded or truncated slices never do."
+{
+  | load_state                            | truncated | => proves |
+  | _                                     | true      | => false  |
+  | slice_loaded_empty, slice_missing_row | false     | => true   |
+  | slice_unloaded, slice_loaded_rows     | false     | => false  |
+}
+
+pub grid classify_extern_bridge_mode(has_native_sync_impl: Bool, args_known_before_loop: Bool, depends_on_row: Bool) -> ExternBridgeMode
+  because "Row-dependent extern arguments cannot use supplied mode; only native synchronous implementations or pre-known arguments are admitted."
+{
+  | has_native_sync_impl | args_known_before_loop | depends_on_row | => mode                    |
+  | true                 | _                      | _              | => extern_mode_native      |
+  | false                | true                   | false          | => extern_mode_supplied    |
+  | false                | _                      | true           | => extern_mode_unsupported |
+  | false                | false                  | false          | => extern_mode_unsupported |
+}
+
+pub rule round_limit_reached(rounds: Int, max_rounds: Int) -> Bool
+  because "Default max_ffi_rounds counts host fetch rounds; the final invocation is allowed when rounds == max_rounds, and any further need_reads aborts with E828."
+  = rounds >= max_rounds
+
+pub rule retries_remaining(retries_used: Int, max_retries: Int) -> Bool
+  because "Confirmed write conflicts retry only while attempt count remains under max_conflict_retries."
+  = retries_used < max_retries
+
+pub rule default_attempt_policy() -> AttemptPolicy
+  because "Default bounded turn loop allows 16 host fetch rounds and 3 fresh-snapshot conflict retries."
+  = { max_ffi_rounds: DEFAULT_MAX_FFI_ROUNDS, max_conflict_retries: 3 }
+
+pub rule classify_read_ticket_progress(ticket_valid: Bool, already_satisfied: Bool) -> Bool
+  because "A read request makes progress only when every ticket is valid and not already satisfied in the loaded snapshot."
+  = ticket_valid and not already_satisfied
+
+pub grid classify_turn_step_core(is_protocol_failure: Bool, is_need_reads: Bool, request_valid: Bool, has_new_ticket: Bool, at_round_limit: Bool, is_refusal: Bool, is_mutating: Bool, batch_empty: Bool) -> TurnPhaseVerdict
+  because "Bounded driver loop enforces nonprogress (E828), exact fetch-round limit (E828), empty batch on refusal/query, and commit-before-return."
+{
+  | is_protocol_failure | is_need_reads | request_valid | has_new_ticket | at_round_limit | is_refusal | is_mutating | batch_empty | => verdict                     |
+  | true                | _             | _             | _              | _              | _          | _           | _           | => turn_abort_protocol_failure |
+  | false               | true          | false         | _              | _              | _          | _           | _           | => turn_abort_nonprogress_e828 |
+  | false               | true          | true          | false          | _              | _          | _           | _           | => turn_abort_nonprogress_e828 |
+  | false               | true          | true          | true           | true           | _          | _           | _           | => turn_abort_round_limit_e828 |
+  | false               | true          | true          | true           | false          | _          | _           | _           | => turn_fetch_next_round       |
+  | false               | false         | _             | _              | _              | true       | _           | true        | => turn_rollback_refusal       |
+  | false               | false         | _             | _              | _              | true       | _           | false       | => turn_abort_protocol_failure |
+  | false               | false         | _             | _              | _              | false      | false       | true        | => turn_return_readonly        |
+  | false               | false         | _             | _              | _              | false      | false       | false       | => turn_abort_protocol_failure |
+  | false               | false         | _             | _              | _              | false      | true        | _           | => turn_commit_and_return      |
+}
+
+pub rule classify_turn_step(is_protocol_failure: Bool, is_need_reads: Bool, request_valid: Bool, has_new_ticket: Bool, rounds: Int, max_rounds: Int, is_refusal: Bool, is_mutating: Bool, batch_empty: Bool) -> TurnPhaseVerdict
+  because "Evaluates the bounded turn step decision using round_limit_reached."
+  = classify_turn_step_core(is_protocol_failure, is_need_reads, request_valid, has_new_ticket, round_limit_reached(rounds, max_rounds), is_refusal, is_mutating, batch_empty)
+
+pub grid classify_commit_conflict(commit_uncertain: Bool, has_receipt: Bool, confirmed_conflict: Bool, retries_left: Bool) -> ConflictAction
+  because "Uncertain commits check durable operation receipts before retrying; confirmed conflicts retry with a fresh snapshot when retries remain."
+{
+  | commit_uncertain | has_receipt | confirmed_conflict | retries_left | => action                        |
+  | true             | true        | _                  | _            | => conflict_recover_receipt      |
+  | true             | false       | _                  | true         | => conflict_retry_fresh_snapshot |
+  | true             | false       | _                  | false        | => conflict_abort                |
+  | false            | _           | true               | true         | => conflict_retry_fresh_snapshot |
+  | false            | _           | true               | false        | => conflict_abort                |
+  | false            | _           | false              | _            | => conflict_abort                |
+}
+
+pub rule is_valid_read_ticket_kind(kind: ReadTicketKind) -> Bool
+  because "All four structured read ticket kinds are admitted without allowing raw SQL."
+  = kind == ticket_state_field or kind == ticket_get_by_key or kind == ticket_index_query or kind == ticket_list_all
+
+example "G09 slice states distinguish unloaded, empty, missing, and populated"
+  because "Unloaded must never collapse to empty or missing, and truncated pages never prove absence."
+{
+  expect not is_slice_loaded(slice_unloaded)
+  expect is_slice_loaded(slice_loaded_empty)
+  expect is_slice_loaded(slice_missing_row)
+  expect is_slice_loaded(slice_loaded_rows)
+  expect not slice_proves_absence(slice_unloaded, false)
+  expect slice_proves_absence(slice_loaded_empty, false)
+  expect slice_proves_absence(slice_missing_row, false)
+  expect not slice_proves_absence(slice_loaded_empty, true)
+  expect not slice_proves_absence(slice_loaded_rows, false)
+  expect is_valid_read_ticket_kind(ticket_state_field)
+  expect is_valid_read_ticket_kind(ticket_get_by_key)
+  expect is_valid_read_ticket_kind(ticket_index_query)
+  expect is_valid_read_ticket_kind(ticket_list_all)
+}
+
+example "G10 exact round limit, nonprogress, and extern bridge mode"
+  because "Default 16 rounds allows a final invocation at round 16 and aborts with E828 if round 16 requests more reads."
+{
+  let policy = default_attempt_policy()
+  expect policy.max_ffi_rounds == 16
+  expect classify_turn_step(false, true, true, true, 15, policy.max_ffi_rounds, false, true, true) == turn_fetch_next_round
+  expect classify_turn_step(false, true, true, true, 16, policy.max_ffi_rounds, false, true, true) == turn_abort_round_limit_e828
+  expect classify_turn_step(false, false, true, false, 16, policy.max_ffi_rounds, false, true, false) == turn_commit_and_return
+  expect classify_turn_step(false, true, true, false, 0, policy.max_ffi_rounds, false, true, true) == turn_abort_nonprogress_e828
+  expect classify_turn_step(false, true, false, true, 0, policy.max_ffi_rounds, false, true, true) == turn_abort_nonprogress_e828
+  expect classify_turn_step(false, false, true, false, 1, policy.max_ffi_rounds, true, true, false) == turn_abort_protocol_failure
+  expect classify_turn_step(false, false, true, false, 1, policy.max_ffi_rounds, true, true, true) == turn_rollback_refusal
+  expect classify_extern_bridge_mode(true, false, true) == extern_mode_native
+  expect classify_extern_bridge_mode(false, true, false) == extern_mode_supplied
+  expect classify_extern_bridge_mode(false, true, true) == extern_mode_unsupported
+}
+
+example "G11 commit conflict retry and uncertain commit receipt recovery"
+  because "Durable receipts prevent double-application on uncertain commits."
+{
+  expect classify_commit_conflict(true, true, false, false) == conflict_recover_receipt
+  expect classify_commit_conflict(true, false, false, true) == conflict_retry_fresh_snapshot
+  expect classify_commit_conflict(true, false, false, false) == conflict_abort
+  expect classify_commit_conflict(false, false, true, true) == conflict_retry_fresh_snapshot
+  expect classify_commit_conflict(false, false, true, false) == conflict_abort
+}
+
+law live_slice_loaded_parity [pure]
+  because "Live slice load-state check matches spec grid for every SliceLoadState."
+{
+  for any load_state: SliceLoadState:
+    live_slice_loaded(load_state) == is_slice_loaded(load_state)
+}
+
+law live_extern_bridge_mode_parity [pure]
+  because "Live extern bridge classifier matches spec grid across all boolean combinations."
+{
+  for any has_native: Bool, args_known: Bool, depends_on_row: Bool:
+    live_extern_bridge_mode(has_native, args_known, depends_on_row) == classify_extern_bridge_mode(has_native, args_known, depends_on_row)
+}
+
+law live_turn_step_parity [pure]
+  because "Live driver turn-step classifier matches spec grid including E828 round boundary and refusal rollback."
+{
+  for any is_protocol_failure: Bool, is_need_reads: Bool, request_valid: Bool, has_new_ticket: Bool, is_refusal: Bool, is_mutating: Bool, batch_empty: Bool:
+    live_turn_step(is_protocol_failure, is_need_reads, request_valid, has_new_ticket, 15, 16, is_refusal, is_mutating, batch_empty) == classify_turn_step(is_protocol_failure, is_need_reads, request_valid, has_new_ticket, 15, 16, is_refusal, is_mutating, batch_empty) and live_turn_step(is_protocol_failure, is_need_reads, request_valid, has_new_ticket, 16, 16, is_refusal, is_mutating, batch_empty) == classify_turn_step(is_protocol_failure, is_need_reads, request_valid, has_new_ticket, 16, 16, is_refusal, is_mutating, batch_empty)
+}
+
+law live_commit_conflict_parity [pure]
+  because "Live conflict and uncertain-commit classifier matches spec grid."
+{
+  for any commit_uncertain: Bool, has_receipt: Bool, confirmed_conflict: Bool:
+    live_commit_conflict(commit_uncertain, has_receipt, confirmed_conflict, 0, 3) == classify_commit_conflict(commit_uncertain, has_receipt, confirmed_conflict, true) and live_commit_conflict(commit_uncertain, has_receipt, confirmed_conflict, 3, 3) == classify_commit_conflict(commit_uncertain, has_receipt, confirmed_conflict, false)
+}
+
+law nonprogress_always_aborts_e828 [pure]
+  because "Empty, invalid, or already-satisfied read requests always abort with E828."
+{
+  for any rounds: Int, already_satisfied: Bool:
+    (rounds >= 0 and rounds <= 20) implies ((not classify_read_ticket_progress(true, already_satisfied) implies classify_turn_step(false, true, true, false, rounds, DEFAULT_MAX_FFI_ROUNDS, false, true, true) == turn_abort_nonprogress_e828) and (not classify_read_ticket_progress(false, already_satisfied) implies classify_turn_step(false, true, false, true, rounds, DEFAULT_MAX_FFI_ROUNDS, false, true, true) == turn_abort_nonprogress_e828))
+}
+
+law round_limit_boundary_is_exact [pure]
+  because "Rounds below max_rounds fetch; rounds at or above max_rounds abort with E828 on need_reads but allow terminal commit."
+{
+  for any rounds: Int:
+    (rounds >= 0 and rounds <= 20) implies ((rounds < DEFAULT_MAX_FFI_ROUNDS implies classify_turn_step(false, true, true, true, rounds, DEFAULT_MAX_FFI_ROUNDS, false, true, true) == turn_fetch_next_round) and (rounds >= DEFAULT_MAX_FFI_ROUNDS implies classify_turn_step(false, true, true, true, rounds, DEFAULT_MAX_FFI_ROUNDS, false, true, true) == turn_abort_round_limit_e828) and classify_turn_step(false, false, true, false, rounds, DEFAULT_MAX_FFI_ROUNDS, false, true, false) == turn_commit_and_return)
+}

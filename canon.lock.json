@@ -19,6 +19,8 @@
       "src/core/glue/canon_glue_ownership.types.canon.ts": "9478364321fb65c91d6c32211cab7a4c1c670ac09c4a35d9e86f948eb30b11de",
       "src/core/glue/canon_glue_ports.rules.canon.ts": "4735d0f18691093a02e19f5d6115c47715669ce648e2844a3ff92446f0acb244",
       "src/core/glue/canon_glue_ports.types.canon.ts": "7c322cd1e606bc099fc6b99544c1957e9209cda13f55a836a9607e2743d8b4a3",
+      "src/core/glue/canon_glue_store_driver.rules.canon.ts": "7a58ab8899ef5680fa3b51c07c523708a3003a4aa9a051f6174cc15fda471167",
+      "src/core/glue/canon_glue_store_driver.types.canon.ts": "d4b629db88a45b221bd2cef9bc618804f8f86f8ecc1bab3ccaec1a96b574bf56",
       "src/core/runtime/canon_witnesses.rules.canon.ts": "77414593c93afdd2afd56701391d595129d6f0b909fec13e2f06319c27ea2ca6",
       "src/core/runtime/canon_witnesses.types.canon.ts": "0c46fb2ee0cdfca9e0524a3c7be404214984b0b4dae17070363d79e30a136279",
       "src/core/task/canon_task.rules.canon.ts": "2ee952c574f857b258e5f55f54c5b8190a142b0d18d0f07ef8cb889c1afc3edd",

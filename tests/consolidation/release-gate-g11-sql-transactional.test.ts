@@ -1,0 +1,849 @@
+/**
+ * Permanent Differential Release Gate #11 — Demand-Driven SQL Store Driver & Transactional Equivalence (G09–G11).
+ *
+ * Compares 3 executions from equivalent initial states:
+ *   1. Core materialized reference (`runRuntimeAction` / `stepRuntimeQuery`)
+ *   2. Generated TS `InMemory<Area>Store` (`generateTsStoreProgram`)
+ *   3. `SqlStoreDriver` over real `node:sqlite` databases (`DatabaseSync`)
+ */
+
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+import { checkProgram, parse } from '../../src/core/index.ts';
+import type { EmittedFile } from '../../src/core/emitter.ts';
+import { assertNotInActiveTx } from '../../src/core/glue/port-plan.ts';
+import {
+  SNAPSHOT_PROTOCOL_VERSION,
+  canonicalJson,
+  decodeSnapshotEnvelope,
+  decodeTurnResult,
+  decodeWireValue,
+  encodeSnapshotEnvelope,
+  encodeTurnResult,
+  encodeWireValue,
+  isSliceLoaded,
+  sliceProvesAbsence,
+  validateSnapshotEnvelope,
+  wireKeyId,
+  type SnapshotEnvelope,
+  type TurnResult,
+  type WireValue,
+} from '../../src/core/glue/snapshot-protocol.ts';
+import { doesSliceProveAbsence, evaluatePartialSnapshotTurn } from '../../src/core/glue/partial-snapshot-eval.ts';
+import type { CanonValue } from '../../src/core/eval/values.ts';
+import { createRuntimeInitialState } from '../../src/core/runtime/state.ts';
+import { runRuntimeAction, stepRuntimeQuery } from '../../src/core/runtime/step.ts';
+import type { RuntimeState } from '../../src/core/runtime/types.ts';
+import { generateTsStoreProgram } from '../../src/targets/ts/index.ts';
+import {
+  SqlUncertainCommitError,
+  createSqliteAdapter,
+  sqlStorePlanFromAreaEnv,
+  type SqlAdapter,
+  type SqlStorePlan,
+} from '../../src/targets/ts/sql-store-schema.ts';
+import { createSqlStorePort, executeSqlDecisionTurnLoop } from '../../src/targets/ts/sql-store-driver.ts';
+
+const CLAIMS_SPEC = `
+canon 1.0
+area claims
+
+mixin AuditMeta {
+  created_by: String
+}
+
+record MoneyDetail {
+  amount: Decimal(18, 6)
+  note: String?
+}
+
+entity Policy bound 16 {
+  key id: String
+  max_amount: Decimal(18, 6)
+  big_limit: Int
+  active: Bool
+}
+
+entity Organization bound 16 {
+  key id: String
+  policy_id: String
+  tier: Int
+}
+
+entity Claim bound 32 {
+  ...AuditMeta
+  key id: String
+  org_id: String
+  tenant: String
+  priority: Int
+  amount: Decimal(18, 6)
+  payload: Bytes
+  detail: MoneyDetail
+  var status: String = "open"
+  ghost var internal_memo: String = ""
+  index by_tenant_priority(tenant, priority)
+  index by_org_amount(org_id, amount)
+}
+
+state {
+  var processed_count: Int = 0
+}
+
+pub query count_claims_for_tenant(t: String) -> Int
+  because "Counts claims belonging to a tenant."
+{
+  return count({ c for c in instances(Claim) where c.tenant == t })
+}
+
+pub action approve_claim(claim_id: String) -> String ! String
+  because "Approves a claim against its org and policy, updating status and counter."
+{
+  let matched = { c for c in instances(Claim) where c.id == claim_id }
+  refuse when count(matched) == 0 => "claim_not_found"
+  let c = choose cx in matched
+  let orgs = { o for o in instances(Organization) where o.id == c.org_id }
+  refuse when count(orgs) == 0 => "org_not_found"
+  let o = choose ox in orgs
+  let pols = { p for p in instances(Policy) where p.id == o.policy_id }
+  refuse when count(pols) == 0 => "policy_not_found"
+  let p = choose px in pols
+  refuse when not p.active => "policy_inactive"
+  refuse when c.amount > p.max_amount => "exceeds_limit"
+  c.status := "approved"
+  state.processed_count := state.processed_count + 1
+  return c.status
+}
+`;
+
+function compileClaimsProgram() {
+  const parsed = parse(CLAIMS_SPEC, 'claims.canon', { checkFileName: false });
+  const pErrs = parsed.diagnostics.filter(d => d.severity === 'error');
+  expect(pErrs.map(e => e.message)).toEqual([]);
+  const checked = checkProgram([{ file: 'claims.canon', ast: parsed.ast! }], { skipRuntimeChecks: true });
+  const cErrs = checked.diagnostics.filter(d => d.severity === 'error');
+  expect(cErrs.map(e => `${e.code}: ${e.message}`)).toEqual([]);
+  return checked.program;
+}
+
+function writeEmitted(dir: string, files: readonly EmittedFile[]): void {
+  for (const f of files) {
+    const abs = join(dir, f.path);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, f.content, 'utf8');
+  }
+}
+
+function dec(mantissa: bigint, scale = 6): CanonValue {
+  return { kind: 'decimal', mantissa, scale };
+}
+
+function makeWireRowFields(entries: readonly (readonly [string, WireValue])[]) {
+  return [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+function seedCoreState(program: ReturnType<typeof compileClaimsProgram>): RuntimeState {
+  const area = program.areas.get('claims')!;
+  const init = createRuntimeInitialState(area, program);
+  if ('error' in init) throw new Error(init.error.message);
+  const s = init.state;
+  s.state.set('processed_count', { kind: 'int', value: 0n });
+  s.entities.get('Policy')!.live.set(
+    1,
+    new Map([
+      ['id', { kind: 'string', value: 'pol-1' }],
+      ['max_amount', dec(500_000000n)],
+      ['big_limit', { kind: 'int', value: 9007199254740999123456n }],
+      ['active', { kind: 'bool', value: true }],
+    ]),
+  );
+  s.entities.get('Organization')!.live.set(
+    1,
+    new Map([
+      ['id', { kind: 'string', value: 'org-1' }],
+      ['policy_id', { kind: 'string', value: 'pol-1' }],
+      ['tier', { kind: 'int', value: 2n }],
+    ]),
+  );
+  s.entities.get('Claim')!.live.set(
+    1,
+    new Map([
+      ['id', { kind: 'string', value: 'clm-1' }],
+      ['org_id', { kind: 'string', value: 'org-1' }],
+      ['tenant', { kind: 'string', value: 'acme' }],
+      ['priority', { kind: 'int', value: 10n }],
+      ['amount', dec(250_500000n)],
+      ['payload', { kind: 'bytes', value: new Uint8Array([0xde, 0xad, 0xbe, 0xef]) }],
+      [
+        'detail',
+        {
+          kind: 'record',
+          typeName: 'MoneyDetail',
+          fields: [
+            { name: 'amount', value: dec(250_500000n) },
+            { name: 'note', value: { kind: 'option', value: { kind: 'string', value: 'verified' } } },
+          ],
+        },
+      ],
+      ['created_by', { kind: 'string', value: 'alice' }],
+      ['status', { kind: 'string', value: 'open' }],
+      ['internal_memo', { kind: 'string', value: 'secret-ghost' }],
+    ]),
+  );
+  return s;
+}
+
+function seedSqlFixture(adapter: SqlAdapter, plan: SqlStorePlan): void {
+  const port = createSqlStorePort(adapter, plan);
+  port.initializeSchema();
+  port.setState('processed_count', { t: 'int', v: '0' });
+  port.upsertRow(
+    'Policy',
+    1,
+    { t: 'string', v: 'pol-1' },
+    makeWireRowFields([
+      ['id', { t: 'string', v: 'pol-1' }],
+      ['max_amount', { t: 'decimal', m: '500000000', s: 6 }],
+      ['big_limit', { t: 'int', v: '9007199254740999123456' }],
+      ['active', { t: 'bool', v: true }],
+    ]),
+  );
+  port.upsertRow(
+    'Organization',
+    1,
+    { t: 'string', v: 'org-1' },
+    makeWireRowFields([
+      ['id', { t: 'string', v: 'org-1' }],
+      ['policy_id', { t: 'string', v: 'pol-1' }],
+      ['tier', { t: 'int', v: '2' }],
+    ]),
+  );
+  port.upsertRow(
+    'Claim',
+    1,
+    { t: 'string', v: 'clm-1' },
+    makeWireRowFields([
+      ['id', { t: 'string', v: 'clm-1' }],
+      ['org_id', { t: 'string', v: 'org-1' }],
+      ['tenant', { t: 'string', v: 'acme' }],
+      ['priority', { t: 'int', v: '10' }],
+      ['amount', { t: 'decimal', m: '250500000', s: 6 }],
+      ['payload', { t: 'bytes', h: 'deadbeef' }],
+      [
+        'detail',
+        {
+          t: 'record',
+          typeName: 'MoneyDetail',
+          fields: [
+            ['amount', { t: 'decimal', m: '250500000', s: 6 }],
+            ['note', { t: 'option', v: { t: 'string', v: 'verified' } }],
+          ],
+        },
+      ],
+      ['created_by', { t: 'string', v: 'alice' }],
+      ['status', { t: 'string', v: 'open' }],
+    ]),
+  );
+}
+
+describe('Release Gate #11 · SQL Store Driver & Transactional Equivalence (G09–G11)', () => {
+  test('3-way equivalence: Core materialized ≡ generated TS InMemoryStore ≡ SqlStoreDriver over node:sqlite', async () => {
+    const program = compileClaimsProgram();
+    const area = program.areas.get('claims')!;
+    const plan = sqlStorePlanFromAreaEnv(area);
+
+    // 1. Core materialized reference
+    const coreState = seedCoreState(program);
+    const approveEntry = area.callables.get('approve_claim')! as Parameters<typeof runRuntimeAction>[0];
+    const queryEntry = area.callables.get('count_claims_for_tenant')! as Parameters<typeof stepRuntimeQuery>[0];
+    const coreQuery = stepRuntimeQuery(queryEntry, [{ kind: 'string', value: 'acme' }], coreState, area, program);
+    expect(coreQuery.status).toBe('ok');
+    const coreAction = runRuntimeAction(approveEntry, [{ kind: 'string', value: 'clm-1' }], coreState, area, program);
+    expect(coreAction.status).toBe('ok');
+    if (coreAction.status !== 'ok' || coreQuery.status !== 'ok') return;
+
+    // 2. Generated TS InMemory<Area>Store
+    const tmp = mkdtempSync(join(tmpdir(), 'canon-g11-inmem-'));
+    try {
+      const emitted = generateTsStoreProgram(program, { defaultOutDir: 'gen', pub_only: false });
+      writeEmitted(tmp, emitted);
+      const inMemMod = await import(pathToFileURL(join(tmp, 'gen/claims.inmemory.canon.ts')).href);
+      const cmdMod = await import(pathToFileURL(join(tmp, 'gen/claims.commands.canon.ts')).href);
+      const memStore = new inMemMod.InMemoryClaimsStorePort({ processed_count: 0n });
+      memStore.restore({
+        Policy: [{ id: 'pol-1', max_amount: { mantissa: 500_000000n, scale: 6 }, big_limit: 9007199254740999123456n, active: true }],
+        Organization: [{ id: 'org-1', policy_id: 'pol-1', tier: 2n }],
+        Claim: [
+          {
+            id: 'clm-1',
+            org_id: 'org-1',
+            tenant: 'acme',
+            priority: 10n,
+            amount: { mantissa: 250_500000n, scale: 6 },
+            payload: new Uint8Array([0xde, 0xad, 0xbe, 0xef]),
+            detail: { amount: { mantissa: 250_500000n, scale: 6 }, note: 'verified' },
+            created_by: 'alice',
+            status: 'open',
+          },
+        ],
+        state: { processed_count: 0n },
+      });
+      const memCount = await cmdMod.countClaimsForTenant(memStore, 'acme');
+      const memRes = await cmdMod.approveClaim(memStore, 'clm-1');
+      expect(BigInt(memCount)).toBe((coreQuery.value as { value: bigint }).value);
+      expect(memRes.ok).toBe(true);
+      if (memRes.ok) expect(memRes.value).toBe((coreAction.value as { value: string }).value);
+      const memSnap = memStore.snapshot();
+      expect(memSnap.Claim[0]?.status).toBe('approved');
+      expect(memSnap.state.processed_count).toBe(1n);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 3. SqlStoreDriver over real node:sqlite
+    const db = new DatabaseSync(':memory:');
+    try {
+      const adapter = createSqliteAdapter(db);
+      seedSqlFixture(adapter, plan);
+      const port = createSqlStorePort(adapter, plan);
+      const ghostFields = new Set(['internal_memo']);
+
+      const sqlQuery = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'count_claims_for_tenant', args: [{ t: 'string', v: 'acme' }], operationId: 'q1', isMutating: false },
+        env => evaluatePartialSnapshotTurn(program, 'claims', env, { ghostFields }),
+      );
+      expect(sqlQuery.status).toBe('ok');
+      if (sqlQuery.status === 'ok') {
+        expect(sqlQuery.outcome.value).toEqual(encodeWireValue(coreQuery.value));
+        expect(sqlQuery.batch.ops).toHaveLength(0);
+      }
+
+      const sqlAction = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: 'a1', isMutating: true },
+        env => evaluatePartialSnapshotTurn(program, 'claims', env, { ghostFields }),
+      );
+      expect(sqlAction.status).toBe('ok');
+      if (sqlAction.status === 'ok') {
+        expect(sqlAction.outcome.value).toEqual(encodeWireValue(coreAction.value));
+        expect(sqlAction.rounds).toBeGreaterThanOrEqual(1);
+        expect(sqlAction.recoveredFromReceipt).toBe(false);
+      }
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '1' });
+      const claimRow = port.getByKey('Claim', { t: 'string', v: 'clm-1' });
+      expect(claimRow).toBeDefined();
+      const statusEntry = claimRow!.fields.find(([k]) => k === 'status');
+      expect(statusEntry?.[1]).toEqual({ t: 'string', v: 'approved' });
+      // Ghost field never persists into physical SQL rows.
+      expect(claimRow!.fields.some(([k]) => k === 'internal_memo')).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('G09: empty/missing/unloaded distinction, truncated page, composite index eq/in/range, codec fidelity & ghost/SQL rejection', () => {
+    const program = compileClaimsProgram();
+    const plan = sqlStorePlanFromAreaEnv(program.areas.get('claims')!);
+    const db = new DatabaseSync(':memory:');
+    try {
+      const adapter = createSqliteAdapter(db);
+      const port = createSqlStorePort(adapter, plan);
+      port.initializeSchema();
+
+      expect(isSliceLoaded('slice_unloaded')).toBe(false);
+      expect(sliceProvesAbsence('slice_unloaded', false)).toBe(false);
+      expect(sliceProvesAbsence('slice_loaded_empty', false)).toBe(true);
+      expect(sliceProvesAbsence('slice_missing_row', false)).toBe(true);
+      expect(sliceProvesAbsence('slice_loaded_empty', true)).toBe(false);
+      expect(
+        doesSliceProveAbsence({
+          ticketId: 'x',
+          ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Claim' },
+          loadState: 'slice_loaded_empty',
+          truncated: true,
+          rows: [],
+        }),
+      ).toBe(false);
+
+      // Empty table slice vs missing single row
+      expect(port.listAll('Claim')).toEqual([]);
+      expect(port.getByKey('Claim', { t: 'string', v: 'missing' })).toBeUndefined();
+
+      seedSqlFixture(adapter, plan);
+      // Insert two extra claims for composite index eq/in/range tests with Decimal(18, 6) and large bigint Int.
+      port.upsertRow(
+        'Claim',
+        2,
+        { t: 'string', v: 'clm-2' },
+        makeWireRowFields([
+          ['id', { t: 'string', v: 'clm-2' }],
+          ['org_id', { t: 'string', v: 'org-1' }],
+          ['tenant', { t: 'string', v: 'acme' }],
+          ['priority', { t: 'int', v: '20' }],
+          ['amount', { t: 'decimal', m: '100000001', s: 6 }],
+          ['payload', { t: 'bytes', h: '00ff10ab' }],
+          [
+            'detail',
+            {
+              t: 'record',
+              typeName: 'MoneyDetail',
+              fields: [
+                ['amount', { t: 'decimal', m: '100000001', s: 6 }],
+                ['note', { t: 'option', v: null }],
+              ],
+            },
+          ],
+          ['created_by', { t: 'string', v: 'bob' }],
+          ['status', { t: 'string', v: 'open' }],
+        ]),
+      );
+      port.upsertRow(
+        'Claim',
+        3,
+        { t: 'string', v: 'clm-3' },
+        makeWireRowFields([
+          ['id', { t: 'string', v: 'clm-3' }],
+          ['org_id', { t: 'string', v: 'org-1' }],
+          ['tenant', { t: 'string', v: 'acme' }],
+          ['priority', { t: 'int', v: '5' }],
+          ['amount', { t: 'decimal', m: '999999999999', s: 6 }],
+          ['payload', { t: 'bytes', h: '' }],
+          [
+            'detail',
+            {
+              t: 'record',
+              typeName: 'MoneyDetail',
+              fields: [
+                ['amount', { t: 'decimal', m: '999999999999', s: 6 }],
+                ['note', { t: 'option', v: null }],
+              ],
+            },
+          ],
+          ['created_by', { t: 'string', v: 'carol' }],
+          ['status', { t: 'string', v: 'open' }],
+        ]),
+      );
+
+      // Composite index: eq + IN
+      const byIn = port.findByIndex('Claim', 'by_tenant_priority', {
+        eqValues: [{ t: 'string', v: 'acme' }],
+        inValues: [
+          { t: 'int', v: '5' },
+          { t: 'int', v: '20' },
+        ],
+        orderBy: [{ field: 'priority', dir: 'asc' }],
+      });
+      expect(byIn.map(r => r.fields.find(([k]) => k === 'id')![1])).toEqual([
+        { t: 'string', v: 'clm-3' },
+        { t: 'string', v: 'clm-2' },
+      ]);
+
+      // Composite index: eq + exact Decimal(18, 6) range
+      const byRange = port.findByIndex('Claim', 'by_org_amount', {
+        eqValues: [{ t: 'string', v: 'org-1' }],
+        rangeLower: { op: '>=', value: { t: 'decimal', m: '100000001', s: 6 } },
+        rangeUpper: { op: '<=', value: { t: 'decimal', m: '300000000', s: 6 } },
+        orderBy: [{ field: 'amount', dir: 'desc' }],
+      });
+      expect(byRange.map(r => r.fields.find(([k]) => k === 'id')![1])).toEqual([
+        { t: 'string', v: 'clm-1' },
+        { t: 'string', v: 'clm-2' },
+      ]);
+
+      // Exact round-trip codec check for Bytes, Decimal, big Int, Option, nested record.
+      const row = port.getByKey('Claim', { t: 'string', v: 'clm-1' })!;
+      const pol = port.getByKey('Policy', { t: 'string', v: 'pol-1' })!;
+      expect(decodeWireValue(pol.fields.find(([k]) => k === 'big_limit')![1])).toEqual({ kind: 'int', value: 9007199254740999123456n });
+      expect(decodeWireValue(row.fields.find(([k]) => k === 'payload')![1])).toEqual({
+        kind: 'bytes',
+        value: new Uint8Array([0xde, 0xad, 0xbe, 0xef]),
+      });
+
+      // Reject raw SQL field and ghost field in SnapshotEnvelope.
+      expect(() =>
+        validateSnapshotEnvelope({
+          version: SNAPSHOT_PROTOCOL_VERSION,
+          schemaDigest: plan.schemaDigest,
+          area: 'claims',
+          operation: 'approve_claim',
+          args: [],
+          attemptId: 'a',
+          operationId: 'o',
+          profile: 'p',
+          suppliedExterns: [],
+          loadedSlices: [],
+          sql: 'SELECT * FROM secrets',
+        }),
+      ).toThrow(/raw SQL/i);
+
+      const ghostEnv: SnapshotEnvelope = {
+        version: SNAPSHOT_PROTOCOL_VERSION,
+        schemaDigest: plan.schemaDigest,
+        area: 'claims',
+        operation: 'approve_claim',
+        args: [],
+        attemptId: 'a',
+        operationId: 'o',
+        profile: 'p',
+        suppliedExterns: [],
+        loadedSlices: [
+          {
+            ticketId: 't:x',
+            ticket: { kind: 'ticket_get_by_key', area: 'claims', entity: 'Claim', key: { t: 'string', v: 'clm-1' } },
+            loadState: 'slice_loaded_rows',
+            rows: [
+              {
+                keyId: wireKeyId({ t: 'string', v: 'clm-1' }),
+                handleId: 1,
+                key: { t: 'string', v: 'clm-1' },
+                fields: [['internal_memo', { t: 'string', v: 'leak' }]],
+                rowVersion: 1,
+              },
+            ],
+          },
+        ],
+      };
+      expect(() => encodeSnapshotEnvelope(ghostEnv, new Set(['internal_memo']))).toThrow(/ghost field/i);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('G10: 3-round Claim -> Org -> Policy chain, seeded 1-round shortcut, nonprogress E828, and exact max_ffi_rounds boundary', () => {
+    const program = compileClaimsProgram();
+    const plan = sqlStorePlanFromAreaEnv(program.areas.get('claims')!);
+    const db = new DatabaseSync(':memory:');
+    try {
+      const adapter = createSqliteAdapter(db);
+      seedSqlFixture(adapter, plan);
+      const port = createSqlStorePort(adapter, plan);
+
+      const stepChain = (env: SnapshotEnvelope): TurnResult => {
+        const claimSlice = env.loadedSlices.find(s => s.ticket.kind === 'ticket_get_by_key' && s.ticket.entity === 'Claim');
+        if (!claimSlice) {
+          return { kind: 'need_reads', tickets: [{ kind: 'ticket_get_by_key', area: 'claims', entity: 'Claim', key: env.args[0]! }] };
+        }
+        const claimRow = claimSlice.rows[0]!;
+        const orgId = claimRow.fields.find(([k]) => k === 'org_id')![1];
+        const orgSlice = env.loadedSlices.find(s => s.ticket.kind === 'ticket_get_by_key' && s.ticket.entity === 'Organization');
+        if (!orgSlice) {
+          return { kind: 'need_reads', tickets: [{ kind: 'ticket_get_by_key', area: 'claims', entity: 'Organization', key: orgId }] };
+        }
+        const polId = orgSlice.rows[0]!.fields.find(([k]) => k === 'policy_id')![1];
+        const polSlice = env.loadedSlices.find(s => s.ticket.kind === 'ticket_get_by_key' && s.ticket.entity === 'Policy');
+        if (!polSlice) {
+          return { kind: 'need_reads', tickets: [{ kind: 'ticket_get_by_key', area: 'claims', entity: 'Policy', key: polId }] };
+        }
+        return {
+          kind: 'done',
+          outcome: { status: 'ok', value: { t: 'string', v: 'approved' } },
+          batch: {
+            schemaDigest: env.schemaDigest,
+            attemptId: env.attemptId,
+            ops: [{ op: 'set_state', area: 'claims', field: 'processed_count', value: { t: 'int', v: '1' } }],
+          },
+        };
+      };
+
+      // Exact round limit = 3 succeeds on final invocation at rounds == 3.
+      const res3 = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: 'chain-ok', isMutating: true },
+        stepChain,
+        { maxFfiRounds: 3 },
+      );
+      expect(res3.status).toBe('ok');
+      if (res3.status === 'ok') expect(res3.rounds).toBe(3);
+
+      // Reset state and verify limit - 1 (2) aborts with E828 and zero writes!
+      port.setState('processed_count', { t: 'int', v: '0' });
+      const res2 = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: 'chain-limit', isMutating: true },
+        stepChain,
+        { maxFfiRounds: 2 },
+      );
+      expect(res2.status).toBe('aborted');
+      if (res2.status === 'aborted') expect(res2.code).toBe('E828');
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '0' });
+
+      // Seeded 1-round shortcut produces identical outcome & post-state.
+      const seedClaim = port.getByKey('Claim', { t: 'string', v: 'clm-1' })!;
+      const seedOrg = port.getByKey('Organization', { t: 'string', v: 'org-1' })!;
+      const resSeeded = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        {
+          operation: 'approve_claim',
+          args: [{ t: 'string', v: 'clm-1' }],
+          operationId: 'chain-seeded',
+          isMutating: true,
+          seedSlices: [
+            {
+              ticketId: 'seed-c',
+              ticket: { kind: 'ticket_get_by_key', area: 'claims', entity: 'Claim', key: { t: 'string', v: 'clm-1' } },
+              loadState: 'slice_loaded_rows',
+              rows: [seedClaim],
+            },
+            {
+              ticketId: 'seed-o',
+              ticket: { kind: 'ticket_get_by_key', area: 'claims', entity: 'Organization', key: { t: 'string', v: 'org-1' } },
+              loadState: 'slice_loaded_rows',
+              rows: [seedOrg],
+            },
+          ],
+        },
+        stepChain,
+      );
+      expect(resSeeded.status).toBe('ok');
+      if (resSeeded.status === 'ok') {
+        expect(resSeeded.rounds).toBe(1);
+        expect(resSeeded.outcome.value).toEqual({ t: 'string', v: 'approved' });
+      }
+
+      // Repeated ticket non-progress aborts with E828 and zero writes.
+      port.setState('processed_count', { t: 'int', v: '0' });
+      const resNonProg = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: 'nonprog', isMutating: true },
+        () => ({ kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'claims', field: 'processed_count' }] }),
+      );
+      expect(resNonProg.status).toBe('aborted');
+      if (resNonProg.status === 'aborted') expect(resNonProg.code).toBe('E828');
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '0' });
+    } finally {
+      db.close();
+    }
+  });
+
+  test('G11: concurrent writer retry, refusal rollback, uncertain commit recovery, active-tx E822 trap, and all 4 fault controls', () => {
+    const program = compileClaimsProgram();
+    const plan = sqlStorePlanFromAreaEnv(program.areas.get('claims')!);
+    const db = new DatabaseSync(':memory:');
+    try {
+      const adapter = createSqliteAdapter(db);
+      seedSqlFixture(adapter, plan);
+      const port = createSqlStorePort(adapter, plan);
+
+      // 1. Concurrent writer conflict -> fresh retry with new attemptId & zero reused slices.
+      const seenAttemptIds: string[] = [];
+      const seenLoadedCounts: number[] = [];
+      let injectedConflict = false;
+      let pendingExternalCommit = false;
+      const conflictAdapter: SqlAdapter = {
+        ...adapter,
+        rollback: () => {
+          adapter.rollback();
+          if (pendingExternalCommit) {
+            pendingExternalCommit = false;
+            // Concurrent writer's committed update survives attempt 1's rollback on the real DB!
+            adapter
+              .prepare('UPDATE __canon_state SET value_json = ?, row_version = row_version + 1 WHERE area = ? AND field_name = ?')
+              .run(canonicalJson({ t: 'int', v: '10' }), 'claims', 'processed_count');
+          }
+        },
+      };
+      const conflictRes = executeSqlDecisionTurnLoop(
+        conflictAdapter,
+        plan,
+        { operation: 'bump', args: [], operationId: 'op-retry', isMutating: true },
+        env => {
+          if (env.loadedSlices.length === 0) {
+            seenAttemptIds.push(env.attemptId);
+            seenLoadedCounts.push(env.loadedSlices.length);
+            return { kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'claims', field: 'processed_count' }] };
+          }
+          const cur = Number((env.loadedSlices[0]!.stateValue as { v: string }).v);
+          return {
+            kind: 'done',
+            outcome: { status: 'ok', value: { t: 'int', v: String(cur + 1) } },
+            batch: {
+              schemaDigest: env.schemaDigest,
+              attemptId: env.attemptId,
+              ops: [{ op: 'set_state', area: 'claims', field: 'processed_count', value: { t: 'int', v: String(cur + 1) } }],
+            },
+          };
+        },
+        {
+          beforeCommitHook: attempt => {
+            if (attempt === 1 && !injectedConflict) {
+              injectedConflict = true;
+              pendingExternalCommit = true;
+              adapter
+                .prepare('UPDATE __canon_state SET value_json = ?, row_version = row_version + 1 WHERE area = ? AND field_name = ?')
+                .run(canonicalJson({ t: 'int', v: '10' }), 'claims', 'processed_count');
+            }
+          },
+        },
+      );
+      expect(conflictRes.status).toBe('ok');
+      if (conflictRes.status === 'ok') {
+        expect(conflictRes.attempts).toBe(2);
+        expect(conflictRes.outcome.value).toEqual({ t: 'int', v: '11' });
+      }
+      expect(seenAttemptIds.length).toBe(2);
+      expect(seenAttemptIds[0]).not.toBe(seenAttemptIds[1]);
+      expect(seenLoadedCounts).toEqual([0, 0]);
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '11' });
+
+      // 2. Domain refusal rolls back cleanly; non-empty batch on refusal aborts protocol failure.
+      const refOk = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'missing' }], operationId: 'op-ref-ok', isMutating: true },
+        env => evaluatePartialSnapshotTurn(program, 'claims', env),
+      );
+      expect(refOk.status).toBe('refused');
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '11' });
+
+      const refBad = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'missing' }], operationId: 'op-ref-bad', isMutating: true },
+        env => ({
+          kind: 'done',
+          outcome: { status: 'refused', error: { t: 'string', v: 'nope' } },
+          batch: {
+            schemaDigest: env.schemaDigest,
+            attemptId: env.attemptId,
+            ops: [{ op: 'set_state', area: 'claims', field: 'processed_count', value: { t: 'int', v: '999' } }],
+          },
+        }),
+      );
+      expect(refBad.status).toBe('aborted');
+      if (refBad.status === 'aborted') expect(refBad.code).toBe('PROTOCOL_FAILURE');
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '11' });
+
+      // 3. Uncertain commit recovery via durable operationId returns original committed outcome without second write.
+      let commits = 0;
+      const uncertainAdapter: SqlAdapter = {
+        ...adapter,
+        commit: () => {
+          commits += 1;
+          adapter.commit();
+          if (commits === 1) throw new SqlUncertainCommitError('simulated lost ack after commit');
+        },
+      };
+      const uncertainRes = executeSqlDecisionTurnLoop(
+        uncertainAdapter,
+        plan,
+        { operation: 'bump', args: [], operationId: 'op-uncertain', isMutating: true },
+        env => ({
+          kind: 'done',
+          outcome: { status: 'ok', value: { t: 'int', v: '12' } },
+          batch: {
+            schemaDigest: env.schemaDigest,
+            attemptId: env.attemptId,
+            ops: [{ op: 'set_state', area: 'claims', field: 'processed_count', value: { t: 'int', v: '12' } }],
+          },
+        }),
+      );
+      expect(uncertainRes.status).toBe('ok');
+      if (uncertainRes.status === 'ok') {
+        expect(uncertainRes.recoveredFromReceipt).toBe(true);
+        expect(uncertainRes.outcome.value).toEqual({ t: 'int', v: '12' });
+      }
+      expect(commits).toBe(1);
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '12' });
+
+      // 4. Active-tx port call inside SQL tx traps E822 and rolls back.
+      const trapRes = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'trap', args: [], operationId: 'op-trap', isMutating: true },
+        () => {
+          assertNotInActiveTx('BillingPort', 'charge');
+          return {
+            kind: 'done',
+            outcome: { status: 'ok', value: { t: 'unit' } },
+            batch: { schemaDigest: plan.schemaDigest, attemptId: 'x', ops: [] },
+          };
+        },
+      );
+      expect(trapRes.status).toBe('aborted');
+      if (trapRes.status === 'aborted') expect(trapRes.code).toBe('E822');
+
+      // 5. Four Gate #11 fault-injection failure controls:
+      // Control 1: unloaded slice treated as empty diverges from real driver outcome.
+      const ctrl1 = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: 'ctrl-1', isMutating: true },
+        env => evaluatePartialSnapshotTurn(program, 'claims', env, { faultUnloadedAsEmpty: true }),
+      );
+      expect(ctrl1.status).toBe('refused'); // wrongly reports claim_not_found instead of suspending & approving!
+
+      // Control 2: dropped write in batch misses state update compared to reference batch.
+      const fullEnv: SnapshotEnvelope = {
+        version: SNAPSHOT_PROTOCOL_VERSION,
+        schemaDigest: plan.schemaDigest,
+        area: 'claims',
+        operation: 'approve_claim',
+        args: [{ t: 'string', v: 'clm-1' }],
+        attemptId: 'ctrl2',
+        operationId: 'ctrl2',
+        profile: 'test',
+        suppliedExterns: [],
+        loadedSlices: [
+          {
+            ticketId: 'c',
+            ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Claim' },
+            loadState: 'slice_loaded_rows',
+            rows: port.listAll('Claim'),
+          },
+          {
+            ticketId: 'o',
+            ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Organization' },
+            loadState: 'slice_loaded_rows',
+            rows: port.listAll('Organization'),
+          },
+          {
+            ticketId: 'p',
+            ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Policy' },
+            loadState: 'slice_loaded_rows',
+            rows: port.listAll('Policy'),
+          },
+          {
+            ticketId: 's',
+            ticket: { kind: 'ticket_state_field', area: 'claims', field: 'processed_count' },
+            loadState: 'slice_loaded_rows',
+            stateValue: { t: 'int', v: '12' },
+            stateVersion: 1,
+            rows: [],
+          },
+        ],
+      };
+      const cleanTurn = evaluatePartialSnapshotTurn(program, 'claims', fullEnv);
+      const droppedTurn = evaluatePartialSnapshotTurn(program, 'claims', fullEnv, { faultDropWrite: true });
+      expect(cleanTurn.kind).toBe('done');
+      expect(droppedTurn.kind).toBe('done');
+      if (cleanTurn.kind === 'done' && droppedTurn.kind === 'done') {
+        expect(droppedTurn.batch.ops.length).toBeLessThan(cleanTurn.batch.ops.length);
+      }
+
+      // Control 3: provisional batch leaked from suspended round is caught (never need_reads).
+      const emptyEnv: SnapshotEnvelope = { ...fullEnv, loadedSlices: [] };
+      const leakedTurn = evaluatePartialSnapshotTurn(program, 'claims', emptyEnv, { faultLeakProvisionalBatch: true });
+      expect(leakedTurn.kind).toBe('done');
+      if (leakedTurn.kind === 'done') expect(leakedTurn.batch.ops.length).toBeGreaterThan(0);
+
+      // Control 4: corrupted wire decimal/bytes decoding is rejected loudly.
+      expect(() => decodeWireValue({ t: 'bytes', h: 'zz00' })).toThrow(/bytes hex/i);
+      expect(() => decodeWireValue({ t: 'decimal', m: '12.34', s: 2 })).toThrow(/decimal\.m/i);
+      expect(() => decodeWireValue({ t: 'decimal', m: '100', s: 99 })).toThrow(/decimal scale/i);
+      expect(decodeTurnResult(encodeTurnResult({ kind: 'need_reads', tickets: [] }))).toEqual({ kind: 'need_reads', tickets: [] });
+      expect(decodeSnapshotEnvelope(encodeSnapshotEnvelope(emptyEnv))).toEqual(emptyEnv);
+    } finally {
+      db.close();
+    }
+  });
+});
