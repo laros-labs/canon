@@ -42,6 +42,12 @@ import {
   type SqlAdapter,
   type SqlStorePlan,
 } from './sql-store-schema.ts';
+import {
+  computeRequestFingerprint,
+  ensureHostActiveTxContext,
+  validateMutationBatchForAttempt,
+  validateReceiptIdentity,
+} from './sql-store-validation.ts';
 
 export interface DriverDecisionRequest {
   readonly operation: string;
@@ -114,24 +120,46 @@ export function executeSqlDecisionTurnLoop(
   stepRunner: SnapshotStepRunner,
   options: DriverLoopOptions = {},
 ): DriverExecutionResult {
+  ensureHostActiveTxContext();
   const defaults = defaultAttemptPolicy();
   const maxFfiRounds = options.maxFfiRounds ?? DEFAULT_MAX_FFI_ROUNDS;
   const maxConflictRetries = options.maxConflictRetries ?? defaults.max_conflict_retries;
   const profile = request.profile ?? 'canon-sql-driver/v1';
   const suppliedExterns = request.suppliedExterns ?? [];
+  const receiptIdentity = {
+    area: plan.areaName,
+    operation: request.operation,
+    args: request.args,
+    schemaDigest: plan.schemaDigest,
+    profile,
+  };
+  const requestFingerprint = computeRequestFingerprint(receiptIdentity);
 
   // Idempotent / uncertain-commit short-circuit check before starting a new attempt.
   const existingReceipt = readOperationReceipt(adapter, request.operationId);
-  if (existingReceipt !== undefined && existingReceipt.outcome.status === 'ok') {
-    return {
-      status: 'ok',
-      outcome: existingReceipt.outcome,
-      batch: existingReceipt.batch,
-      rounds: 0,
-      attempts: 0,
-      attemptId: existingReceipt.attemptId,
-      recoveredFromReceipt: true,
-    };
+  if (existingReceipt !== undefined) {
+    const idCheck = validateReceiptIdentity(existingReceipt, receiptIdentity, requestFingerprint);
+    if (!idCheck.ok) {
+      return {
+        status: 'aborted',
+        code: 'PROTOCOL_FAILURE',
+        message: idCheck.message,
+        rounds: 0,
+        attempts: 0,
+        attemptId: existingReceipt.attemptId,
+      };
+    }
+    if (existingReceipt.outcome.status === 'ok') {
+      return {
+        status: 'ok',
+        outcome: existingReceipt.outcome,
+        batch: existingReceipt.batch,
+        rounds: 0,
+        attempts: 0,
+        attemptId: existingReceipt.attemptId,
+        recoveredFromReceipt: true,
+      };
+    }
   }
 
   let retriesUsed = 0;
@@ -313,6 +341,12 @@ export function executeSqlDecisionTurnLoop(
           }
 
           // turn_commit_and_return (mutating accepted action)
+          const batchCheck = validateMutationBatchForAttempt(result.batch, plan, attemptId);
+          if (!batchCheck.ok) {
+            safeRollback(adapter);
+            txOpen = false;
+            return { status: 'aborted', code: 'PROTOCOL_FAILURE', message: batchCheck.message, rounds, attempts: totalAttempts, attemptId };
+          }
           options.beforeCommitHook?.(totalAttempts, rounds);
           verifyLoadedSlicesFresh(adapter, plan, [...loadedById.values()]);
           applyMutationBatch(adapter, plan, result.batch);
@@ -322,6 +356,7 @@ export function executeSqlDecisionTurnLoop(
             operation: request.operation,
             attemptId,
             schemaDigest: plan.schemaDigest,
+            requestFingerprint,
             outcome: result.outcome,
             batch: result.batch,
             committedAt: new Date().toISOString(),
@@ -360,16 +395,22 @@ export function executeSqlDecisionTurnLoop(
 
       if (action === 'conflict_recover_receipt') {
         const recovered = readOperationReceipt(adapter, request.operationId);
-        if (recovered !== undefined && recovered.outcome.status === 'ok') {
-          return {
-            status: 'ok',
-            outcome: recovered.outcome,
-            batch: recovered.batch,
-            rounds,
-            attempts: totalAttempts,
-            attemptId: recovered.attemptId,
-            recoveredFromReceipt: true,
-          };
+        if (recovered !== undefined) {
+          const idCheck = validateReceiptIdentity(recovered, receiptIdentity, requestFingerprint);
+          if (!idCheck.ok) {
+            return { status: 'aborted', code: 'PROTOCOL_FAILURE', message: idCheck.message, rounds, attempts: totalAttempts, attemptId };
+          }
+          if (recovered.outcome.status === 'ok') {
+            return {
+              status: 'ok',
+              outcome: recovered.outcome,
+              batch: recovered.batch,
+              rounds,
+              attempts: totalAttempts,
+              attemptId: recovered.attemptId,
+              recoveredFromReceipt: true,
+            };
+          }
         }
       }
       if (action === 'conflict_retry_fresh_snapshot') {
@@ -463,8 +504,9 @@ export function createSqlStorePort(adapter: SqlAdapter, plan: SqlStorePlan): Sql
     },
     getReceipt: operationId => readOperationReceipt(adapter, operationId),
     runDecision: (request, stepRunner, options) => executeSqlDecisionTurnLoop(adapter, plan, request, stepRunner, options),
-    runInTx: fn =>
-      withActiveTxScope(() => {
+    runInTx: fn => {
+      ensureHostActiveTxContext();
+      return withActiveTxScope(() => {
         adapter.beginImmediate();
         try {
           const out = fn();
@@ -474,6 +516,7 @@ export function createSqlStorePort(adapter: SqlAdapter, plan: SqlStorePlan): Sql
           safeRollback(adapter);
           throw err;
         }
-      }),
+      });
+    },
   };
 }

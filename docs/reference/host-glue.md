@@ -10,7 +10,21 @@ Canon 1.0 Host Glue ships as three composable layers that share existing compile
 - **One `ContractSpecPlan`:** Shared between `extern fn` and `port` `op` declarations so input refinements, `requires` preconditions, output shapes, and `ensures` postconditions reuse the exact same lowering and runtime guard checks.
 - **One `"version": 1` witness provenance extension:** Records replay-safe contract revisions, provider identities, dataset digests, and validated fixture references inside the existing version-1 witness envelope without copying secrets or private payloads.
 
-> **Scope note:** Demand-driven Rust FFI store bridging (§6) and diagnostic `E828` are explicitly deferred from Slices A–C. Projects can adopt `owns glue`, `extern fn`, and `port` independently of Rust or a database.
+> **Scope note:** Projects can adopt `owns glue`, `extern fn`, `port`, and the portable TypeScript `node:sqlite` SQL Store Driver independently of a native Rust C-ABI binary or UI component machines.
+
+## Capability Status Matrix
+
+| Capability                                                                                         | Status            | Details                                                                                                                                                                                      |
+| -------------------------------------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `owns glue`, role evidence (`E826`), package boundaries (`E827`), hygiene (`W829`), task selectors | **Live-verified** | Enforced across TS, pre-tool hook, `canon task context`, `canon task verify`, and `canon diff`                                                                                               |
+| `extern fn` + main TS/Python injection                                                             | **Live-verified** | TS `create<Area>Rules(externs)`, Python `bind_<area>_app(externs)`, `InMemory<Area>StorePort` with `externs`                                                                                 |
+| Live `canon test` extern probes & provenance                                                       | **Live-verified** | Determinism, repeated/reordered calls, `Bytes`-aliasing mutation, always-`err` vacuity, `extern_provenance` (`simulated: true` rejected for live replay/conformance)                         |
+| `port` contracts & async scheduler fakes                                                           | **Live-verified** | TS/Python generated guards, `(port, op, key)` receipt scoping, defensive `Bytes` copy, real async reordering & telemetry                                                                     |
+| Demand-driven partial-snapshot protocol (`E828`)                                                   | **Live-verified** | `SnapshotEnvelope`, `ReadTicket`, `LoadedSlice`, `MutationBatch`, `TurnResult`, non-progress & round-limit aborts                                                                            |
+| Portable TS `node:sqlite` SQL Store Driver                                                         | **Live-verified** | `createSqliteAdapter`, `executeSqlDecisionTurnLoop`, `createSqlStorePort`, atomic batch validation, request-fingerprinted receipts, shared `Symbol.for("canon.activeTxContext")` `E822` trap |
+| Release Gates #8 (extended), #10, #11, and G01–G12                                                 | **Live-verified** | Core ≡ TS ≡ Python ≡ `node:sqlite` differential harnesses plus external package pilot (`G12`)                                                                                                |
+| Native Rust C-ABI FFI bridge binary (§6 native linking)                                            | **Deferred**      | Pure snapshot wire protocol and TS driver are live; compiled native C-ABI bridge linking is deferred                                                                                         |
+| Headless UI component machines (§5)                                                                | **Deferred**      | Deferred beyond Host Glue 1.0                                                                                                                                                                |
 
 ## Grammar (`canon 1.0`)
 
@@ -138,13 +152,31 @@ Editing an ownership declaration in the working tree cannot grant new write acce
 
 Pure generated app modules remain free of provider and host-package imports. Request port artifacts explicitly with `--features port` (or `features = [..., "port"]` in `canon.toml`).
 
-| Target     | `extern fn` contract                                      | `port` contract (`--features port`)                                         |
-| ---------- | --------------------------------------------------------- | --------------------------------------------------------------------------- |
-| TypeScript | Typed `<Area>Externs` dictionary injected at construction | `<area>.ports.canon.ts`: promise interface, guards, codecs, and seeded fake |
-| Python     | Typed `<Area>Externs` protocol injected at construction   | `<area>_ports_canon.py`: async `Protocol`, guards, codecs, and seeded fake  |
-| Rust       | Runtime-independent `<Area>Externs` trait                 | `<area>.ports.canon.rs`: runtime-independent trait, guards, and seeded fake |
+| Target     | `extern fn` contract & main injection                                                                              | `port` contract (`--features port`)                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| TypeScript | `<Area>Externs` dictionary injected via `create<Area>Rules(externs)` or `new InMemory<Area>StorePort({ externs })` | `<area>.ports.canon.ts`: promise interface, guards, codecs, async fake, and telemetry |
+| Python     | `<Area>Externs` protocol injected via `bind_<area>_app(externs)` or `InMemory<Area>StorePort(externs=...)`         | `<area>_ports_canon.py`: async `Protocol`, guards, codecs, async fake, and telemetry  |
+| Rust       | Runtime-independent `<Area>Externs` trait                                                                          | `<area>.ports.canon.rs`: runtime-independent trait, guards, and seeded fake           |
 
-Generated fakes provide deterministic scripted schedules covering six step kinds: `ok`, `domain_err`, `transient_transport_err`, `lost_ack_after_commit`, `duplicate_delivery`, and `reordered_completion`. Where a signature cannot synthesize a valid business result automatically, an explicit fake handler or fixture is required (`W830`).
+Generated fakes provide deterministic scripted schedules covering six step kinds: `ok`, `domain_err`, `transient_transport_err`, `lost_ack_after_commit`, `duplicate_delivery`, and `reordered_completion`. Receipts are scoped per `(port, op, key)` with defensive `Bytes` copying (domain errors never increment `commits` and are never cached). Telemetry exposes `attempts`, `providerInvocations`, `deliveries`, `commits`, `finalReceipts`, and `completions` alongside real async completion reordering. Where a signature cannot synthesize a valid business result automatically, an explicit fake handler or fixture is required (`W830`).
+
+Live `canon test` extern probes execute repeated identical calls, reordered distinct calls, defensive `Bytes` buffer-aliasing mutation checks (preserving immutable `bytes` in Python hashable positions such as `dict` keys and `set` elements), known-answer vectors, and vacuous always-`err` detection. Cross-target conformance (`evaluateCrossTargetConformance`) rejects `simulated: true` provenance and incomplete observation arrays (`incomplete_observation`).
+
+## Demand-driven partial-snapshot protocol & SQL Store Driver
+
+The pure Core protocol (`src/core/glue/snapshot-protocol.ts`) decouples bounded demand-driven decisions from storage hosts using versioned wire messages (`SnapshotEnvelope`, `ReadTicket`, `LoadedSlice`, `MutationBatch`, and `TurnResult`):
+
+- Distinguishes `slice_unloaded`, `slice_loaded_empty`, and populated rows (`slice_loaded_rows`); unloaded slices suspend evaluation and truncated pages never prove absence.
+- Aborts with `E828` on invalid/empty/already-satisfied ticket requests or when `max_ffi_rounds` (default `16`) is exceeded, while allowing the terminal decision invocation at the exact limit.
+- Atomically validates every `MutationBatch` against `schemaDigest`, `attemptId`, `area`, entity/state descriptors, and canonical `keyId` before applying any SQL statement.
+
+The portable TypeScript SQL Store Driver (`src/targets/ts/sql-store-driver.ts` and `sql-store-schema.ts`) runs the turn loop directly over `node:sqlite` (`DatabaseSync`) or any `SqlAdapter`:
+
+- `createSqliteAdapter(db)`: wraps `node:sqlite` `DatabaseSync` with parameterized prepared statements (never accepts raw SQL text from tickets or envelopes).
+- `executeSqlDecisionTurnLoop(adapter, plan, request, stepRunner, options)`: executes the bounded snapshot loop inside the shared `Symbol.for("canon.activeTxContext")` `AsyncLocalStorage` transaction scope (trapping any generated TS port guard with `E822`), verifies loaded-slice freshness before commit, retries confirmed serialization conflicts on a fresh snapshot without reusing slices, and recovers uncertain commits via `canon_operation_receipts` validated by a collision-free request fingerprint (`area`, `operation`, `args`, `schemaDigest`, `profile`).
+- `createSqlStorePort(adapter, plan)`: exposes `initializeSchema`, `getState`, `setState`, `getByKey`, `findByIndex`, `listAll`, `upsertRow`, `deleteRow`, `getReceipt`, `runDecision`, and `runInTx`.
+
+`canon diff` / `diffPrograms` also tracks `provider_profile_changes` and `affected_witnesses` (scanning `<gen_dir>/witnesses/*.witness.json` when present) and flags `exact_live_replay` incompatibilities when `datasetRevision`, `datasetDigest`, or any live provenance dimension drifts (`G12`).
 
 ## Replay modes and provenance
 
@@ -171,12 +203,13 @@ Provenance records separate the shared semantic profile from target-specific bin
 | `E825` | Conflicting physical ownership (cross-area overlap, code-vs-glue overlap, or overlapping glue entries)     |
 | `E826` | Missing or insufficient structural evidence for a declared glue role                                       |
 | `E827` | Role-specific package boundary violation                                                                   |
+| `E828` | Demand-driven snapshot store driver read limit exceeded or non-progressing turn                            |
 | `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth`                                              |
 | `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler                        |
 | `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots                   |
 
-> **Deferred:** `E828` (FFI read limit exceeded or non-progressing turn) is reserved for the deferred Rust FFI store bridge.
+**Release Gate #10 (Host conformance):** Compare live bindings against laws and independent conformance vectors, and verify real test providers and scripted fakes against the same applicable contracts. Include negative failure controls for wrong return values, invalid payloads, ignored idempotency keys, `simulated: true` evidence promoted to live conformance, and incomplete observation arrays.
 
-**Release Gate #10 (Host conformance):** Compare live bindings against laws and independent conformance vectors, and verify real test providers and scripted fakes against the same applicable contracts. Include negative failure controls for wrong return values, invalid payloads, ignored idempotency keys, and any fake falsely reported as a live pass.
+**Release Gate #11 (SQL transactional equivalence):** Compare Core materialized reference, generated TS `InMemory<Area>Store`, and `SqlStoreDriver` over real `node:sqlite` through the same differential transaction harness, with failure controls for unloaded-as-empty, dropped writes, leaked provisional batches, stale/cross-area batches, conflicting `operationId` reuse, and active-tx generated port calls (`E822`).
 
 See also [Language Grammar](./grammar.md), [Diagnostic Codes](./diagnostics.md), [CLI and Manifest](./cli-and-manifest.md), and [Task Contracts](./task-contracts.md).

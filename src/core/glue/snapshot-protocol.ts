@@ -431,6 +431,12 @@ export function validateTurnResult(raw: unknown): TurnResult {
       if (outcome === undefined || batch === undefined || !Array.isArray(batch.ops)) {
         return { kind: 'protocol_failure', code: 'E828', message: 'done requires outcome and batch.ops array.' };
       }
+      if (typeof batch.schemaDigest !== 'string' || batch.schemaDigest.length === 0) {
+        return { kind: 'protocol_failure', code: 'E828', message: 'MutationBatch requires a non-empty schemaDigest.' };
+      }
+      if (typeof batch.attemptId !== 'string' || batch.attemptId.length === 0) {
+        return { kind: 'protocol_failure', code: 'E828', message: 'MutationBatch requires a non-empty attemptId.' };
+      }
       try {
         if (outcome.status === 'ok') {
           encodeWireValue(decodeWireValue(outcome.value));
@@ -440,12 +446,20 @@ export function validateTurnResult(raw: unknown): TurnResult {
           return { kind: 'protocol_failure', code: 'E828', message: `Invalid outcome status: ${String(outcome.status)}.` };
         }
         for (const op of batch.ops) {
+          if (typeof op.area !== 'string' || op.area.length === 0) {
+            return { kind: 'protocol_failure', code: 'E828', message: 'MutationOp requires a non-empty area.' };
+          }
           if (op.op === 'set_state') encodeWireValue(decodeWireValue(op.value));
           else if (op.op === 'upsert_row') {
-            encodeWireValue(decodeWireValue(op.key));
+            const normKey = encodeWireValue(decodeWireValue(op.key));
+            if (typeof op.keyId !== 'string' || op.keyId !== wireKeyId(normKey)) {
+              return { kind: 'protocol_failure', code: 'E828', message: `upsert_row keyId does not match canonical key identity.` };
+            }
             for (const [, v] of op.fields) encodeWireValue(decodeWireValue(v));
           } else if (op.op !== 'delete_row') {
             return { kind: 'protocol_failure', code: 'E828', message: `Unknown mutation op: ${String((op as { op?: unknown }).op)}.` };
+          } else if (typeof op.keyId !== 'string' || op.keyId.length === 0) {
+            return { kind: 'protocol_failure', code: 'E828', message: 'delete_row requires a non-empty keyId.' };
           }
         }
       } catch (err) {

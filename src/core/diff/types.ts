@@ -1,5 +1,6 @@
 import type { Decl } from '../ast.ts';
 import type { Diagnostic, Span } from '../diagnostics.ts';
+import type { ExternProvenance } from '../glue/extern-plan.ts';
 import type { CodeSurfaceDelta } from '../target.ts';
 
 export interface GridCellFlip {
@@ -34,6 +35,31 @@ export interface CitedDecisionRecord {
   readonly span?: Span;
 }
 
+export interface ProviderProfileDiff {
+  readonly key: string;
+  readonly change: 'added' | 'modified' | 'removed';
+  readonly changed_fields: readonly string[];
+  readonly base?: ExternProvenance;
+  readonly head?: ExternProvenance;
+  readonly exact_replay_compatible: boolean;
+}
+
+export interface AffectedWitnessDiff {
+  readonly area: string;
+  readonly path?: string;
+  readonly law?: string;
+  readonly obligationId?: string;
+  readonly reason: string;
+}
+
+export interface DiffWitnessInput {
+  readonly area: string;
+  readonly path?: string;
+  readonly law?: string;
+  readonly obligationId?: string;
+  readonly externProvenance?: ExternProvenance;
+}
+
 export interface CanonDiffReport {
   readonly base_ref: string;
   readonly changed_symbols: readonly ChangedSymbolDiff[];
@@ -41,6 +67,8 @@ export interface CanonDiffReport {
   readonly diagnostics: readonly Diagnostic[];
   readonly cited_decisions: readonly CitedDecisionRecord[];
   readonly code_surface?: CodeSurfaceDelta;
+  readonly provider_profile_changes?: readonly ProviderProfileDiff[];
+  readonly affected_witnesses?: readonly AffectedWitnessDiff[];
 }
 
 export interface IndexedDecl {

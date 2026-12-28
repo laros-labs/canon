@@ -136,7 +136,7 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 - **`4xx` State, StorePort & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W415` (`W415` Cartesian product), `E420`–`E427` / `W431` (keyed entities & index prefix).
 - **`5xx` Bindings, Hygiene & Secrets**: `E501`–`E513`, `W514` line limit, `W515` duplicate AST skeleton, `E516` cycles, `E517` barrel, `W518`/`E518` Zod-aware `unused_pub`, `E519`–`E522` extended boundaries, `E523`/`W524` stale/orphan codegen lockfile, `W525`/`W526` duplicate contract type / member array, `E527` secret leak (`@laros/celo/ci`).
 - **`7xx` Governance & Tasks**: `E701`/`W702`, `E703`–`E709` (task contract, scope, weakening, `repro` base/head, clone reimplementation).
-- **`8xx` Host Glue & Ports (1.0)**: `E820`–`E827` (`E828` deferred FFI), `W829`–`W831` (see `reference/host-glue`).
+- **`8xx` Host Glue & Ports (1.0)**: `E820`–`E828`, `W829`–`W831` (live extern injection/probes, async port telemetry, demand-driven `node:sqlite` SQL Store Driver, `exact_live_replay` provenance, Gates #8/#10/#11; native Rust C-ABI & UI deferred — see `reference/host-glue`).
 
 ---
 

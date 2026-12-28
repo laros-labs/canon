@@ -19,7 +19,7 @@ import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
 import { scopeProgramAreas } from '../../core/target.ts';
-import { ensureAreaExternPlans, getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { ensureAreaExternPlans, getAreaRequiredExterns } from '../../core/checker/extern-check.ts';
 import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
 import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
 import { emitTsExternsModule } from './codegen/glue-externs.ts';
@@ -220,10 +220,25 @@ function emitTsFamilyFeatures(
           ...(Object.keys(appCodegen).length > 0 ? { codegen: appCodegen } : {}),
         };
         for (const f of tsAppEmitter.emitProgram!(featureProgram, appOpts)) pushUnique(f);
+        const neededExternOwners = new Set<string>();
+        for (const area of featureProgram.areaOrder) {
+          if (isExternalArea(area)) continue;
+          neededExternOwners.add(area.areaName);
+          for (const deps of getAreaRequiredExterns(area).values()) {
+            for (const qual of deps) {
+              const owner = qual.split('::')[0];
+              if (owner) neededExternOwners.add(owner);
+            }
+          }
+          for (const imp of area.importedCallables.values()) {
+            if (imp.kind === 'binds_fn' && imp.isExternFn === true) neededExternOwners.add(imp.area);
+          }
+        }
         const emitCompanion = (suffix: string, build: (area: ProgramEnv['areaOrder'][number]) => string | null): void => {
           const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
-          for (const area of featureProgram.areaOrder) {
-            if (isExternalArea(area)) continue;
+          for (const area of program.areaOrder) {
+            if (isExternalArea(area) && !neededExternOwners.has(area.areaName)) continue;
+            if (!isExternalArea(area) && !featureProgram.areas.has(area.areaName)) continue;
             const content = build(area);
             if (content === null) continue;
             const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
@@ -231,7 +246,7 @@ function emitTsFamilyFeatures(
           }
         };
         emitCompanion('.externs.canon.ts', area => {
-          const plans = [...getAreaExternPlans(area).values()];
+          const plans = [...ensureAreaExternPlans(area, program).values()];
           return plans.length === 0
             ? null
             : emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
@@ -296,10 +311,22 @@ function emitTsFamilyFeatures(
       }
       case 'port': {
         const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
+        const referencedPorts = new Set<string>();
         for (const area of featureProgram.areaOrder) {
           if (isExternalArea(area)) continue;
+          for (const c of area.header.clauses) {
+            if (c.kind !== 'owns_glue') continue;
+            for (const r of c.roles) {
+              if (r.kind === 'port' && r.target !== undefined) referencedPorts.add(r.target);
+            }
+          }
+        }
+        for (const area of program.areaOrder) {
           const portPlans = [...ensureAreaPortPlans(area, program).values()];
           if (portPlans.length === 0) continue;
+          const localNeeded = !isExternalArea(area) && featureProgram.areas.has(area.areaName);
+          const extNeeded = isExternalArea(area) && portPlans.some(p => referencedPorts.has(p.name));
+          if (!localNeeded && !extNeeded) continue;
           const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
           pushUnique({
             path: dir.length > 0 ? `${dir}/${area.areaName}.ports.canon.ts` : `${area.areaName}.ports.canon.ts`,

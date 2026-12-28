@@ -121,6 +121,7 @@ When `.agents/hooks.json` or `.claude/settings.json` runs `canon hook pre-tool`:
 ## 5. Host Glue & Ports (Canon 1.0 Draft)
 
 - **`owns glue "<dir>" implements <roles>`**: Declares adapter ownership (`store`, `externs`, `ffi`, `surface`, `port(P)`, `component(C)`). Multiple roles on one path must be explicit; `owns(area)` admits only `owns code`, while `owns_glue(area[, role])` and `owns_all(area)` admit glue paths against locked baseline ownership.
-- **`extern fn` & `given fn`**: Deterministic host computations with `requires`/`ensures [res =>]` contracts, offline stubs (`E820`), live target bindings (`E821`), and runtime guards preserving domain errors when `ensures` holds.
-- **`port` & `op`**: External effect capabilities returning `Result<T, E>` (`E823`), isolated from pure/contract/transactional contexts (`E822`), emitted via `--features port` with deterministic seeded fakes (`W830`).
-- **Diagnostics**: `E820`–`E827` (`E828` deferred Rust FFI), `W829`–`W831`. See `docs/reference/host-glue.md`.
+- **`extern fn` & `given fn`**: Deterministic host computations with `requires`/`ensures [res =>]` contracts, offline stubs (`E820`), live target bindings (`E821`), main injection (`create<Area>Rules`, `bind_<area>_app`, `InMemory<Area>StorePort` with `externs`), live determinism/`Bytes`-aliasing/always-`err` probes, and strict `extern_provenance` rejecting `simulated: true` on live replay/conformance.
+- **`port` & `op`**: External effect capabilities returning `Result<T, E>` (`E823`), isolated from pure/contract/transactional contexts (`E822`), emitted via `--features port` with async reordering fakes, `(port, op, key)` receipt scoping, and telemetry.
+- **Demand-driven SQL Store Driver (`E828`)**: `SnapshotEnvelope`, `ReadTicket`, `LoadedSlice`, `MutationBatch`, `TurnResult`, `createSqliteAdapter`, `executeSqlDecisionTurnLoop`, and `createSqlStorePort` over `node:sqlite` with atomic batch validation, request-fingerprinted receipts, and shared `Symbol.for("canon.activeTxContext")` `E822` traps (native Rust C-ABI binary & UI machines deferred).
+- **Diagnostics**: `E820`–`E828`, `W829`–`W831`. See `docs/reference/host-glue.md`.
