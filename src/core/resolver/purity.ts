@@ -267,10 +267,15 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
           `"binds fn ${fnName}" does not match any rule or grid in area "${area.areaName}".`,
           { area: area.areaName },
         );
-      } else if (target.kind !== 'rule' && target.kind !== 'grid') {
-        addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" can only bind a pure rule or grid, not a ${target.kind}.`, {
-          area: area.areaName,
-        });
+      } else if (target.kind !== 'rule' && target.kind !== 'grid' && !(target.kind === 'binds_fn' && target.isExternFn === true)) {
+        addDiag(
+          diags,
+          'E507',
+          area.file,
+          clause.name.span,
+          `"binds fn ${fnName}" can only bind a pure rule, grid, or extern fn, not a ${target.kind}.`,
+          { area: area.areaName },
+        );
       } else if (target.purity === 'state_reader') {
         addDiag(diags, 'E507', area.file, clause.name.span, `"binds fn ${fnName}" cannot bind StateReader rule "${fnName}".`, {
           area: area.areaName,

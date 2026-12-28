@@ -118,7 +118,7 @@ export function emitTsPortsModule(
     '  return JSON.stringify(v);',
     '}',
     '',
-    'export interface FakePortLogEntry { readonly op: string; readonly step: FakeScheduleStepKind; readonly frame: string; readonly committed: boolean; }',
+    'export interface FakePortLogEntry { readonly port: string; readonly op: string; readonly step: FakeScheduleStepKind; readonly frame: string; readonly committed: boolean; readonly attempts: number; readonly providerInvocations: number; readonly deliveries: number; readonly commits: number; readonly finalReceipts: number; }',
     '',
     ...emitTsNamedTypeDefs(collectPortNamedTypeDefs(plans)),
     ...helpers.map(
@@ -165,64 +165,118 @@ export function emitTsPortsModule(
     const commitOnDomainErr = FAKE_TRANSITION_POLICY.commitOnDomainErr ? 'true' : 'false';
     const cacheOnDomainErr = FAKE_TRANSITION_POLICY.cacheOnDomainErr ? 'true' : 'false';
     lines.push(
-      `export function createFake${iface}(options: { readonly schedule?: readonly FakeScheduleStepKind[]; readonly handler: ${iface} }): { readonly port: ${iface}; readonly log: readonly FakePortLogEntry[]; readonly completions: readonly string[]; readonly commits: number } {`,
+      `export function createFake${iface}(options: { readonly schedule?: readonly FakeScheduleStepKind[]; readonly handler: ${iface} }): { readonly port: ${iface}; readonly log: readonly FakePortLogEntry[]; readonly completions: readonly string[]; readonly attempts: number; readonly providerInvocations: number; readonly deliveries: number; readonly commits: number; readonly finalReceipts: number } {`,
     );
     lines.push('  const queue: FakeScheduleStepKind[] = [...(options.schedule ?? [])];');
     lines.push('  const log: FakePortLogEntry[] = [];');
     lines.push('  const completions: string[] = [];');
     lines.push('  const receipts = new Map<string, { readonly frame: string; readonly value: unknown }>();');
     lines.push('  const inFlight = new Map<string, { readonly frame: string; readonly promise: Promise<unknown> }>();');
+    lines.push('  let attempts = 0;');
+    lines.push('  let providerInvocations = 0;');
+    lines.push('  let deliveries = 0;');
     lines.push('  let commits = 0;');
+    lines.push('  let activeCalls = 0;');
+    lines.push('  const reorderWaiters: Array<{ release: () => void; released: boolean }> = [];');
+    lines.push('  const releaseReorderWaiters = () => {');
+    lines.push(
+      '    while (reorderWaiters.length > 0) { const w = reorderWaiters.shift()!; if (!w.released) { w.released = true; w.release(); } }',
+    );
+    lines.push('  };');
+    lines.push('  const waitForPeerOrMicrotask = async () => {');
+    lines.push('    if (activeCalls <= 1 && reorderWaiters.length === 0) {');
+    lines.push('      await Promise.resolve();');
+    lines.push('      await Promise.resolve();');
+    lines.push('      if (activeCalls <= 1) return;');
+    lines.push('    }');
+    lines.push('    await new Promise<void>(resolve => {');
+    lines.push('      const waiter = { release: resolve, released: false };');
+    lines.push('      reorderWaiters.push(waiter);');
+    lines.push('      queueMicrotask(() => {');
+    lines.push('        if (activeCalls <= reorderWaiters.length && !waiter.released) { releaseReorderWaiters(); }');
+    lines.push('      });');
+    lines.push('    });');
+    lines.push('  };');
+    lines.push('  const pushLog = (opName: string, step: FakeScheduleStepKind, frame: string, committed: boolean) => {');
+    lines.push(
+      `    log.push({ port: ${JSON.stringify(plan.name)}, op: opName, step, frame, committed, attempts, providerInvocations, deliveries, commits, finalReceipts: receipts.size });`,
+    );
+    lines.push('  };');
     lines.push(
       '  const runStep = async (opName: string, isIdem: boolean, opKey: string, frame: string, invoke: () => Promise<unknown>): Promise<unknown> => {',
     );
-    lines.push('    const rKey = `${opName}::${opKey}`;');
+    lines.push(`    const rKey = ${JSON.stringify(`${plan.name}::`)} + opName + "::" + opKey;`);
     lines.push('    const step: FakeScheduleStepKind = queue.length > 0 ? queue.shift()! : "fake_step_ok";');
-    lines.push(
-      '    if (step === "fake_step_transient_transport_err") { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("TRANSPORT", "Transient transport error on " + opName); }',
-    );
-    lines.push('    if (isIdem && receipts.has(rKey)) {');
-    lines.push('      const prev = receipts.get(rKey)!;');
-    lines.push(
-      '      if (prev.frame !== frame) { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("IDEM_CONFLICT", "Idempotent payload mismatch for key " + rKey); }',
-    );
-    lines.push('      log.push({ op: opName, step, frame, committed: false }); completions.push(rKey); return _deepCopyBytes(prev.value);');
-    lines.push('    }');
-    lines.push('    if (isIdem && inFlight.has(rKey)) {');
-    lines.push('      const fl = inFlight.get(rKey)!;');
-    lines.push(
-      '      if (fl.frame !== frame) { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("IDEM_CONFLICT", "Concurrent payload mismatch for key " + rKey); }',
-    );
-    lines.push('      log.push({ op: opName, step, frame, committed: false }); return fl.promise.then(v => _deepCopyBytes(v));');
-    lines.push('    }');
-    lines.push('    if (step === "fake_step_domain_err") {');
-    lines.push('      log.push({ op: opName, step, frame, committed: false });');
-    lines.push('      const er = await invoke();');
-    lines.push(
-      '      if (er !== null && typeof er === "object" && (er as { ok?: unknown }).ok === true) throw new CanonPortError("E506", "fake_step_domain_err must not return ok on " + opName);',
-    );
-    lines.push('      completions.push(rKey); return _deepCopyBytes(er);');
-    lines.push('    }');
-    lines.push('    const exec = (async () => {');
-    lines.push('      const res = await invoke();');
-    lines.push('      const isDomainErr = res !== null && typeof res === "object" && (res as { ok?: unknown }).ok === false;');
-    lines.push(`      const shouldCommit = !isDomainErr || ${commitOnDomainErr};`);
-    lines.push(`      const shouldCache = isIdem && (!isDomainErr || ${cacheOnDomainErr});`);
-    lines.push('      if (shouldCommit) commits += 1;');
-    lines.push('      if (shouldCache) receipts.set(rKey, { frame, value: _deepCopyBytes(res) });');
-    lines.push('      return { res: _deepCopyBytes(res), committed: shouldCommit, isDomainErr };');
-    lines.push('    })();');
-    lines.push('    if (isIdem) inFlight.set(rKey, { frame, promise: exec.then(x => x.res) });');
+    lines.push('    attempts += 1;');
+    lines.push('    activeCalls += 1;');
     lines.push('    try {');
-    lines.push('      const { res, committed, isDomainErr } = await exec;');
-    lines.push('      log.push({ op: opName, step, frame, committed });');
-    lines.push('      if (step === "fake_step_duplicate_delivery") { log.push({ op: opName, step, frame, committed: false }); }');
-    lines.push('      if (step === "fake_step_reordered_completion") completions.unshift(rKey); else completions.push(rKey);');
     lines.push(
-      '      if (!isDomainErr && step === "fake_step_lost_ack_after_commit") throw new CanonPortError("TRANSPORT", "Lost acknowledgement after commit on " + opName);',
+      '      if (step === "fake_step_transient_transport_err") { pushLog(opName, step, frame, false); throw new CanonPortError("TRANSPORT", "Transient transport error on " + opName); }',
     );
+    lines.push('      if (isIdem && receipts.has(rKey)) {');
+    lines.push('        const prev = receipts.get(rKey)!;');
+    lines.push(
+      '        if (prev.frame !== frame) { pushLog(opName, step, frame, false); throw new CanonPortError("IDEM_CONFLICT", "Idempotent payload mismatch for key " + rKey); }',
+    );
+    lines.push('        deliveries += 1; pushLog(opName, step, frame, false); completions.push(rKey); return _deepCopyBytes(prev.value);');
+    lines.push('      }');
+    lines.push('      if (isIdem && inFlight.has(rKey)) {');
+    lines.push('        const fl = inFlight.get(rKey)!;');
+    lines.push(
+      '        if (fl.frame !== frame) { pushLog(opName, step, frame, false); throw new CanonPortError("IDEM_CONFLICT", "Concurrent payload mismatch for key " + rKey); }',
+    );
+    lines.push('        const v = await fl.promise;');
+    lines.push('        deliveries += 1; pushLog(opName, step, frame, false); completions.push(rKey); return _deepCopyBytes(v);');
+    lines.push('      }');
+    lines.push('      if (step === "fake_step_domain_err") {');
+    lines.push('        providerInvocations += 1;');
+    lines.push('        const er = await invoke();');
+    lines.push(
+      '        if (er !== null && typeof er === "object" && (er as { ok?: unknown }).ok === true) throw new CanonPortError("E506", "fake_step_domain_err must not return ok on " + opName);',
+    );
+    lines.push('        deliveries += 1; pushLog(opName, step, frame, false); completions.push(rKey); return _deepCopyBytes(er);');
+    lines.push('      }');
+    lines.push('      const exec = (async () => {');
+    lines.push('        providerInvocations += 1;');
+    lines.push('        const res = await invoke();');
+    lines.push('        const isDomainErr = res !== null && typeof res === "object" && (res as { ok?: unknown }).ok === false;');
+    lines.push(`        const shouldCommit = !isDomainErr || ${commitOnDomainErr};`);
+    lines.push(`        const shouldCache = isIdem && (!isDomainErr || ${cacheOnDomainErr});`);
+    lines.push('        if (shouldCommit) commits += 1;');
+    lines.push('        if (shouldCache) receipts.set(rKey, { frame, value: _deepCopyBytes(res) });');
+    lines.push('        return { res: _deepCopyBytes(res), committed: shouldCommit, isDomainErr };');
+    lines.push('      })();');
+    lines.push('      if (isIdem) inFlight.set(rKey, { frame, promise: exec.then(x => x.res) });');
+    lines.push(
+      '      const { res, committed, isDomainErr } = await (async () => { try { return await exec; } finally { if (isIdem) inFlight.delete(rKey); } })();',
+    );
+    lines.push('      if (step === "fake_step_reordered_completion") {');
+    lines.push('        await waitForPeerOrMicrotask();');
+    lines.push('        deliveries += 1;');
+    lines.push('        pushLog(opName, step, frame, committed);');
+    lines.push('        completions.push(rKey);');
+    lines.push('        return _deepCopyBytes(res);');
+    lines.push('      }');
+    lines.push('      if (step === "fake_step_duplicate_delivery") {');
+    lines.push('        deliveries += 2;');
+    lines.push('        pushLog(opName, step, frame, committed);');
+    lines.push('        pushLog(opName, step, frame, false);');
+    lines.push('      } else if (!isDomainErr && step === "fake_step_lost_ack_after_commit") {');
+    lines.push('        pushLog(opName, step, frame, committed);');
+    lines.push('        completions.push(rKey);');
+    lines.push('        releaseReorderWaiters();');
+    lines.push('        throw new CanonPortError("TRANSPORT", "Lost acknowledgement after commit on " + opName);');
+    lines.push('      } else {');
+    lines.push('        deliveries += 1;');
+    lines.push('        pushLog(opName, step, frame, committed);');
+    lines.push('      }');
+    lines.push('      completions.push(rKey);');
+    lines.push('      releaseReorderWaiters();');
     lines.push('      return _deepCopyBytes(res);');
-    lines.push('    } finally { if (isIdem) inFlight.delete(rKey); }');
+    lines.push('    } finally {');
+    lines.push('      activeCalls -= 1;');
+    lines.push('      if (activeCalls <= reorderWaiters.length) releaseReorderWaiters();');
+    lines.push('    }');
     lines.push('  };');
     lines.push('  const port: ' + iface + ' = {');
     for (const op of ops) {
@@ -236,7 +290,9 @@ export function emitTsPortsModule(
       );
     }
     lines.push('  };');
-    lines.push('  return { port, log, completions, get commits() { return commits; } };');
+    lines.push(
+      '  return { port, log, completions, get attempts() { return attempts; }, get providerInvocations() { return providerInvocations; }, get deliveries() { return deliveries; }, get commits() { return commits; }, get finalReceipts() { return receipts.size; } };',
+    );
     lines.push('}', '');
   }
   return lines.join('\n');

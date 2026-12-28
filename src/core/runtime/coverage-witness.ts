@@ -31,6 +31,7 @@ export {
   checkGuardStepNecessity,
   checkGuardStepNecessityAsync,
   parseCoverageWitnessJson,
+  preserveWitnessExternProvenance,
   shrinkTracePreservingPredicate,
   shrinkTraceSync,
 } from './coverage-witness-shrink.ts';

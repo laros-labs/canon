@@ -546,13 +546,18 @@ if (refCode !== 'E506') throw new Error('refined Result E506 failed: ' + refCode
 
 let saveCalls = 0;
 const fk = createFakeAsyncStorePort({
-  schedule: ["fake_step_ok", "fake_step_ok", "fake_step_reordered_completion"],
+  schedule: ["fake_step_ok", "fake_step_ok", "fake_step_reordered_completion", "fake_step_ok"],
   handler: { saveBytes: async (_k, d) => { saveCalls += 1; await Promise.resolve(); return { ok: true, value: new Uint8Array(d) }; } },
 });
 const [r1, r2] = await Promise.all([fk.port.saveBytes("k1", new Uint8Array([7])), fk.port.saveBytes("k1", new Uint8Array([7]))]);
 if (saveCalls !== 1 || fk.commits !== 1 || !r1.ok || !r2.ok) throw new Error('concurrent dedup failed');
-await fk.port.saveBytes("k2", new Uint8Array([8]));
-if (!fk.completions[0].includes("k2")) throw new Error('reordered completion did not move to front: ' + JSON.stringify(fk.completions));`,
+const resolvedOrder = [];
+await Promise.all([
+  fk.port.saveBytes("k2", new Uint8Array([8])).then(r => { resolvedOrder.push("k2"); return r; }),
+  fk.port.saveBytes("k3", new Uint8Array([9])).then(r => { resolvedOrder.push("k3"); return r; }),
+]);
+if (resolvedOrder[0] !== "k3" || resolvedOrder[1] !== "k2") throw new Error('async reordered completion failed: ' + JSON.stringify(resolvedOrder));
+if (!fk.completions[2].includes("k3") || !fk.completions[3].includes("k2")) throw new Error('completion log mismatch: ' + JSON.stringify(fk.completions));`,
         ],
         { encoding: 'utf8' },
       );
@@ -584,11 +589,17 @@ async def main():
     except m.CanonPortError as e:
         assert e.code == "E506"
     h = AS()
-    fk = m.FakeAsyncStorePort(h, ["fake_step_ok", "fake_step_ok", "fake_step_reordered_completion"])
+    fk = m.FakeAsyncStorePort(h, ["fake_step_ok", "fake_step_ok", "fake_step_reordered_completion", "fake_step_ok"])
     r1, r2 = await asyncio.gather(fk.save_bytes("k1", b"\\x07"), fk.save_bytes("k1", b"\\x07"))
     assert h.calls == 1 and fk.commits == 1 and r1 == {"ok": True, "value": b"\\x07"} and r2 == r1
-    await fk.save_bytes("k2", b"\\x08")
-    assert "k2" in fk.completions[0]
+    order = []
+    async def _run(k, b):
+        res = await fk.save_bytes(k, b)
+        order.append(k)
+        return res
+    await asyncio.gather(_run("k2", b"\\x08"), _run("k3", b"\\x09"))
+    assert order == ["k3", "k2"], f"expected ['k3', 'k2'], got {order}"
+    assert "k3" in fk.completions[2] and "k2" in fk.completions[3]
 asyncio.run(main())`,
           ],
           { encoding: 'utf8' },

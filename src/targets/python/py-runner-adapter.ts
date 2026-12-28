@@ -417,6 +417,7 @@ def main():
         elif repro_mode != "witness-only":
             tests_run += _run_binds_schema_checks(om, payload.get("schemas") or [], codec, int(ver["fc_seed"]), payload["workspaceRoot"], sf, area, diags)
             bound_fns = _load_binds_fns(payload.get("bindsFns") or [], codec, om, payload["workspaceRoot"], sf, area, diags)
+            tests_run += _run_live_extern_probes(payload, om, bound_fns, sf, area, diags)
             ex_ran, resolved_w411 = _run_external_examples(om, payload.get("externalExamples") or [], bound_fns, area, sf, diags)
             tests_run += ex_ran
         any_states = []

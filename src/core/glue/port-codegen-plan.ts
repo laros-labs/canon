@@ -24,7 +24,13 @@ export const FAKE_TRANSITION_POLICY = Object.freeze({
   cacheOnDomainErr: false,
   commitOnLostAck: true,
   defensiveCopyReceipts: true,
+  scopeIdempotencyByPortAndOp: true,
 });
+
+/** Pure helper returning the canonical `(portName, opName, idempotencyKey)` scoped receipt key. */
+export function formatScopedReceiptKey(portName: string, opName: string, idempotencyKey: string): string {
+  return `${portName}::${opName}::${idempotencyKey}`;
+}
 
 export interface IdempotencyKeyPlan {
   readonly mode: 'param' | 'record_field' | 'first_scalar' | 'none';
