@@ -10,6 +10,7 @@
 import { toCamelFunctionName } from '../../../core/config-codegen.ts';
 import { resolveFieldOptionMode, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
+import { buildProgramExternDepPlan, externGuardWrapExpr, externsParamTypeTs } from '../../../core/glue/extern-deps.ts';
 import { buildViewWirePlan } from '../../../core/ir/view-wire-plan.ts';
 import type { IrView, IrViewClause } from '../../../core/ir/types-v010.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
@@ -27,10 +28,7 @@ export { emitTsConstDecls };
 function rewriteSelfEntityFields(expr: IrExpr): IrExpr {
   switch (expr.kind) {
     case 'field':
-      if (
-        expr.targetKind === 'entity' &&
-        (expr.target.kind === 'self' || (expr.target.kind === 'local' && expr.target.name === 'self'))
-      ) {
+      if (expr.targetKind === 'entity' && (expr.target.kind === 'self' || (expr.target.kind === 'local' && expr.target.name === 'self'))) {
         const { targetName: _tn, targetArea: _ta, ...rest } = expr;
         return { ...rest, targetKind: 'record' };
       }
@@ -127,7 +125,10 @@ function viewOutputWireTypeTS(ft: SemType, wireCtx: CompileContext, vOpts: Codec
     const mode = vOpts.option ?? 'null';
     return `(${viewOutputWireTypeTS(u.elem, wireCtx, vOpts, meta)}${wireOptionSuffix(mode)})`;
   }
-  if (meta !== undefined && (u.kind === 'record' || u.kind === 'enum' || u.kind === 'union' || u.kind === 'lattice' || u.kind === 'subset')) {
+  if (
+    meta !== undefined &&
+    (u.kind === 'record' || u.kind === 'enum' || u.kind === 'union' || u.kind === 'lattice' || u.kind === 'subset')
+  ) {
     return wireTypeTS(ft, wireCtx, vOpts, false, meta);
   }
   return wireTypeTS(ft, wireCtx, vOpts, false, meta);
@@ -213,7 +214,12 @@ function buildViewWireEncoderLines(
       encPropEntries.push(`    ${wKey}: ${conv},`);
     }
   }
-  const lines: string[] = [`export interface ${vName} {`, ...wireFieldLines, '}', `export function encode_${vName}_wire(v: ${oName}): ${vName} {`];
+  const lines: string[] = [
+    `export interface ${vName} {`,
+    ...wireFieldLines,
+    '}',
+    `export function encode_${vName}_wire(v: ${oName}): ${vName} {`,
+  ];
   if (encPropStmts.length > 0) {
     const mutFields = wireFieldLines.map(fl => fl.replace(/^  readonly /, ''));
     lines.push(`  const _out: { ${mutFields.join(' ')} } = {`);
@@ -262,9 +268,20 @@ function buildInternalViewProjectFnLines(
   }));
   const varMap = new Map<string, string>([['self', 'self']]);
   for (const pe of paramEntries) varMap.set(pe.canonName, pe.tsName);
-  const vOracleCtx = cloneCompileCtx(oracleCtx, { vars: varMap, selfType: v.sourceType });
+  const ownerAreas =
+    oracleCtx.externDepPlan !== undefined
+      ? (buildProgramExternDepPlan(oracleCtx.program).get(v.area)?.ownerAreasForDecl(v.name) ?? [])
+      : [];
+  const vOracleCtx = cloneCompileCtx(oracleCtx, {
+    vars: varMap,
+    selfType: v.sourceType,
+    activeExternVar: ownerAreas.length > 0 ? '_externs' : undefined,
+    activeExternOwners: ownerAreas.length > 0 ? ownerAreas : undefined,
+  });
   const normExpr = (e: IrExpr): string => compileIrExpr(isEntSrc ? rewriteSelfEntityFields(e) : e, vOracleCtx);
-  const intParamSig = [`self: ${intSrcTs}`, ...paramEntries.map(p => `${p.tsName}: ${p.intType}`)].join(', ');
+  const intParamParts = [`self: ${intSrcTs}`, ...paramEntries.map(p => `${p.tsName}: ${p.intType}`)];
+  if (ownerAreas.length > 0) intParamParts.push(`_externs: ${externsParamTypeTs(ownerAreas)}`);
+  const intParamSig = intParamParts.join(', ');
   const exp = exported ? 'export ' : '';
   const lines: string[] = [`${exp}function fn_project_${vName}(${intParamSig}): ${oName} {`, '  return {'];
   for (const cl of v.clauses) {
@@ -295,9 +312,7 @@ export function emitTsOracleViewItems(
     if (seen.has(vKey)) continue;
     seen.add(vKey);
     const isLocal = v.area === oracleCtx.area.areaName;
-    const vName = isLocal
-      ? sanitizeIdent(v.name)
-      : (oracleCtx.tsNameByKey.get(vKey)?.replace(/^_O_/, '') ?? sanitizeIdent(v.name));
+    const vName = isLocal ? sanitizeIdent(v.name) : (oracleCtx.tsNameByKey.get(vKey)?.replace(/^_O_/, '') ?? sanitizeIdent(v.name));
     const oName = oracleCtx.tsNameByKey.get(vKey) ?? vName;
     const exp = isLocal && v.isPub;
     if (existingTypeKeys === undefined || !existingTypeKeys.has(vKey)) {
@@ -307,11 +322,7 @@ export function emitTsOracleViewItems(
         lines: [`${exp ? 'export ' : ''}interface ${oName} {`, ...buildInternalViewFieldLines(v, oracleCtx), '}'],
       });
     }
-    items.push({
-      exported: exp,
-      name: `fn_project_${vName}`,
-      lines: buildInternalViewProjectFnLines(v, vName, oName, oracleCtx, exp),
-    });
+    items.push({ exported: exp, name: `fn_project_${vName}`, lines: buildInternalViewProjectFnLines(v, vName, oName, oracleCtx, exp) });
   }
   return items;
 }
@@ -359,11 +370,7 @@ export function emitTsViewDecls(
       ? (optsOrBase as EmitTsViewsOptions)
       : { ...(optsOrBase !== undefined ? { baseOpts: optsOrBase as CodecOptions } : {}) };
   const oracleCtx = extra.oracleCtx ?? wireCtx;
-  const meta: AppCodecMeta = extra.meta ?? {
-    areaCodec: extra.baseOpts ?? {},
-    byTypeName: new Map(),
-    byAreaName: new Map(),
-  };
+  const meta: AppCodecMeta = extra.meta ?? { areaCodec: extra.baseOpts ?? {}, byTypeName: new Map(), byAreaName: new Map() };
   const baseOpts = extra.baseOpts ?? meta.areaCodec;
   const lines: string[] = [];
 
@@ -396,12 +403,18 @@ export function emitTsViewDecls(
     // Public wire-facing projection function.
     const rawFnName = `project_${vName}`;
     const fnName = functionCase === 'camel' ? toCamelFunctionName(rawFnName) : rawFnName;
-    const pubParamSig = [`self: ${wireSrcTs}`, ...paramEntries.map(p => `${p.tsName}: ${p.wireType}`)].join(', ');
-    const srcConv = useInternalSrcForPublic
-      ? 'self'
-      : compileCodecConvertExpr('self', v.sourceType, wireCtx, meta, vOpts, 'to', oracleCtx);
+    const ownerAreas =
+      oracleCtx.externDepPlan !== undefined
+        ? (buildProgramExternDepPlan(oracleCtx.program).get(v.area)?.ownerAreasForDecl(v.name) ?? [])
+        : [];
+    const pubParamParts = [`self: ${wireSrcTs}`, ...paramEntries.map(p => `${p.tsName}: ${p.wireType}`)];
+    if (ownerAreas.length > 0) pubParamParts.push(`externs: ${externsParamTypeTs(ownerAreas)}`);
+    const pubParamSig = pubParamParts.join(', ');
+    const srcConv = useInternalSrcForPublic ? 'self' : compileCodecConvertExpr('self', v.sourceType, wireCtx, meta, vOpts, 'to', oracleCtx);
     const paramConvs = paramEntries.map(p => compileCodecConvertExpr(p.tsName, p.semType, wireCtx, meta, vOpts, 'to', oracleCtx));
-    const callArgs = [srcConv, ...paramConvs].join(', ');
+    const callParts = [srcConv, ...paramConvs];
+    if (ownerAreas.length > 0) callParts.push(externGuardWrapExpr('externs', ownerAreas, 'ts'));
+    const callArgs = callParts.join(', ');
     lines.push(`export function ${fnName}(${pubParamSig}): ${vName} {`);
     lines.push(`  return encode_${vName}_wire(fn_project_${vName}(${callArgs}));`);
     lines.push('}');
@@ -440,11 +453,7 @@ export function emitTsViewZodSchemaLines(
 }
 
 /** Emits a `fast-check` Gate #8 2-safety non-interference check helper for a view. */
-export function emitTsView2SafetyHelper(
-  v: IrView,
-  ctx: CompileContext,
-  _functionCase: 'snake' | 'camel' = 'snake',
-): readonly string[] {
+export function emitTsView2SafetyHelper(v: IrView, ctx: CompileContext, _functionCase: 'snake' | 'camel' = 'snake'): readonly string[] {
   const vName = sanitizeIdent(v.name);
   const srcTs = viewInternalSourceTypeTS(v.sourceType, ctx);
   const isEntSrc = unwrapType(v.sourceType).kind === 'entity';

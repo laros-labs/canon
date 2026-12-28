@@ -1,4 +1,11 @@
 import type { ProgramEnv } from '../../../core/env.ts';
+import {
+  buildProgramExternDepPlan,
+  buildPyExternImportLines,
+  externGuardWrapExpr,
+  externsParamTypePy,
+  getAreaExternDepPlan,
+} from '../../../core/glue/extern-deps.ts';
 import { lowerProgram } from '../../../core/ir/lower.ts';
 import { getEnumOrder } from '../../../core/ir/plan-execution.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
@@ -214,17 +221,25 @@ function emitEffects(lines: string[], pad: string, effects: readonly IrEffect[],
 }
 
 function emitRuleHelper(lines: string[], r: IrRule, ctx0: CmdCtx): void {
+  const ownerAreas = buildProgramExternDepPlan(ctx0.program).get(r.area)?.ownerAreasForDecl(r.name) ?? [];
+  const hasExt = ownerAreas.length > 0;
   const paramStr = [
     '_batch: SimultaneousBatchBuilder',
     ...r.params.map(p => `${pySafeIdent(`v_${p.name}`)}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`),
   ].join(', ');
+  const extKwParam = hasExt ? `, _externs: ${externsParamTypePy(ownerAreas)} | None = None` : '';
   const ruleStem = storeRuleHelperStem(ctx0.meta.irArea.areaName, r);
   lines.push(
-    `async def _rule_${toSnake(ruleStem)}(${paramStr}, *, _in_next: bool = False) -> Any:`,
+    `async def _rule_${toSnake(ruleStem)}(${paramStr}, *, _in_next: bool = False${extKwParam}) -> Any:`,
     '    _tx = _batch.tx',
     '    _pre_state = await _batch.read_state()',
   );
-  let ctx: CmdCtx = { ...ctx0, ownerName: r.name, dynamicInNext: true };
+  let ctx: CmdCtx = {
+    ...ctx0,
+    ownerName: r.name,
+    dynamicInNext: true,
+    ...(hasExt ? { externVar: '_externs', externOwners: ownerAreas } : {}),
+  };
   for (const p of r.params) ctx = withVar(ctx, p.name, pySafeIdent(`v_${p.name}`));
   if (r.body.kind === 'expr') {
     lines.push(`    return ${compileExprAsync(lines, '    ', r.body.expr, ctx)}`, '');
@@ -281,15 +296,23 @@ function emitRuleHelper(lines: string[], r: IrRule, ctx0: CmdCtx): void {
 }
 
 function emitQuery(lines: string[], q: IrQuery, fnName: string, ctx0: CmdCtx, isExported: boolean): void {
+  const ownerAreas = buildProgramExternDepPlan(ctx0.program).get(q.area)?.ownerAreasForDecl(q.name) ?? [];
+  const hasExt = ownerAreas.length > 0;
   const pNames = q.params.map(p => pySafeIdent(`v_${p.name}`)),
     pDecls = q.params.map((p, i) => `${pNames[i]!}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`);
   const impl = `_query_${fnName}`;
+  const extKwParam = hasExt ? `, _externs: ${externsParamTypePy(ownerAreas)} | None = None` : '';
   lines.push(
-    `async def ${impl}(_batch: SimultaneousBatchBuilder${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}, *, _in_next: bool = False) -> Any:`,
+    `async def ${impl}(_batch: SimultaneousBatchBuilder${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}, *, _in_next: bool = False${extKwParam}) -> Any:`,
     '    _tx = _batch.tx',
     '    _pre_state = await _batch.read_state()',
   );
-  let ctx: CmdCtx = { ...ctx0, ownerName: q.name, dynamicInNext: true };
+  let ctx: CmdCtx = {
+    ...ctx0,
+    ownerName: q.name,
+    dynamicInNext: true,
+    ...(hasExt ? { externVar: '_externs', externOwners: ownerAreas } : {}),
+  };
   for (let i = 0; i < q.params.length; i++) ctx = withVar(ctx, q.params[i]!.name, pNames[i]!);
   for (const req of q.requires)
     lines.push(
@@ -299,27 +322,53 @@ function emitQuery(lines: string[], q: IrQuery, fnName: string, ctx0: CmdCtx, is
   const ret = q.returnExpr !== undefined ? compileExprAsync(lines, '    ', q.returnExpr, ctx) : 'None';
   lines.push(q.errorType.kind !== 'never' ? `    return {"ok": True, "value": ${ret}}` : `    return ${ret}`, '');
   if (!isExported) return;
+  const pubExtKw = hasExt ? `, *, externs: ${externsParamTypePy(ownerAreas)} | None = None` : '';
+  const extPass = hasExt ? ', _externs=_externs' : '';
   lines.push(
-    `async def ${fnName}(port_or_tx: ${ctx0.meta.pascalArea}StorePort | ${ctx0.meta.pascalArea}StoreTx${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}) -> Any:`,
+    `async def ${fnName}(port_or_tx: ${ctx0.meta.pascalArea}StorePort | ${ctx0.meta.pascalArea}StoreTx${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}${pubExtKw}) -> Any:`,
+    ...(hasExt
+      ? [
+          '    _raw_ext = externs if externs is not None else getattr(port_or_tx, "externs", None)',
+          `    if _raw_ext is None: raise SpecPreconditionError(${JSON.stringify(`E821: Missing required externs for query ${ctx0.meta.area.areaName}.${q.name}.`)})`,
+          `    _externs = ${externGuardWrapExpr('_raw_ext', ownerAreas, 'python')}`,
+        ]
+      : []),
     '    if hasattr(port_or_tx, "transact"):',
-    `        return await port_or_tx.transact(lambda _t: ${impl}(SimultaneousBatchBuilder(_t)${pNames.length > 0 ? ', ' + pNames.join(', ') : ''}))`,
-    `    return await ${impl}(SimultaneousBatchBuilder(port_or_tx)${pNames.length > 0 ? ', ' + pNames.join(', ') : ''})`,
+    `        return await port_or_tx.transact(lambda _t: ${impl}(SimultaneousBatchBuilder(_t)${pNames.length > 0 ? ', ' + pNames.join(', ') : ''}${extPass}))`,
+    `    return await ${impl}(SimultaneousBatchBuilder(port_or_tx)${pNames.length > 0 ? ', ' + pNames.join(', ') : ''}${extPass})`,
     '',
   );
 }
 
 function emitAction(lines: string[], a: IrAction, fnName: string, ctx0: CmdCtx): void {
+  const ownerAreas = buildProgramExternDepPlan(ctx0.program).get(a.area)?.ownerAreasForDecl(a.name) ?? [];
+  const hasExt = ownerAreas.length > 0;
   const pNames = a.params.map(p => pySafeIdent(`v_${p.name}`)),
     pDecls = a.params.map((p, i) => `${pNames[i]!}: ${pyStoreType(p.type, ctx0.program, ctx0.helperNameByKey, 'physical')}`);
   const hasChoose = a.hasChoose || a.preEffects.some(pe => pe.kind === 'choose');
-  const sigTail = `${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}${hasChoose ? ', *, witnesses: dict[str, Any] | None = None' : ''}`;
+  const kwParts: string[] = [];
+  if (hasChoose) kwParts.push('witnesses: dict[str, Any] | None = None');
+  if (hasExt) kwParts.push(`externs: ${externsParamTypePy(ownerAreas)} | None = None`);
+  const sigTail = `${pDecls.length > 0 ? ', ' + pDecls.join(', ') : ''}${kwParts.length > 0 ? ', *, ' + kwParts.join(', ') : ''}`;
   lines.push(
     `async def ${fnName}(port: ${ctx0.meta.pascalArea}StorePort${sigTail}) -> Any:`,
+    ...(hasExt
+      ? [
+          '    _raw_ext = externs if externs is not None else getattr(port, "externs", None)',
+          `    if _raw_ext is None: raise SpecPreconditionError(${JSON.stringify(`E821: Missing required externs for action ${ctx0.meta.area.areaName}.${a.name}.`)})`,
+          `    _externs = ${externGuardWrapExpr('_raw_ext', ownerAreas, 'python')}`,
+        ]
+      : []),
     `    async def _run(_tx: ${ctx0.meta.pascalArea}StoreTx) -> Any:`,
     '        _batch = SimultaneousBatchBuilder(_tx)',
     '        _pre_state = await _batch.read_state()',
   );
-  let ctx: CmdCtx = { ...ctx0, ownerName: a.name, hasWitnessesVar: hasChoose };
+  let ctx: CmdCtx = {
+    ...ctx0,
+    ownerName: a.name,
+    hasWitnessesVar: hasChoose,
+    ...(hasExt ? { externVar: '_externs', externOwners: ownerAreas } : {}),
+  };
   for (let i = 0; i < a.params.length; i++) ctx = withVar(ctx, a.params[i]!.name, pNames[i]!);
   for (const req of a.requires)
     lines.push(
@@ -338,12 +387,7 @@ function emitAction(lines: string[], a: IrAction, fnName: string, ctx0: CmdCtx):
 }
 
 /** Emits `<area>_commands_canon.py` (StorePort async commands & queries driven by Core `TransactionPlan`). */
-export function emitStoreCommandsPy(
-  meta: StoreAreaMeta,
-  program: ProgramEnv,
-  pubOnly = true,
-  strippedProgram?: IrProgram,
-): string {
+export function emitStoreCommandsPy(meta: StoreAreaMeta, program: ProgramEnv, pubOnly = true, strippedProgram?: IrProgram): string {
   const txPlan = planTransaction(meta.area, program, meta.irArea);
   const helperNameByKey = new Map(meta.helperTypes.map(h => [h.key, h.pyName] as const));
   const imports = [
@@ -419,26 +463,32 @@ export function emitStoreCommandsPy(
   const expActions = meta.irArea.actions.filter(a => !pubOnly || isPubDecl(meta, 'ActionDecl', a.name));
   const expQNames = new Set(expQueries.map(q => q.name));
   const irProgram = strippedProgram ?? stripGhostIr(lowerProgram(program));
-  const reachable = collectStoreReachableCallables(meta.irArea, irProgram, {
-    rootActions: expActions,
-    rootQueries: expQueries,
-  });
+  const reachable = collectStoreReachableCallables(meta.irArea, irProgram, { rootActions: expActions, rootQueries: expQueries });
   const emitRules = pubOnly
     ? reachable.rules.map(rr => rr.rule)
-    : [...meta.irArea.rules.filter(r => !r.isGhost), ...reachable.rules.filter(rr => rr.rule.area !== meta.irArea.areaName).map(rr => rr.rule)];
+    : [
+        ...meta.irArea.rules.filter(r => !r.isGhost),
+        ...reachable.rules.filter(rr => rr.rule.area !== meta.irArea.areaName).map(rr => rr.rule),
+      ];
   const emitQueries = pubOnly ? reachable.queries : meta.irArea.queries;
-  for (const r of emitRules) emitRuleHelper(lines, r, mkCtx());
+  const bodyLines: string[] = [];
+  for (const r of emitRules) emitRuleHelper(bodyLines, r, mkCtx());
   for (const q of emitQueries) {
     const fn = toSnake(q.name),
       isExp = expQNames.has(q.name);
     if (isExp) exported.push(fn);
-    emitQuery(lines, q, fn, mkCtx(), isExp);
+    emitQuery(bodyLines, q, fn, mkCtx(), isExp);
   }
   for (const a of expActions) {
     const fn = toSnake(a.name);
     exported.push(fn);
-    emitAction(lines, a, fn, mkCtx());
+    emitAction(bodyLines, a, fn, mkCtx());
   }
+  const extPlan = getAreaExternDepPlan(meta.area, program);
+  if (extPlan.hasAnyExtern) {
+    lines.push(...buildPyExternImportLines(extPlan.allOwnerAreas, bodyLines.join('\n')));
+  }
+  lines.push(...bodyLines);
   lines.push(`__all__ = [${exported.map(s => JSON.stringify(s)).join(', ')}]`, '');
   return lines.join('\n');
 }

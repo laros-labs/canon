@@ -3,6 +3,15 @@
  * StorePort codegen (`store-commands.ts` / `store-batch-emit.ts`).
  */
 
+import type { ProgramEnv } from '../../../core/env.ts';
+import {
+  collectReferencedExternAreas,
+  externGuardFactoryTs,
+  externInterfaceName,
+  externsParamTypeTs,
+  getAreaExternDepPlan,
+  type AreaExternDepPlan,
+} from '../../../core/glue/extern-deps.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { TransactionPlan } from '../../../core/ir/plan-types.ts';
 import type { IrEffect, IrExpr, IrPat, ResolvedAccessPath } from '../../../core/ir/types.ts';
@@ -18,6 +27,64 @@ export interface CmdCtx {
   readonly inNext: boolean;
   readonly usesBigInt: boolean;
   readonly tmp: { value: number };
+  readonly program?: ProgramEnv;
+  readonly externPlan?: AreaExternDepPlan;
+  readonly externVar?: string;
+  readonly externOwners?: readonly string[];
+}
+
+export function makeStoreCmdCtx(
+  plan: StoreAreaPlan,
+  txPlan: TransactionPlan,
+  vars: ReadonlyMap<string, string>,
+  varTypes: ReadonlyMap<string, SemType>,
+  usesBigInt: boolean,
+  program: ProgramEnv,
+  extPlan: AreaExternDepPlan | undefined,
+  ownerAreas: readonly string[],
+): CmdCtx {
+  return {
+    plan,
+    txPlan,
+    vars,
+    varTypes,
+    inNext: false,
+    usesBigInt,
+    tmp: { value: 0 },
+    program,
+    ...(extPlan !== undefined ? { externPlan: extPlan } : {}),
+    ...(ownerAreas.length > 0 ? { externVar: '_externs', externOwners: ownerAreas } : {}),
+  };
+}
+
+export function emitStoreExternPrelude(
+  lines: string[],
+  targetKind: 'action' | 'query',
+  areaName: string,
+  declName: string,
+  portVar: string,
+  ownerAreas: readonly string[],
+): void {
+  const typeExpr = externsParamTypeTs(ownerAreas);
+  lines.push(
+    `  const _rawExt = externs ?? (${portVar} as { readonly externs?: ${typeExpr} }).externs;`,
+    `  if (_rawExt === undefined) throw new Error(${JSON.stringify(`E821: Missing required externs for ${targetKind} ${areaName}.${declName}.`)});`,
+    `  const _externs = ${ownerAreas.length === 1 ? `${externGuardFactoryTs(ownerAreas[0]!)}(_rawExt)` : `{ ${ownerAreas.map(t => `${t}: ${externGuardFactoryTs(t)}(_rawExt.${t})`).join(', ')} }`};`,
+  );
+}
+
+export function collectStoreExternImportLines(plan: StoreAreaPlan, program: ProgramEnv, bodyText: string): readonly string[] {
+  const extPlan = getAreaExternDepPlan(plan.area, program);
+  const out: string[] = [];
+  for (const owner of collectReferencedExternAreas(bodyText, extPlan.allOwnerAreas, 'ts')) {
+    const iface = externInterfaceName(owner);
+    const factory = externGuardFactoryTs(owner);
+    const parts: string[] = [];
+    if (new RegExp(`\\b${iface}\\b`).test(bodyText)) parts.push(`type ${iface}`);
+    if (new RegExp(`\\b${factory}\\b`).test(bodyText)) parts.push(factory);
+    if (parts.length > 0) out.push(`import { ${parts.join(', ')} } from ${JSON.stringify(`./${owner}.externs.canon.ts`)};`);
+  }
+  return out;
 }
 
 export function vIdent(name: string): string {

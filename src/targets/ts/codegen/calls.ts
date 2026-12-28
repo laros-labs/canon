@@ -1,7 +1,29 @@
+import { buildProgramExternDepPlan, externCallTargetExpr, externMethodCamel, externPassArgExpr } from '../../../core/glue/extern-deps.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
-import type { SemType } from '../../../core/types.ts';
+import { unwrapType, type SemType } from '../../../core/types.ts';
 import type { CompileContext } from './context.ts';
 import { callableKey, resolveTypeNameTS, sanitizeIdent } from './names.ts';
+
+function convertArgToExternTs(code: string, semType: SemType): string {
+  const u = unwrapType(semType);
+  if (u.kind === 'decimal') return `formatCanonDecimal(${code})`;
+  if (u.kind === 'option') {
+    return `((_o) => _o === null ? null : (typeof _o === "object" && "tag" in _o ? (_o.tag === "some" ? _o.value : null) : _o))(${code})`;
+  }
+  return code;
+}
+
+function convertResultFromExternTs(code: string, semType: SemType): string {
+  const u = unwrapType(semType);
+  if (u.kind === 'decimal') return `parseCanonDecimalLiteral(${code})`;
+  if (u.kind === 'result') {
+    return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.error })(${code})`;
+  }
+  if (u.kind === 'option') {
+    return `((_o) => _o === null ? { tag: "none" as const } : { tag: "some" as const, value: _o })(${code})`;
+  }
+  return code;
+}
 
 /** Compiles a lowered `ctor_ref` node to its TypeScript literal representation. */
 export function compileCtorRef(expr: Extract<IrExpr, { kind: 'ctor_ref' }>): string {
@@ -21,16 +43,37 @@ export function compileCallIrExpr(
 ): string {
   const t = expr.target;
   switch (t.kind) {
-    case 'binds_fn':
+    case 'binds_fn': {
+      if (ctx.activeExternVar !== undefined) {
+        const ownerArea = t.area ?? ctx.area.areaName;
+        const target = externCallTargetExpr(
+          ctx.activeExternVar,
+          ownerArea,
+          externMethodCamel(t.name),
+          ctx.activeExternOwners ?? [ownerArea],
+          'ts',
+        );
+        const argCodes = expr.args.map(a => convertArgToExternTs(compileExpr(a, ctx, 0), a.type));
+        const rawCall = `${target}(${argCodes.join(', ')})`;
+        return `(${convertResultFromExternTs(rawCall, expr.type)} as ${resolveTypeNameTS(expr.type, ctx)})`;
+      }
       return `((() => { throw new Error('External binds fn "${t.name}" requires TypeScript bindings'); })() as ${resolveTypeNameTS(expr.type, ctx)})`;
+    }
     case 'rule':
     case 'grid':
     case 'query': {
-      const fnKey = callableKey(t.area ?? ctx.area.areaName, t.name);
+      const calleeArea = t.area ?? ctx.area.areaName;
+      const fnKey = callableKey(calleeArea, t.name);
       const fnName = ctx.ruleFnByKey.get(fnKey) ?? `fn_${sanitizeIdent(t.name)}`;
       const isReader = t.kind === 'query' ? true : (ctx.isReaderByKey.get(fnKey) ?? t.isStateReader);
       const argCodes = expr.args.map(a => compileExpr(a, ctx, 0));
-      const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : argCodes;
+      const fullArgs = isReader ? [ctx.readerCallCtxExpr ?? ctx.ctxVar, ...argCodes] : [...argCodes];
+      if (ctx.activeExternVar !== undefined) {
+        const calleeOwners = buildProgramExternDepPlan(ctx.program).get(calleeArea)?.ownerAreasForDecl(t.name) ?? [];
+        if (calleeOwners.length > 0) {
+          fullArgs.push(externPassArgExpr(ctx.activeExternVar, ctx.activeExternOwners ?? [], calleeOwners, 'ts'));
+        }
+      }
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {

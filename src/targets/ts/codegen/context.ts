@@ -1,4 +1,5 @@
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import type { AreaExternDepPlan } from '../../../core/glue/extern-deps.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -39,6 +40,9 @@ export interface CompileContext {
   readonly decimalRuntime?: 'builtin' | 'metior';
   readonly stripGhost?: boolean;
   readonly refinementHelpers?: Map<string, { readonly name: string; readonly lines: readonly string[] }>;
+  readonly externDepPlan?: AreaExternDepPlan;
+  readonly activeExternVar?: string;
+  readonly activeExternOwners?: readonly string[];
 }
 
 /** Formats the `ctx` parameter declaration for a `StateReader` rule or query in `ownerAreaName`. */
@@ -64,6 +68,8 @@ export function cloneCompileCtx(
     selfType: SemType | undefined;
     decimalRuntime: 'builtin' | 'metior' | undefined;
     stripGhost: boolean | undefined;
+    activeExternVar: string | undefined;
+    activeExternOwners: readonly string[] | undefined;
   }>,
 ): CompileContext {
   return {
@@ -85,6 +91,21 @@ export function cloneCompileCtx(
     decimalRuntime: overrides !== undefined && 'decimalRuntime' in overrides ? overrides.decimalRuntime : ctx.decimalRuntime,
     stripGhost: overrides !== undefined && 'stripGhost' in overrides ? overrides.stripGhost : ctx.stripGhost,
     refinementHelpers: ctx.refinementHelpers,
+    ...(ctx.externDepPlan !== undefined ? { externDepPlan: ctx.externDepPlan } : {}),
+    ...(overrides !== undefined && 'activeExternVar' in overrides
+      ? overrides.activeExternVar !== undefined
+        ? { activeExternVar: overrides.activeExternVar }
+        : {}
+      : ctx.activeExternVar !== undefined
+        ? { activeExternVar: ctx.activeExternVar }
+        : {}),
+    ...(overrides !== undefined && 'activeExternOwners' in overrides
+      ? overrides.activeExternOwners !== undefined
+        ? { activeExternOwners: overrides.activeExternOwners }
+        : {}
+      : ctx.activeExternOwners !== undefined
+        ? { activeExternOwners: ctx.activeExternOwners }
+        : {}),
   };
 }
 

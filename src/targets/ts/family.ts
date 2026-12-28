@@ -19,7 +19,7 @@ import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
 import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
 import { scopeProgramAreas } from '../../core/target.ts';
-import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
+import { ensureAreaExternPlans, getAreaExternPlans } from '../../core/checker/extern-check.ts';
 import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
 import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
 import { emitTsExternsModule } from './codegen/glue-externs.ts';
@@ -262,6 +262,19 @@ function emitTsFamilyFeatures(
           ...(Object.keys(storeCodegen).length > 0 ? { codegen: storeCodegen } : {}),
         };
         for (const f of tsStoreEmitter.emitProgram!(featureProgram, storeOpts)) pushUnique(f);
+        const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
+        for (const area of program.areaOrder) {
+          if (isExternalArea(area)) continue;
+          const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          const extPath = dir.length > 0 ? `${dir}/${area.areaName}.externs.canon.ts` : `${area.areaName}.externs.canon.ts`;
+          if (emittedPaths.has(extPath)) continue;
+          const plans = [...ensureAreaExternPlans(area, program).values()];
+          if (plans.length === 0) continue;
+          pushUnique({
+            path: extPath,
+            content: emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program }),
+          });
+        }
         break;
       }
       case 'adapter': {

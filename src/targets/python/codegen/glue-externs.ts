@@ -180,6 +180,8 @@ export function emitPythonExternsModule(
   }
 
   lines.push(`def create_guarded_${areaName}_externs(raw: ${cls}) -> ${cls}:`);
+  lines.push(`    if isinstance(raw, _Guarded${cls}):`);
+  lines.push('        return raw');
   lines.push(`    return _Guarded${cls}(raw)`);
   lines.push('');
   lines.push(...ruleLines);

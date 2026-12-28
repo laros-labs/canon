@@ -4,6 +4,13 @@
  */
 
 import type { ProgramEnv } from '../../../core/env.ts';
+import {
+  externGuardFactoryTs,
+  externGuardWrapExpr,
+  externInterfaceName,
+  externsParamTypeTs,
+  getAreaExternDepPlan,
+} from '../../../core/glue/extern-deps.ts';
 import { planTransaction } from '../../../core/ir/plan-transaction.ts';
 import { emitCanonValueToTs } from '../shared/emit-value.ts';
 import { emitInMemoryPostConstraints, emitStoreIndexFilterLines } from './store-post-constraints.ts';
@@ -74,6 +81,14 @@ export function emitInMemoryStoreFile(
     }
   }
   const bodyLines: string[] = [];
+  const extPlan = getAreaExternDepPlan(plan.area, program);
+  const storeExtOwners = extPlan.storeOwnerAreas;
+  const hasStoreExt = storeExtOwners.length > 0;
+  for (const owner of storeExtOwners) {
+    bodyLines.push(
+      `import { type ${externInterfaceName(owner)}, ${externGuardFactoryTs(owner)} } from ${JSON.stringify(`./${owner}.externs.canon.ts`)};`,
+    );
+  }
   for (const depArea of plan.depAreas) {
     const depPath = depInMemoryImports.get(depArea);
     if (depPath !== undefined) {
@@ -132,16 +147,31 @@ export function emitInMemoryStoreFile(
   if (plan.depAreas.length > 0) {
     lines.push(`  private readonly _deps: InMemory${plan.pascal}Deps;`);
   }
+  if (hasStoreExt) {
+    lines.push(`  readonly externs: ${externsParamTypeTs(storeExtOwners)};`);
+  }
   lines.push('  private _mutex: Promise<void> = Promise.resolve();');
   lines.push('');
 
-  const ctorArgs: string[] = [];
-  if (plan.physicalStateFields.length > 0) ctorArgs.push(`initialState: ${plan.pascal}StateRow = _default${plan.pascal}State()`);
-  if (plan.depAreas.length > 0) ctorArgs.push(`deps: InMemory${plan.pascal}Deps = {}`);
-  lines.push(`  constructor(${ctorArgs.join(', ')}) {`);
-  if (plan.physicalStateFields.length > 0) lines.push('    this._state = { ...initialState };');
-  if (plan.depAreas.length > 0) lines.push('    this._deps = deps;');
-  lines.push('  }', '');
+  if (hasStoreExt) {
+    const optFields: string[] = [`readonly externs: ${externsParamTypeTs(storeExtOwners)}`];
+    if (plan.physicalStateFields.length > 0) optFields.push(`readonly initialState?: ${plan.pascal}StateRow`);
+    if (plan.depAreas.length > 0) optFields.push(`readonly deps?: InMemory${plan.pascal}Deps`);
+    lines.push(`  constructor(options: { ${optFields.join('; ')} }) {`);
+    if (plan.physicalStateFields.length > 0)
+      lines.push(`    this._state = { ...(options.initialState ?? _default${plan.pascal}State()) };`);
+    if (plan.depAreas.length > 0) lines.push('    this._deps = options.deps ?? {};');
+    lines.push(`    this.externs = ${externGuardWrapExpr('options.externs', storeExtOwners, 'ts')};`);
+    lines.push('  }', '');
+  } else {
+    const ctorArgs: string[] = [];
+    if (plan.physicalStateFields.length > 0) ctorArgs.push(`initialState: ${plan.pascal}StateRow = _default${plan.pascal}State()`);
+    if (plan.depAreas.length > 0) ctorArgs.push(`deps: InMemory${plan.pascal}Deps = {}`);
+    lines.push(`  constructor(${ctorArgs.join(', ')}) {`);
+    if (plan.physicalStateFields.length > 0) lines.push('    this._state = { ...initialState };');
+    if (plan.depAreas.length > 0) lines.push('    this._deps = deps;');
+    lines.push('  }', '');
+  }
 
   lines.push(`  snapshot(): ${snapName} {`);
   lines.push('    return {');

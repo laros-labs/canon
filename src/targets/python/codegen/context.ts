@@ -1,4 +1,5 @@
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import type { AreaExternDepPlan } from '../../../core/glue/extern-deps.ts';
 import { collectAreaHandleDecls, needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
@@ -243,6 +244,9 @@ export interface PyCompileContext {
   readonly isReaderByKey: ReadonlyMap<string, boolean>;
   readonly tmpCounter: { value: number };
   readonly stripGhost?: boolean;
+  readonly externDepPlan?: AreaExternDepPlan;
+  readonly activeExternVar?: string;
+  readonly activeExternOwners?: readonly string[];
 }
 
 export function pyTypeKey(areaName: string, typeName: string): string {
@@ -285,9 +289,17 @@ export function clonePyCtx(
     readEntityFn: string | undefined;
     readerCallCtxExpr: string | undefined;
     selfType: SemType | undefined;
+    activeExternVar: string | undefined;
+    activeExternOwners: readonly string[] | undefined;
   }>,
 ): PyCompileContext {
-  return { ...ctx, ...overrides, vars: overrides?.vars ?? new Map(ctx.vars), varTypes: overrides?.varTypes ?? new Map(ctx.varTypes) };
+  const merged: PyCompileContext = {
+    ...ctx,
+    ...overrides,
+    vars: overrides?.vars ?? new Map(ctx.vars),
+    varTypes: overrides?.varTypes ?? new Map(ctx.varTypes),
+  };
+  return merged;
 }
 
 export function nextPyTmp(ctx: PyCompileContext, prefix = '_t'): string {
