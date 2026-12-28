@@ -303,6 +303,14 @@ export function evaluateExternReplay(params: {
   readonly hasValidatedFixture: boolean;
 }): { readonly verdict: ExternReplayVerdict; readonly simulated: boolean; readonly reason?: string } {
   const { mode, recorded, current, hasValidatedFixture } = params;
+  const anySimulated = recorded.simulated === true || current.simulated === true;
+  if ((mode === 'replay_exact_live' || mode === 'replay_cross_target') && anySimulated) {
+    return {
+      verdict: 'replay_reject_profile_mismatch',
+      simulated: true,
+      reason: `Simulated provenance cannot satisfy live "${mode}" verification for "${current.providerIdentity}".`,
+    };
+  }
   const semanticCompat =
     recorded.contractRevision === current.contractRevision &&
     recorded.semanticProfile === current.semanticProfile &&
@@ -314,6 +322,7 @@ export function evaluateExternReplay(params: {
     recorded.target === current.target &&
     recorded.providerIdentity === current.providerIdentity &&
     (recorded.providerVersion ?? '') === (current.providerVersion ?? '') &&
+    (recorded.datasetRevision ?? '') === (current.datasetRevision ?? '') &&
     (recorded.datasetDigest ?? '') === (current.datasetDigest ?? '');
   const verdict = classifyExternReplay(mode, exactMatch, semanticCompat, hasValidatedFixture);
   if (verdict === 'replay_run_simulated') {

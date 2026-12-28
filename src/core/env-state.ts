@@ -309,7 +309,13 @@ export function classifyTypeDepSurface(entry: TypeDeclEntry, provider: AreaEnv):
 }
 
 export function classifyCallableDepSurface(entry: CallableEntry): DepSymbolSurface {
-  if (entry.kind === 'binds_fn') return 'dep_sym_stateful_callable';
+  if (entry.kind === 'binds_fn') {
+    if (entry.isExternFn !== true) return 'dep_sym_stateful_callable';
+    if (entry.isPub !== true) return 'dep_sym_private';
+    if (containsEntityType(entry.returnType)) return 'dep_sym_stateful_callable';
+    if (entry.params.some(p => containsEntityType(p.type))) return 'dep_sym_stateful_callable';
+    return 'dep_sym_pub_pure_callable';
+  }
   if (entry.kind === 'action' || entry.kind === 'effect' || entry.kind === 'query') return 'dep_sym_stateful_callable';
   if (!('isPub' in entry.decl) || entry.decl.isPub !== true) return 'dep_sym_private';
   if ((entry.kind === 'rule' || entry.kind === 'grid' || entry.kind === 'check') && entry.purity === 'state_reader') {

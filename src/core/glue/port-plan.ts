@@ -122,37 +122,72 @@ export interface PortPlan {
 }
 
 /** Active-transaction runtime scope counter for trapping live port calls (`G05` -> `E822`). */
-let activeTxDepth = 0;
+/** Shared `globalThis` key connecting Core tx scopes, SQL StoreDriver, and generated TS port guards. */
+export const CANON_ACTIVE_TX_SYMBOL = Symbol.for('canon.activeTxContext');
+
+export interface CanonActiveTxContext {
+  readonly isFallback?: boolean;
+  run<T>(fn: () => T): T;
+  enter(): void;
+  exit(): void;
+  isActive(): boolean;
+}
+
+function getSharedActiveTxContext(): CanonActiveTxContext {
+  const g = globalThis as Record<symbol, CanonActiveTxContext | undefined>;
+  const existing = g[CANON_ACTIVE_TX_SYMBOL];
+  if (existing !== undefined) return existing;
+  let fallbackDepth = 0;
+  const ctx: CanonActiveTxContext = {
+    isFallback: true,
+    run<T>(fn: () => T): T {
+      fallbackDepth += 1;
+      try {
+        const res = fn();
+        if (res instanceof Promise) {
+          return res.finally(() => {
+            if (fallbackDepth > 0) fallbackDepth -= 1;
+          }) as T;
+        }
+        if (fallbackDepth > 0) fallbackDepth -= 1;
+        return res;
+      } catch (err) {
+        if (fallbackDepth > 0) fallbackDepth -= 1;
+        throw err;
+      }
+    },
+    enter(): void {
+      fallbackDepth += 1;
+    },
+    exit(): void {
+      if (fallbackDepth > 0) fallbackDepth -= 1;
+    },
+    isActive(): boolean {
+      return fallbackDepth > 0;
+    },
+  };
+  g[CANON_ACTIVE_TX_SYMBOL] = ctx;
+  return ctx;
+}
 
 /** Marks entry into an instrumented transaction boundary (`G05`). */
 export function enterActiveTxScope(): void {
-  activeTxDepth += 1;
+  getSharedActiveTxContext().enter();
 }
 
 /** Marks exit from an instrumented transaction boundary (`G05`). */
 export function exitActiveTxScope(): void {
-  if (activeTxDepth > 0) activeTxDepth -= 1;
+  getSharedActiveTxContext().exit();
 }
 
 /** Returns `true` when any modeled transaction boundary is currently open. */
 export function isActiveTxScope(): boolean {
-  return activeTxDepth > 0;
+  return getSharedActiveTxContext().isActive();
 }
 
-/** Runs sync or async `fn` inside an active-transaction scope, holding depth open until Promises settle (`G05`). */
+/** Runs sync or async `fn` inside the shared active-transaction scope (`G05`). */
 export function withActiveTxScope<T>(fn: () => T): T {
-  enterActiveTxScope();
-  try {
-    const res = fn();
-    if (res instanceof Promise) {
-      return res.finally(() => exitActiveTxScope()) as T;
-    }
-    exitActiveTxScope();
-    return res;
-  } catch (err) {
-    exitActiveTxScope();
-    throw err;
-  }
+  return getSharedActiveTxContext().run(fn);
 }
 
 /** Traps and aborts (`E822`) any port call attempted while a transaction boundary is active. */

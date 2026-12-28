@@ -24,10 +24,12 @@ import {
 } from '../../src/targets/ts/sql-store-schema.ts';
 import { executeSqlDecisionTurnLoop } from '../../src/targets/ts/sql-store-driver.ts';
 
+const ROUND_FIELDS = Array.from({ length: 20 }, (_, i) => `f${i}`);
+
 const TEST_PLAN: SqlStorePlan = {
   areaName: 'pilot',
   schemaDigest: 'v1:pilot',
-  stateFields: ['counter'],
+  stateFields: ['counter', ...ROUND_FIELDS],
   entities: [],
   entitiesByName: new Map(),
 };
@@ -36,9 +38,11 @@ function makeSeededDb(): { db: DatabaseSync; adapter: SqlAdapter } {
   const db = new DatabaseSync(':memory:');
   const adapter = createSqliteAdapter(db);
   initializeSqlSchema(adapter, TEST_PLAN);
-  adapter
-    .prepare('INSERT INTO __canon_state (area, field_name, value_json, row_version) VALUES (?, ?, ?, 1)')
-    .run('pilot', 'counter', canonicalJson({ t: 'int', v: '1' }));
+  const insert = adapter.prepare('INSERT INTO __canon_state (area, field_name, value_json, row_version) VALUES (?, ?, ?, 1)');
+  insert.run('pilot', 'counter', canonicalJson({ t: 'int', v: '1' }));
+  for (const field of ROUND_FIELDS) {
+    insert.run('pilot', field, canonicalJson({ t: 'int', v: '0' }));
+  }
   return { db, adapter };
 }
 
@@ -85,48 +89,49 @@ export function liveClassifyTurnStep(
 ): string {
   const { db, adapter } = makeSeededDb();
   try {
-    const startRound = Number(rounds);
+    const targetRounds = Number(rounds);
     const maxR = Number(maxRounds);
     let stepCalls = 0;
+    const counterBefore = adapter
+      .prepare('SELECT value_json FROM __canon_state WHERE area = ? AND field_name = ?')
+      .get('pilot', 'counter')?.value_json;
+    const seedForNonProgress =
+      isNeedReads && requestValid && !hasNewTicket && targetRounds === 0
+        ? [
+            {
+              ticketId: 't:seed',
+              ticket: { kind: 'ticket_state_field' as const, area: 'pilot', field: 'counter' },
+              loadState: 'slice_loaded_rows' as const,
+              stateValue: { t: 'int' as const, v: '1' },
+              stateVersion: 1,
+              rows: [],
+            },
+          ]
+        : [];
     const res = executeSqlDecisionTurnLoop(
       adapter,
       TEST_PLAN,
-      {
-        operation: 'act',
-        args: [],
-        operationId: 'op_live',
-        isMutating,
-        seedSlices:
-          isNeedReads && !hasNewTicket
-            ? [
-                {
-                  ticketId: 't:seed',
-                  ticket: { kind: 'ticket_state_field', area: 'pilot', field: 'counter' },
-                  loadState: 'slice_loaded_rows',
-                  stateValue: { t: 'int', v: '1' },
-                  stateVersion: 1,
-                  rows: [],
-                },
-              ]
-            : [],
-      },
+      { operation: 'act', args: [], operationId: 'op_live', isMutating, seedSlices: seedForNonProgress },
       (env): TurnResult => {
         stepCalls += 1;
+        // Drive distinct real SQL state reads for each round up to `targetRounds` (e.g., real 15 / 16 boundary).
+        if (stepCalls <= targetRounds && targetRounds <= maxR) {
+          return { kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'pilot', field: `f${stepCalls - 1}` }] };
+        }
         if (isProtocolFailure) {
           return { kind: 'protocol_failure', code: 'E828', message: 'simulated protocol failure' };
         }
-        // Fast-forward cleanly to the exact target round count using real SQL state reads when needed.
-        if (isNeedReads && stepCalls === 1 && !requestValid) {
-          return { kind: 'need_reads', tickets: [] };
-        }
-        if (isNeedReads && stepCalls === 1 && !hasNewTicket) {
-          return { kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'pilot', field: 'counter' }] };
+        if (isNeedReads && stepCalls === targetRounds + 1) {
+          if (!requestValid) return { kind: 'need_reads', tickets: [] };
+          if (!hasNewTicket) {
+            const alreadyField = targetRounds > 0 ? 'f0' : 'counter';
+            return { kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'pilot', field: alreadyField }] };
+          }
+          const nextField = `f${targetRounds}`;
+          return { kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'pilot', field: nextField }] };
         }
         if (isNeedReads) {
-          if (env.loadedSlices.length === 0) {
-            return { kind: 'need_reads', tickets: [{ kind: 'ticket_state_field', area: 'pilot', field: 'counter' }] };
-          }
-          // After reaching the requested round boundary, complete cleanly so we observe whether fetch was allowed or aborted.
+          // Final invocation after the allowed fetch at `targetRounds < maxR` commits cleanly.
           return {
             kind: 'done',
             outcome: { status: 'ok', value: { t: 'unit' } },
@@ -147,19 +152,43 @@ export function liveClassifyTurnStep(
           },
         };
       },
-      { maxFfiRounds: isNeedReads && startRound < maxR ? 2 : isNeedReads ? 0 : Math.max(1, maxR) },
+      { maxFfiRounds: maxR },
     );
 
+    const counterAfter = adapter
+      .prepare('SELECT value_json FROM __canon_state WHERE area = ? AND field_name = ?')
+      .get('pilot', 'counter')?.value_json;
+
     if (res.status === 'aborted') {
+      // Zero writes allowed on any abort (including E828 round-limit overrun).
+      if (counterAfter !== counterBefore) {
+        throw new Error(`Abort leaked write to counter: before=${String(counterBefore)} after=${String(counterAfter)}`);
+      }
       if (res.code === 'PROTOCOL_FAILURE') return 'turn_abort_protocol_failure';
       if (res.code === 'E828') {
-        if (res.message.includes('max_ffi_rounds')) return 'turn_abort_round_limit_e828';
+        if (res.message.includes('max_ffi_rounds')) {
+          if (res.rounds !== targetRounds) {
+            throw new Error(`Expected E828 overrun at exact round ${targetRounds}, got ${res.rounds}`);
+          }
+          return 'turn_abort_round_limit_e828';
+        }
         return 'turn_abort_nonprogress_e828';
       }
       return 'turn_abort_protocol_failure';
     }
-    if (res.status === 'refused' || res.status === 'disabled') return 'turn_rollback_refusal';
-    if (isNeedReads && res.rounds >= 1) return 'turn_fetch_next_round';
+    if (res.status === 'refused' || res.status === 'disabled') {
+      if (counterAfter !== counterBefore) throw new Error('Refusal leaked write to counter.');
+      return 'turn_rollback_refusal';
+    }
+    if (isNeedReads) {
+      if (res.rounds !== targetRounds + 1) {
+        throw new Error(`Expected ${targetRounds + 1} real fetch rounds, got ${res.rounds}`);
+      }
+      return 'turn_fetch_next_round';
+    }
+    if (res.rounds !== targetRounds) {
+      throw new Error(`Expected final invocation after ${targetRounds} real fetch rounds, got ${res.rounds}`);
+    }
     return isMutating ? 'turn_commit_and_return' : 'turn_return_readonly';
   } finally {
     db.close();

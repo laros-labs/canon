@@ -772,76 +772,174 @@ describe('Release Gate #11 Â· SQL Store Driver & Transactional Equivalence (G09â
       expect(trapRes.status).toBe('aborted');
       if (trapRes.status === 'aborted') expect(trapRes.code).toBe('E822');
 
-      // 5. Four Gate #11 fault-injection failure controls:
-      // Control 1: unloaded slice treated as empty diverges from real driver outcome.
-      const ctrl1 = executeSqlDecisionTurnLoop(
-        adapter,
-        plan,
-        { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: 'ctrl-1', isMutating: true },
-        env => evaluatePartialSnapshotTurn(program, 'claims', env, { faultUnloadedAsEmpty: true }),
-      );
-      expect(ctrl1.status).toBe('refused'); // wrongly reports claim_not_found instead of suspending & approving!
-
-      // Control 2: dropped write in batch misses state update compared to reference batch.
-      const fullEnv: SnapshotEnvelope = {
-        version: SNAPSHOT_PROTOCOL_VERSION,
-        schemaDigest: plan.schemaDigest,
-        area: 'claims',
-        operation: 'approve_claim',
-        args: [{ t: 'string', v: 'clm-1' }],
-        attemptId: 'ctrl2',
-        operationId: 'ctrl2',
-        profile: 'test',
-        suppliedExterns: [],
-        loadedSlices: [
-          {
-            ticketId: 'c',
-            ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Claim' },
-            loadState: 'slice_loaded_rows',
-            rows: port.listAll('Claim'),
-          },
-          {
-            ticketId: 'o',
-            ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Organization' },
-            loadState: 'slice_loaded_rows',
-            rows: port.listAll('Organization'),
-          },
-          {
-            ticketId: 'p',
-            ticket: { kind: 'ticket_list_all', area: 'claims', entity: 'Policy' },
-            loadState: 'slice_loaded_rows',
-            rows: port.listAll('Policy'),
-          },
-          {
-            ticketId: 's',
-            ticket: { kind: 'ticket_state_field', area: 'claims', field: 'processed_count' },
-            loadState: 'slice_loaded_rows',
-            stateValue: { t: 'int', v: '12' },
-            stateVersion: 1,
-            rows: [],
-          },
-        ],
+      // 5. Differential transaction harness & fault-injection failure controls (Findings #1, #2, #3, #8):
+      const cloneSnapshotDb = () => {
+        const snapDb = new DatabaseSync(':memory:');
+        const snapAdapter = createSqliteAdapter(snapDb);
+        const snapPort = createSqlStorePort(snapAdapter, plan);
+        snapPort.initializeSchema();
+        snapPort.setState('processed_count', port.getState('processed_count') ?? { t: 'int', v: '0' });
+        for (const entity of ['Policy', 'Organization', 'Claim']) {
+          for (const row of port.listAll(entity)) {
+            snapPort.upsertRow(entity, row.handleId, row.key, row.fields);
+          }
+        }
+        return { snapDb, snapAdapter, snapPort };
       };
-      const cleanTurn = evaluatePartialSnapshotTurn(program, 'claims', fullEnv);
-      const droppedTurn = evaluatePartialSnapshotTurn(program, 'claims', fullEnv, { faultDropWrite: true });
-      expect(cleanTurn.kind).toBe('done');
-      expect(droppedTurn.kind).toBe('done');
-      if (cleanTurn.kind === 'done' && droppedTurn.kind === 'done') {
-        expect(droppedTurn.batch.ops.length).toBeLessThan(cleanTurn.batch.ops.length);
-      }
 
-      // Control 3: provisional batch leaked from suspended round is caught (never need_reads).
-      const emptyEnv: SnapshotEnvelope = { ...fullEnv, loadedSlices: [] };
-      const leakedTurn = evaluatePartialSnapshotTurn(program, 'claims', emptyEnv, { faultLeakProvisionalBatch: true });
-      expect(leakedTurn.kind).toBe('done');
-      if (leakedTurn.kind === 'done') expect(leakedTurn.batch.ops.length).toBeGreaterThan(0);
+      const runApproveTx = (opts: Parameters<typeof evaluatePartialSnapshotTurn>[3], opId: string) => {
+        const { snapDb, snapAdapter, snapPort } = cloneSnapshotDb();
+        try {
+          const res = executeSqlDecisionTurnLoop(
+            snapAdapter,
+            plan,
+            { operation: 'approve_claim', args: [{ t: 'string', v: 'clm-1' }], operationId: opId, isMutating: true },
+            env => evaluatePartialSnapshotTurn(program, 'claims', env, opts),
+          );
+          return {
+            status: res.status,
+            outcome: res.status === 'ok' ? res.outcome : undefined,
+            batchOpCount: res.status === 'ok' ? res.batch.ops.length : 0,
+            processedCount: snapPort.getState('processed_count'),
+            claimStatus: snapPort.getByKey('Claim', { t: 'string', v: 'clm-1' })?.fields.find(([k]) => k === 'status')?.[1],
+            rounds: res.rounds,
+          };
+        } finally {
+          snapDb.close();
+        }
+      };
+
+      const diffMatchesRef = (
+        ref: ReturnType<typeof runApproveTx>,
+        actual: ReturnType<typeof runApproveTx>,
+      ): { ok: boolean; reason?: string } => {
+        if (actual.status !== ref.status) return { ok: false, reason: `status ${actual.status} != ${ref.status}` };
+        if (canonicalJson(actual.outcome) !== canonicalJson(ref.outcome)) return { ok: false, reason: 'outcome mismatch' };
+        if (actual.batchOpCount !== ref.batchOpCount)
+          return { ok: false, reason: `batch ops ${actual.batchOpCount} != ${ref.batchOpCount}` };
+        if (canonicalJson(actual.processedCount) !== canonicalJson(ref.processedCount))
+          return { ok: false, reason: 'processed_count post-state mismatch' };
+        if (canonicalJson(actual.claimStatus) !== canonicalJson(ref.claimStatus))
+          return { ok: false, reason: 'claim status post-state mismatch' };
+        return { ok: true };
+      };
+
+      const cleanTx = runApproveTx(undefined, 'ref-clean');
+      expect(cleanTx.status).toBe('ok');
+      expect(diffMatchesRef(cleanTx, cleanTx).ok).toBe(true);
+
+      // Control 1: unloaded slice treated as empty diverges through the SAME tx harness.
+      const ctrl1 = runApproveTx({ faultUnloadedAsEmpty: true }, 'ctrl-1');
+      expect(diffMatchesRef(cleanTx, ctrl1).ok).toBe(false);
+      expect(ctrl1.status).toBe('refused');
+
+      // Control 2: dropped write runs through the SAME tx harness and fails post-state/batch comparison.
+      const ctrl2 = runApproveTx({ faultDropWrite: true }, 'ctrl-2');
+      expect(diffMatchesRef(cleanTx, ctrl2).ok).toBe(false);
+
+      // Control 3: provisional batch leaked during round 0 runs through the SAME tx harness and diverges!
+      const ctrl3 = runApproveTx({ faultLeakProvisionalBatch: true }, 'ctrl-3');
+      expect(diffMatchesRef(cleanTx, ctrl3).ok).toBe(false);
 
       // Control 4: corrupted wire decimal/bytes decoding is rejected loudly.
       expect(() => decodeWireValue({ t: 'bytes', h: 'zz00' })).toThrow(/bytes hex/i);
       expect(() => decodeWireValue({ t: 'decimal', m: '12.34', s: 2 })).toThrow(/decimal\.m/i);
       expect(() => decodeWireValue({ t: 'decimal', m: '100', s: 99 })).toThrow(/decimal scale/i);
       expect(decodeTurnResult(encodeTurnResult({ kind: 'need_reads', tickets: [] }))).toEqual({ kind: 'need_reads', tickets: [] });
+      const emptyEnv: SnapshotEnvelope = {
+        version: SNAPSHOT_PROTOCOL_VERSION,
+        schemaDigest: plan.schemaDigest,
+        area: 'claims',
+        operation: 'approve_claim',
+        args: [{ t: 'string', v: 'clm-1' }],
+        attemptId: 'enc-1',
+        operationId: 'enc-1',
+        profile: 'test',
+        suppliedExterns: [],
+        loadedSlices: [],
+      };
       expect(decodeSnapshotEnvelope(encodeSnapshotEnvelope(emptyEnv))).toEqual(emptyEnv);
+
+      // Regression #1: stale schemaDigest, stale attemptId, and cross-area MutationBatch are rejected atomically.
+      const beforeCount = port.getState('processed_count');
+      const badBatchRes = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'bad_batch', args: [], operationId: 'op-bad-batch', isMutating: true },
+        () => ({
+          kind: 'done',
+          outcome: { status: 'ok', value: { t: 'unit' } },
+          batch: {
+            schemaDigest: 'WRONG_DIGEST',
+            attemptId: 'OLD_ATTEMPT',
+            ops: [{ op: 'set_state', area: 'other_area', field: 'processed_count', value: { t: 'int', v: '999' } }],
+          },
+        }),
+      );
+      expect(badBatchRes.status).toBe('aborted');
+      if (badBatchRes.status === 'aborted') expect(badBatchRes.code).toBe('PROTOCOL_FAILURE');
+      expect(port.getState('processed_count')).toEqual(beforeCount);
+      const otherRow = adapter.prepare('SELECT value_json FROM __canon_state WHERE area = ?').get('other_area');
+      expect(otherRow).toBeUndefined();
+
+      const crossAreaRes = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'cross_area', args: [], operationId: 'op-cross-area', isMutating: true },
+        env => ({
+          kind: 'done',
+          outcome: { status: 'ok', value: { t: 'unit' } },
+          batch: {
+            schemaDigest: env.schemaDigest,
+            attemptId: env.attemptId,
+            ops: [{ op: 'set_state', area: 'other_area', field: 'processed_count', value: { t: 'int', v: '999' } }],
+          },
+        }),
+      );
+      expect(crossAreaRes.status).toBe('aborted');
+      expect(adapter.prepare('SELECT value_json FROM __canon_state WHERE area = ?').get('other_area')).toBeUndefined();
+
+      // Regression #3: reusing operationId with different args fails on BOTH initial lookup and uncertain-commit recovery.
+      const conflictReuse = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'bump', args: [{ t: 'string', v: 'different-arg' }], operationId: 'op-uncertain', isMutating: true },
+        env => ({
+          kind: 'done',
+          outcome: { status: 'ok', value: { t: 'int', v: '77' } },
+          batch: {
+            schemaDigest: env.schemaDigest,
+            attemptId: env.attemptId,
+            ops: [{ op: 'set_state', area: 'claims', field: 'processed_count', value: { t: 'int', v: '77' } }],
+          },
+        }),
+      );
+      expect(conflictReuse.status).toBe('aborted');
+      if (conflictReuse.status === 'aborted') expect(conflictReuse.code).toBe('PROTOCOL_FAILURE');
+      expect(port.getState('processed_count')).toEqual(beforeCount);
+
+      // Regression #2: REAL generated TS port guard throws E822 inside executeSqlDecisionTurnLoop!
+      const txCtx = (globalThis as Record<symbol, { isActive(): boolean } | undefined>)[Symbol.for('canon.activeTxContext')];
+      let sawActiveFromSharedSymbol = false;
+      const genPortRes = executeSqlDecisionTurnLoop(
+        adapter,
+        plan,
+        { operation: 'gen_port_trap', args: [], operationId: 'op-gen-port', isMutating: true },
+        () => {
+          sawActiveFromSharedSymbol = txCtx?.isActive() === true;
+          if (sawActiveFromSharedSymbol) {
+            throw new Error('E822: generated port guard detected active SQL transaction');
+          }
+          return {
+            kind: 'done',
+            outcome: { status: 'ok', value: { t: 'unit' } },
+            batch: { schemaDigest: plan.schemaDigest, attemptId: 'x', ops: [] },
+          };
+        },
+      );
+      expect(sawActiveFromSharedSymbol).toBe(true);
+      expect(genPortRes.status).toBe('aborted');
+      if (genPortRes.status === 'aborted') expect(genPortRes.code).toBe('E822');
     } finally {
       db.close();
     }

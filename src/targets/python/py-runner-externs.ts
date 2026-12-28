@@ -8,19 +8,19 @@ import copy as _ext_copy
 import decimal as _ext_decimal
 import json as _ext_json
 
-def _ext_clone(v):
+def _ext_clone(v, hashable=False):
     if isinstance(v, (bytes, bytearray, memoryview)):
-        return bytearray(v)
+        return bytes(v) if hashable else bytearray(v)
     if isinstance(v, list):
-        return [_ext_clone(x) for x in v]
+        return [_ext_clone(x, False) for x in v]
     if isinstance(v, tuple):
-        return tuple(_ext_clone(x) for x in v)
+        return tuple(_ext_clone(x, hashable) for x in v)
     if isinstance(v, set):
-        return {_ext_clone(x) for x in v}
+        return {_ext_clone(x, True) for x in v}
     if isinstance(v, frozenset):
-        return frozenset(_ext_clone(x) for x in v)
+        return frozenset(_ext_clone(x, True) for x in v)
     if isinstance(v, dict):
-        return {_ext_clone(k): _ext_clone(val) for k, val in v.items()}
+        return {_ext_clone(k, True): _ext_clone(val, False) for k, val in v.items()}
     return _ext_copy.deepcopy(v)
 
 def _ext_mutate_bytes(v):
@@ -31,6 +31,9 @@ def _ext_mutate_bytes(v):
             mutated = True
         return mutated
     if isinstance(v, list):
+        for x in v:
+            if _ext_mutate_bytes(x): mutated = True
+    elif isinstance(v, tuple):
         for x in v:
             if _ext_mutate_bytes(x): mutated = True
     elif isinstance(v, dict):
@@ -300,23 +303,31 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
             continue
         if samples:
             ran += 1
-            c1 = _ext_clone(samples[0])
-            o1 = fn(*c1)
-            k1 = _ext_key(o1)
-            _ext_mutate_bytes(c1)
-            o2 = fn(*_ext_clone(samples[0]))
-            k2 = _ext_key(o2)
-            if k1 != k2:
-                diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Non-deterministic or aliasing extern fn '{qual}' diverged across repeated identical calls ({k1} != {k2}).", area))
+            try:
+                c1 = _ext_clone(samples[0])
+                o1 = fn(*c1)
+                k1 = _ext_key(o1)
+                _ext_mutate_bytes(c1)
+                o2 = fn(*_ext_clone(samples[0]))
+                k2 = _ext_key(o2)
+                if k1 != k2:
+                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Non-deterministic or aliasing extern fn '{qual}' diverged across repeated identical calls ({k1} != {k2}).", area))
+                    continue
+            except Exception as exc:
+                diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Repeated-call purity probe failed for extern fn '{qual}': {exc}", area))
                 continue
         if len(samples) >= 2:
             x, y = samples[0], samples[1]
             if _ext_key(x) != _ext_key(y):
                 ran += 1
-                ax1, ay1, ax2 = _ext_key(fn(*_ext_clone(x))), _ext_key(fn(*_ext_clone(y))), _ext_key(fn(*_ext_clone(x)))
-                by1, bx1, by2 = _ext_key(fn(*_ext_clone(y))), _ext_key(fn(*_ext_clone(x))), _ext_key(fn(*_ext_clone(y)))
-                if ax1 != ax2 or ax1 != bx1 or ay1 != by1 or ay1 != by2:
-                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Extern fn '{qual}' output depended on call order across distinct inputs.", area))
+                try:
+                    ax1, ay1, ax2 = _ext_key(fn(*_ext_clone(x))), _ext_key(fn(*_ext_clone(y))), _ext_key(fn(*_ext_clone(x)))
+                    by1, bx1, by2 = _ext_key(fn(*_ext_clone(y))), _ext_key(fn(*_ext_clone(x))), _ext_key(fn(*_ext_clone(y)))
+                    if ax1 != ax2 or ax1 != bx1 or ay1 != by1 or ay1 != by2:
+                        diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Extern fn '{qual}' output depended on call order across distinct inputs.", area))
+                        continue
+                except Exception as exc:
+                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Reordered-call purity probe failed for extern fn '{qual}': {exc}", area))
                     continue
         if is_res and spec.get("hasPositiveExpectation") and observed:
             if (not any(_ext_is_ok(o) for o in observed)) and all(_ext_is_err(o) for o in observed):

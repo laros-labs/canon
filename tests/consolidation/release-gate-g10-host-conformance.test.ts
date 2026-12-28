@@ -665,6 +665,63 @@ pub rule use_pos(x: Int(range: 0..10)) -> Int
       const reparsed = parseCoverageWitnessJson(JSON.stringify(preserved), 'shrunk.json');
       expect(reparsed.version).toBe(1);
       expect(reparsed.externProvenance).toEqual(recordedProv);
+
+      // Control 6 (Finding #4): simulated: true MUST be rejected by exact_live, cross_target, and evaluateCrossTargetConformance.
+      const simExact = evaluateExternReplay({
+        mode: 'replay_exact_live',
+        recorded: recordedProv,
+        current: recordedProv,
+        hasValidatedFixture: true,
+      });
+      expect(simExact.verdict).toBe('replay_reject_profile_mismatch');
+      expect(simExact.simulated).toBe(true);
+
+      const simCross = evaluateCrossTargetConformance({
+        tsProfile: { ...baseProv, target: 'typescript', simulated: true },
+        pyProfile: { ...baseProv, target: 'python', simulated: true },
+        inputs: [[1n]],
+        tsOutputs: [2n],
+        pyOutputs: [2n],
+      });
+      expect(simCross.ok).toBe(false);
+      expect(simCross.simulated).toBe(true);
+      expect(simCross.verdict).toBe('profile_mismatch');
+
+      // Control 7 (Finding #5): missing / incomplete observations MUST NOT pass cross-target conformance.
+      const incomplete = evaluateCrossTargetConformance({
+        tsProfile: { ...baseProv, target: 'typescript' },
+        pyProfile: { ...baseProv, target: 'python' },
+        inputs: [[1n]],
+        tsOutputs: [],
+        pyOutputs: [],
+      });
+      expect(incomplete.ok).toBe(false);
+      expect(incomplete.verdict).toBe('incomplete_observation');
+
+      // Control 8 (Finding #7): Python purity probe _ext_clone handles bytes dict keys & set elements without crashing.
+      const pyBin = process.env.CANON_PYTHON ?? 'python3';
+      const { PY_RUNNER_EXTERNS_SCRIPT } = await import('../../src/targets/python/py-runner-externs.ts');
+      const pyProbe = spawnSync(
+        pyBin,
+        [
+          '-c',
+          `${PY_RUNNER_EXTERNS_SCRIPT}
+d = {b"k1": bytearray(b"abc")}
+s = {b"s1", b"s2"}
+c_d = _ext_clone(d)
+c_s = _ext_clone(s)
+assert b"k1" in c_d
+assert b"s1" in c_s
+assert _ext_mutate_bytes(c_d) is True
+assert d[b"k1"] == bytearray(b"abc")
+print("OK")
+`,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(pyProbe.stderr).toBe('');
+      expect(pyProbe.status).toBe(0);
+      expect(pyProbe.stdout.trim()).toBe('OK');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

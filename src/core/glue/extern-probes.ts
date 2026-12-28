@@ -32,8 +32,8 @@ export interface CrossTargetDivergence {
 
 export interface CrossTargetConformanceResult {
   readonly ok: boolean;
-  readonly simulated: false;
-  readonly verdict: 'conformance_ok' | 'profile_mismatch' | 'output_divergence';
+  readonly simulated: boolean;
+  readonly verdict: 'conformance_ok' | 'profile_mismatch' | 'output_divergence' | 'incomplete_observation';
   readonly reason?: string;
   readonly firstDivergence?: CrossTargetDivergence;
   readonly tsProfile: ExternProvenance;
@@ -224,19 +224,39 @@ export function evaluateCrossTargetConformance(params: {
   readonly pyOutputs: readonly unknown[];
 }): CrossTargetConformanceResult {
   const { tsProfile, pyProfile, inputs, tsOutputs, pyOutputs } = params;
+  const anySimulated = tsProfile.simulated === true || pyProfile.simulated === true;
+  if (anySimulated) {
+    return {
+      ok: false,
+      simulated: true,
+      verdict: 'profile_mismatch',
+      reason: 'Simulated provenance cannot satisfy live cross-target conformance.',
+      tsProfile,
+      pyProfile,
+    };
+  }
   const replay = evaluateExternReplay({ mode: 'replay_cross_target', recorded: tsProfile, current: pyProfile, hasValidatedFixture: false });
   if (replay.verdict !== 'replay_run_live') {
     return {
       ok: false,
-      simulated: false,
+      simulated: replay.simulated,
       verdict: 'profile_mismatch',
       ...(replay.reason !== undefined ? { reason: replay.reason } : {}),
       tsProfile,
       pyProfile,
     };
   }
-  const len = Math.min(inputs.length, tsOutputs.length, pyOutputs.length);
-  for (let i = 0; i < len; i++) {
+  if (tsOutputs.length !== inputs.length || pyOutputs.length !== inputs.length) {
+    return {
+      ok: false,
+      simulated: false,
+      verdict: 'incomplete_observation',
+      reason: `Incomplete cross-target observations: expected ${inputs.length} output(s) per target, got TS=${tsOutputs.length} and Python=${pyOutputs.length}.`,
+      tsProfile,
+      pyProfile,
+    };
+  }
+  for (let i = 0; i < inputs.length; i++) {
     const tk = canonicalProbeKey(tsOutputs[i]);
     const pk = canonicalProbeKey(pyOutputs[i]);
     if (tk !== pk) {
@@ -250,16 +270,6 @@ export function evaluateCrossTargetConformance(params: {
         pyProfile,
       };
     }
-  }
-  if (tsOutputs.length !== pyOutputs.length) {
-    return {
-      ok: false,
-      simulated: false,
-      verdict: 'output_divergence',
-      reason: `Cross-target output length mismatch: TS=${tsOutputs.length} vs Python=${pyOutputs.length}.`,
-      tsProfile,
-      pyProfile,
-    };
   }
   return { ok: true, simulated: false, verdict: 'conformance_ok', tsProfile, pyProfile };
 }

@@ -1,17 +1,19 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   checkProgram,
   diffPrograms,
   makeDiagnostic,
   makeSpan,
   parse,
+  parseCoverageWitnessJson,
   resolveWorkspaceTargets,
   type CanonDiffReport,
   type CheckedFileInput,
   type CheckOptions,
   type Decl,
   type Diagnostic,
+  type DiffWitnessInput,
   type SourceFileInput,
 } from '../core/index.ts';
 import {
@@ -79,6 +81,19 @@ export function formatHumanDiff(report: CanonDiffReport): string {
       }
     }
   }
+  if (report.provider_profile_changes !== undefined && report.provider_profile_changes.length > 0) {
+    for (const p of report.provider_profile_changes) {
+      lines.push(
+        `  provider profile ${p.change} ${p.key} (${p.changed_fields.join(', ')}; exact_replay=${p.exact_replay_compatible ? 'ok' : 'incompatible'})`,
+      );
+    }
+  }
+  if (report.affected_witnesses !== undefined && report.affected_witnesses.length > 0) {
+    for (const w of report.affected_witnesses) {
+      const label = w.path ?? `${w.area}${w.law !== undefined ? `::${w.law}` : ''}`;
+      lines.push(`  affected witness ${label}: ${w.reason}`);
+    }
+  }
   if (report.code_surface !== undefined) {
     const cs = report.code_surface;
     if (cs.newExports.length > 0) lines.push(`  new exports: ${cs.newExports.join(', ')}`);
@@ -93,6 +108,36 @@ function matchesDeclName(d: Decl, kind: string, name: string): boolean {
   if (d.kind === 'StateDecl') return kind === 'state' && name === 'state';
   if (d.kind === 'ExampleDecl') return kind === 'example' && d.name.value === name;
   return d.kind.slice(0, -4).toLowerCase() === kind && d.name.name === name;
+}
+
+function loadDiffWitnesses(workspaceRoot: string, genDir: string): readonly DiffWitnessInput[] {
+  const dir = resolve(workspaceRoot, genDir, 'witnesses');
+  if (!existsSync(dir)) return [];
+  const out: DiffWitnessInput[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir)
+      .filter(f => f.endsWith('.witness.json'))
+      .sort();
+  } catch {
+    return [];
+  }
+  for (const name of entries) {
+    const full = join(dir, name);
+    try {
+      const w = parseCoverageWitnessJson(readFileSync(full, 'utf8'), full);
+      out.push({
+        area: w.area,
+        path: `${genDir}/witnesses/${name}`,
+        law: w.law,
+        obligationId: w.obligationId,
+        ...(w.externProvenance !== undefined ? { externProvenance: w.externProvenance } : {}),
+      });
+    } catch {
+      // Ignore malformed witness files during diff discovery.
+    }
+  }
+  return out;
 }
 
 /** Runs `canon diff` comparing HEAD specs and code surface against `<base_ref>`. */
@@ -147,8 +192,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     console.error(`canon diff: ${depRes.error}`);
     return 2;
   }
-  const depSourceFiles: SourceFileInput[] =
-    depRes?.ok === true ? depRes.files.map(f => ({ path: f.file, content: f.content })) : [];
+  const depSourceFiles: SourceFileInput[] = depRes?.ok === true ? depRes.files.map(f => ({ path: f.file, content: f.content })) : [];
   const originByFile = depRes?.ok === true && depRes.originByFile.size > 0 ? depRes.originByFile : undefined;
 
   const baseCheckOpts: CheckOptions = {
@@ -163,7 +207,8 @@ export async function runDiff(args: readonly string[]): Promise<number> {
   };
   const baseChecked = checkInMemorySpecs([...baseSpecs, ...depSourceFiles], baseCheckOpts);
   const headChecked = checkInMemorySpecs([...headFiles, ...depSourceFiles], headCheckOpts);
-  const report = diffPrograms(baseChecked.program, headChecked.program, ref);
+  const witnesses = loadDiffWitnesses(workspaceRoot, cfgRes.config.project.gen_dir);
+  const report = diffPrograms(baseChecked.program, headChecked.program, ref, witnesses.length > 0 ? { witnesses } : undefined);
 
   const baselineErrors: Diagnostic[] = [];
   const baseDiagSet = new Set<Diagnostic>();

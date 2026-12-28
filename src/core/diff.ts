@@ -1,32 +1,171 @@
 import type { CodecOptions, ManifestCodecConfig } from './config-codec.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { ProgramEnv } from './env.ts';
+import { evaluateExternReplay, type ExternProvenance } from './glue/extern-plan.ts';
 import { diffAreaGlueHeaders, formatCanonicalGlueRole } from './glue/ownership-index.ts';
 import { compareCodePoints } from './tokens.ts';
 import { computeGridFlips } from './diff/grid-flips.ts';
 import { collectCitedDecisions, indexAreaDecls, normalizeAreaHeader } from './diff/normalize.ts';
 import type {
+  AffectedWitnessDiff,
   CanonDiffReport,
   ChangedSymbolDiff,
   CitedDecisionRecord,
+  DiffWitnessInput,
   GridCellFlip,
   IndexedDecl,
+  ProviderProfileDiff,
   WildcardAbsorption,
 } from './diff/types.ts';
 import { checkAreaWildcardAbsorptions, computeAddedEnumVariants } from './diff/wildcards.ts';
 
 export {
   collectCitedDecisions,
+  type AffectedWitnessDiff,
   type CanonDiffReport,
   type ChangedSymbolDiff,
   type CitedDecisionRecord,
+  type DiffWitnessInput,
   type GridCellFlip,
+  type ProviderProfileDiff,
   type WildcardAbsorption,
 };
 
 export interface DiffProgramOptions {
   readonly baseCodec?: CodecOptions | ManifestCodecConfig;
   readonly headCodec?: CodecOptions | ManifestCodecConfig;
+  readonly baseExternProfiles?: Readonly<Record<string, ExternProvenance>>;
+  readonly headExternProfiles?: Readonly<Record<string, ExternProvenance>>;
+  readonly witnesses?: readonly DiffWitnessInput[];
+}
+
+const PROVENANCE_FIELDS: readonly (keyof ExternProvenance)[] = [
+  'contractRevision',
+  'semanticProfile',
+  'target',
+  'providerIdentity',
+  'providerVersion',
+  'datasetRevision',
+  'datasetDigest',
+  'locale',
+  'precision',
+  'rounding',
+  'simulated',
+];
+
+function computeProviderProfileChanges(
+  baseProfiles?: Readonly<Record<string, ExternProvenance>>,
+  headProfiles?: Readonly<Record<string, ExternProvenance>>,
+): readonly ProviderProfileDiff[] {
+  if (baseProfiles === undefined && headProfiles === undefined) return [];
+  const keys = [...new Set([...Object.keys(baseProfiles ?? {}), ...Object.keys(headProfiles ?? {})])].sort(compareCodePoints);
+  const out: ProviderProfileDiff[] = [];
+  for (const key of keys) {
+    const base = baseProfiles?.[key];
+    const head = headProfiles?.[key];
+    if (base === undefined && head !== undefined) {
+      out.push({
+        key,
+        change: 'added',
+        changed_fields: PROVENANCE_FIELDS.filter(f => head[f] !== undefined),
+        head,
+        exact_replay_compatible: false,
+      });
+    } else if (base !== undefined && head === undefined) {
+      out.push({
+        key,
+        change: 'removed',
+        changed_fields: PROVENANCE_FIELDS.filter(f => base[f] !== undefined),
+        base,
+        exact_replay_compatible: false,
+      });
+    } else if (base !== undefined && head !== undefined) {
+      const changed = PROVENANCE_FIELDS.filter(f => base[f] !== head[f]);
+      if (changed.length > 0) {
+        const replay = evaluateExternReplay({ mode: 'replay_exact_live', recorded: base, current: head, hasValidatedFixture: false });
+        out.push({
+          key,
+          change: 'modified',
+          changed_fields: changed,
+          base,
+          head,
+          exact_replay_compatible: replay.verdict === 'replay_run_live',
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function collectAffectedWitnesses(
+  baseProgram: ProgramEnv,
+  headProgram: ProgramEnv,
+  changedSymbols: readonly ChangedSymbolDiff[],
+  headProfiles: Readonly<Record<string, ExternProvenance>> | undefined,
+  witnesses: readonly DiffWitnessInput[] | undefined,
+): readonly AffectedWitnessDiff[] {
+  if (witnesses === undefined || witnesses.length === 0) return [];
+  const changedGlueOrHostAreas = new Set<string>();
+  for (const sym of changedSymbols) {
+    if (sym.change === 'added') continue;
+    if (sym.kind === 'extern_fn' || sym.kind === 'port' || sym.kind === 'owns_glue') {
+      changedGlueOrHostAreas.add(sym.area);
+    }
+  }
+  const areaDependsOnChanged = (areaName: string): string | undefined => {
+    if (changedGlueOrHostAreas.has(areaName)) return areaName;
+    const seen = new Set<string>([areaName]);
+    const queue = [areaName];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const prog of [headProgram, baseProgram]) {
+        const a = prog.areas.get(cur);
+        if (a === undefined) continue;
+        for (const u of a.spec.uses) {
+          if (changedGlueOrHostAreas.has(u.area.name)) return u.area.name;
+          if (!seen.has(u.area.name)) {
+            seen.add(u.area.name);
+            queue.push(u.area.name);
+          }
+        }
+      }
+    }
+    return undefined;
+  };
+  const out: AffectedWitnessDiff[] = [];
+  for (const w of witnesses) {
+    const reasons: string[] = [];
+    const hitArea = areaDependsOnChanged(w.area);
+    if (hitArea !== undefined) {
+      reasons.push(`host contract or glue ownership changed in area "${hitArea}"`);
+    }
+    if (w.externProvenance !== undefined && headProfiles !== undefined) {
+      const direct = headProfiles[w.area];
+      const byProvider = Object.values(headProfiles).find(p => p.providerIdentity === w.externProvenance?.providerIdentity);
+      const current = direct ?? byProvider;
+      if (current !== undefined) {
+        const replay = evaluateExternReplay({
+          mode: 'replay_exact_live',
+          recorded: w.externProvenance,
+          current,
+          hasValidatedFixture: false,
+        });
+        if (replay.verdict !== 'replay_run_live') {
+          reasons.push(replay.reason ?? `exact_live_replay incompatible (${replay.verdict})`);
+        }
+      }
+    }
+    if (reasons.length > 0) {
+      out.push({
+        area: w.area,
+        ...(w.path !== undefined ? { path: w.path } : {}),
+        ...(w.law !== undefined ? { law: w.law } : {}),
+        ...(w.obligationId !== undefined ? { obligationId: w.obligationId } : {}),
+        reason: reasons.join('; '),
+      });
+    }
+  }
+  return out;
 }
 
 export function stableJson(v: unknown): string {
@@ -136,11 +275,22 @@ export function diffPrograms(
     }
   }
 
+  const providerProfileChanges = computeProviderProfileChanges(options?.baseExternProfiles, options?.headExternProfiles);
+  const affectedWitnesses = collectAffectedWitnesses(
+    baseProgram,
+    headProgram,
+    changedSymbols,
+    options?.headExternProfiles,
+    options?.witnesses,
+  );
+
   return {
     base_ref: baseRef,
     changed_symbols: changedSymbols,
     wildcard_absorptions: wildcardAbsorptions,
     diagnostics: diffDiags,
     cited_decisions: collectCitedDecisions(headProgram),
+    ...(providerProfileChanges.length > 0 ? { provider_profile_changes: providerProfileChanges } : {}),
+    ...(affectedWitnesses.length > 0 ? { affected_witnesses: affectedWitnesses } : {}),
   };
 }

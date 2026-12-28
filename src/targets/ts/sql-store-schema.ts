@@ -92,6 +92,7 @@ export interface OperationReceipt {
   readonly operation: string;
   readonly attemptId: string;
   readonly schemaDigest: string;
+  readonly requestFingerprint: string;
   readonly outcome: TurnOutcome;
   readonly batch: MutationBatch;
   readonly committedAt: string;
@@ -239,6 +240,7 @@ export function generateSqlSchemaDdl(plan: SqlStorePlan): readonly string[] {
       operation TEXT NOT NULL,
       attempt_id TEXT NOT NULL,
       schema_digest TEXT NOT NULL,
+      request_fingerprint TEXT NOT NULL DEFAULT '',
       outcome_json TEXT NOT NULL,
       batch_json TEXT NOT NULL,
       committed_at TEXT NOT NULL
@@ -559,9 +561,7 @@ export function applyMutationBatch(adapter: SqlAdapter, plan: SqlStorePlan, batc
 export function writeOperationReceipt(adapter: SqlAdapter, receipt: OperationReceipt): void {
   adapter
     .prepare(
-      `INSERT INTO canon_operation_receipts
-         (operation_id, area, operation, attempt_id, schema_digest, outcome_json, batch_json, committed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO canon_operation_receipts (operation_id, area, operation, attempt_id, schema_digest, request_fingerprint, outcome_json, batch_json, committed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       receipt.operationId,
@@ -569,6 +569,7 @@ export function writeOperationReceipt(adapter: SqlAdapter, receipt: OperationRec
       receipt.operation,
       receipt.attemptId,
       receipt.schemaDigest,
+      receipt.requestFingerprint,
       canonicalJson(receipt.outcome),
       canonicalJson(receipt.batch),
       receipt.committedAt,
@@ -579,8 +580,7 @@ export function writeOperationReceipt(adapter: SqlAdapter, receipt: OperationRec
 export function readOperationReceipt(adapter: SqlAdapter, operationId: string): OperationReceipt | undefined {
   const row = adapter
     .prepare(
-      `SELECT operation_id, area, operation, attempt_id, schema_digest, outcome_json, batch_json, committed_at
-       FROM canon_operation_receipts WHERE operation_id = ?`,
+      `SELECT operation_id, area, operation, attempt_id, schema_digest, request_fingerprint, outcome_json, batch_json, committed_at FROM canon_operation_receipts WHERE operation_id = ?`,
     )
     .get(operationId);
   if (row === undefined) return undefined;
@@ -590,11 +590,10 @@ export function readOperationReceipt(adapter: SqlAdapter, operationId: string): 
     operation: String(row.operation),
     attemptId: String(row.attempt_id),
     schemaDigest: String(row.schema_digest),
+    requestFingerprint: String(row.request_fingerprint ?? ''),
     outcome: JSON.parse(String(row.outcome_json)) as TurnOutcome,
     batch: JSON.parse(String(row.batch_json)) as MutationBatch,
     committedAt: String(row.committed_at),
   };
 }
-
-/** Helper to encode a JS/Canon state field value onto `WireValue` when seeding SQL directly. */
 export { encodeWireValue, decodeWireValue };
