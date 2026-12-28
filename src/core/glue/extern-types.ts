@@ -8,7 +8,7 @@
  */
 
 import type { Expr } from '../ast.ts';
-import { resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
+import { resolveCodecBytesEncoding, resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
 import { computeStrippedEnumVariants } from '../config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
@@ -17,6 +17,8 @@ import type { ContractSpecPlan, ExternTypeTable } from './contracts.ts';
 export interface CollectedNamedTypes {
   readonly enums: readonly Extract<SemType, { kind: 'enum' }>[];
   readonly subsets: readonly Extract<SemType, { kind: 'subset' }>[];
+  readonly lattices: readonly Extract<SemType, { kind: 'lattice' }>[];
+  readonly refinedAliases: readonly Extract<SemType, { kind: 'refined_alias' }>[];
   readonly records: readonly Extract<SemType, { kind: 'record' }>[];
   readonly unions: readonly Extract<SemType, { kind: 'union' }>[];
 }
@@ -28,6 +30,8 @@ export function collectExternReferencedNamedTypes(
 ): CollectedNamedTypes {
   const enums = new Map<string, Extract<SemType, { kind: 'enum' }>>();
   const subsets = new Map<string, Extract<SemType, { kind: 'subset' }>>();
+  const lattices = new Map<string, Extract<SemType, { kind: 'lattice' }>>();
+  const refinedAliases = new Map<string, Extract<SemType, { kind: 'refined_alias' }>>();
   const records = new Map<string, Extract<SemType, { kind: 'record' }>>();
   const unions = new Map<string, Extract<SemType, { kind: 'union' }>>();
   const seen = new Set<SemType>();
@@ -41,6 +45,9 @@ export function collectExternReferencedNamedTypes(
         return;
       case 'subset':
         if (!subsets.has(t.name)) subsets.set(t.name, t);
+        return;
+      case 'lattice':
+        if (!lattices.has(t.name)) lattices.set(t.name, t);
         return;
       case 'record':
         if (t.name !== undefined && !records.has(t.name)) records.set(t.name, t);
@@ -70,6 +77,7 @@ export function collectExternReferencedNamedTypes(
         for (const el of t.elems) walk(el);
         return;
       case 'refined_alias':
+        if (!refinedAliases.has(t.name)) refinedAliases.set(t.name, t);
         walk(t.base);
         return;
       default:
@@ -83,7 +91,14 @@ export function collectExternReferencedNamedTypes(
   }
   for (const t of extraTypes) walk(t);
 
-  return { enums: [...enums.values()], subsets: [...subsets.values()], records: [...records.values()], unions: [...unions.values()] };
+  return {
+    enums: [...enums.values()],
+    subsets: [...subsets.values()],
+    lattices: [...lattices.values()],
+    refinedAliases: [...refinedAliases.values()],
+    records: [...records.values()],
+    unions: [...unions.values()],
+  };
 }
 
 /** Unwraps `refined_alias` wrappers to expose the underlying structural `SemType`. */
@@ -384,98 +399,183 @@ export function buildRsDecimalHelpers(): readonly string[] {
 }
 
 /**
- * Resolves the canonical TypeScript `ExternTypeTable` for `extern fn` contracts honoring
+ * Resolves the canonical TypeScript `ExternTypeTable` for `extern fn` and `port` contracts honoring
  * `[codec] int` (`"bigint"` default, `"number"` opt-in), `[codec] option` (`"null"` default,
- * `"undefined"` opt-in), and `CanonResult<T, E>` (`.value` on both `ok: true` and `ok: false`).
+ * `"undefined"`/`"omit"`/`"nullish"`), `[codec] decimal`, `[codec] bytes_encoding`, named
+ * `lattice` / `refined_alias`, and `CanonResult<T, E>` (`.value` on both `ok: true` and `ok: false`).
  */
-export function resolveExternTsCodecTable(codec?: CodecOptions): ExternTypeTable {
+export function resolveExternTsCodecTable(
+  codec?: CodecOptions,
+  options?: { readonly useCanonResult?: boolean; readonly useRefinedAliases?: boolean },
+): ExternTypeTable {
   const intType = codec?.int === 'number' ? 'number' : 'bigint';
-  const optType = codec?.option === 'undefined' ? (inner: string) => `(${inner} | undefined)` : (inner: string) => `(${inner} | null)`;
+  const decimalType = codec?.decimal === 'number' ? 'number' : 'string';
+  const bytesType = codec?.bytes_encoding !== undefined && resolveCodecBytesEncoding(codec) !== 'raw' ? 'string' : 'Uint8Array';
+  const optMode = codec?.option ?? 'null';
+  const optType =
+    optMode === 'undefined' || optMode === 'omit'
+      ? (inner: string) => `(${inner} | undefined)`
+      : optMode === 'nullish'
+        ? (inner: string) => `(${inner} | null | undefined)`
+        : (inner: string) => `(${inner} | null)`;
+  const resultFmt =
+    options?.useCanonResult === true
+      ? (ok: string, err: string) => `CanonResult<${ok}, ${err}>`
+      : (ok: string, err: string) => `{ readonly ok: true; readonly value: ${ok} } | { readonly ok: false; readonly value: ${err} }`;
   return {
     bool: 'boolean',
     int: intType,
-    decimal: 'string',
+    decimal: decimalType,
     string: 'string',
-    bytes: 'Uint8Array',
+    bytes: bytesType,
     unit: 'void',
     fallback: 'unknown',
     option: optType,
     list: inner => `readonly (${inner})[]`,
     set: inner => `readonly (${inner})[]`,
-    result: (ok, err) => `{ readonly ok: true; readonly value: ${ok} } | { readonly ok: false; readonly value: ${err} }`,
+    result: resultFmt,
     map: (k, v) => `ReadonlyMap<${k}, ${v}>`,
     tuple: elems => `readonly [${elems.join(', ')}]`,
     record: (name, fields) => name ?? `{ ${fields.map(f => `readonly ${f.name}: ${f.type}`).join('; ')} }`,
     union: name => name,
     enum: name => name,
+    lattice: name => name,
+    ...(options?.useRefinedAliases === true ? { refinedAlias: (name: string) => name } : {}),
   };
 }
 
 /**
  * Partitions collected named types into names to import & re-export from `importTypesFrom`
- * (e.g. `./<area>.types.canon.ts`, inheriting `enum_strip_prefix`, `enum_variants`, `field_case`,
- * and preventing `W525`) versus types that must still be emitted standalone.
+ * (and optional cross-area modules via `resolveCrossAreaTypesFrom`) versus standalone declarations.
  */
 export function planExternNamedTypeImports(
   named: CollectedNamedTypes,
   area?: AreaEnv,
   importTypesFrom?: string,
-): { readonly importedNames: readonly string[]; readonly standalone: CollectedNamedTypes } {
-  if (importTypesFrom === undefined) {
-    return { importedNames: [], standalone: named };
+  resolveCrossAreaTypesFrom?: (ownerArea: string) => string | undefined,
+): {
+  readonly importedNames: readonly string[];
+  readonly importsByModule: readonly { readonly from: string; readonly names: readonly string[] }[];
+  readonly standalone: CollectedNamedTypes;
+} {
+  if (importTypesFrom === undefined && resolveCrossAreaTypesFrom === undefined) {
+    return { importedNames: [], importsByModule: [], standalone: named };
   }
-  const shouldImport = (name: string): boolean => area === undefined || area.types.has(name);
+  const byMod = new Map<string, Set<string>>();
   const importedSet = new Set<string>();
-  const enums: Extract<SemType, { kind: 'enum' }>[] = [];
-  const subsets: Extract<SemType, { kind: 'subset' }>[] = [];
-  const records: Extract<SemType, { kind: 'record' }>[] = [];
-  const unions: Extract<SemType, { kind: 'union' }>[] = [];
-  for (const e of named.enums) {
-    if (shouldImport(e.name)) importedSet.add(e.name);
-    else enums.push(e);
-  }
-  for (const s of named.subsets) {
-    if (shouldImport(s.name)) importedSet.add(s.name);
-    else subsets.push(s);
-  }
-  for (const r of named.records) {
-    if (r.name !== undefined && shouldImport(r.name)) importedSet.add(r.name);
-    else records.push(r);
-  }
-  for (const u of named.unions) {
-    if (shouldImport(u.name)) importedSet.add(u.name);
-    else unions.push(u);
-  }
-  return { importedNames: [...importedSet], standalone: { enums, subsets, records, unions } };
+  const tryImport = (name: string, ownerArea: string | undefined): boolean => {
+    const isCross = area !== undefined && ownerArea !== undefined && ownerArea !== area.areaName;
+    const mod = isCross
+      ? resolveCrossAreaTypesFrom?.(ownerArea)
+      : importTypesFrom !== undefined && (area === undefined || area.types.has(name))
+        ? importTypesFrom
+        : undefined;
+    if (mod === undefined) return false;
+    let set = byMod.get(mod);
+    if (set === undefined) {
+      set = new Set<string>();
+      byMod.set(mod, set);
+    }
+    set.add(name);
+    importedSet.add(name);
+    return true;
+  };
+  const enums = named.enums.filter(e => !tryImport(e.name, e.area));
+  const subsets = named.subsets.filter(s => !tryImport(s.name, s.area));
+  const lattices = named.lattices.filter(l => !tryImport(l.name, l.area));
+  const refinedAliases = named.refinedAliases.filter(ra => !tryImport(ra.name, ra.area));
+  const records = named.records.filter(r => r.name === undefined || !tryImport(r.name, r.area));
+  const unions = named.unions.filter(u => !tryImport(u.name, u.area));
+  const importsByModule = [...byMod.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([from, names]) => ({ from, names: [...names].sort() }));
+  return { importedNames: [...importedSet], importsByModule, standalone: { enums, subsets, lattices, refinedAliases, records, unions } };
 }
 
 /**
- * Resolves a canonical enum member identifier (e.g. `err_bad_input`) to its wire literal
- * (e.g. `bad_input` under `enum_strip_prefix = true` or explicit `enum_variants`), reusing
+ * Resolves a bare enum member, lattice rung, or 0-arg union variant constructor reference
+ * inside contract/extern-rule expressions to its target literal representation.
+ */
+export function resolveContractCtorLiteral(
+  nm: string,
+  dialect: 'ts' | 'python' | 'rust',
+  area: AreaEnv | undefined,
+  typeEnv: ReadonlyMap<string, SemType> | undefined,
+  resolveEnumMember?: (enumName: string, member: string) => string,
+  unionTagKey: 'kind' | 'tag' = 'tag',
+): string | null {
+  if (area === undefined || typeEnv?.has(nm)) return null;
+  const ctors = area.constructors.get(nm);
+  if (ctors === undefined) return null;
+  const enumCtor = ctors.find(c => c.kind === 'enum_member');
+  if (enumCtor !== undefined) return JSON.stringify(resolveEnumMember ? resolveEnumMember(enumCtor.enumName, nm) : nm);
+  const latCtor = ctors.find(c => c.kind === 'lattice_rung');
+  if (latCtor !== undefined) return JSON.stringify(resolveEnumMember ? resolveEnumMember(latCtor.latticeName, nm) : nm);
+  const uCtor = ctors.find(c => c.kind === 'union_variant' && c.argTypes.length === 0);
+  if (uCtor !== undefined) {
+    if (dialect === 'ts') return `{ ${unionTagKey}: ${JSON.stringify(nm)} }`;
+    if (dialect === 'python') return `{${JSON.stringify(unionTagKey)}: ${JSON.stringify(nm)}}`;
+  }
+  return null;
+}
+
+/**
+ * Resolves a canonical enum/subset/lattice member identifier (e.g. `err_bad_input`) to its wire
  * Core's `computeStrippedEnumVariants` and `resolveWireMemberName`.
  */
 export function buildExternEnumMemberResolver(
   area: AreaEnv | undefined,
-  opts?: { readonly enumStripPrefix?: boolean; readonly enumPrefixes?: Readonly<Record<string, string>> },
+  opts?: {
+    readonly program?: ProgramEnv;
+    readonly enumStripPrefix?: boolean;
+    readonly enumPrefixes?: Readonly<Record<string, string>>;
+    readonly enumVariants?: Readonly<Record<string, string>>;
+  },
 ): ((enumName: string, member: string) => string) | undefined {
-  if (area === undefined) return undefined;
+  if (area === undefined && opts?.enumVariants === undefined) return undefined;
   const cache = new Map<string, Readonly<Record<string, string>>>();
+  const findType = (typeName: string): { readonly owner: AreaEnv; readonly semType: SemType } | undefined => {
+    if (area === undefined) return undefined;
+    const local = area.types.get(typeName);
+    if (local !== undefined) return { owner: area, semType: local.semType };
+    const imp = area.importedTypes.get(typeName);
+    if (imp !== undefined && opts?.program !== undefined) {
+      const other = opts.program.areas.get(imp.area);
+      const ot = other?.types.get(imp.name);
+      if (other !== undefined && ot !== undefined) return { owner: other, semType: ot.semType };
+    }
+    return undefined;
+  };
   return (enumName, member) => {
+    if (opts?.enumVariants !== undefined && Object.hasOwn(opts.enumVariants, member)) return opts.enumVariants[member]!;
     let variants = cache.get(enumName);
     if (variants === undefined) {
-      const te = area.types.get(enumName);
-      const u = te?.semType;
-      const qual = `${area.areaName}::${enumName}`;
+      const found = findType(enumName);
+      let targetOwner = found?.owner;
+      let targetName = enumName;
+      let u = found?.semType;
+      if (u?.kind === 'subset' && opts?.program !== undefined) {
+        const parentOwner = opts.program.areas.get(u.parentEnum.area);
+        const parentType = parentOwner?.types.get(u.parentEnum.name);
+        if (parentOwner !== undefined && parentType !== undefined) {
+          targetOwner = parentOwner;
+          targetName = u.parentEnum.name;
+          u = parentType.semType;
+        }
+      }
+      const qual = targetOwner !== undefined ? `${targetOwner.areaName}::${targetName}` : targetName;
       const explicitPrefix =
         opts?.enumPrefixes !== undefined
           ? Object.hasOwn(opts.enumPrefixes, qual)
             ? opts.enumPrefixes[qual]
-            : Object.hasOwn(opts.enumPrefixes, enumName)
-              ? opts.enumPrefixes[enumName]
-              : undefined
+            : Object.hasOwn(opts.enumPrefixes, targetName)
+              ? opts.enumPrefixes[targetName]
+              : Object.hasOwn(opts.enumPrefixes, enumName)
+                ? opts.enumPrefixes[enumName]
+                : undefined
           : undefined;
       variants =
-        u?.kind === 'enum' && u.intValues === undefined
+        (u?.kind === 'enum' || u?.kind === 'lattice' || u?.kind === 'subset') && u.intValues === undefined
           ? computeStrippedEnumVariants(u.members, explicitPrefix, opts?.enumStripPrefix === true)
           : {};
       cache.set(enumName, variants);

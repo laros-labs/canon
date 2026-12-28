@@ -1,27 +1,28 @@
 /**
  * TypeScript codegen emitter for Canon 1.0 `extern fn` contracts:
- * emits named signature types (`Enum`, `Subset`, `Record`, `Union`), exact `Decimal`
- * and type-aware `Set` equality helpers, pure helper functions used by contracts,
- * `<Area>Externs` dictionary interface, and executable pre/post contract guard wrapper
- * with recursive `Bytes` defensive copying (`G02`) and zero host provider imports.
+ * emits or imports named signature types (`Enum`, `Subset`, `Lattice`, refined aliases,
+ * `Record`, `Union`) and `CanonResult<T, E>`, exact `Decimal` and type-aware `Set`
+ * equality helpers, pure contract helper functions, `<Area>Externs` dictionary interface,
+ * and executable pre/post contract guard wrapper with recursive `Bytes` defensive copying
+ * (`G02`) and zero host provider imports.
  */
 
-import type { CodecOptions } from '../../../core/config-codec.ts';
-import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
-import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
+import { typeContainsResult, type ContractSpecPlan } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
-import {
-  buildExternEnumMemberResolver,
-  buildTsDecimalAndSetHelpers,
-  collectExternReferencedNamedTypes,
-  planExternNamedTypeImports,
-  resolveExternTsCodecTable,
-  type CollectedNamedTypes,
-} from '../../../core/glue/extern-types.ts';
+import { buildTsDecimalAndSetHelpers, collectExternReferencedNamedTypes } from '../../../core/glue/extern-types.ts';
 import type { SemType } from '../../../core/types.ts';
+import {
+  emitTsGlueTypeAndResultLines,
+  emitTsNamedTypeDefs,
+  resolveTsGlueSetup,
+  TS_CANON_EQ_LINES,
+  TS_DEEP_COPY_BYTES_LINES,
+  type TsGlueEmitOptions,
+} from './glue-shared.ts';
 
-const DEFAULT_TS_TYPE_TABLE: ExternTypeTable = resolveExternTsCodecTable();
+export { emitTsNamedTypeDefs, TS_CANON_EQ_LINES, TS_DEEP_COPY_BYTES_LINES };
+export type { TsGlueEmitOptions };
 
 function toPascal(snake: string): string {
   return snake
@@ -36,142 +37,19 @@ function toCamel(snake: string): string {
   return p.length > 0 ? p[0]!.toLowerCase() + p.slice(1) : p;
 }
 
-/** Emits standalone TypeScript declarations for a collected set of named types. */
-export function emitTsNamedTypeDefs(named: CollectedNamedTypes, typeTable: ExternTypeTable = DEFAULT_TS_TYPE_TABLE): readonly string[] {
-  const fmt = (t: SemType): string => formatExternTargetType(t, typeTable);
-  const out: string[] = [];
-  for (const e of named.enums) {
-    const members = e.members.map(m => JSON.stringify(m)).join(' | ');
-    out.push(`export type ${e.name} = ${members || 'never'};`);
-  }
-  for (const s of named.subsets) {
-    const members = s.members.map(m => JSON.stringify(m)).join(' | ');
-    out.push(`export type ${s.name} = ${members || 'never'};`);
-  }
-  for (const r of named.records) {
-    if (r.name === undefined) continue;
-    const fields = [...r.fields.entries()].map(([k, ft]) => `  readonly ${k}: ${fmt(ft)};`);
-    out.push(`export interface ${r.name} {`, ...fields, '}');
-  }
-  for (const u of named.unions) {
-    const parts: string[] = [];
-    for (const [vName, args] of u.variants.entries()) {
-      const namedF = u.namedVariants?.get(vName);
-      if (namedF !== undefined && namedF.length > 0) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; ${namedF.map(f => `readonly ${f.name}: ${fmt(f.type)}`).join('; ')} }`);
-      } else if (args.length === 0) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)} }`);
-      } else if (args.length === 1) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly value: ${fmt(args[0]!)} }`);
-      } else {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly values: readonly [${args.map(fmt).join(', ')}] }`);
-      }
-    }
-    out.push(`export type ${u.name} = ${parts.join(' | ') || 'never'};`);
-  }
-  if (out.length > 0) out.push('');
-  return out;
-}
-
-function emitTsNamedTypes(
-  plans: readonly ContractSpecPlan[],
-  rules: readonly ExternDependentRule[],
-  typeTable: ExternTypeTable,
-  area?: AreaEnv,
-  importTypesFrom?: string,
-): readonly string[] {
-  const extraTypes: SemType[] = [];
-  for (const r of rules) {
-    for (const p of r.params) extraTypes.push(p.type);
-    extraTypes.push(r.returnType);
-  }
-  const collected = collectExternReferencedNamedTypes(plans, extraTypes);
-  const { importedNames, standalone } = planExternNamedTypeImports(collected, area, importTypesFrom);
-  const out: string[] = [];
-  if (importedNames.length > 0 && importTypesFrom !== undefined) {
-    out.push(`import type { ${importedNames.join(', ')} } from ${JSON.stringify(importTypesFrom)};`);
-    out.push(`export type { ${importedNames.join(', ')} };`);
-    out.push('');
-  }
-  out.push(...emitTsNamedTypeDefs(standalone, typeTable));
-  return out;
-}
-
-export const TS_DEEP_COPY_BYTES_LINES: readonly string[] = [
-  'function _deepCopyBytesVal(v: unknown): unknown {',
-  '  if (v instanceof Uint8Array) return new Uint8Array(v);',
-  '  if (Array.isArray(v)) return v.map(_deepCopyBytesVal);',
-  '  if (v instanceof Set) return new Set([...v].map(_deepCopyBytesVal));',
-  '  if (v instanceof Map) return new Map([...v.entries()].map(([k, val]) => [_deepCopyBytesVal(k), _deepCopyBytesVal(val)]));',
-  '  if (v !== null && typeof v === "object") {',
-  '    const out: Record<string, unknown> = {};',
-  '    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = _deepCopyBytesVal(val);',
-  '    return out;',
-  '  }',
-  '  return v;',
-  '}',
-  'function _deepCopyBytes<T>(v: T): T { return _deepCopyBytesVal(v) as T; }',
-];
-
-export const TS_CANON_EQ_LINES: readonly string[] = [
-  'function _canonEq(a: unknown, b: unknown): boolean {',
-  '  if (Object.is(a, b)) return true;',
-  '  if (a instanceof Uint8Array && b instanceof Uint8Array) {',
-  '    if (a.byteLength !== b.byteLength) return false;',
-  '    for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;',
-  '    return true;',
-  '  }',
-  '  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => _canonEq(v, b[i]));',
-  '  if (a instanceof Set && b instanceof Set) {',
-  '    if (a.size !== b.size) return false;',
-  '    const bs = [...b];',
-  '    for (const x of a) if (!bs.some(y => _canonEq(x, y))) return false;',
-  '    return true;',
-  '  }',
-  '  if (a instanceof Map && b instanceof Map) {',
-  '    if (a.size !== b.size) return false;',
-  '    const be = [...b.entries()];',
-  '    for (const [ka, va] of a.entries()) if (!be.some(([kb, vb]) => _canonEq(ka, kb) && _canonEq(va, vb))) return false;',
-  '    return true;',
-  '  }',
-  '  if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {',
-  '    const ka = Object.keys(a as Record<string, unknown>);',
-  '    const kb = Object.keys(b as Record<string, unknown>);',
-  '    return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && _canonEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));',
-  '  }',
-  '  return false;',
-  '}',
-];
-
 /** Emits a host-import-free TypeScript `<Area>Externs` interface and guarded wrapper. */
 export function emitTsExternsModule(
   areaName: string,
   plans: readonly ContractSpecPlan[],
   externRules: readonly ExternDependentRule[] = [],
-  options?: {
-    readonly area?: AreaEnv;
-    readonly program?: ProgramEnv;
-    readonly codec?: CodecOptions;
-    readonly importTypesFrom?: string;
-    readonly enumStripPrefix?: boolean;
-    readonly enumPrefixes?: Readonly<Record<string, string>>;
-  },
+  options?: TsGlueEmitOptions,
 ): string {
   const iface = `${toPascal(areaName)}Externs`;
-  const typeTable = resolveExternTsCodecTable(options?.codec);
-  const tsTypeFor = (t: SemType): string => formatExternTargetType(t, typeTable);
-  const intMode: 'bigint' | 'number' = options?.codec?.int === 'number' ? 'number' : 'bigint';
-  const optionMode: 'null' | 'undefined' = options?.codec?.option === 'undefined' ? 'undefined' : 'null';
-  const resolveEnumMember = buildExternEnumMemberResolver(options?.area, {
-    ...(options?.enumStripPrefix !== undefined ? { enumStripPrefix: options.enumStripPrefix } : {}),
-    ...(options?.enumPrefixes !== undefined ? { enumPrefixes: options.enumPrefixes } : {}),
-  });
+  const { typeTable, intMode, optionMode, resolveEnumMember, guardModeOpts, tsTypeFor } = resolveTsGlueSetup(options);
   const guardOpts = {
-    ...options,
-    resultErrKey: 'value' as const,
-    intMode,
-    optionMode,
-    ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
+    ...(options?.area !== undefined ? { area: options.area } : {}),
+    ...(options?.program !== undefined ? { program: options.program } : {}),
+    ...guardModeOpts,
   };
   const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'ts', guardOpts) }));
   const ruleLines = emitExternAwareRuleLines({
@@ -183,6 +61,7 @@ export function emitTsExternsModule(
     resultErrKey: 'value',
     intMode,
     optionMode,
+    unionTagKey: options?.importTypesFrom !== undefined ? 'kind' : 'tag',
     ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
     ...(options?.area !== undefined ? { area: options.area } : {}),
     ...(options?.program !== undefined ? { program: options.program } : {}),
@@ -200,10 +79,31 @@ export function emitTsExternsModule(
     needsDecOrSet = true;
   }
 
+  const extraTypes: SemType[] = [];
+  for (const r of externRules) {
+    for (const p of r.params) extraTypes.push(p.type);
+    extraTypes.push(r.returnType);
+  }
+  for (const h of helpers.values()) {
+    for (const p of h.params) extraTypes.push(p.type);
+    extraTypes.push(h.returnType);
+  }
+  const collected = collectExternReferencedNamedTypes(plans, extraTypes);
+  const usesResult =
+    plans.some(p => p.params.some(pr => typeContainsResult(pr.type)) || typeContainsResult(p.returnType)) ||
+    extraTypes.some(t => typeContainsResult(t));
+
   const lines: string[] = [
     `// Generated by Canon — ${areaName} extern fn contracts (do not edit).`,
     `// Zero host provider imports; inject implementation via ${iface}.`,
     '',
+    ...emitTsGlueTypeAndResultLines({
+      named: collected,
+      typeTable,
+      usesResult,
+      ...(options !== undefined ? { options } : {}),
+      ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
+    }),
     'export class CanonExternContractError extends Error {',
     '  readonly code = "E506" as const;',
     '  constructor(message: string) { super(message); this.name = "CanonExternContractError"; }',
@@ -216,7 +116,6 @@ export function emitTsExternsModule(
     lines.push(...buildTsDecimalAndSetHelpers());
   }
   lines.push('');
-  lines.push(...emitTsNamedTypes(plans, externRules, typeTable, options?.area, options?.importTypesFrom));
   for (const h of helpers.values()) {
     const ps = h.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
     lines.push(`function ${h.fnName}(${ps}): ${tsTypeFor(h.returnType)} { return ${h.bodyExpr}; }`);

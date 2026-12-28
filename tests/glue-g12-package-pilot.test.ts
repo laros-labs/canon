@@ -206,25 +206,25 @@ export function computeShipment(qty: number, from: UnitKind, to: UnitKind, exter
         // Consumer's domain file illegally tries to import ffi-restricted package.
         'src/domain/bad_ffi.ts': `import { dlopen } from 'bun:ffi';\nexport const illegal = dlopen;\n`,
         'src/adapters/externs/unit_provider.ts': `export interface ScaleExterns {
-  scaleUnits(value: bigint, fromUnit: 'mg' | 'g' | 'kg', toUnit: 'mg' | 'g' | 'kg'):
-    | { readonly ok: true; readonly value: bigint }
-    | { readonly ok: false; readonly error: 'unknown_unit' | 'incompatible_dimension' };
+  scaleUnits(value: number, fromUnit: 'mg' | 'g' | 'kg', toUnit: 'mg' | 'g' | 'kg'):
+    | { readonly ok: true; readonly value: number }
+    | { readonly ok: false; readonly value: 'unknown_unit' | 'incompatible_dimension' };
 }
 export const providerV1: ScaleExterns = {
   scaleUnits(value, fromUnit, toUnit) {
-    const factor: Record<string, bigint> = { mg: 1n, g: 1000n, kg: 1000000n };
+    const factor: Record<string, number> = { mg: 1, g: 1000, kg: 1000000 };
     if (fromUnit === toUnit) return { ok: true, value };
-    return { ok: true, value: (value * factor[fromUnit]!) / factor[toUnit]! };
+    return { ok: true, value: Math.trunc((value * factor[fromUnit]!) / factor[toUnit]!) };
   },
 };
 export const providerV2Compat: ScaleExterns = {
   scaleUnits(value, fromUnit, toUnit) {
     if (fromUnit === toUnit) return { ok: true, value };
-    if (fromUnit === 'kg' && toUnit === 'mg') return { ok: true, value: value * 1000000n };
-    if (fromUnit === 'g' && toUnit === 'mg') return { ok: true, value: value * 1000n };
-    if (fromUnit === 'kg' && toUnit === 'g') return { ok: true, value: value * 1000n };
-    const factor: Record<string, bigint> = { mg: 1n, g: 1000n, kg: 1000000n };
-    return { ok: true, value: (value * factor[fromUnit]!) / factor[toUnit]! };
+    if (fromUnit === 'kg' && toUnit === 'mg') return { ok: true, value: value * 1000000 };
+    if (fromUnit === 'g' && toUnit === 'mg') return { ok: true, value: value * 1000 };
+    if (fromUnit === 'kg' && toUnit === 'g') return { ok: true, value: value * 1000 };
+    const factor: Record<string, number> = { mg: 1, g: 1000, kg: 1000000 };
+    return { ok: true, value: Math.trunc((value * factor[fromUnit]!) / factor[toUnit]!) };
   },
 };
 `,

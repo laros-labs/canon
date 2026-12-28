@@ -353,9 +353,11 @@ export async function loadBoundExternalFns(
       const pre = checkExternPreContract(entry.plan, argVals, entry.ownerArea, irOwner, program);
       if (!pre.ok) throw new Error(pre.message);
     }
-    const wireArgs = argVals.map((v, i) =>
-      canonValueToWire(v, entry.paramTypes[i] ?? { kind: 'unit' }, entry.codecOpts, entry.ownerArea, program),
-    );
+    const wireArgs = argVals.map((v, i) => {
+      const pt = entry.paramTypes[i] ?? { kind: 'unit' };
+      const argCodec = entry.areaMeta !== undefined ? codecForType(pt, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
+      return canonValueToWire(v, pt, argCodec, entry.ownerArea, program);
+    });
     const rawOut = entry.fn(...wireArgs);
     const normOut =
       entry.returnTransform !== undefined

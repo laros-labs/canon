@@ -32,10 +32,7 @@ function collectCrossAreaViewsForInline(
   program: ProgramEnv,
   irProgram: IrProgram,
   localViews: readonly IrView[] | undefined,
-): {
-  readonly keys: ReadonlySet<string>;
-  readonly entries: readonly { readonly view: IrView; readonly includeFnProject: boolean }[];
-} {
+): { readonly keys: ReadonlySet<string>; readonly entries: readonly { readonly view: IrView; readonly includeFnProject: boolean }[] } {
   const keys = new Set<string>();
   const called = new Set<string>();
   const entries: { readonly view: IrView; readonly includeFnProject: boolean }[] = [];
@@ -205,10 +202,7 @@ function collectCrossAreaViewsForInline(
       }
     }
   }
-  return {
-    keys,
-    entries: entries.map(e => ({ view: e.view, includeFnProject: called.has(`${e.view.area}::${e.view.name}`) })),
-  };
+  return { keys, entries: entries.map(e => ({ view: e.view, includeFnProject: called.has(`${e.view.area}::${e.view.name}`) })) };
 }
 
 /** Generates standalone, zero-test-dependency TypeScript application contracts, decisions, and state transitions. */
@@ -349,8 +343,9 @@ export const tsAppEmitter: CanonEmitter = {
     validateTsAppBigintTypes(program, codegenCfg);
     const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
     const skipRuntimeShake = options?.skipRuntimeShake === true;
+    const ensureCanonResultForRoots = options?.ensureCanonResultForRoots as ReadonlySet<string> | undefined;
     if (codegenCfg !== undefined && codegenCfg.runtime !== 'inline') {
-      return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir, skipRuntimeShake);
+      return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir, skipRuntimeShake, ensureCanonResultForRoots);
     }
     const fnCase = codegenCfg?.function_case ?? 'snake';
     const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;

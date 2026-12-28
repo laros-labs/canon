@@ -76,7 +76,15 @@ export function runCliPortScenarios(params: {
     if (plans.length === 0) continue;
 
     if (hasTs) {
-      const res = runTsPortScenarios({ area, program, plans, providers: tsProviders });
+      const res = runTsPortScenarios({
+        area,
+        program,
+        plans,
+        providers: tsProviders,
+        codec: config.codec,
+        ...(config.codegen.ts?.enum_strip_prefix !== undefined ? { enumStripPrefix: config.codegen.ts.enum_strip_prefix } : {}),
+        ...(config.codegen.ts?.enum_prefixes !== undefined ? { enumPrefixes: config.codegen.ts.enum_prefixes } : {}),
+      });
       reports.push(...res.reports);
       diagnostics.push(...res.diagnostics);
       testsRun += res.testsRun;

@@ -7,7 +7,7 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import { buildExternParamGuardSteps, type ContractTargetDialect } from './contract-expr-emit.ts';
+import { buildExternParamGuardSteps, type ContractModeOptions, type ContractTargetDialect } from './contract-expr-emit.ts';
 import { formatExternTargetType, type ExternTypeTable } from './contracts.ts';
 import { collectExternReferencedNamedTypes, unwrapRefinedAlias, type CollectedNamedTypes } from './extern-types.ts';
 import type { SemType } from '../types.ts';
@@ -90,6 +90,8 @@ export function collectPortReferencedTypes(plans: readonly PortPlan[]): readonly
   const names = new Set<string>();
   for (const e of named.enums) names.add(e.name);
   for (const s of named.subsets) names.add(s.name);
+  for (const l of named.lattices) names.add(l.name);
+  for (const ra of named.refinedAliases) names.add(ra.name);
   for (const r of named.records) if (r.name !== undefined) names.add(r.name);
   for (const u of named.unions) names.add(u.name);
   return [...names].sort();
@@ -115,7 +117,7 @@ export function buildRenderedPortOps(
   plan: PortPlan,
   dialect: ContractTargetDialect,
   typeTable: ExternTypeTable,
-  context?: { readonly area?: import('../env.ts').AreaEnv; readonly program?: import('../env.ts').ProgramEnv },
+  context?: ContractModeOptions & { readonly area?: import('../env.ts').AreaEnv; readonly program?: import('../env.ts').ProgramEnv },
 ): readonly RenderedPortOp[] {
   return plan.ops.map((op: PortOpPlan) => ({
     portName: plan.name,
@@ -137,7 +139,7 @@ export function collectRenderedPortPlans(
   dialect: ContractTargetDialect,
   typeTable: ExternTypeTable,
   targetLabel: string,
-  context?: { readonly area?: import('../env.ts').AreaEnv; readonly program?: import('../env.ts').ProgramEnv },
+  context?: ContractModeOptions & { readonly area?: import('../env.ts').AreaEnv; readonly program?: import('../env.ts').ProgramEnv },
 ): {
   readonly renderedByPlan: readonly { readonly plan: PortPlan; readonly ops: readonly RenderedPortOp[] }[];
   readonly helpers: readonly import('./contract-expr-emit.ts').PureHelperDef[];

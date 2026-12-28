@@ -102,7 +102,7 @@ export function emitPatternCond(
   const resolveMember = (member: string): string => {
     if (options?.resolveEnumMember === undefined) return member;
     const enumName =
-      scrutU?.kind === 'enum'
+      scrutU?.kind === 'enum' || scrutU?.kind === 'lattice'
         ? scrutU.name
         : scrutU?.kind === 'subset'
           ? scrutU.parentEnum.name

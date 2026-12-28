@@ -848,7 +848,7 @@ fn main() {
         handler: {
           enqueue: async (req: { op_key: string; payload: Uint8Array }) => {
             calls += 1;
-            if (calls === 1) return { ok: false as const, error: 'temporary' };
+            if (calls === 1) return { ok: false as const, value: 'temporary' };
             return { ok: true as const, value: new Uint8Array(req.payload) };
           },
         },
@@ -1057,7 +1057,7 @@ fn main() {
         schedule: ['fake_step_lost_ack_after_commit'],
         handler: {
           fetch: async () => ({ ok: true as const, value: { tag: 'empty' as const } }),
-          write: async () => ({ ok: false as const, error: 'rejected' }),
+          write: async () => ({ ok: false as const, value: 'rejected' }),
           writeTagged: async () => ({ ok: true as const, value: 1n }),
         },
       });

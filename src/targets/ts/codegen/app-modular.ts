@@ -284,6 +284,7 @@ export function emitTsAppProgram(
   tsAppCfg?: TsFamilyCodegenConfig,
   fallbackOutDir = '',
   skipRuntimeShake = false,
+  ensureCanonResultForRoots?: ReadonlySet<string>,
 ): readonly EmittedFile[] {
   const { catalog } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir);
   const fnCase = tsAppCfg?.function_case ?? 'snake';
@@ -383,13 +384,11 @@ export function emitTsAppProgram(
 
   const shakeMode = tsAppRuntimeShakePolicy(skipRuntimeShake);
   const decimalRuntime = tsAppCfg?.decimal_runtime ?? 'builtin';
-  const runtimeFiles: EmittedFile[] = [...runtimeRoots.entries()].map(([, rtPath]) => ({
-    path: rtPath,
-    content: emitTsAppSharedRuntime(
-      shakeMode === 'emit_full_runtime' ? undefined : (importedByFile.get(rtPath) ?? new Set()),
-      decimalRuntime,
-    ),
-  }));
+  const runtimeFiles: EmittedFile[] = [...runtimeRoots.entries()].map(([rtDir, rtPath]) => {
+    const used = importedByFile.get(rtPath) ?? new Set<string>();
+    if (ensureCanonResultForRoots?.has(rtDir)) used.add('CanonResult');
+    return { path: rtPath, content: emitTsAppSharedRuntime(shakeMode === 'emit_full_runtime' ? undefined : used, decimalRuntime) };
+  });
 
   const emittedMap = new Map<string, EmittedFile>();
   for (const f of [...runtimeFiles, ...finalTypes, ...finalRules, ...immediateFiles]) emittedMap.set(f.path, f);

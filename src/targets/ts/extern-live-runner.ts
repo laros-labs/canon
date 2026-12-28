@@ -9,7 +9,7 @@
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
-import { checkValueMatchesType } from '../../core/eval/refinement.ts';
+import { checkValueMatchesType } from '../../core/runtime/state.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { evalIrExpr } from '../../core/evaluator.ts';
 import { fileForSpan } from '../../core/env.ts';
@@ -30,7 +30,7 @@ import type { IrArea, IrExpr } from '../../core/ir/types.ts';
 import type { SemType } from '../../core/types.ts';
 import { canonValueToWire, wireToCanonValue } from './codec-marshal.ts';
 import type { BindsCodecTransformNode } from '../../core/ir/binds-codec-plan.ts';
-import type { AppCodecMeta } from '../../core/app-codec.ts';
+import { codecForType, type AppCodecMeta } from '../../core/app-codec.ts';
 
 export interface LiveExternEntry {
   readonly key: string;
@@ -152,6 +152,8 @@ function collectKnownVectorsFromArea(
   currentArea: AreaEnv,
   plan: ContractSpecPlan,
   program: ProgramEnv,
+  codecOpts: CodecOptions,
+  areaMeta?: AppCodecMeta,
 ): { readonly vectors: readonly ExternKnownVector[]; readonly hasPositiveExpectation: boolean } {
   const vectors: ExternKnownVector[] = [];
   let hasPositiveExpectation = false;
@@ -165,8 +167,12 @@ function collectKnownVectorsFromArea(
         try {
           const argVals = g.args.map(arg => evalIrExpr(arg, new Map(), irA, a, program));
           const ansVal = evalIrExpr(g.value, new Map(), irA, a, program);
-          const wireArgs = argVals.map((v, i) => canonValueToWire(v, plan.params[i]?.type ?? { kind: 'unit' }, {}, ownerArea, program));
-          const wireAns = canonValueToWire(ansVal, plan.returnType, {}, ownerArea, program);
+          const wireArgs = argVals.map((v, i) => {
+            const pt = plan.params[i]?.type ?? { kind: 'unit' };
+            const argCodec = areaMeta !== undefined ? codecForType(pt, areaMeta, codecOpts) : codecOpts;
+            return canonValueToWire(v, pt, argCodec, ownerArea, program);
+          });
+          const wireAns = canonValueToWire(ansVal, plan.returnType, codecOpts, ownerArea, program);
           const expectsOk = wireAns !== null && typeof wireAns === 'object' && (wireAns as { ok?: unknown }).ok === true;
           if (expectsOk) hasPositiveExpectation = true;
           vectors.push({ args: wireArgs, expected: wireAns, expectsOk });
@@ -213,18 +219,25 @@ export function runLiveExternProbes(params: {
     if (entry === undefined) continue;
 
     const irArea = getOrLowerArea(area, program);
-    const { vectors, hasPositiveExpectation } = collectKnownVectorsFromArea(area, area, plan, program);
+    const { vectors, hasPositiveExpectation } = collectKnownVectorsFromArea(area, area, plan, program, entry.codecOpts, entry.areaMeta);
     const sampleCandidates = buildExternSampleInputs(
       plan.params.map(p => p.type),
       6,
     );
 
+    const toHostWireArgs = (canonArgs: readonly CanonValue[]): readonly unknown[] =>
+      canonArgs.map((c, i) => {
+        const pt = plan.params[i]!.type;
+        const argCodec = entry.areaMeta !== undefined ? codecForType(pt, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
+        return canonValueToWire(c, pt, argCodec, area, program);
+      });
+
     const validSamples: { readonly wire: readonly unknown[]; readonly canon: readonly CanonValue[] }[] = [];
-    for (const wireArgs of sampleCandidates) {
+    for (const rawArgs of sampleCandidates) {
       try {
-        const canonArgs = wireArgs.map((w, i) => wireToCanonValue(w, plan.params[i]!.type, entry.codecOpts, area, program));
+        const canonArgs = rawArgs.map((w, i) => wireToCanonValue(w, plan.params[i]!.type, entry.codecOpts, area, program));
         if (checkExternPreContract(plan, canonArgs, area, irArea, program).ok) {
-          validSamples.push({ wire: wireArgs, canon: canonArgs });
+          validSamples.push({ wire: toHostWireArgs(canonArgs), canon: canonArgs });
         }
       } catch {
         // Skip candidate that cannot satisfy wire/refinement decoding.
@@ -235,7 +248,11 @@ export function runLiveExternProbes(params: {
       const k = canonicalProbeKey(v.args);
       if (validSamples.some(s => canonicalProbeKey(s.wire) === k)) continue;
       try {
-        const canonArgs = v.args.map((w, i) => wireToCanonValue(w, plan.params[i]!.type, entry.codecOpts, area, program));
+        const canonArgs = v.args.map((w, i) => {
+          const pt = plan.params[i]!.type;
+          const argCodec = entry.areaMeta !== undefined ? codecForType(pt, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
+          return wireToCanonValue(w, pt, argCodec, area, program);
+        });
         if (checkExternPreContract(plan, canonArgs, area, irArea, program).ok) {
           validSamples.push({ wire: v.args, canon: canonArgs });
         }

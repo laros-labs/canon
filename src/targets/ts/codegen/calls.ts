@@ -1,26 +1,116 @@
+import { codecForType, wireEnumMembers, type AppCodecMeta } from '../../../core/app-codec.ts';
+import type { CodecOptions } from '../../../core/config-codec.ts';
 import { buildProgramExternDepPlan, externCallTargetExpr, externMethodCamel, externPassArgExpr } from '../../../core/glue/extern-deps.ts';
+import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import type { CompileContext } from './context.ts';
 import { callableKey, resolveTypeNameTS, sanitizeIdent } from './names.ts';
 
-function convertArgToExternTs(code: string, semType: SemType): string {
-  const u = unwrapType(semType);
-  if (u.kind === 'decimal') return `formatCanonDecimal(${code})`;
-  if (u.kind === 'option') {
-    return `((_o) => _o === null ? null : (typeof _o === "object" && "tag" in _o ? (_o.tag === "some" ? _o.value : null) : _o))(${code})`;
+function buildEnumMapEntries(
+  t: Extract<SemType, { kind: 'enum' | 'subset' | 'lattice' }>,
+  opts: CodecOptions,
+  direction: 'to_extern' | 'from_extern',
+): Readonly<Record<string, string>> | null {
+  if (t.intValues !== undefined) return null;
+  const wireMems = wireEnumMembers(t, opts);
+  const entries: Record<string, string> = {};
+  let changed = false;
+  for (let i = 0; i < t.members.length; i++) {
+    const canonM = t.members[i]!;
+    const wireM = wireMems[i]!;
+    if (canonM !== wireM) changed = true;
+    if (direction === 'to_extern') entries[canonM] = wireM;
+    else entries[wireM] = canonM;
   }
-  return code;
+  return changed ? entries : null;
 }
 
-function convertResultFromExternTs(code: string, semType: SemType): string {
+function resolveTypeCodec(semType: SemType, meta: AppCodecMeta | undefined): CodecOptions | undefined {
+  return meta !== undefined ? codecForType(semType, meta) : undefined;
+}
+
+function needsExternConversion(semType: SemType, meta: AppCodecMeta | undefined, direction: 'to_extern' | 'from_extern'): boolean {
   const u = unwrapType(semType);
-  if (u.kind === 'decimal') return `parseCanonDecimalLiteral(${code})`;
-  if (u.kind === 'result') {
-    return `((_r) => _r.ok ? { ok: true as const, value: _r.value } : { ok: false as const, value: _r.value })(${code})`;
+  const opts = resolveTypeCodec(semType, meta);
+  switch (u.kind) {
+    case 'decimal':
+    case 'option':
+      return true;
+    case 'result':
+      return direction === 'from_extern' || needsExternConversion(u.ok, meta, direction) || needsExternConversion(u.err, meta, direction);
+    case 'int':
+      return opts?.int === 'number';
+    case 'refined':
+      return u.base === 'int' && opts?.int === 'number';
+    case 'enum':
+    case 'subset':
+    case 'lattice':
+      return opts !== undefined && buildEnumMapEntries(u, opts, direction) !== null;
+    case 'list':
+    case 'set':
+      return needsExternConversion(u.elem, meta, direction);
+    case 'tuple':
+      return u.elems.some(e => needsExternConversion(e, meta, direction));
+    case 'record':
+      return [...u.fields.values()].some(ft => needsExternConversion(ft, meta, direction));
+    default:
+      return false;
+  }
+}
+
+function convertExternValueTs(code: string, semType: SemType, direction: 'to_extern' | 'from_extern', meta?: AppCodecMeta): string {
+  if (!needsExternConversion(semType, meta, direction)) return code;
+  const rec = (c: string, t: SemType): string => convertExternValueTs(c, t, direction, meta);
+  const u = unwrapType(semType);
+  const opts = resolveTypeCodec(semType, meta);
+  const toExt = direction === 'to_extern';
+  if (u.kind === 'decimal') {
+    if (toExt) {
+      const formatted = `formatCanonDecimal(${code})`;
+      return opts?.decimal === 'number' ? `Number(${formatted})` : formatted;
+    }
+    return opts?.decimal === 'number' ? `parseCanonDecimalLiteral(String(${code}))` : `parseCanonDecimalLiteral(${code})`;
+  }
+  if (u.kind === 'int' || (u.kind === 'refined' && u.base === 'int')) {
+    return opts?.int === 'number' ? (toExt ? `Number(${code})` : `BigInt(${code})`) : code;
+  }
+  if (u.kind === 'enum' || u.kind === 'subset' || u.kind === 'lattice') {
+    const map = opts !== undefined ? buildEnumMapEntries(u, opts, direction) : null;
+    if (map === null) return code;
+    const wireUnion =
+      toExt && opts !== undefined
+        ? ` as (${wireEnumMembers(u, opts)
+            .map(m => JSON.stringify(m))
+            .join(' | ')})`
+        : '';
+    return `((_e) => (((${JSON.stringify(map)} as Record<string, string>)[_e] ?? _e)${wireUnion}))(${code})`;
   }
   if (u.kind === 'option') {
-    return `((_o) => _o === null ? { tag: "none" as const } : { tag: "some" as const, value: _o })(${code})`;
+    if (toExt) {
+      const absent = opts?.option === 'undefined' || opts?.option === 'omit' ? 'undefined' : 'null';
+      return needsBoxedOption(u.elem)
+        ? `((_o) => _o.tag === "some" ? ${rec('_o.value', u.elem)} : ${absent})(${code})`
+        : `((_o) => _o === null || _o === undefined ? ${absent} : ${rec('_o', u.elem)})(${code})`;
+    }
+    const isAbsent =
+      opts?.option === 'undefined' || opts?.option === 'omit' || opts?.option === 'nullish'
+        ? '_o === null || _o === undefined'
+        : '_o === null';
+    return `((_o) => (${isAbsent}) ? { tag: "none" as const } : { tag: "some" as const, value: ${rec('_o', u.elem)} })(${code})`;
+  }
+  if (u.kind === 'result') {
+    return `((_r) => _r.ok ? { ok: true as const, value: ${rec('_r.value', u.ok)} } : { ok: false as const, value: ${rec('_r.value', u.err)} })(${code})`;
+  }
+  if (u.kind === 'list' || u.kind === 'set') {
+    return `(${code}).map((_el) => ${rec('_el', u.elem)})`;
+  }
+  if (u.kind === 'tuple') {
+    return `((_tp) => [${u.elems.map((el, i) => rec(`_tp[${i}]`, el)).join(', ')}] as const)(${code})`;
+  }
+  if (u.kind === 'record') {
+    const props = [...u.fields.entries()].map(([fn, ft]) => `${JSON.stringify(fn)}: ${rec(`_rc.${fn}`, ft)}`);
+    return `((_rc) => ({ ${props.join(', ')} }))(${code})`;
   }
   return code;
 }
@@ -53,9 +143,9 @@ export function compileCallIrExpr(
           ctx.activeExternOwners ?? [ownerArea],
           'ts',
         );
-        const argCodes = expr.args.map(a => convertArgToExternTs(compileExpr(a, ctx, 0), a.type));
+        const argCodes = expr.args.map(a => convertExternValueTs(compileExpr(a, ctx, 0), a.type, 'to_extern', ctx.externCodecMeta));
         const rawCall = `${target}(${argCodes.join(', ')})`;
-        return `(${convertResultFromExternTs(rawCall, expr.type)} as ${resolveTypeNameTS(expr.type, ctx)})`;
+        return `(${convertExternValueTs(rawCall, expr.type, 'from_extern', ctx.externCodecMeta)} as ${resolveTypeNameTS(expr.type, ctx)})`;
       }
       return `((() => { throw new Error('External binds fn "${t.name}" requires TypeScript bindings'); })() as ${resolveTypeNameTS(expr.type, ctx)})`;
     }

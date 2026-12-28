@@ -265,7 +265,7 @@ let rawCalls = 0;
 const handler = {
   async putBlob(opId, payload) {
     rawCalls += 1;
-    if (opId === "dom-err") return { ok: false, error: "conflict" };
+    if (opId === "dom-err") return { ok: false, value: "conflict" };
     if (opId === "slow") await new Promise(r => setTimeout(r, 15));
     else await Promise.resolve();
     return { ok: true, value: new Uint8Array(payload) };

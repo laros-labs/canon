@@ -1,3 +1,4 @@
+import type { AppCodecMeta } from '../../../core/app-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import type { AreaExternDepPlan } from '../../../core/glue/extern-deps.ts';
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
@@ -41,6 +42,7 @@ export interface CompileContext {
   readonly stripGhost?: boolean;
   readonly refinementHelpers?: Map<string, { readonly name: string; readonly lines: readonly string[] }>;
   readonly externDepPlan?: AreaExternDepPlan;
+  readonly externCodecMeta?: AppCodecMeta;
   readonly activeExternVar?: string;
   readonly activeExternOwners?: readonly string[];
 }
@@ -92,6 +94,7 @@ export function cloneCompileCtx(
     stripGhost: overrides !== undefined && 'stripGhost' in overrides ? overrides.stripGhost : ctx.stripGhost,
     refinementHelpers: ctx.refinementHelpers,
     ...(ctx.externDepPlan !== undefined ? { externDepPlan: ctx.externDepPlan } : {}),
+    ...(ctx.externCodecMeta !== undefined ? { externCodecMeta: ctx.externCodecMeta } : {}),
     ...(overrides !== undefined && 'activeExternVar' in overrides
       ? overrides.activeExternVar !== undefined
         ? { activeExternVar: overrides.activeExternVar }

@@ -1,6 +1,11 @@
 import { disambiguateAppContractTypeNames } from '../../../core/app-codec.ts';
 import type { EnumCompanionNames } from './enum-companion-names.ts';
-import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, toCamelFunctionName, type TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
+import {
+  DEFAULT_TS_APP_FILE_SUFFIX,
+  resolveTsAppRuntimeDir,
+  toCamelFunctionName,
+  type TsFamilyCodegenConfig,
+} from '../../../core/config-codegen.ts';
 import type { CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { lowerProgram } from '../../../core/ir/lower.ts';
@@ -97,8 +102,9 @@ export function buildCatalogEntry(
     decimalRuntime: tsAppCfg?.decimal_runtime ?? 'builtin',
     stripGhost: true,
   };
+  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
-  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey };
+  const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey, externCodecMeta: meta };
   const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);
 
   const isStateful =
@@ -186,7 +192,7 @@ export function buildCatalogEntry(
     oracleTsNameByKey,
     localAtoms,
     localEntities,
-    meta: resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg),
+    meta,
     outDir,
     runtimeDir,
     fileSuffix,

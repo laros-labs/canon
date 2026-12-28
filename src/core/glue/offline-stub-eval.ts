@@ -15,7 +15,7 @@ import type { CanonValue } from '../eval/values.ts';
 import type { IrArea, IrExample } from '../ir/types.ts';
 import { canonicalStubValueKey, evaluateOfflineExternStub } from './extern-plan.ts';
 import type { ContractSpecPlan } from './contracts.ts';
-import { checkValueMatchesType } from '../eval/refinement.ts';
+import { checkValueMatchesType } from '../runtime/state.ts';
 
 function canonValueToPlain(val: CanonValue): unknown {
   if (val.kind === 'int') return val.value;

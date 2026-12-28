@@ -16,7 +16,7 @@ import { pyDeepCopyBytesExpr, rsDeepCopyBytesExpr, tsDeepCopyBytesExpr } from '.
 import { emitContractMatchExpr } from './contract-match-emit.ts';
 import { emitRecursiveRefinementChecks, type RefinementCheck } from './contract-refinement-emit.ts';
 import type { ContractSpecPlan } from './contracts.ts';
-import { inferSimpleExprType, isDecimalSemType, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
+import { inferSimpleExprType, isDecimalSemType, resolveContractCtorLiteral, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
 
 export type ContractTargetDialect = 'ts' | 'python' | 'rust';
 
@@ -30,8 +30,9 @@ export interface PureHelperDef {
 export interface ContractModeOptions {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
-  readonly optionMode?: 'null' | 'undefined';
+  readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly unionTagKey?: 'kind' | 'tag';
 }
 
 export interface ContractPredicateOptions extends ContractModeOptions {
@@ -150,7 +151,7 @@ export function emitContractPredicateExpr(
     case 'bool':
       return dialect === 'python' ? (expr.value ? 'True' : 'False') : String(expr.value);
     case 'none':
-      return dialect === 'ts' ? (options?.optionMode === 'undefined' ? 'undefined' : 'null') : 'None';
+      return dialect === 'ts' ? (options?.optionMode === 'undefined' || options?.optionMode === 'omit' ? 'undefined' : 'null') : 'None';
     case 'int':
       return dialect === 'ts' && options?.intMode !== 'number' ? `${expr.value}n` : expr.value;
     case 'string':
@@ -173,11 +174,8 @@ export function emitContractPredicateExpr(
       const boundExpr = options?.boundExprs?.get(nm);
       if (boundExpr !== undefined) return boundExpr;
       if (resultVar !== undefined && (nm === binderName || nm === 'result')) return resultVar;
-      const enumCtor = area !== undefined && !typeEnv?.has(nm) ? area.constructors.get(nm)?.find(c => c.kind === 'enum_member') : undefined;
-      if (enumCtor !== undefined) {
-        return JSON.stringify(options?.resolveEnumMember ? options.resolveEnumMember(enumCtor.enumName, nm) : nm);
-      }
-      return nm;
+      const ctorLit = resolveContractCtorLiteral(nm, dialect, area, typeEnv, options?.resolveEnumMember, options?.unionTagKey);
+      return ctorLit ?? nm;
     }
     case 'match':
       return emitContractMatchExpr({
