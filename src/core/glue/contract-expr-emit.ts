@@ -1,11 +1,6 @@
 /**
- * Pure contract predicate emitter shared across TypeScript, Python, and Rust `extern fn`
- * (and Slice C `port` `op`) runtime guards (`E506`).
- *
- * Handles exact `Decimal` arithmetic/comparisons, type-aware `Set` equality,
- * `self` inside `where` predicates, recursive refinement guards, and pure
- * in-scope user-defined helper rule calls.
- *
+ * Pure contract predicate emitter shared across TS, Python, and Rust `extern fn` / `port` `op`
+ * runtime guards (`E506`): Decimal/Set ops, `self` predicates, recursive refinements, helpers.
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
@@ -32,6 +27,7 @@ export interface ContractModeOptions {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
   readonly unionTagKey?: 'kind' | 'tag';
 }
 
@@ -521,13 +517,15 @@ export function buildExternParamGuardSteps(
 
   const steps: ExternParamGuardStep[] = [];
   const callArgs: string[] = [];
+  const copyBytes = context?.bytesEncoding === undefined || context.bytesEncoding === 'raw';
   for (const p of plan.params) {
-    const callArg = p.needsBytesCopy ? `_snap_${p.name}` : p.name;
+    const needCopy = copyBytes && p.needsBytesCopy;
+    const callArg = needCopy ? `_snap_${p.name}` : p.name;
     callArgs.push(callArg);
     steps.push({
       paramName: p.name,
       callArg,
-      ...(p.needsBytesCopy ? { snapshotExpr: deepCopy(p.type, p.name) } : {}),
+      ...(needCopy ? { snapshotExpr: deepCopy(p.type, p.name) } : {}),
       checks: emitRefinementGuardChecks(p.type, callArg, dialect, `${plan.qualifiedName}.${p.name}`, {
         ...(area !== undefined ? { area } : {}),
         ...(program !== undefined ? { program } : {}),
@@ -593,6 +591,6 @@ export function buildExternParamGuardSteps(
     helperDefs: [...usedHelpers.values()],
     usesDecimal: flags.usesDecimal,
     usesTypedEq: flags.usesTypedEq,
-    ...(plan.returnNeedsBytesCopy ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') } : {}),
+    ...(copyBytes && plan.returnNeedsBytesCopy ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') } : {}),
   };
 }

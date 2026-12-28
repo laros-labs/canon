@@ -5,10 +5,11 @@
  * stay aligned with `<area>.types.canon.ts`, `_runtime.canon.ts`, and `[codec]`.
  */
 
-import type { CodecOptions } from '../../../core/config-codec.ts';
+import { resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import type { ContractModeOptions } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ExternTypeTable } from '../../../core/glue/contracts.ts';
+import { resolveExternBytesEncoding } from '../../../core/glue/extern-codec-plan.ts';
 import {
   buildExternEnumMemberResolver,
   planExternNamedTypeImports,
@@ -50,10 +51,12 @@ export function resolveTsGlueSetup(options?: TsGlueEmitOptions): TsGlueSetup {
     ...(options?.enumPrefixes !== undefined ? { enumPrefixes: options.enumPrefixes } : {}),
     ...(options?.codec?.enum_variants !== undefined ? { enumVariants: options.codec.enum_variants } : {}),
   });
+  const bytesEncoding = resolveExternBytesEncoding(options?.codec);
   const guardModeOpts: ContractModeOptions = {
     resultErrKey: 'value',
     intMode,
     optionMode,
+    bytesEncoding,
     ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
   };
   const tsTypeFor = (t: SemType): string => formatExternTargetType(t, typeTable);
@@ -77,6 +80,7 @@ export function emitTsNamedTypeDefs(
   named: CollectedNamedTypes,
   typeTable: ExternTypeTable = DEFAULT_TS_TYPE_TABLE,
   resolveEnumMember?: (enumName: string, member: string) => string,
+  codec?: CodecOptions,
 ): readonly string[] {
   const fmt = (t: SemType): string => formatExternTargetType(t, typeTable);
   const out: string[] = [];
@@ -94,7 +98,12 @@ export function emitTsNamedTypeDefs(
   }
   for (const r of named.records) {
     if (r.name === undefined) continue;
-    const fields = [...r.fields.entries()].map(([k, ft]) => `  readonly ${k}: ${fmt(ft)};`);
+    const rest = r.restField;
+    const fixed = [...r.fields.entries()].filter(([k]) => rest === undefined || k !== rest.name);
+    const fields = fixed.map(([k, ft]) => `  readonly ${codec !== undefined ? resolveWireFieldName(k, codec) : k}: ${fmt(ft)};`);
+    if (rest !== undefined) {
+      fields.push(`  readonly [key: string]: ${fmt(rest.valueType)};`);
+    }
     out.push(`export interface ${r.name} {`, ...fields, '}');
   }
   for (const u of named.unions) {
@@ -152,7 +161,7 @@ export function emitTsGlueTypeAndResultLines(params: {
     }
     out.push('');
   }
-  out.push(...emitTsNamedTypeDefs(standalone, typeTable, resolveEnumMember));
+  out.push(...emitTsNamedTypeDefs(standalone, typeTable, resolveEnumMember, options?.codec));
   return out;
 }
 

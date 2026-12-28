@@ -8,7 +8,8 @@
  */
 
 import type { Expr } from '../ast.ts';
-import { resolveCodecBytesEncoding, resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
+import { resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
+import { resolveExternBytesEncoding } from './extern-codec-plan.ts';
 import { computeStrippedEnumVariants } from '../config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
@@ -410,7 +411,7 @@ export function resolveExternTsCodecTable(
 ): ExternTypeTable {
   const intType = codec?.int === 'number' ? 'number' : 'bigint';
   const decimalType = codec?.decimal === 'number' ? 'number' : 'string';
-  const bytesType = codec?.bytes_encoding !== undefined && resolveCodecBytesEncoding(codec) !== 'raw' ? 'string' : 'Uint8Array';
+  const bytesType = resolveExternBytesEncoding(codec) === 'raw' ? 'Uint8Array' : 'string';
   const optMode = codec?.option ?? 'null';
   const optType =
     optMode === 'undefined' || optMode === 'omit'

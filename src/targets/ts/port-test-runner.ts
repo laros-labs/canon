@@ -10,10 +10,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveAreaAppCodec } from '../../core/app-codec.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import { buildExternEnumMemberResolver } from '../../core/glue/extern-types.ts';
 import {
   buildPortOpDescriptor,
   collectPortRunSummary,
@@ -235,22 +235,18 @@ export function runTsPortScenarios(params: {
     };
     writeFileSync(join(tmpDir, 'ports.canon.ts'), emitTsPortsModule(area.areaName, plans, portEmitOpts), 'utf8');
     writeFileSync(join(tmpDir, 'driver.ts'), TS_PORT_DRIVER_SOURCE, 'utf8');
-    const resolveEnumMember = buildExternEnumMemberResolver(area, {
-      program,
-      ...(enumStripPrefix !== undefined ? { enumStripPrefix } : {}),
-      ...(enumPrefixes !== undefined ? { enumPrefixes } : {}),
-      ...(codec?.enum_variants !== undefined ? { enumVariants: codec.enum_variants } : {}),
+    const codecMeta = resolveAreaAppCodec(area, codec, 'typescript', program, {
+      runtime_roots: [],
+      areas: {},
+      imports: {},
+      ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
+      ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
     });
-    const descCodecOpts = {
-      intMode: (codec?.int === 'number' ? 'number' : 'bigint') as 'bigint' | 'number',
-      ...(codec?.option !== undefined ? { optionMode: codec.option } : {}),
-      ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
-    };
     const payload = {
       ports: plans.map(plan => {
         const prov = providers.get(plan.name);
         const provInfo = prov ? { url: pathToFileURL(prov.modulePath).href, exportName: prov.exportName } : null;
-        return { name: plan.name, ops: plan.ops.map(op => buildPortOpDescriptor(op, 'ts', provInfo, descCodecOpts)) };
+        return { name: plan.name, ops: plan.ops.map(op => buildPortOpDescriptor(op, 'ts', provInfo, codecMeta)) };
       }),
     };
     const proc = spawnSync(process.execPath, [join(tmpDir, 'driver.ts'), JSON.stringify(payload)], {

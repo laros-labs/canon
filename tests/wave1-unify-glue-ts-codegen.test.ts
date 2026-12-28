@@ -4,6 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { checkProgram, parse, type SourceFileInput } from '../src/core/index.ts';
+import { resolveAreaAppCodec } from '../src/core/app-codec.ts';
+import { ensureAreaPortPlans } from '../src/core/checker/port-check.ts';
+import { buildPortOpDescriptor } from '../src/core/glue/port-test-descriptor.ts';
 import { compileTsFamily } from '../src/targets/ts/family.ts';
 
 const CLI_BIN = resolve(import.meta.dir, '../dist/cli/bin.js');
@@ -384,5 +387,171 @@ pub port MetaPort because "Cross-area port returning imported record and error e
     expect(portCode).toContain('note: (string | undefined)');
     expect(portCode).not.toContain('readonly error:');
     expect(portCode).not.toMatch(/:\s*bigint\b/);
+  });
+
+  test('audit #1-#3: unboxed option in record, hex Bytes + Map + Union(Int), camel field_case + ..rest roundtrip under tsc --strict --declaration + runtime', () => {
+    const spec = `canon 1.0
+
+area audit_codec
+
+pub record Reply {
+  item_count: Int
+  note: String?
+  tags: Map<String, Int>
+  ..rest: Map<String, Int>
+}
+
+pub type Payload =
+  | empty_p
+  | num_p(Int)
+
+pub extern fn transform_all(req: Reply, digest: Bytes, payload: Payload) -> Result<Reply, String>
+  because "Exercises unboxed option, hex Bytes, Map, Union(Int), camel field_case, and ..rest."
+
+pub rule call_transform(req: Reply, digest: Bytes, payload: Payload) -> Result<Reply, String>
+  because "Calls extern through thin calls.ts emitter over Core extern-codec-plan."
+  = transform_all(req, digest, payload)
+
+pub port AuditPort because "Port covering decimal=number, bytes_encoding=hex, Map, Union(Int), Result, and camel record." {
+  op sync_batch(operation_id: String, amt: Decimal(18, 2), digest: Bytes, meta: Map<String, Int>, payload: Payload, req: Reply) -> Result<Reply, String>
+    because "Covers full Core codec sample adaptation."
+}
+`;
+    const checked = parseAndCheck([{ path: 'audit_codec.canon', content: spec }]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+
+    const files = compileTsFamily(checked.program, {
+      features: ['app', 'port'],
+      codec: { int: 'number', decimal: 'number', bytes_encoding: 'hex', field_case: 'camel', option: 'null' },
+      codegen: { runtime: 'shared', file_suffix: '.canon.ts' },
+    });
+
+    const dir = mkdtempSync(join(tmpdir(), 'canon-wave1-audit-'));
+    try {
+      writeFiles(dir, files);
+      const extCode = readFileSync(join(dir, 'audit_codec.externs.canon.ts'), 'utf8');
+      expect(extCode).toContain('digest: string');
+      expect(extCode).not.toContain('new Uint8Array(digest)');
+
+      writeFileSync(
+        join(dir, 'run-audit.ts'),
+        `import { call_transform } from './audit_codec.rules.canon.ts';
+import type { AuditCodecExterns } from './audit_codec.externs.canon.ts';
+import type { Reply, Payload } from './audit_codec.types.canon.ts';
+
+let seenReq: unknown = null;
+let seenDigest: unknown = null;
+let seenPayload: unknown = null;
+
+const externs: AuditCodecExterns = {
+  transformAll(req, digest, payload) {
+    seenReq = req;
+    seenDigest = digest;
+    seenPayload = payload;
+    if (typeof digest !== 'string' || !/^[0-9a-f]+$/.test(digest)) {
+      return { ok: false, value: 'expected hex digest, got ' + typeof digest };
+    }
+    if (!Array.isArray(req.tags)) {
+      return { ok: false, value: 'expected entry array for Reply.tags (types.canon.ts wire shape)' };
+    }
+    if (payload.kind === 'num_p' && typeof payload.args[0] !== 'number') {
+      return { ok: false, value: 'expected number in union payload, got ' + typeof payload.args[0] };
+    }
+    const base = req as Reply & Record<string, unknown>;
+    if (base.itemCount !== 5) {
+      return { ok: false, value: 'expected camel itemCount=5, got ' + String(base.itemCount) };
+    }
+    if (base.extra_k !== 9) {
+      return { ok: false, value: 'expected catchall extra_k=9, got ' + String(base.extra_k) };
+    }
+    const reply = {
+      itemCount: base.itemCount * 2,
+      note: base.note === null ? null : 'ok:' + base.note,
+      tags: req.tags.map(([k, v]) => [k, v + 1] as const),
+      returned_extra: 42,
+    } as unknown as Reply;
+    return { ok: true, value: reply };
+  },
+};
+
+const wireReq = { itemCount: 5, note: 'hi', tags: [['a', 1]], extra_k: 9 } as unknown as Reply;
+const wirePayload: Payload = { kind: 'num_p', args: [7] };
+const out = call_transform(wireReq, '0aff', wirePayload, externs);
+if (!out.ok) throw new Error('call_transform failed: ' + out.value);
+const outRec = out.value as unknown as Record<string, unknown>;
+if (outRec.itemCount !== 10) throw new Error('expected itemCount=10, got ' + String(outRec.itemCount));
+// Audit #1: ordinary String? MUST stay unboxed (string | null), NOT { tag, value }!
+if (outRec.note !== 'ok:hi') throw new Error('expected unboxed note="ok:hi", got ' + JSON.stringify(outRec.note));
+if (typeof outRec.note === 'object') throw new Error('note must NOT be boxed!');
+if (outRec.returned_extra !== 42) throw new Error('expected catchall returned_extra=42, got ' + JSON.stringify(outRec));
+if (seenDigest !== '0aff') throw new Error('unexpected seenDigest: ' + String(seenDigest));
+if ((seenPayload as { args: [unknown] }).args[0] !== 7) throw new Error('unexpected seenPayload: ' + JSON.stringify(seenPayload));
+if ((seenReq as Record<string, unknown>).itemCount !== 5) throw new Error('unexpected seenReq: ' + JSON.stringify(seenReq));
+
+// Null note stays null (NOT { tag: 'none' })
+const outNull = call_transform({ itemCount: 5, note: null, tags: [], extra_k: 9 } as unknown as Reply, '0aff', { kind: 'empty_p' }, externs);
+if (!outNull.ok) throw new Error('call_transform null failed: ' + outNull.value);
+if ((outNull.value as unknown as Record<string, unknown>).note !== null) {
+  throw new Error('expected unboxed null note, got ' + JSON.stringify((outNull.value as unknown as Record<string, unknown>).note));
+}
+`,
+        'utf8',
+      );
+      writeFileSync(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'ESNext',
+            moduleResolution: 'bundler',
+            strict: true,
+            declaration: true,
+            noEmit: true,
+            skipLibCheck: true,
+            allowImportingTsExtensions: true,
+          },
+          include: ['./*.canon.ts', './run-audit.ts'],
+        }),
+        'utf8',
+      );
+      runTsc(dir, join(dir, 'tsconfig.json'));
+      execFileSync(process.execPath, [join(dir, 'run-audit.ts')], { cwd: dir, stdio: 'pipe' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // Audit #4: buildPortOpDescriptor driven by Core AppCodecMeta adapts decimal, hex bytes, Map, Union(Int), Result, and camel Record.
+    const area = checked.program.areas.get('audit_codec')!;
+    const portPlans = [...ensureAreaPortPlans(area, checked.program).values()];
+    const op = portPlans[0]!.ops[0]!;
+    const codecMeta = resolveAreaAppCodec(
+      area,
+      { int: 'number', decimal: 'number', bytes_encoding: 'hex', field_case: 'camel', option: 'null' },
+      'typescript',
+      checked.program,
+    );
+    const desc = buildPortOpDescriptor(op, 'ts', null, codecMeta) as {
+      validCandidates: unknown[][];
+      okCandidates: { ok: boolean; value: Record<string, unknown> }[];
+      errCandidates: { ok: boolean; value: unknown }[];
+    };
+    const cand1 = desc.validCandidates[1]!;
+    expect(typeof cand1[1]).toBe('number'); // decimal = "number"
+    expect(typeof cand1[2]).toBe('string'); // bytes_encoding = "hex"
+    expect(cand1[2]).toMatch(/^[0-9a-f]+$/);
+    const mapCand = cand1[3] as { __canonTag: string; v: [unknown, unknown][] };
+    expect(mapCand.__canonTag).toBe('map');
+    expect(typeof mapCand.v[0]![1]).toBe('number'); // Map value int = "number"
+    const unionCand = cand1[4] as { tag: string; value: unknown };
+    expect(unionCand.tag).toBe('num_p');
+    expect(typeof unionCand.value).toBe('number'); // Union int payload = "number"
+    const recCand = cand1[5] as Record<string, unknown>;
+    expect('itemCount' in recCand).toBe(true); // field_case = "camel"
+    expect('item_count' in recCand).toBe(false);
+    expect(typeof recCand.itemCount).toBe('number');
+    expect(desc.okCandidates[0]!.ok).toBe(true);
+    expect('itemCount' in desc.okCandidates[0]!.value).toBe(true);
+    expect(desc.errCandidates[0]!.ok).toBe(false);
+    expect('value' in desc.errCandidates[0]!).toBe(true);
   });
 });

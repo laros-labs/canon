@@ -4,10 +4,12 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
+import type { AppCodecMeta } from '../app-codec.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { makeDiagnostic } from '../diagnostics.ts';
 import type { AreaEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
+import { applyExternCodecPlanToValue, planExternCodecNode } from './extern-codec-plan.ts';
 import { sampleSingleSemType } from './extern-probes.ts';
 import { unwrapRefinedAlias } from './extern-types.ts';
 import { resolveIdempotencyKeyPlan, toCamelPortName } from './port-codegen-plan.ts';
@@ -63,43 +65,6 @@ export function encodePortSampleVal(v: unknown, dialect: 'ts' | 'python', intMod
   return v;
 }
 
-function adaptPortSampleForCodec(
-  val: unknown,
-  t: SemType,
-  opts?: {
-    readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
-    readonly resolveEnumMember?: (enumName: string, member: string) => string;
-  },
-): unknown {
-  if (opts === undefined) return val;
-  const u = unwrapRefinedAlias(t);
-  if (u.kind === 'option') {
-    if (val === null || val === undefined) {
-      return opts.optionMode === 'undefined' || opts.optionMode === 'omit' ? undefined : null;
-    }
-    return adaptPortSampleForCodec(val, u.elem, opts);
-  }
-  if ((u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') && typeof val === 'string' && opts.resolveEnumMember) {
-    const enumName = u.kind === 'subset' ? u.parentEnum.name : u.name;
-    return opts.resolveEnumMember(enumName, val);
-  }
-  if ((u.kind === 'list' || u.kind === 'set') && Array.isArray(val)) {
-    return val.map(el => adaptPortSampleForCodec(el, u.elem, opts));
-  }
-  if (u.kind === 'tuple' && Array.isArray(val)) {
-    return val.map((el, i) => adaptPortSampleForCodec(el, u.elems[i]!, opts));
-  }
-  if (u.kind === 'record' && val !== null && typeof val === 'object' && !Array.isArray(val)) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      const ft = u.fields.get(k);
-      out[k] = ft !== undefined ? adaptPortSampleForCodec(v, ft, opts) : v;
-    }
-    return out;
-  }
-  return val;
-}
-
 export function sampleInvalidPortValue(t: SemType, dialect: 'ts' | 'python'): { readonly found: boolean; readonly value: unknown } {
   const u = unwrapRefinedAlias(t);
   if (u.kind === 'refined') {
@@ -146,16 +111,13 @@ export function buildPortOpDescriptor(
   op: PortOpPlan,
   dialect: 'ts' | 'python',
   provider: Record<string, unknown> | null,
-  codecOpts?: {
-    readonly intMode?: 'bigint' | 'number';
-    readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
-    readonly resolveEnumMember?: (enumName: string, member: string) => string;
-  },
+  codecMeta?: AppCodecMeta,
 ): Record<string, unknown> {
   const paramTypes = op.contract.params.map(p => p.type);
-  const intMode = dialect === 'ts' ? (codecOpts?.intMode ?? 'bigint') : 'bigint';
+  const intMode = dialect === 'ts' ? (codecMeta?.areaCodec.int === 'number' ? 'number' : 'bigint') : 'bigint';
   const enc = (v: unknown): unknown => encodePortSampleVal(v, dialect, intMode);
-  const adapt = (v: unknown, t: SemType): unknown => adaptPortSampleForCodec(v, t, codecOpts);
+  const adapt = (v: unknown, t: SemType): unknown =>
+    codecMeta !== undefined ? applyExternCodecPlanToValue(v, planExternCodecNode(t, codecMeta), 'to_extern', 'standalone_glue') : v;
   const validCandidates = [0, 1, 2, 3].map(idx => paramTypes.map(pt => enc(adapt(sampleSingleSemType(pt, idx), pt))));
   const invalidCandidates: unknown[][] = [];
   for (let i = 0; i < paramTypes.length; i++) {
