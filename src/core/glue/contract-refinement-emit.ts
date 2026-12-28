@@ -216,6 +216,17 @@ export function emitRecursiveRefinementChecks(
   }
 
   if (t.kind === 'result') {
+    if (dialect === 'ts') {
+      out.push({
+        cond: `(${valueExpr} !== null && typeof ${valueExpr} === "object" && typeof ${valueExpr}.ok === "boolean" && (${valueExpr}.ok ? "value" in ${valueExpr} : "error" in ${valueExpr}))`,
+        msg: `E506: ${label} returned malformed Result discriminant/payload.`,
+      });
+    } else if (dialect === 'python') {
+      out.push({
+        cond: `(isinstance(${valueExpr}, dict) and isinstance(${valueExpr}.get("ok"), bool) and (("value" in ${valueExpr}) if ${valueExpr}["ok"] else ("error" in ${valueExpr})))`,
+        msg: `E506: ${label} returned malformed Result discriminant/payload.`,
+      });
+    }
     const okVar = dialect === 'rust' ? `_ok${depth}` : dialect === 'python' ? `${valueExpr}["value"]` : `${valueExpr}.value`;
     const errVar = dialect === 'rust' ? `_er${depth}` : dialect === 'python' ? `${valueExpr}["error"]` : `${valueExpr}.error`;
     const okChecks = emitRecursiveRefinementChecks(t.ok, okVar, dialect, `${label}.ok`, ctx, depth + 1, dialect === 'rust');

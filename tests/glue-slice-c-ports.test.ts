@@ -655,4 +655,222 @@ fn main() {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('gpt-6.1-sol PR #7 regressions: AsyncLocalStorage/ContextVar tx isolation, qualified port E826, receipt defensive copy, record op_key IDEM_CONFLICT, domain err not committed/cached, standalone --features port, unused_pub_ignore_areas', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { parseCanonConfig } = await import('../src/core/index.ts');
+    const { analyzeTsBoundaries } = await import('../src/targets/ts/boundaries.ts');
+
+    // 7. unused_pub_ignore_areas = [] verified in canon.toml
+    const repoToml = readFileSync(join(import.meta.dir, '..', 'canon.toml'), 'utf8');
+    expect(repoToml).toContain('unused_pub_ignore_areas = []');
+
+    // 2. Qualified port(storage::BlobStore) rejects other::BlobStore's BlobStorePort / guardBlobStorePort
+    const qualSpec: SourceFileInput = {
+      path: 'specs/qual.canon',
+      content: [
+        'canon 1.0',
+        'area app',
+        '  owns glue "src/bad_qual/" implements port(storage::BlobStore)',
+        '  owns glue "src/bad_guard/" implements port(storage::BlobStore)',
+        '  owns glue "src/ok_qual/" implements port(storage::BlobStore)',
+      ].join('\n'),
+    };
+    const qp = parseAndCheck([qualSpec]);
+    const qDiags = analyzeTsBoundaries({
+      program: qp.program,
+      config: parseCanonConfig('[project]\nspec_version = "1.0"\n'),
+      workspaceRoot: '/tmp/ws-pr7-qual',
+      files: [
+        { path: 'src/bad_qual/p.ts', content: 'import type { BlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
+        { path: 'src/bad_guard/p.ts', content: 'import { guardBlobStorePort } from "../gen/other.ports.canon.ts";\nexport const make = (r: never) => guardBlobStorePort(r);\n' },
+        { path: 'src/ok_qual/p.ts', content: 'import { guardBlobStorePort } from "../gen/storage.ports.canon.ts";\nexport const make = (r: never) => guardBlobStorePort(r);\n' },
+      ],
+    });
+    expect(qDiags.some(d => d.code === 'E826' && d.message.includes('src/bad_qual/'))).toBe(true);
+    expect(qDiags.some(d => d.code === 'E826' && d.message.includes('src/bad_guard/'))).toBe(true);
+    expect(qDiags.some(d => d.code === 'E826' && d.message.includes('src/ok_qual/'))).toBe(false);
+
+    // 1, 3, 4, 5, 6. Standalone --features port (WITHOUT app) with named enum + record + single-record { op_key, payload }
+    const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
+    const dir = mkdtempSync(join(tmpdir(), 'canon-glue-c-r7-'));
+    try {
+      execFileSync('mkdir', ['-p', join(dir, 'specs')]);
+      writeFileSync(join(dir, 'canon.toml'), [
+        '[project]',
+        'spec_version = "1.0"',
+        'specs_dir = "specs"',
+        'gen_dir = "gen"',
+        'targets = ["typescript", "python", "rust"]',
+        '[codegen.ts]',
+        'features = ["port"]',
+        'out_dir = "gen/ts"',
+        '[codegen.python]',
+        'features = ["port"]',
+        'out_dir = "gen/py"',
+        '[codegen.rust]',
+        'features = ["port"]',
+        'out_dir = "gen/rs"',
+      ].join('\n'));
+      writeFileSync(join(dir, 'specs', 'jobs.canon'), [
+        'canon 1.0',
+        'area jobs',
+        'pub enum JobKind = email | sms',
+        'pub record JobReq {',
+        '  op_key: String',
+        '  kind: JobKind',
+        '  payload: Bytes',
+        '}',
+        'pub port JobQueue because "Async job queue." {',
+        '  @idempotent',
+        '  op enqueue(req: JobReq) -> Result<Bytes, String>',
+        '    because "Enqueues a job idempotently."',
+        '}',
+      ].join('\n'));
+      const cg = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
+      expect(cg.stderr || '').toBe('');
+      expect(cg.status).toBe(0);
+
+      const tsModPath = join(dir, 'gen', 'ts', 'jobs.ports.canon.ts');
+      const pyModPath = join(dir, 'gen', 'py', 'jobs_ports_canon.py');
+      const rsModPath = join(dir, 'gen', 'rs', 'jobs.ports.canon.rs');
+      expect(existsSync(tsModPath)).toBe(true);
+      expect(existsSync(pyModPath)).toBe(true);
+      expect(existsSync(rsModPath)).toBe(true);
+
+      // TypeScript standalone compile + runtime assertions (ALS concurrency, defensive copy, op_key IDEM_CONFLICT, domain err not committed/cached)
+      const tsMod = await import(tsModPath);
+      const guarded = tsMod.guardJobQueuePort({
+        enqueue: async (req: { payload: Uint8Array }) => ({ ok: true as const, value: new Uint8Array(req.payload) }),
+      });
+      // Request A inside tx hits E822 while concurrent Request B succeeds!
+      const [resA, resB] = await Promise.all([
+        tsMod.withActiveTxScope(async () => {
+          await new Promise(r => setTimeout(r, 20));
+          try {
+            await guarded.enqueue({ op_key: 'a', kind: 'email', payload: new Uint8Array([1]) });
+            return 'unexpected-ok';
+          } catch (e) {
+            return (e as { code?: string }).code ?? 'other';
+          }
+        }),
+        (async () => {
+          await new Promise(r => setTimeout(r, 5));
+          const r = await guarded.enqueue({ op_key: 'b', kind: 'sms', payload: new Uint8Array([2]) });
+          return r.ok ? 'ok' : 'err';
+        })(),
+      ]);
+      expect(resA).toBe('E822');
+      expect(resB).toBe('ok');
+
+      // Defensive copy + explicit record op_key IDEM_CONFLICT + domain err not committed/cached
+      let calls = 0;
+      const fake = tsMod.createFakeJobQueuePort({
+        handler: {
+          enqueue: async (req: { op_key: string; payload: Uint8Array }) => {
+            calls += 1;
+            if (calls === 1) return { ok: false as const, error: 'temporary' };
+            return { ok: true as const, value: new Uint8Array(req.payload) };
+          },
+        },
+      });
+      const r1 = await fake.port.enqueue({ op_key: 'k1', kind: 'email', payload: new Uint8Array([7]) });
+      expect(r1.ok).toBe(false);
+      expect(fake.commits).toBe(0); // domain err NOT committed!
+      const r2 = await fake.port.enqueue({ op_key: 'k1', kind: 'email', payload: new Uint8Array([7]) });
+      expect(r2.ok).toBe(true);
+      expect(fake.commits).toBe(1); // domain err was NOT cached, so retry executed & committed!
+      if (r2.ok) r2.value[0] = 99; // mutate returned Bytes
+      const r3 = await fake.port.enqueue({ op_key: 'k1', kind: 'email', payload: new Uint8Array([7]) });
+      expect(r3.ok).toBe(true);
+      if (r3.ok) expect(r3.value[0]).toBe(7); // cached receipt uncorrupted!
+      expect(fake.commits).toBe(1);
+      // Same op_key, changed payload -> IDEM_CONFLICT!
+      await expect(
+        fake.port.enqueue({ op_key: 'k1', kind: 'email', payload: new Uint8Array([8]) }),
+      ).rejects.toMatchObject({ code: 'IDEM_CONFLICT' });
+
+      // Python standalone execution (ContextVar asyncio isolation + defensive copy + op_key IDEM_CONFLICT + domain err)
+      const pyBin = process.env.CANON_PYTHON;
+      if (pyBin) {
+        const pyTest = [
+          'import asyncio, importlib.util',
+          `spec = importlib.util.spec_from_file_location("jp", ${JSON.stringify(pyModPath)})`,
+          'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+          'class H:',
+          '    def __init__(self): self.calls = 0',
+          '    async def enqueue(self, req):',
+          '        self.calls += 1',
+          '        if req["op_key"] == "k1" and self.calls == 1: return {"ok": False, "error": "temp"}',
+          '        return {"ok": True, "value": [req["payload"][0]]}',
+          'async def main():',
+          '    g = m.guard_job_queue_port(H())',
+          '    async def req_a():',
+          '        async def inner():',
+          '            await asyncio.sleep(0.02)',
+          '            try:',
+          '                await g.enqueue({"op_key": "a", "kind": "email", "payload": b"\\x01"})',
+          '                return "unexpected"',
+          '            except m.CanonPortError as e: return e.code',
+          '        return await m.with_active_tx_scope(inner)',
+          '    async def req_b():',
+          '        await asyncio.sleep(0.005)',
+          '        r = await g.enqueue({"op_key": "b", "kind": "sms", "payload": b"\\x02"})',
+          '        return "ok" if r["ok"] else "err"',
+          '    ra, rb = await asyncio.gather(req_a(), req_b())',
+          '    assert ra == "E822" and rb == "ok", (ra, rb)',
+          '    fk = m.FakeJobQueuePort(H())',
+          '    r1 = await fk.enqueue({"op_key": "k1", "kind": "email", "payload": b"\\x07"})',
+          '    assert r1["ok"] is False and fk.commits == 0',
+          '    r2 = await fk.enqueue({"op_key": "k1", "kind": "email", "payload": b"\\x07"})',
+          '    assert r2["ok"] is True and fk.commits == 1',
+          '    r2["value"][0] = 99',
+          '    r3 = await fk.enqueue({"op_key": "k1", "kind": "email", "payload": b"\\x07"})',
+          '    assert r3["value"][0] == 7 and fk.commits == 1',
+          '    try:',
+          '        await fk.enqueue({"op_key": "k1", "kind": "email", "payload": b"\\x08"})',
+          '        raise AssertionError("expected IDEM_CONFLICT")',
+          '    except m.CanonPortError as e:',
+          '        assert e.code == "IDEM_CONFLICT"',
+          'asyncio.run(main())',
+        ].join('\n');
+        const pyRes = spawnSync(pyBin, ['-c', pyTest], { encoding: 'utf8' });
+        expect(pyRes.stderr || '').toBe('');
+        expect(pyRes.status).toBe(0);
+      }
+
+      // Rust Edition 2024 standalone compile + run (named enum/record, op_key IDEM_CONFLICT, domain err not committed/cached)
+      const rsMain = join(dir, 'rs_r7.rs');
+      const rsBin = join(dir, 'rs_r7');
+      writeFileSync(
+        rsMain,
+        `#[allow(dead_code)] mod jp { include!(${JSON.stringify(rsModPath)}); }
+use jp::*;
+struct H { calls: usize }
+impl JobQueuePort for H {
+    fn enqueue(&mut self, req: JobReq) -> Result<Vec<u8>, String> {
+        self.calls += 1;
+        if self.calls == 1 { return Err("temp".into()); }
+        Ok(req.payload)
+    }
+}
+fn main() {
+    let mut fk = FakeJobQueuePort::new(H { calls: 0 }, vec![]);
+    assert!(fk.enqueue(JobReq { op_key: "k1".into(), kind: JobKind::Email, payload: vec![7] }).unwrap().is_err());
+    assert_eq!(fk.commits, 0);
+    assert_eq!(fk.enqueue(JobReq { op_key: "k1".into(), kind: JobKind::Email, payload: vec![7] }).unwrap().unwrap(), vec![7]);
+    assert_eq!(fk.commits, 1);
+    assert_eq!(fk.enqueue(JobReq { op_key: "k1".into(), kind: JobKind::Email, payload: vec![7] }).unwrap().unwrap(), vec![7]);
+    assert_eq!(fk.commits, 1);
+    assert_eq!(fk.enqueue(JobReq { op_key: "k1".into(), kind: JobKind::Email, payload: vec![8] }).unwrap_err().code, "IDEM_CONFLICT");
+}`,
+      );
+      const rsC = spawnSync('rustc', ['--edition', '2024', rsMain, '-o', rsBin], { encoding: 'utf8' });
+      expect(rsC.stderr || '').toBe('');
+      expect(rsC.status).toBe(0);
+      expect(spawnSync(rsBin, [], { encoding: 'utf8' }).status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

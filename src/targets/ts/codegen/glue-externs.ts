@@ -10,7 +10,7 @@ import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
-import { buildTsDecimalAndSetHelpers, collectExternReferencedNamedTypes } from '../../../core/glue/extern-types.ts';
+import { buildTsDecimalAndSetHelpers, collectExternReferencedNamedTypes, type CollectedNamedTypes } from '../../../core/glue/extern-types.ts';
 import type { SemType } from '../../../core/types.ts';
 
 const TS_TYPE_TABLE: ExternTypeTable = {
@@ -43,13 +43,8 @@ function toCamel(snake: string): string {
   return p.length > 0 ? p[0]!.toLowerCase() + p.slice(1) : p;
 }
 
-function emitTsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
-  const extraTypes: SemType[] = [];
-  for (const r of rules) {
-    for (const p of r.params) extraTypes.push(p.type);
-    extraTypes.push(r.returnType);
-  }
-  const named = collectExternReferencedNamedTypes(plans, extraTypes);
+/** Emits standalone TypeScript declarations for a collected set of named types. */
+export function emitTsNamedTypeDefs(named: CollectedNamedTypes): readonly string[] {
   const out: string[] = [];
   for (const e of named.enums) {
     const members = e.members.map(m => JSON.stringify(m)).join(' | ');
@@ -82,6 +77,15 @@ function emitTsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly Ex
   }
   if (out.length > 0) out.push('');
   return out;
+}
+
+function emitTsNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
+  const extraTypes: SemType[] = [];
+  for (const r of rules) {
+    for (const p of r.params) extraTypes.push(p.type);
+    extraTypes.push(r.returnType);
+  }
+  return emitTsNamedTypeDefs(collectExternReferencedNamedTypes(plans, extraTypes));
 }
 
 export const TS_DEEP_COPY_BYTES_LINES: readonly string[] = [
