@@ -15,10 +15,11 @@ law fee_reduces_balance [any]
 law audit_monotone [reachable]
   because "Ghost audit counter never decreases along reachable executions."
 {
-  historically(total_audit_count() >= 0) and (once(total_audit_count() > 0) implies total_audit_count() > 0)
+  for any step:
+    next(state.audit_count) >= state.audit_count
 }
 
-law tenant_unchanged_on_charge [reachable]
+law account_unchanged_on_audit_rotation [reachable]
   because "Exercises unchanged() on a reachable step law."
 {
   for any step rotate_audit_tag(acct) -> res:
@@ -42,9 +43,12 @@ law ledger_audit_state_det [any]
 example "open and charge account"
   because "Exercises account creation, fee charging, and balance query."
 {
-  step r = open_account("t1", "main", admin, 100.0000, some("top-secret"), bytes_hex("01020304"))
-  expect match r {
-    | ok(let a) => get_balance(a) == ok(100.0000)
-    | err(_) => false
-  }
+  step ok(a) = open_account("t1", "main", admin, 100.0000, some("top-secret"), bytes_hex("01020304"))
+  expect get_balance(a) == ok(100.0000)
+  step ok(fee) = charge_fee(a, 400.0000)
+  expect fee == 10.0000
+  expect get_balance(a) == ok(90.0000)
+  step err(reason) = charge_fee(a, 10000.0000)
+  expect reason == "insufficient_funds"
+  expect get_balance(a) == ok(90.0000)
 }

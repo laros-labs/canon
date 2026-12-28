@@ -1,0 +1,17 @@
+canon 0.9
+
+fragment area canon_targets
+
+law matrix_rejects_wrong_authorization [pure]
+  because "Agreement across emitters cannot excuse a wrong permission decision. Rank 0 is guest, 1 staff and 2 admin."
+{
+  for any viewer, required: Int(range: 0..2), ping: Bool, amount: Int, observed: Bool:
+    live_matrix_authorization(viewer, required, ping, amount, observed) == (observed == (viewer >= required and (ping or amount >= 0)))
+}
+
+law matrix_observes_rollback [pure]
+  because "A refused store transaction must preserve the balance immediately, even when a later write repairs it."
+{
+  for any before_amount, after_amount: Int:
+    live_matrix_rollback(before_amount, after_amount) == (before_amount == after_amount)
+}

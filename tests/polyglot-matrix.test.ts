@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canonicalizeJson, DRIVERS, runPolyglotMatrix } from '../examples/polyglot-matrix/run-matrix.mjs';
+import { DRIVERS, matrixFailures, runPolyglotMatrix } from '../examples/polyglot-matrix/run-matrix.mjs';
 
 const CANON_BIN = join(process.cwd(), 'src/cli/bin.ts');
 const MATRIX_SRC = join(process.cwd(), 'examples/polyglot-matrix');
@@ -33,70 +33,30 @@ function runCanonJson(args: readonly string[], cwd: string): { status: number; s
   }
 }
 
-describe('Wave 5 Stage 2: Exhaustive 3x3 Polyglot Full-Feature & Interop Matrix', () => {
+describe('Wave 5 Stage 2: 3x3 Polyglot Conformance & Interop Matrix', () => {
   test('all 3 TargetDrivers compile cleanly, match all pure vectors, real views, StorePort traces (incl. Rust InMemoryVaultLedgerStore), JSON Schema, and 9/9 pairs', () => {
     withTempMatrix((_dir, cfg) => {
       const res = runPolyglotMatrix(DRIVERS, cfg);
 
-      for (const d of DRIVERS) {
-        expect(res.compiles[d.id]).toEqual(expect.objectContaining({ ok: true }));
-      }
+      expect(matrixFailures(res)).toEqual([]);
 
-      // 1. All pure vectors match bit-for-bit across TS ≡ Python ≡ Rust (incl. raw [0xFF, 0xFE], B64Blob, B64UrlBlob, AuditBase, TaggedNote, TreeNode, RawPayload)
-      const tsPure = canonicalizeJson(res.pureVectors.ts);
-      expect(canonicalizeJson(res.pureVectors.python)).toEqual(tsPure);
-      expect(canonicalizeJson(res.pureVectors.rust)).toEqual(tsPure);
-      expect(res.pureVectors.ts!.raw_roundtrip_hex).toBe('fffe');
-      expect(res.pureVectors.ts!.b64_hex).toBe('cafe');
-      expect(res.pureVectors.ts!.b64url_hex).toBe('fbff');
-      expect(res.pureVectors.ts!.audit_actor).toBe('u-1');
-      expect(res.pureVectors.ts!.tagged_label).toBe('note-1');
-      expect(res.pureVectors.ts!.tree_leaf).toBe(true);
-      expect(res.pureVectors.ts!.raw_payload_tag).toBe('int');
-      expect(res.pureVectors.ts!.http_ok).toBe(200);
-      expect(res.pureVectors.ts!.duration_ms).toBe(1234);
+      // Negative controls use the exact same verdict as the standalone CLI.
+      const badTier = structuredClone(res);
+      for (const target of DRIVERS) badTier.pureVectors[target.id]!.auth_guest_no = true;
+      expect(matrixFailures(badTier)).toEqual(DRIVERS.map(d => `${d.id}.pure.auth_guest_no: expected false, got true`));
 
-      // 2. Real generated outbound views & Gate #8 2-safety across TS ≡ Python ≡ Rust (incl. full union secretBadge)
-      for (const d of DRIVERS) {
-        const v = res.views[d.id]!;
-        expect(canonicalizeJson(v.account_guest1)).toEqual(canonicalizeJson(v.account_guest2));
-        expect(canonicalizeJson(v.bundle_guest1)).toEqual(canonicalizeJson(v.bundle_guest2));
-        expect(v.account_guest1.account_id).toBe('acct-1');
-        expect(v.account_guest1.tenantId).toBe('t1');
-        expect(v.account_guest1.hasSecret).toBe(true);
-        expect(v.account_guest1.secretNote).toEqual({ tag: 'none' });
-        expect(v.account_admin1.secretNote).toEqual({ tag: 'some', value: 'top-secret-A' });
-        expect(v.account_guest1.secretBadge).toEqual({ kind: 'redacted' });
-        expect(v.account_admin1.secretBadge).toEqual({ kind: 'shown', args: ['top-secret-A'] });
-        expect(v.bundle_guest1.child.secret).toEqual({ tag: 'none' });
-        expect(v.bundle_admin1.child.secret).toEqual({ tag: 'some', value: 'child-secret-A' });
-      }
-      const tsViews = canonicalizeJson(res.views.ts);
-      expect(canonicalizeJson(res.views.python)).toEqual(tsViews);
-      expect(canonicalizeJson(res.views.rust)).toEqual(tsViews);
+      const badRollback = structuredClone(res);
+      badRollback.traces.rust!.store_rollback = { before: '100.0000', after: '0.0000' };
+      expect(matrixFailures(badRollback)).toEqual([expect.stringContaining('rust.store_rollback')]);
 
-      // 3. Real transactional StorePort / state-machine traces (9 commands incl. refusals, batch_seed, choose, destroy, for each, Rust InMemoryVaultLedgerStore rollback)
-      expect(canonicalizeJson(res.traces.python)).toEqual(canonicalizeJson(res.traces.ts));
-      const normHandle = (t: Record<string, unknown>) => ({ ...t, open_ok: { ok: (t.open_ok as { ok: boolean }).ok }, waive_picked: Boolean(t.waive_picked) });
-      expect(canonicalizeJson(normHandle(res.traces.rust!))).toEqual(canonicalizeJson(normHandle(res.traces.ts!)));
-      expect(res.traces.ts!.open_neg_refused).toEqual({ ok: false, error: 'negative_initial' });
-      expect(res.traces.ts!.charge2_refused).toEqual({ ok: false, error: 'insufficient_funds' });
-      expect(res.traces.ts!.close_acct_refused).toEqual({ ok: false, error: 'non_zero_balance' });
-      expect(res.traces.ts!.final_balance).toBe('90.0000');
-      expect(res.traces.ts!.final_rev).toBe(2);
-      expect(res.traces.ts!.live_count).toBe(1);
+      const transient = structuredClone(res);
+      const snapshots = transient.traces.python!.snapshots as Record<string, { balance: string }[]>;
+      snapshots.charge2_refused![0]!.balance = '0.0000';
+      expect(matrixFailures(transient)).toEqual([expect.stringContaining('python.trace.snapshots.charge2_refused.0.balance')]);
 
-      // 4. Draft 2020-12 JSON Schema closure + tampered rejection on every backend
-      for (const d of DRIVERS) {
-        expect(res.schemaChecks[d.id]).toEqual([]);
-        expect(res.schemaRejects[d.id]).toBe(true);
-      }
-
-      // 5. All 9 ordered (backend -> client) pairs accept valid views and reject tampered payloads
-      expect(res.pairs).toHaveLength(DRIVERS.length * DRIVERS.length);
-      for (const p of res.pairs) {
-        expect(p).toEqual(expect.objectContaining({ ok: true }));
-      }
+      const missing = structuredClone(res);
+      missing.pairs[0] = missing.pairs[1]!;
+      expect(matrixFailures(missing)).toHaveLength(2);
     });
   }, 120_000);
 

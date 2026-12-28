@@ -2,6 +2,8 @@ canon 0.9
 
 area canon_targets
   imports only canon_core, canon_task
+  binds fn live_matrix_authorization(viewer: Int(range: 0..2), required: Int(range: 0..2), ping: Bool, amount: Int, observed: Bool) -> Bool = "../../tests/dogfood-adapters/polyglot-matrix-binds.ts"::liveMatrixAuthorization
+  binds fn live_matrix_rollback(before_amount: Int, after_amount: Int) -> Bool = "../../tests/dogfood-adapters/polyglot-matrix-binds.ts"::liveMatrixRollback
   binds fn live_no_cycles_boundary(target: ActiveTarget, shape: ImportGraphShape, no_cycles: Bool) -> StructuralBoundaryVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveNoCyclesBoundary
   binds fn live_barrel_boundary(target: ActiveTarget, importer: ImporterScope, import_path: ImportPathKind, barrel_configured: Bool) -> StructuralBoundaryVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveBarrelBoundary
   binds fn live_codegen_target_resolution(target_input: CodegenTargetInput) -> CodegenTargetVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveCodegenTargetResolution

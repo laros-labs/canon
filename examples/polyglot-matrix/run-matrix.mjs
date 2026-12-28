@@ -1,19 +1,11 @@
 #!/usr/bin/env node
-/**
- * Plug-and-play `3 × 3` Cross-Language Interop Matrix for Canon 0.10.0 (`examples/polyglot-matrix/`).
- *
- * Adding a future 4th target requires only adding 1 `TargetDriver` entry to `DRIVERS`.
- * ZERO fakes, ZERO hardcoded refusal literals, ZERO manual wire-format re-encoding:
- * - `evalPureVectors` calls generated `vault_policy` functions directly.
- * - `projectViews` calls generated `project_PublicAccount` / `encode_public_account_wire` / `to_json_public_account`.
- * - `executeBackendTrace` runs generated `InMemoryVaultLedgerStorePort` + transactional commands (`TS`, `Python`)
- *   and generated `step_vault_ledger_action` (`Rust`).
- * - `decodeAndVerifyClientView` validates real views AND asserts tampered payloads are rejected across
- *   Zod 4 (`TS`), Pydantic v2 (`Python`), `from_json_public_*` (`Rust`), and Draft 2020-12 JSON Schema.
- */
-
+/** Compile and execute the three vault targets, then check each against the reference
+ * fixtures and exercise every ordered producer/consumer pair. See README.md for scope. */
+import { AUTH_CASES, matrixFailures } from './conformance.mjs';
+import { verifyWire, wireCases } from './full-wire.mjs';
+export { matrixFailures };
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +64,7 @@ const unb64 = (s: string) => Buffer.from(s, 'base64').toString('hex');
 const unb64u = (s: string) => Buffer.from(s, 'base64url').toString('hex');
 const rawOut = raw_blob_echo(new Uint8Array([0xff, 0xfe]));
 console.log(JSON.stringify({
+  authorization: ${JSON.stringify(AUTH_CASES)}.map(({viewer, required, event}) => authorize_event(viewer, required, event)),
   effective_fee: effective_fee('100.0000'),
   is_digest_after: is_digest_after(b64('80'), b64('7f')),
   tag_digest: unb64(tag_digest(b64('ab'))),
@@ -128,31 +121,43 @@ const dec = (s: string) => { const neg = s.startsWith('-'); const raw = neg ? s.
 const fmt = (d: any) => { const neg = d.mantissa < 0n ? '-' : ''; const a = (d.mantissa < 0n ? -d.mantissa : d.mantissa).toString().padStart(5, '0'); return neg + a.slice(0, a.length - 4) + '.' + a.slice(a.length - 4); };
 const hex = (h: string) => new Uint8Array(h.match(/../g)!.map(x => parseInt(x, 16)));
 const port = new InMemoryVaultLedgerStorePort();
-const rOpen = await openAccount(port, 't1', 'acct-1', 'staff', dec('100.0000'), 'top-secret-A', hex('deadbeef'));
-const rNeg = await openAccount(port, 't1', 'acct-bad', 'guest', dec('-5.0000'), null, hex('00000000'));
-const rFee1 = await chargeFee(port, rOpen.ok ? rOpen.value : 'acct-1', dec('400.0000'));
-const rFee2 = await chargeFee(port, rOpen.ok ? rOpen.value : 'acct-1', dec('10000.0000'));
-const rSeed = await batchSeed(port, 't1', ['g1'], 'guest');
-const rWaive = await waiveAnyGuest(port, 't1');
-const rCloseOk = await closeAccount(port, 'g1');
-const rCloseRef = await closeAccount(port, 'acct-1');
-const rBump = await bulkBumpRev(port, 't1');
-const snap = port.snapshot();
-const acct = snap.Account.find((row: any) => row.id === 'acct-1');
+const snapshot = () => port.snapshot().Account
+  .map(row => ({ id: row.id, balance: fmt(row.balance), rev: Number(row.rev), tenant_id: row.tenant_id }))
+  .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const snapshots: Record<string, ReturnType<typeof snapshot>> = {};
+async function observe<T>(step: string, action: Promise<T>): Promise<T> {
+  const result = await action;
+  snapshots[step] = snapshot();
+  return result;
+}
+const rOpen = await observe('open_ok', openAccount(port, 't1', 'acct-1', 'staff', dec('100.0000'), 'top-secret-A', hex('deadbeef')));
+const openId = rOpen.ok ? snapshots.open_ok.find(row => row.id === rOpen.value)?.id ?? null : null;
+const rNeg = await observe('open_neg_refused', openAccount(port, 't1', 'acct-bad', 'guest', dec('-5.0000'), null, hex('00000000')));
+const rFee1 = await observe('charge1_ok', chargeFee(port, rOpen.ok ? rOpen.value : 'acct-1', dec('400.0000')));
+const rFee2 = await observe('charge2_refused', chargeFee(port, rOpen.ok ? rOpen.value : 'acct-1', dec('10000.0000')));
+const rSeed = await observe('seed_ok', batchSeed(port, 't1', ['g1'], 'guest'));
+const rWaive = await observe('waive_picked', waiveAnyGuest(port, 't1'));
+const waiveId = rWaive.ok ? snapshots.waive_picked.find(row => row.id === rWaive.value)?.id ?? null : null;
+const rCloseOk = await observe('close_guest_ok', closeAccount(port, rWaive.ok ? rWaive.value : 'g1'));
+const rCloseRef = await observe('close_acct_refused', closeAccount(port, 'acct-1'));
+const rBump = await observe('bump_ok', bulkBumpRev(port, 't1'));
+const finalRows = snapshots.bump_ok;
+const acct = finalRows.find(row => row.id === 'acct-1');
 const errOf = (r: any) => (r.ok ? null : r.value ?? r.err ?? r.error ?? null);
 console.log(JSON.stringify({
-  open_ok: { ok: rOpen.ok, id: rOpen.ok ? rOpen.value : null },
+  open_ok: { ok: rOpen.ok, id: openId },
   open_neg_refused: { ok: rNeg.ok, error: errOf(rNeg) },
   charge1_ok: { ok: rFee1.ok, fee: rFee1.ok ? fmt(rFee1.value) : null },
   charge2_refused: { ok: rFee2.ok, error: errOf(rFee2) },
   seed_ok: rSeed.ok,
-  waive_picked: rWaive.ok ? rWaive.value : null,
+  waive_picked: waiveId,
   close_guest_ok: rCloseOk.ok,
   close_acct_refused: { ok: rCloseRef.ok, error: errOf(rCloseRef) },
   bump_ok: rBump.ok,
-  final_balance: fmt(acct.balance),
-  final_rev: Number(acct.rev),
-  live_count: snap.Account.length,
+  final_balance: acct?.balance ?? null,
+  final_rev: acct?.rev ?? null,
+  live_count: finalRows.length,
+  snapshots,
 }));`;
       return JSON.parse(execFileSync('bun', ['-e', code], { encoding: 'utf8' }).trim());
     },
@@ -161,14 +166,10 @@ console.log(JSON.stringify({
       if (!existsSync(zodPath)) return { ok: false, detail: `missing ${zodPath}` };
       const code = `
 import { PublicAccountWireSchema, PublicBundleWireSchema } from ${JSON.stringify(zodPath)};
-const v = JSON.parse(${JSON.stringify(JSON.stringify(wireViews))});
-PublicAccountWireSchema.parse(v.account_guest1);
-PublicAccountWireSchema.parse(v.account_admin1);
-PublicBundleWireSchema.parse(v.bundle_guest1);
-PublicBundleWireSchema.parse(v.bundle_admin1);
-let rejected = false;
-try { PublicAccountWireSchema.parse({ ...v.account_guest1, digest: 'zzzz' }); } catch { rejected = true; }
-if (!rejected) throw new Error('Zod failed to reject invalid hex digest');
+const schemas = { PublicAccount: PublicAccountWireSchema, PublicBundle: PublicBundleWireSchema };
+for (const c of JSON.parse(${JSON.stringify(JSON.stringify(wireCases({ producer: wireViews })))})) {
+  if (schemas[c.type].safeParse(c.wire).success !== c.valid) throw Error(c.name);
+}
 console.log('OK');`;
       try {
         execFileSync('bun', ['-e', code], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -213,6 +214,7 @@ def unb64u(s):
     return base64.urlsafe_b64decode(s + pad).hex()
 raw_out = vp.raw_blob_echo(bytes([0xff, 0xfe]))
 print(json.dumps({
+  "authorization": [vp.authorize_event(c["viewer"], c["required"], c["event"]) for c in ${JSON.stringify(AUTH_CASES)}],
   "effective_fee": vp.effective_fee("100.0000"),
   "is_digest_after": vp.is_digest_after(b64("80"), b64("7f")),
   "tag_digest": unb64(vp.tag_digest(b64("ab"))),
@@ -275,31 +277,45 @@ from vault_ledger_inmemory_canon import InMemoryVaultLedgerStorePort
 from vault_ledger_commands_canon import open_account, charge_fee, batch_seed, waive_any_guest, close_account, bulk_bump_rev
 async def run():
     port = InMemoryVaultLedgerStorePort()
-    r_open = await open_account(port, "t1", "acct-1", "staff", Decimal("100.0000"), "top-secret-A", bytes.fromhex("deadbeef"))
-    r_neg = await open_account(port, "t1", "acct-bad", "guest", Decimal("-5.0000"), None, bytes.fromhex("00000000"))
-    r_fee1 = await charge_fee(port, r_open["value"], Decimal("400.0000"))
-    r_fee2 = await charge_fee(port, r_open["value"], Decimal("10000.0000"))
-    r_seed = await batch_seed(port, "t1", ("g1",), "guest")
-    r_waive = await waive_any_guest(port, "t1")
-    r_close_ok = await close_account(port, "g1")
-    r_close_ref = await close_account(port, "acct-1")
-    r_bump = await bulk_bump_rev(port, "t1")
-    snap = port.snapshot()
-    acct_rows = list(snap["tables"]["Account"].values())
-    acct = [r for r in acct_rows if r.id == "acct-1"][0]
+    snapshots = {}
+    async def observe(step, action):
+        result = await action
+        rows = port.snapshot()["tables"]["Account"]
+        snapshots[step] = [
+            {"id": row.id, "balance": f"{row.balance:.4f}", "rev": int(row.rev), "tenant_id": row.tenant_id}
+            for row in sorted(rows.values(), key=lambda row: row.id)
+        ]
+        return result, rows
+
+    r_open, opened = await observe("open_ok", open_account(port, "t1", "acct-1", "staff", Decimal("100.0000"), "top-secret-A", bytes.fromhex("deadbeef")))
+    open_key = r_open["value"] if r_open["ok"] else "acct-1"
+    open_id = opened[open_key].id if r_open["ok"] and open_key in opened else None
+    r_neg, _ = await observe("open_neg_refused", open_account(port, "t1", "acct-bad", "guest", Decimal("-5.0000"), None, bytes.fromhex("00000000")))
+    r_fee1, _ = await observe("charge1_ok", charge_fee(port, open_key, Decimal("400.0000")))
+    r_fee2, _ = await observe("charge2_refused", charge_fee(port, open_key, Decimal("10000.0000")))
+    r_seed, _ = await observe("seed_ok", batch_seed(port, "t1", ("g1",), "guest"))
+    r_waive, waived = await observe("waive_picked", waive_any_guest(port, "t1"))
+    waive_key = r_waive["value"] if r_waive["ok"] else "g1"
+    waive_id = waived[waive_key].id if r_waive["ok"] and waive_key in waived else None
+    r_close_ok, _ = await observe("close_guest_ok", close_account(port, waive_key))
+    r_close_ref, _ = await observe("close_acct_refused", close_account(port, "acct-1"))
+    r_bump, _ = await observe("bump_ok", bulk_bump_rev(port, "t1"))
+    final_rows = snapshots["bump_ok"]
+    acct = next((row for row in final_rows if row["id"] == "acct-1"), {})
     print(json.dumps({
-      "open_ok": {"ok": r_open["ok"], "id": r_open["value"] if r_open["ok"] else None},
+      "open_ok": {"ok": r_open["ok"], "id": open_id},
       "open_neg_refused": {"ok": r_neg["ok"], "error": None if r_neg["ok"] else r_neg["value"]},
       "charge1_ok": {"ok": r_fee1["ok"], "fee": f"{r_fee1['value']:.4f}" if r_fee1["ok"] else None},
       "charge2_refused": {"ok": r_fee2["ok"], "error": None if r_fee2["ok"] else r_fee2["value"]},
       "seed_ok": r_seed["ok"],
-      "waive_picked": r_waive["value"] if r_waive["ok"] else None,
+      "waive_picked": waive_id,
       "close_guest_ok": r_close_ok["ok"],
       "close_acct_refused": {"ok": r_close_ref["ok"], "error": None if r_close_ref["ok"] else r_close_ref["value"]},
       "bump_ok": r_bump["ok"],
-      "final_balance": f"{acct.balance:.4f}",
-      "final_rev": int(acct.rev),
-      "live_count": len(acct_rows),
+      "final_balance": acct.get("balance"),
+      "final_rev": acct.get("rev"),
+      "live_count": len(final_rows),
+      "snapshots": snapshots,
     }))
 asyncio.run(run())`;
       return JSON.parse(execFileSync(PYTHON_BIN, ['-c', py], { encoding: 'utf8' }).trim());
@@ -309,18 +325,15 @@ asyncio.run(run())`;
 import json, sys
 sys.path.insert(0, ${JSON.stringify(outDir)})
 import vault_views_pydantic_canon as pv
-v = json.loads(${JSON.stringify(JSON.stringify(wireViews))})
-pv.PublicAccount.model_validate(v["account_guest1"])
-pv.PublicAccount.model_validate(v["account_admin1"])
-pv.PublicBundle.model_validate(v["bundle_guest1"])
-pv.PublicBundle.model_validate(v["bundle_admin1"])
-rejected = False
-try:
-    bad = dict(v["account_guest1"]); bad["digest"] = "zzzz"
-    pv.PublicAccount.model_validate(bad)
-except Exception:
-    rejected = True
-assert rejected, "Pydantic failed to reject invalid hex digest"
+from pydantic import ValidationError
+for case in json.loads(${JSON.stringify(JSON.stringify(wireCases({ producer: wireViews })))}):
+    try:
+        getattr(pv, case["type"]).model_validate(case["wire"])
+        accepted = True
+    except ValidationError:
+        accepted = False
+    if accepted != case["valid"]:
+        raise ValueError(case["name"])
 print("OK")`;
       try {
         execFileSync(PYTHON_BIN, ['-c', py], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -333,6 +346,12 @@ print("OK")`;
 }
 
 function createRustDriver() {
+  const rustTier = tier => 'vault_policy::shared_wire__Tier::' + tier[0].toUpperCase() + tier.slice(1);
+  const authorization = AUTH_CASES.map(({ viewer, required, event }) => {
+    const variant = event.kind === 'ping' ? 'Ping' :
+      `Charged { amount: CanonDecimal::parse_fixed("${event.amount}", 18, 4).unwrap(), memo: "${event.memo}".into() }`;
+    return `vault_policy::fn_authorize_event(${rustTier(viewer)}, ${rustTier(required)}, vault_policy::shared_wire__WireEvent::${variant})`;
+  }).join(',\n');
   const modHeader = [
     '#[path = "_runtime.canon.rs"] #[allow(dead_code, unused_imports)] pub mod _runtime;',
     '#[path = "vault_policy.canon.rs"] #[allow(dead_code, unused_imports)] pub mod vault_policy;',
@@ -382,6 +401,7 @@ function createRustDriver() {
 use _runtime::CanonDecimal;
 use std::collections::{BTreeMap, BTreeSet};
 fn main() {
+    let authorization = [${authorization}];
     let fee = vault_policy::fn_effective_fee(CanonDecimal::parse_fixed("100.0000", 18, 4).unwrap());
     let after = vault_policy::fn_is_digest_after(vec![0x80], vec![0x7f]);
     let tag_hex: String = vault_policy::fn_tag_digest(vec![0xab]).iter().map(|b| format!("{b:02x}")).collect();
@@ -412,7 +432,7 @@ fn main() {
     let tlabel = vault_policy::fn_tagged_note_label(vault_policy::shared_wire__TaggedNote { tag: "ops".into(), label: "note-1".into() });
     let tleaf = vault_policy::fn_tree_is_leaf(vault_policy::shared_wire__TreeNode::Leaf { val: "a".into() });
     let rptag = vault_policy::fn_raw_payload_tag(vault_policy::shared_wire__RawPayload::RawInt(42));
-    println!("{{\\"effective_fee\\":\\"{}\\",\\"is_digest_after\\":{after},\\"tag_digest\\":\\"{tag_hex}\\",\\"active_positive_names\\":[{pos_s}],\\"fee_waived_admin\\":{wa},\\"fee_waived_staff_t\\":{wst},\\"fee_waived_staff_f\\":{wsf},\\"fee_waived_guest_t\\":{wgt},\\"lattice_join_cap\\":\\"{jc_s}\\",\\"trust_promoted\\":\\"{tp_s}\\",\\"auth_staff_ok\\":{ao},\\"auth_guest_no\\":{an},\\"http_ok\\":{http_ok},\\"duration_ms\\":{dur_ms},\\"sorted_desc\\":[{sorted_s}],\\"squares\\":[{sq_s}],\\"tags\\":[{tg_s}],\\"join_caps\\":\\"{jcaps_s}\\",\\"parity_keys\\":[{}],\\"raw_roundtrip_hex\\":\\"{raw_hex}\\",\\"b64_hex\\":\\"{b64_hex}\\",\\"b64url_hex\\":\\"{b64u_hex}\\",\\"audit_actor\\":\\"{actor}\\",\\"tagged_label\\":\\"{tlabel}\\",\\"tree_leaf\\":{tleaf},\\"raw_payload_tag\\":\\"{rptag}\\"}}", fee.to_wire_string(), pkeys.join(","));
+    println!("{{\\"authorization\\":{authorization:?},\\"effective_fee\\":\\"{}\\",\\"is_digest_after\\":{after},\\"tag_digest\\":\\"{tag_hex}\\",\\"active_positive_names\\":[{pos_s}],\\"fee_waived_admin\\":{wa},\\"fee_waived_staff_t\\":{wst},\\"fee_waived_staff_f\\":{wsf},\\"fee_waived_guest_t\\":{wgt},\\"lattice_join_cap\\":\\"{jc_s}\\",\\"trust_promoted\\":\\"{tp_s}\\",\\"auth_staff_ok\\":{ao},\\"auth_guest_no\\":{an},\\"http_ok\\":{http_ok},\\"duration_ms\\":{dur_ms},\\"sorted_desc\\":[{sorted_s}],\\"squares\\":[{sq_s}],\\"tags\\":[{tg_s}],\\"join_caps\\":\\"{jcaps_s}\\",\\"parity_keys\\":[{}],\\"raw_roundtrip_hex\\":\\"{raw_hex}\\",\\"b64_hex\\":\\"{b64_hex}\\",\\"b64url_hex\\":\\"{b64u_hex}\\",\\"audit_actor\\":\\"{actor}\\",\\"tagged_label\\":\\"{tlabel}\\",\\"tree_leaf\\":{tleaf},\\"raw_payload_tag\\":\\"{rptag}\\"}}", fee.to_wire_string(), pkeys.join(","));
 }`);
       return JSON.parse(out);
     },
@@ -446,32 +466,49 @@ fn main() {
     },
     executeBackendTrace(outDir) {
       const out = runRs(outDir, `
-use _runtime::CanonDecimal;
+use _runtime::{CanonDecimal, WireValue};
 use std::collections::BTreeSet;
-use vault_ledger::{create_initial_vault_ledger_state, step_vault_ledger_action, ActionInput, ActionOutcome, StepOutcome, shared_wire__Tier};
-fn step_ok(st: &mut vault_ledger::VaultLedgerState, a: ActionInput) -> ActionOutcome {
+use vault_ledger::{create_initial_vault_ledger_state, step_vault_ledger_action, ActionInput, ActionOutcome, StepOutcome, VaultLedgerState, shared_wire__Tier};
+fn snapshot(st: &VaultLedgerState) -> WireValue {
+    let mut rows: Vec<_> = st.account.values().collect();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    WireValue::Array(rows.into_iter().map(|row| WireValue::Object(vec![
+        ("id".into(), WireValue::Str(row.id.clone())),
+        ("balance".into(), WireValue::Str(row.balance.to_wire_string())),
+        ("rev".into(), WireValue::Int(row.rev.into())),
+        ("tenant_id".into(), WireValue::Str(row.tenant_id.clone())),
+    ])).collect())
+}
+fn observe(st: &mut VaultLedgerState, snapshots: &mut Vec<(String, WireValue)>, step: &str, a: ActionInput) -> ActionOutcome {
     match step_vault_ledger_action(st, a) {
-        StepOutcome::Ok { state, outcome } => { *st = state; outcome }
-        StepOutcome::Disabled => panic!("disabled action"),
+        StepOutcome::Ok { state, outcome } => {
+            *st = state;
+            snapshots.push((step.into(), snapshot(st)));
+            outcome
+        }
+        StepOutcome::Disabled => panic!("{step}: disabled action"),
     }
 }
 fn main() {
     let mut st = create_initial_vault_ledger_state();
-    let r_open = step_ok(&mut st, ActionInput::OpenAccount { tenant_id: "t1".into(), label: "acct-1".into(), tier: shared_wire__Tier::Staff, initial: CanonDecimal::parse_fixed("100.0000", 18, 4).unwrap(), secret_note: Some("top-secret-A".into()), digest: vec![0xDE, 0xAD, 0xBE, 0xEF] });
-    let (open_ok, open_id) = match r_open { ActionOutcome::OpenAccount(Ok(id)) => (true, id), _ => panic!("expected open ok") };
-    let r_neg = step_ok(&mut st, ActionInput::OpenAccount { tenant_id: "t1".into(), label: "acct-bad".into(), tier: shared_wire__Tier::Guest, initial: CanonDecimal::parse_fixed("-5.0000", 18, 4).unwrap(), secret_note: None, digest: vec![0, 0, 0, 0] });
+    let mut snapshots = Vec::new();
+    let r_open = observe(&mut st, &mut snapshots, "open_ok", ActionInput::OpenAccount { tenant_id: "t1".into(), label: "acct-1".into(), tier: shared_wire__Tier::Staff, initial: CanonDecimal::parse_fixed("100.0000", 18, 4).unwrap(), secret_note: Some("top-secret-A".into()), digest: vec![0xDE, 0xAD, 0xBE, 0xEF] });
+    let (open_ok, open_handle) = match r_open { ActionOutcome::OpenAccount(Ok(handle)) => (true, handle), _ => panic!("expected open ok") };
+    let open_id = st.account.get(&open_handle).map(|row| row.id.clone());
+    let r_neg = observe(&mut st, &mut snapshots, "open_neg_refused", ActionInput::OpenAccount { tenant_id: "t1".into(), label: "acct-bad".into(), tier: shared_wire__Tier::Guest, initial: CanonDecimal::parse_fixed("-5.0000", 18, 4).unwrap(), secret_note: None, digest: vec![0, 0, 0, 0] });
     let (neg_ok, neg_err) = match r_neg { ActionOutcome::OpenAccount(Err(e)) => (false, e), _ => panic!("expected neg err") };
-    let r_f1 = step_ok(&mut st, ActionInput::ChargeFee { acct: open_id.clone(), gross: CanonDecimal::parse_fixed("400.0000", 18, 4).unwrap() });
+    let r_f1 = observe(&mut st, &mut snapshots, "charge1_ok", ActionInput::ChargeFee { acct: open_handle.clone(), gross: CanonDecimal::parse_fixed("400.0000", 18, 4).unwrap() });
     let (f1_ok, f1_fee) = match r_f1 { ActionOutcome::ChargeFee(Ok(f)) => (true, f.to_wire_string()), _ => panic!("expected fee1 ok") };
-    let r_f2 = step_ok(&mut st, ActionInput::ChargeFee { acct: open_id.clone(), gross: CanonDecimal::parse_fixed("10000.0000", 18, 4).unwrap() });
+    let r_f2 = observe(&mut st, &mut snapshots, "charge2_refused", ActionInput::ChargeFee { acct: open_handle.clone(), gross: CanonDecimal::parse_fixed("10000.0000", 18, 4).unwrap() });
     let (f2_ok, f2_err) = match r_f2 { ActionOutcome::ChargeFee(Err(e)) => (false, e), _ => panic!("expected fee2 err") };
     let mut labels = BTreeSet::new(); labels.insert("g1".to_string());
-    let seed_ok = matches!(step_ok(&mut st, ActionInput::BatchSeed { tenant_id: "t1".into(), labels, tier: shared_wire__Tier::Guest }), ActionOutcome::BatchSeed(Ok(())));
-    let waive_id = match step_ok(&mut st, ActionInput::WaiveAnyGuest { tenant_id: "t1".into() }) { ActionOutcome::WaiveAnyGuest(Ok(id)) => id, _ => panic!("expected waive ok") };
-    let close_g_ok = matches!(step_ok(&mut st, ActionInput::CloseAccount { acct: waive_id.clone() }), ActionOutcome::CloseAccount(Ok(())));
-    let (close_a_ok, close_a_err) = match step_ok(&mut st, ActionInput::CloseAccount { acct: open_id.clone() }) { ActionOutcome::CloseAccount(Err(e)) => (false, e), _ => panic!("expected close err") };
-    let bump_ok = matches!(step_ok(&mut st, ActionInput::BulkBumpRev { tenant_id: "t1".into() }), ActionOutcome::BulkBumpRev(Ok(())));
-    let acct = st.account.get(&open_id).expect("acct live");
+    let seed_ok = matches!(observe(&mut st, &mut snapshots, "seed_ok", ActionInput::BatchSeed { tenant_id: "t1".into(), labels, tier: shared_wire__Tier::Guest }), ActionOutcome::BatchSeed(Ok(())));
+    let waive_handle = match observe(&mut st, &mut snapshots, "waive_picked", ActionInput::WaiveAnyGuest { tenant_id: "t1".into() }) { ActionOutcome::WaiveAnyGuest(Ok(handle)) => handle, _ => panic!("expected waive ok") };
+    let waive_id = st.account.get(&waive_handle).map(|row| row.id.clone());
+    let close_g_ok = matches!(observe(&mut st, &mut snapshots, "close_guest_ok", ActionInput::CloseAccount { acct: waive_handle }), ActionOutcome::CloseAccount(Ok(())));
+    let (close_a_ok, close_a_err) = match observe(&mut st, &mut snapshots, "close_acct_refused", ActionInput::CloseAccount { acct: open_handle.clone() }) { ActionOutcome::CloseAccount(Err(e)) => (false, e), _ => panic!("expected close err") };
+    let bump_ok = matches!(observe(&mut st, &mut snapshots, "bump_ok", ActionInput::BulkBumpRev { tenant_id: "t1".into() }), ActionOutcome::BulkBumpRev(Ok(())));
+    let acct = st.account.get(&open_handle).expect("acct live");
     // Also exercise generated vault_ledger.store.canon.rs (InMemoryVaultLedgerStore + run_tx + rollback)
     let mut store = vault_ledger_store::InMemoryVaultLedgerStore::new(vault_ledger_store::VaultLedgerState { next_id: 1 });
     let sh = store.run_tx(|tx| {
@@ -484,11 +521,13 @@ fn main() {
             tenant_id: "t1".into(), rev: 0, label: "acct-1".into(),
         })
     }).expect("store create tx");
+    let rollback_before = store.run_tx(|tx| Ok(tx.list_account_canonical()[0].balance.to_wire_string())).expect("store balance before refusal");
     let rolled_back: vault_ledger_store::StoreResult<()> = store.run_tx(|tx| {
         tx.set_account_balance(&sh, CanonDecimal::parse_fixed("0.0000", 18, 4).unwrap())?;
         Err(vault_ledger_store::StoreError::Refused { code: "insufficient_funds".into(), detail: "rollback check".into() })
     });
     assert!(rolled_back.is_err());
+    let rollback_after = store.run_tx(|tx| Ok(tx.list_account_canonical()[0].balance.to_wire_string())).expect("store balance after refusal");
     store.run_tx(|tx| {
         tx.set_account_balance(&sh, CanonDecimal::parse_fixed("90.0000", 18, 4).unwrap())?;
         tx.set_account_rev(&sh, 2)
@@ -497,7 +536,10 @@ fn main() {
     assert_eq!(srows.len(), 1);
     assert_eq!(srows[0].balance, acct.balance);
     assert_eq!(srows[0].rev, acct.rev);
-    println!("{{\\"open_ok\\":{{\\"ok\\":{open_ok},\\"id\\":\\"{open_id}\\"}},\\"open_neg_refused\\":{{\\"ok\\":{neg_ok},\\"error\\":\\"{neg_err}\\"}},\\"charge1_ok\\":{{\\"ok\\":{f1_ok},\\"fee\\":\\"{f1_fee}\\"}},\\"charge2_refused\\":{{\\"ok\\":{f2_ok},\\"error\\":\\"{f2_err}\\"}},\\"seed_ok\\":{seed_ok},\\"waive_picked\\":\\"{waive_id}\\",\\"close_guest_ok\\":{close_g_ok},\\"close_acct_refused\\":{{\\"ok\\":{close_a_ok},\\"error\\":\\"{close_a_err}\\"}},\\"bump_ok\\":{bump_ok},\\"final_balance\\":\\"{}\\",\\"final_rev\\":{},\\"live_count\\":{}}}",
+    let open_id_json = open_id.map_or(WireValue::Null, WireValue::Str).to_json_string();
+    let waive_id_json = waive_id.map_or(WireValue::Null, WireValue::Str).to_json_string();
+    let snapshots_json = WireValue::Object(snapshots).to_json_string();
+    println!("{{\\"open_ok\\":{{\\"ok\\":{open_ok},\\"id\\":{open_id_json}}},\\"open_neg_refused\\":{{\\"ok\\":{neg_ok},\\"error\\":\\"{neg_err}\\"}},\\"charge1_ok\\":{{\\"ok\\":{f1_ok},\\"fee\\":\\"{f1_fee}\\"}},\\"charge2_refused\\":{{\\"ok\\":{f2_ok},\\"error\\":\\"{f2_err}\\"}},\\"seed_ok\\":{seed_ok},\\"waive_picked\\":{waive_id_json},\\"close_guest_ok\\":{close_g_ok},\\"close_acct_refused\\":{{\\"ok\\":{close_a_ok},\\"error\\":\\"{close_a_err}\\"}},\\"bump_ok\\":{bump_ok},\\"final_balance\\":\\"{}\\",\\"final_rev\\":{},\\"live_count\\":{},\\"snapshots\\":{snapshots_json},\\"store_rollback\\":{{\\"before\\":\\"{rollback_before}\\",\\"after\\":\\"{rollback_after}\\"}}}}",
         acct.balance.to_wire_string(), acct.rev, st.account.len());
 }`);
       return JSON.parse(out);
@@ -507,7 +549,10 @@ fn main() {
       const aa1 = JSON.stringify(wireViews.account_admin1);
       const bg1 = JSON.stringify(wireViews.bundle_guest1);
       const ba1 = JSON.stringify(wireViews.bundle_admin1);
-      const bad = JSON.stringify({ ...wireViews.account_guest1, digest: 'zzzz' });
+      const checks = wireCases({ producer: wireViews }).map(({ name, type, wire, valid }) => {
+        const decoder = type === 'PublicAccount' ? 'from_json_public_account' : 'from_json_public_bundle';
+        return `assert_eq!(vault_views::${decoder}(${JSON.stringify(JSON.stringify(wire))}).is_ok(), ${valid}, "${name}");`;
+      }).join('\n');
       try {
         runRs(outDir, `
 fn main() {
@@ -521,7 +566,7 @@ fn main() {
     assert_eq!(aa.secret_note.as_ref().and_then(|o| o.as_deref()), Some("top-secret-A"));
     assert!(bg.child.secret.is_none());
     assert_eq!(ba.child.secret.as_ref().and_then(|o| o.as_deref()), Some("child-secret-A"));
-    assert!(vault_views::from_json_public_account(${JSON.stringify(bad)}).is_err(), "Rust decoder must reject invalid hex digest");
+    ${checks}
     println!("OK");
 }`);
         return { ok: true, detail: 'rust from_json_public_* validated valid + rejected tampered' };
@@ -534,9 +579,20 @@ fn main() {
 
 export const DRIVERS = [createTsDriver(), createPythonDriver(), createRustDriver()];
 
-export function runPolyglotMatrix(drivers = DRIVERS, configPath = CONFIG_PATH) {
+export function runPolyglotMatrix(drivers = DRIVERS, configPath = CONFIG_PATH, { full = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'canon-polyglot-matrix-'));
   try {
+    // Resolve the installed client dependency even outside the checkout.
+    mkdirSync(join(root, 'node_modules'));
+    symlinkSync(join(REPO_ROOT, 'node_modules', 'zod'), join(root, 'node_modules', 'zod'), 'dir');
+    if (configPath === CONFIG_PATH) {
+      // CLI generation writes a lockfile next to the manifest. Keep the fixture clean.
+      const copy = join(root, 'fixture');
+      for (const path of ['canon.toml', 'protocol', 'specs', 'src']) {
+        cpSync(join(MATRIX_DIR, path), join(copy, path), { recursive: true });
+      }
+      configPath = join(copy, 'canon.toml');
+    }
     const outDirs = new Map();
     const schemaDir = join(root, 'json-schema');
     runCanonCodegen('json-schema', schemaDir, configPath);
@@ -576,19 +632,19 @@ export function runPolyglotMatrix(drivers = DRIVERS, configPath = CONFIG_PATH) {
       }
     }
 
-    return { compiles, pureVectors, views, traces, schemaChecks, schemaRejects, pairs };
+    const result = { compiles, pureVectors, views, traces, schemaChecks, schemaRejects, pairs };
+    if (full && !matrixFailures(result).length) {
+      result.fullWire = verifyWire(PYTHON_BIN, schemaDir, outDirs.get('rust'), views);
+    }
+    return result;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const result = runPolyglotMatrix();
-  console.log(JSON.stringify(result, null, 2));
-  const ok =
-    Object.values(result.compiles).every(c => c.ok) &&
-    Object.values(result.schemaChecks).every(e => e.length === 0) &&
-    Object.values(result.schemaRejects).every(Boolean) &&
-    result.pairs.every(p => p.ok);
-  process.exit(ok ? 0 : 1);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const result = runPolyglotMatrix(DRIVERS, CONFIG_PATH, { full: process.argv.includes('--full') });
+  const failures = matrixFailures(result);
+  console.log(JSON.stringify({ ...result, failures }, null, 2));
+  process.exitCode = failures.length ? 1 : 0;
 }

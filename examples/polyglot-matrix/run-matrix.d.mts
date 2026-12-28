@@ -10,7 +10,7 @@ export interface TargetPairResult extends TargetCompileResult {
 
 export interface TargetDriver {
   readonly id: string;
-  generate(outDir: string): void;
+  generate(outDir: string, configPath?: string): void;
   compile(outDir: string): TargetCompileResult;
   evalPureVectors(outDir: string): Record<string, unknown>;
   projectViews(outDir: string): Record<string, any>;
@@ -25,9 +25,11 @@ export interface PolyglotMatrixResult {
   readonly traces: Record<string, Record<string, unknown>>;
   readonly schemaChecks: Record<string, string[]>;
   readonly schemaRejects: Record<string, boolean>;
+  readonly fullWire?: { readonly draft202012: number; readonly serde: number };
   readonly pairs: TargetPairResult[];
 }
 
+export { matrixFailures } from './conformance.mjs';
 export const DRIVERS: readonly TargetDriver[];
 export function canonicalizeJson(v: unknown): unknown;
-export function runPolyglotMatrix(drivers?: readonly TargetDriver[], configPath?: string): PolyglotMatrixResult;
+export function runPolyglotMatrix(drivers?: readonly TargetDriver[], configPath?: string, options?: { full?: boolean }): PolyglotMatrixResult;

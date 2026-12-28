@@ -135,14 +135,14 @@ law fee_non_negative_for_non_negative_gross [pure]
 
 pub rule label_non_empty(s: String) -> Bool
   because "Normalizes label presence check for sweep testing."
-  = len(s) >= 0
+  = len(s) > 0
 
 sweep label_sweep on label_non_empty
   because "Sweeps label_non_empty under letter_case perturbations."
 {
   seeds ["VaultAlpha"]
   axes [letter_case]
-  expect (s, v, o): o == true
+  expect (s, v, o): o == (s != "")
 }
 
 pub rule build_tier_map(flag: Bool) -> Map<Tier, Int>
@@ -172,4 +172,11 @@ pub grid fee_waived(tier: Tier, trusted: Bool) -> Bool
   | staff | true    | => true   |
   | staff | false   | => false  |
   | guest | _       | => false  |
+}
+
+example "an empty label has no content"
+  because "Case sweeps disallow empty seeds, so exercise the boundary directly."
+{
+  expect not label_non_empty("")
+  expect label_non_empty("a")
 }

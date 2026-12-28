@@ -1,0 +1,13 @@
+[package]
+name = "matrix-wire"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "matrix-wire"
+path = "main.rs"
+
+[dependencies]
+serde = "1"
+serde_json = "1"
