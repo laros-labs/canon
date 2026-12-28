@@ -133,8 +133,7 @@ export function collectTaskGitSnapshot(
   if (!baseCfgRes.ok) {
     return { ok: false, error: `Failed to read baseline manifest at "${baseSha}": ${baseCfgRes.error}` };
   }
-  const baseConfig: CanonConfig =
-    baseCfgRes.missing === true ? { ...baseCfgRes.config, code_areas: {} } : baseCfgRes.config;
+  const baseConfig: CanonConfig = baseCfgRes.missing === true ? { ...baseCfgRes.config, code_areas: {} } : baseCfgRes.config;
   const baseSpecsDir = baseConfig.project.specs_dir;
   const baseSpecsRes = readGitCanonSpecs(workspaceRoot, baseSha, baseSpecsDir);
   if (!baseSpecsRes.ok) {

@@ -83,17 +83,8 @@ export function collectDeclaredPortNames(program: ProgramEnv): ReadonlySet<strin
   return names;
 }
 
-function resolveExternParams(
-  area: AreaEnv,
-  program: ProgramEnv,
-  params: readonly Param[],
-  diags: Diagnostic[],
-): readonly ParamInfo[] {
-  return params.map(p => ({
-    name: p.name.name,
-    type: resolveTypeExpr(area, program, p.type, diags),
-    span: p.span,
-  }));
+function resolveExternParams(area: AreaEnv, program: ProgramEnv, params: readonly Param[], diags: Diagnostic[]): readonly ParamInfo[] {
+  return params.map(p => ({ name: p.name.name, type: resolveTypeExpr(area, program, p.type, diags), span: p.span }));
 }
 
 function collectCalledNames(expr: Expr, out: Set<string>): void {
@@ -112,11 +103,7 @@ function collectCalledNames(expr: Expr, out: Set<string>): void {
   });
 }
 
-function collectPreEffectExprs(
-  stmts: readonly import('../ast-v06.ts').PreEffectStmt[],
-  out: Expr[],
-  calls?: Set<string>,
-): void {
+function collectPreEffectExprs(stmts: readonly import('../ast-v06.ts').PreEffectStmt[], out: Expr[], calls?: Set<string>): void {
   for (const st of stmts) {
     if (st.kind === 'let') {
       const v = st.stmt.value;
@@ -142,11 +129,7 @@ function collectPreEffectExprs(
   }
 }
 
-function collectEffectExprs(
-  stmts: readonly import('../ast-expr.ts').EffectStmt[],
-  out: Expr[],
-  calls?: Set<string>,
-): void {
+function collectEffectExprs(stmts: readonly import('../ast-expr.ts').EffectStmt[], out: Expr[], calls?: Set<string>): void {
   for (const st of stmts) {
     if (st.kind === 'assign') out.push(st.value);
     else if (st.kind === 'effect_call') {
@@ -264,11 +247,7 @@ function collectDeclExprs(decl: Decl, directStmtCalls?: Set<string>): readonly E
 }
 
 /** Extracts all `ContractSpecPlan`s for `ExternFnDecl`s inside an area. */
-export function buildAreaExternPlans(
-  area: AreaEnv,
-  program: ProgramEnv,
-  diags: Diagnostic[],
-): ReadonlyMap<string, ContractSpecPlan> {
+export function buildAreaExternPlans(area: AreaEnv, program: ProgramEnv, diags: Diagnostic[]): ReadonlyMap<string, ContractSpecPlan> {
   const plans = new Map<string, ContractSpecPlan>();
   for (const decl of area.spec.decls) {
     if (decl.kind !== 'ExternFnDecl') continue;
@@ -424,10 +403,7 @@ export function checkAreaExterns(
   program: ProgramEnv,
   diags: Diagnostic[],
   options?: { readonly isPortName?: (name: string) => boolean },
-): {
-  readonly plans: ReadonlyMap<string, ContractSpecPlan>;
-  readonly requiredExternsByDecl: ReadonlyMap<string, readonly string[]>;
-} {
+): { readonly plans: ReadonlyMap<string, ContractSpecPlan>; readonly requiredExternsByDecl: ReadonlyMap<string, readonly string[]> } {
   const { directCalls, externKeys } = buildTransitiveCallGraph(program);
   if (externKeys.size === 0) {
     return { plans: new Map(), requiredExternsByDecl: new Map() };
@@ -439,10 +415,40 @@ export function checkAreaExterns(
   const isPortName = options?.isPortName ?? ((nm: string) => declaredPorts.has(nm));
 
   const builtinNames = new Set([
-    'len', 'trim', 'lower', 'upper', 'abs', 'min', 'max', 'byte_len', 'bytes_hex', 'bytes_empty', 'bytes_slice',
-    'bytes_concat', 'unwrap_or', 'some', 'none', 'ok', 'err', 'is_ok', 'is_err', 'list_any', 'list_all', 'list_map',
-    'list_filter', 'list_fold', 'list_take', 'list_flat_map', 'list_dedup_by', 'is_empty', 'map_empty', 'map_of', 'get',
-    'true', 'false', 'result',
+    'len',
+    'trim',
+    'lower',
+    'upper',
+    'abs',
+    'min',
+    'max',
+    'byte_len',
+    'bytes_hex',
+    'bytes_empty',
+    'bytes_slice',
+    'bytes_concat',
+    'unwrap_or',
+    'some',
+    'none',
+    'ok',
+    'err',
+    'is_ok',
+    'is_err',
+    'list_any',
+    'list_all',
+    'list_map',
+    'list_filter',
+    'list_fold',
+    'list_take',
+    'list_flat_map',
+    'list_dedup_by',
+    'is_empty',
+    'map_empty',
+    'map_of',
+    'get',
+    'true',
+    'false',
+    'result',
   ]);
 
   const classifyIdent = (ident: string, ownerName: string): DependencyPath | null => {
@@ -485,14 +491,7 @@ export function checkAreaExterns(
       if (cycDiag !== null) diags.push(cycDiag);
     }
 
-    validateContractPlanPredicates({
-      plan,
-      area,
-      program,
-      diags,
-      hasCycle,
-      classifyIdent: id => classifyIdent(id, plan.ownerName),
-    });
+    validateContractPlanPredicates({ plan, area, program, diags, hasCycle, classifyIdent: id => classifyIdent(id, plan.ownerName) });
   }
 
   // 2. Full fixed-point transitive extern dependency analysis across ALL decl kinds (including string-named examples & indirect E231).

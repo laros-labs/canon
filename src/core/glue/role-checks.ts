@@ -78,10 +78,7 @@ export function packageMatchesRule(specifier: string, pattern: string): boolean 
 }
 
 /** Collects active `forbid_imports` packages applying to `filePath` (shared across targets). */
-export function collectActiveForbidPackages(
-  forbidImports: readonly ForbidImportRule[] | undefined,
-  filePath: string,
-): readonly string[] {
+export function collectActiveForbidPackages(forbidImports: readonly ForbidImportRule[] | undefined, filePath: string): readonly string[] {
   if (forbidImports === undefined || forbidImports.length === 0) return [];
   const out = new Set<string>();
   for (const r of forbidImports) {
@@ -95,15 +92,16 @@ export function collectActiveForbidPackages(
 }
 
 /** Collects all role-restricted package patterns and which roles grant each package. */
-export function collectGlueRolePackageGrants(
-  glueRoles: GlueRolesBoundaryConfig | undefined,
-): {
+export function collectGlueRolePackageGrants(glueRoles: GlueRolesBoundaryConfig | undefined): {
   readonly restrictedPatterns: readonly string[];
   readonly grantsByPattern: ReadonlyMap<string, readonly GlueRoleKind[]>;
 } {
   const grants = new Map<string, GlueRoleKind[]>();
   if (glueRoles !== undefined) {
-    for (const [roleKey, rule] of Object.entries(glueRoles) as [GlueRoleConfigKey, { readonly allow_packages: readonly string[] } | undefined][]) {
+    for (const [roleKey, rule] of Object.entries(glueRoles) as [
+      GlueRoleConfigKey,
+      { readonly allow_packages: readonly string[] } | undefined,
+    ][]) {
       if (rule === undefined) continue;
       const canonical = roleAstKindToCanonical(roleKey);
       for (const pkg of rule.allow_packages) {
@@ -113,10 +111,7 @@ export function collectGlueRolePackageGrants(
       }
     }
   }
-  return {
-    restrictedPatterns: [...grants.keys()],
-    grantsByPattern: grants,
-  };
+  return { restrictedPatterns: [...grants.keys()], grantsByPattern: grants };
 }
 
 /**
@@ -368,7 +363,10 @@ export function parsePythonImportedPackages(content: string): readonly TargetGlu
           }
         }
         for (const part of stmt.replaceAll('(', '').replaceAll(')', '').split(',')) {
-          const mod = part.trim().split(/\s+as\s+/)[0]?.trim();
+          const mod = part
+            .trim()
+            .split(/\s+as\s+/)[0]
+            ?.trim();
           if (mod && /^[A-Za-z_]/.test(mod)) {
             refs.push({ specifier: mod.split('.')[0]!, span: makeLineSpan(startLine, logical.length) });
           }
@@ -506,17 +504,12 @@ export function evaluateTargetGlueBoundaries(params: {
 }
 
 /** Shared target helper emitting `role_evidence_unsupported` warnings for non-TS glue paths. */
-export function reportUnsupportedGlueRoleEvidence(
-  glueIndex: GlueOwnershipIndex,
-  filePaths: readonly string[],
-): readonly Diagnostic[] {
+export function reportUnsupportedGlueRoleEvidence(glueIndex: GlueOwnershipIndex, filePaths: readonly string[]): readonly Diagnostic[] {
   const diags: Diagnostic[] = [];
   for (const entry of glueIndex.entries) {
     if (!entry.isGlue) continue;
     const hasFile = filePaths.some(fp =>
-      matchGlueOwnershipForPath(glueIndex, fp).glueEntries.some(
-        e => e.area === entry.area && e.normalizedPath === entry.normalizedPath,
-      ),
+      matchGlueOwnershipForPath(glueIndex, fp).glueEntries.some(e => e.area === entry.area && e.normalizedPath === entry.normalizedPath),
     );
     if (!hasFile) continue;
     for (const role of entry.roles) {

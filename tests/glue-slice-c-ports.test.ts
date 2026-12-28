@@ -3,14 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  checkProgram,
-  diffPrograms,
-  format,
-  parse,
-  type CheckedFileInput,
-  type SourceFileInput,
-} from '../src/core/index.ts';
+import { checkProgram, diffPrograms, format, parse, type CheckedFileInput, type SourceFileInput } from '../src/core/index.ts';
 import {
   assertNotInActiveTx,
   classifyPackageProviderSwap,
@@ -72,30 +65,34 @@ describe('Host Glue Slice C: port grammar, formatter, contextual safety, and can
   });
 
   test('canon diff reports added/modified port op tags and contracts', () => {
-    const base = parseAndCheck([{
-      path: 's.canon',
-      content: [
-        'canon 1.0',
-        'area s',
-        'pub port Store because "Base." {',
-        '  op write(k: String) -> Result<Int, String>',
-        '    because "Write."',
-        '}',
-      ].join('\n'),
-    }]);
-    const head = parseAndCheck([{
-      path: 's.canon',
-      content: [
-        'canon 1.0',
-        'area s',
-        'pub port Store because "Updated." {',
-        '  @idempotent',
-        '  op write(k: String) -> Result<Int, String>',
-        '    requires len(k) > 0',
-        '    because "Write."',
-        '}',
-      ].join('\n'),
-    }]);
+    const base = parseAndCheck([
+      {
+        path: 's.canon',
+        content: [
+          'canon 1.0',
+          'area s',
+          'pub port Store because "Base." {',
+          '  op write(k: String) -> Result<Int, String>',
+          '    because "Write."',
+          '}',
+        ].join('\n'),
+      },
+    ]);
+    const head = parseAndCheck([
+      {
+        path: 's.canon',
+        content: [
+          'canon 1.0',
+          'area s',
+          'pub port Store because "Updated." {',
+          '  @idempotent',
+          '  op write(k: String) -> Result<Int, String>',
+          '    requires len(k) > 0',
+          '    because "Write."',
+          '}',
+        ].join('\n'),
+      },
+    ]);
     const diff = diffPrograms(base.program, head.program, 'base');
     expect(diff.changed_symbols.some(s => s.kind === 'port' && s.name === 'Store' && s.change === 'modified')).toBe(true);
   });
@@ -103,31 +100,33 @@ describe('Host Glue Slice C: port grammar, formatter, contextual safety, and can
 
 describe('Host Glue Slice C: E823, E320, E822 isolation, W830, W831, active-tx trap', () => {
   test('rejects non-Result op (E823), ghost payload (E320), ambiguous tags (W830), and pure/tx port refs (E822)', () => {
-    const res = parseAndCheck([{
-      path: 'badp.canon',
-      content: [
-        'canon 1.0',
-        'area badp',
-        'entity SecretEnt bound 4 { id: String, ghost internal_note: String }',
-        'pub port BadPort because "Bad port contracts." {',
-        '  op no_result(x: Int) -> Int',
-        '    because "Missing Result."',
-        '  op ghost_leak(r: SecretEnt) -> Result<Int, String>',
-        '    because "Ghost field exposed."',
-        '  @read_only',
-        '  @idempotent',
-        '  op both_tags(k: String) -> Result<Int, String>',
-        '    because "Ambiguous retry metadata."',
-        '}',
-        'pub rule helper_calls_port(n: Int) -> Int',
-        '  because "Touches port indirectly."',
-        '  = BadPort(n)',
-        'pub rule caller(n: Int) -> Int',
-        '  because "Transitive leak into rule."',
-        '  = helper_calls_port(n)',
-        'pub const C: Int = BadPort(1)',
-      ].join('\n'),
-    }]);
+    const res = parseAndCheck([
+      {
+        path: 'badp.canon',
+        content: [
+          'canon 1.0',
+          'area badp',
+          'entity SecretEnt bound 4 { id: String, ghost internal_note: String }',
+          'pub port BadPort because "Bad port contracts." {',
+          '  op no_result(x: Int) -> Int',
+          '    because "Missing Result."',
+          '  op ghost_leak(r: SecretEnt) -> Result<Int, String>',
+          '    because "Ghost field exposed."',
+          '  @read_only',
+          '  @idempotent',
+          '  op both_tags(k: String) -> Result<Int, String>',
+          '    because "Ambiguous retry metadata."',
+          '}',
+          'pub rule helper_calls_port(n: Int) -> Int',
+          '  because "Touches port indirectly."',
+          '  = BadPort(n)',
+          'pub rule caller(n: Int) -> Int',
+          '  because "Transitive leak into rule."',
+          '  = helper_calls_port(n)',
+          'pub const C: Int = BadPort(1)',
+        ].join('\n'),
+      },
+    ]);
     expect(res.diagnostics.some(d => d.code === 'E823')).toBe(true);
     expect(res.diagnostics.some(d => d.code === 'E320')).toBe(true);
     expect(res.diagnostics.some(d => d.code === 'W830')).toBe(true);
@@ -142,23 +141,25 @@ describe('Host Glue Slice C: E823, E320, E822 isolation, W830, W831, active-tx t
   });
 
   test('Gate #8 disclosure: hidden field in view cannot flow into port op arg (E343)', () => {
-    const res = parseAndCheck([{
-      path: 'vp.canon',
-      content: [
-        'canon 1.0',
-        'area vp',
-        'record Doc { pub_title: String, secret_body: String }',
-        'pub port AuditPort because "Audit capability." {',
-        '  op log(s: String) -> Result<Bool, String>',
-        '    because "Log."',
-        '}',
-        'view PublicDoc of Doc {',
-        '  keep pub_title',
-        '  drop secret_body',
-        '  compute leaked: String = AuditPort(self.secret_body)',
-        '}',
-      ].join('\n'),
-    }]);
+    const res = parseAndCheck([
+      {
+        path: 'vp.canon',
+        content: [
+          'canon 1.0',
+          'area vp',
+          'record Doc { pub_title: String, secret_body: String }',
+          'pub port AuditPort because "Audit capability." {',
+          '  op log(s: String) -> Result<Bool, String>',
+          '    because "Log."',
+          '}',
+          'view PublicDoc of Doc {',
+          '  keep pub_title',
+          '  drop secret_body',
+          '  compute leaked: String = AuditPort(self.secret_body)',
+          '}',
+        ].join('\n'),
+      },
+    ]);
     expect(res.diagnostics.some(d => d.code === 'E343')).toBe(true);
     expect(res.diagnostics.some(d => d.code === 'E822')).toBe(true);
   });
@@ -168,41 +169,49 @@ describe('Host Glue Slice C: opt-in --features port codegen & differential fake 
   test('pure app omits port files when port feature is absent; --features port executes identically across TS, Python, and Rust', () => {
     const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-c-'));
-    const runCli = (args: string[], cwd = dir) =>
-      spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
+    const runCli = (args: string[], cwd = dir) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
 
     try {
       execFileSync('mkdir', ['-p', join(dir, 'specs'), join(dir, 'glue')]);
-      writeFileSync(join(dir, 'specs', 'blobs.canon'), [
-        'canon 1.0',
-        'area blobs owns glue "glue" implements port(BlobStore)',
-        'pub port BlobStore because "Blob storage capability." {',
-        '  @idempotent',
-        '  op put_blob(key: String, payload: Bytes) -> Result<Int, String>',
-        '    requires len(trim(key)) > 0',
-        '    ensures r => is_ok(r) or is_err(r)',
-        '    because "Idempotent blob write."',
-        '}',
-      ].join('\n'));
-      writeFileSync(join(dir, 'glue', 'blobs.ts'), 'import type { BlobStorePort } from "../gen/ts/blobs.ports.canon.ts"; export function makeBlobStore(p: BlobStorePort) { return p; }\n');
+      writeFileSync(
+        join(dir, 'specs', 'blobs.canon'),
+        [
+          'canon 1.0',
+          'area blobs owns glue "glue" implements port(BlobStore)',
+          'pub port BlobStore because "Blob storage capability." {',
+          '  @idempotent',
+          '  op put_blob(key: String, payload: Bytes) -> Result<Int, String>',
+          '    requires len(trim(key)) > 0',
+          '    ensures r => is_ok(r) or is_err(r)',
+          '    because "Idempotent blob write."',
+          '}',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'glue', 'blobs.ts'),
+        'import type { BlobStorePort } from "../gen/ts/blobs.ports.canon.ts"; export function makeBlobStore(p: BlobStorePort) { return p; }\n',
+      );
 
       // 1. Without `port` feature, NO *.ports.canon.* file is emitted.
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[codegen.ts]',
-        'features = ["app"]',
-        'out_dir = "gen/ts_no_port"',
-        '[codegen.python]',
-        'features = ["app"]',
-        'out_dir = "gen/py_no_port"',
-        '[codegen.rust]',
-        'features = ["app"]',
-        'out_dir = "gen/rs_no_port"',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[codegen.ts]',
+          'features = ["app"]',
+          'out_dir = "gen/ts_no_port"',
+          '[codegen.python]',
+          'features = ["app"]',
+          'out_dir = "gen/py_no_port"',
+          '[codegen.rust]',
+          'features = ["app"]',
+          'out_dir = "gen/rs_no_port"',
+        ].join('\n'),
+      );
       expect(runCli(['codegen']).status).toBe(0);
       expect(existsSync(join(dir, 'gen', 'ts_no_port', 'blobs.ports.canon.ts'))).toBe(false);
       expect(existsSync(join(dir, 'gen', 'py_no_port', 'blobs_ports_canon.py'))).toBe(false);
@@ -213,22 +222,25 @@ describe('Host Glue Slice C: opt-in --features port codegen & differential fake 
       expect(chk.some(d => d.code === 'W831' && d.message.includes('BlobStore'))).toBe(false);
 
       // 2. With opt-in `port` feature enabled across TS, Python, and Rust
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[codegen.ts]',
-        'features = ["app", "port"]',
-        'out_dir = "gen/ts"',
-        '[codegen.python]',
-        'features = ["app", "port"]',
-        'out_dir = "gen/py"',
-        '[codegen.rust]',
-        'features = ["app", "port"]',
-        'out_dir = "gen/rs"',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[codegen.ts]',
+          'features = ["app", "port"]',
+          'out_dir = "gen/ts"',
+          '[codegen.python]',
+          'features = ["app", "port"]',
+          'out_dir = "gen/py"',
+          '[codegen.rust]',
+          'features = ["app", "port"]',
+          'out_dir = "gen/rs"',
+        ].join('\n'),
+      );
       expect(runCli(['codegen']).status).toBe(0);
 
       // TypeScript execution: active-tx trap (E822), requires guard (E506), fake 6-step schedule, lost ack recovery, @idempotent receipt & frame conflict
@@ -369,14 +381,27 @@ fn main() {
 
   test('§7 external [dependencies] package provider swap (G12): compatible swap ok, exact replay drift rejected, cross-package W831 resolved', () => {
     const linked = consumeFixture(
-      { package_release: '1', pure_contract: 'units.scale', host_contract: 'units.convert', claimed_paths: ['root'], claimed_permissions: ['db'] },
+      {
+        package_release: '1',
+        pure_contract: 'units.scale',
+        host_contract: 'units.convert',
+        claimed_paths: ['root'],
+        claimed_permissions: ['db'],
+      },
       ['consumer_glue'],
       ['units'],
     );
     expect(linked.paths).toEqual(['consumer_glue']);
     expect(linked.permissions).toEqual(['units']);
 
-    const base = { contract_id: 'units.convert', semantics: 'metric', target: 'ts', provider: 'pkg_a', revision: '1', dataset_digest: 'sha:1' };
+    const base = {
+      contract_id: 'units.convert',
+      semantics: 'metric',
+      target: 'ts',
+      provider: 'pkg_a',
+      revision: '1',
+      dataset_digest: 'sha:1',
+    };
     const swap = { ...base, provider: 'pkg_b', revision: '2' };
     expect(classifyPackageProviderSwap(base, swap, false)).toBe('pkg_compat_live_swap_ok');
     expect(classifyPackageProviderSwap(base, swap, true)).toBe('pkg_compat_exact_replay_incompatible');
@@ -385,41 +410,57 @@ fn main() {
     expect(diff.revision_changed).toBe(true);
     expect(diff.affected).toEqual(['w1']);
 
-    const p1 = parseAndCheck([{
-      path: 'pkg.canon',
-      content: 'canon 1.0\narea pkg\npub extern fn conv(n: Int) -> Int\n  because "Unit conversion."\n',
-    }]);
-    const prov1 = computeExternProvenance({ program: p1.program, activeAreas: new Set(['pkg']), targetId: 'ts', specVersion: '1.0', explicitProviderId: 'pkg_a' });
-    const prov2 = computeExternProvenance({ program: p1.program, activeAreas: new Set(['pkg']), targetId: 'ts', specVersion: '1.0', explicitProviderId: 'pkg_b' });
-    expect(evaluateExternReplay({ mode: 'replay_exact_live', recorded: prov1, current: prov2, hasValidatedFixture: true }).verdict).toBe('replay_reject_profile_mismatch');
-    expect(evaluateExternReplay({ mode: 'replay_cross_target', recorded: prov1, current: prov2, hasValidatedFixture: false }).verdict).toBe('replay_run_live');
+    const p1 = parseAndCheck([
+      { path: 'pkg.canon', content: 'canon 1.0\narea pkg\npub extern fn conv(n: Int) -> Int\n  because "Unit conversion."\n' },
+    ]);
+    const prov1 = computeExternProvenance({
+      program: p1.program,
+      activeAreas: new Set(['pkg']),
+      targetId: 'ts',
+      specVersion: '1.0',
+      explicitProviderId: 'pkg_a',
+    });
+    const prov2 = computeExternProvenance({
+      program: p1.program,
+      activeAreas: new Set(['pkg']),
+      targetId: 'ts',
+      specVersion: '1.0',
+      explicitProviderId: 'pkg_b',
+    });
+    expect(evaluateExternReplay({ mode: 'replay_exact_live', recorded: prov1, current: prov2, hasValidatedFixture: true }).verdict).toBe(
+      'replay_reject_profile_mismatch',
+    );
+    expect(evaluateExternReplay({ mode: 'replay_cross_target', recorded: prov1, current: prov2, hasValidatedFixture: false }).verdict).toBe(
+      'replay_run_live',
+    );
   });
 
   test('codex pre-release audit (#25): Port.op E822, async tx trap, _canonEq, _deep_copy_bytes, refined Result E506, concurrent @idempotent dedup, reordered completion, W831 string-strip, real [dependencies] pkg swap', () => {
     const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-c-r2-'));
-    const runCli = (args: string[], cwd = dir) =>
-      spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
+    const runCli = (args: string[], cwd = dir) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
 
     try {
       // #1 Port.op and Port::op detected as E822
-      const dotRes = parseAndCheck([{
-        path: 'dotp.canon',
-        content: [
-          'canon 1.0',
-          'area dotp',
-          'pub port Blob because "Blob." {',
-          '  op put(k: String) -> Result<Int, String>',
-          '    because "Put."',
-          '}',
-          'pub rule bad_dot(k: String) -> Int',
-          '  because "Must emit E822 on Blob.put."',
-          '  = Blob.put(k)',
-          'pub rule bad_qual(k: String) -> Int',
-          '  because "Must emit E822 on Blob::put."',
-          '  = Blob::put(k)',
-        ].join('\n'),
-      }]);
+      const dotRes = parseAndCheck([
+        {
+          path: 'dotp.canon',
+          content: [
+            'canon 1.0',
+            'area dotp',
+            'pub port Blob because "Blob." {',
+            '  op put(k: String) -> Result<Int, String>',
+            '    because "Put."',
+            '}',
+            'pub rule bad_dot(k: String) -> Int',
+            '  because "Must emit E822 on Blob.put."',
+            '  = Blob.put(k)',
+            'pub rule bad_qual(k: String) -> Int',
+            '  because "Must emit E822 on Blob::put."',
+            '  = Blob::put(k)',
+          ].join('\n'),
+        },
+      ]);
       expect(dotRes.diagnostics.some(d => d.code === 'E822' && d.message.includes('bad_dot'))).toBe(true);
       expect(dotRes.diagnostics.some(d => d.code === 'E822' && d.message.includes('bad_qual'))).toBe(true);
 
@@ -427,50 +468,59 @@ fn main() {
       const pkgDir = join(dir, 'pkg');
       execFileSync('mkdir', ['-p', join(dir, 'specs'), join(dir, 'glue'), join(pkgDir, 'specs'), join(pkgDir, 'src')]);
       writeFileSync(join(pkgDir, 'canon.toml'), '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n');
-      writeFileSync(join(pkgDir, 'specs', 'units.canon'), [
-        'canon 1.0',
-        'area units',
-        'pub extern fn pkg_scale(n: Int) -> Int',
-        '  because "Packaged pure extern."',
-        'pub port UnitCatalog because "Packaged port." {',
-        '  op fetch_unit(code: String) -> Result<Bytes, String>',
-        '    because "Returns bytes."',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(pkgDir, 'specs', 'units.canon'),
+        [
+          'canon 1.0',
+          'area units',
+          'pub extern fn pkg_scale(n: Int) -> Int',
+          '  because "Packaged pure extern."',
+          'pub port UnitCatalog because "Packaged port." {',
+          '  op fetch_unit(code: String) -> Result<Bytes, String>',
+          '    because "Returns bytes."',
+          '}',
+        ].join('\n'),
+      );
       writeFileSync(join(pkgDir, 'src', 'impl.ts'), 'import { pkgScale } from "./host"; export const use = pkgScale;\n');
       writeFileSync(join(dir, 'glue', 'str_only.ts'), 'export const note = "HiddenPort HiddenPortPort";\n');
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[dependencies]',
-        'units_pkg = { path = "pkg" }',
-        '[codegen.ts]',
-        'features = ["app", "port"]',
-        'out_dir = "gen/ts"',
-        '[codegen.python]',
-        'features = ["app", "port"]',
-        'out_dir = "gen/py"',
-        '[codegen.rust]',
-        'features = ["app", "port"]',
-        'out_dir = "gen/rs"',
-      ].join('\n'));
-      writeFileSync(join(dir, 'specs', 'app.canon'), [
-        'canon 1.0',
-        'area app owns glue "glue" implements port(HiddenPort)',
-        'pub port HiddenPort because "String-only mention must warn W831." {',
-        '  op ping(n: Int) -> Result<Int(range: 1..10), String>',
-        '    requires n == 1',
-        '    because "Tests _canonEq and refined Result<Int(range: 1..10), String>."',
-        '}',
-        'pub port AsyncStore because "Tests Bytes copy, concurrent dedup, and reordering." {',
-        '  @idempotent',
-        '  op save_bytes(key: String, data: Bytes) -> Result<Bytes, String>',
-        '    because "Returns Bytes inside Result."',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[dependencies]',
+          'units_pkg = { path = "pkg" }',
+          '[codegen.ts]',
+          'features = ["app", "port"]',
+          'out_dir = "gen/ts"',
+          '[codegen.python]',
+          'features = ["app", "port"]',
+          'out_dir = "gen/py"',
+          '[codegen.rust]',
+          'features = ["app", "port"]',
+          'out_dir = "gen/rs"',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'specs', 'app.canon'),
+        [
+          'canon 1.0',
+          'area app owns glue "glue" implements port(HiddenPort)',
+          'pub port HiddenPort because "String-only mention must warn W831." {',
+          '  op ping(n: Int) -> Result<Int(range: 1..10), String>',
+          '    requires n == 1',
+          '    because "Tests _canonEq and refined Result<Int(range: 1..10), String>."',
+          '}',
+          'pub port AsyncStore because "Tests Bytes copy, concurrent dedup, and reordering." {',
+          '  @idempotent',
+          '  op save_bytes(key: String, data: Bytes) -> Result<Bytes, String>',
+          '    because "Returns Bytes inside Result."',
+          '}',
+        ].join('\n'),
+      );
 
       const chk = JSON.parse(runCli(['check', '--json']).stdout || '[]') as { code: string; message: string }[];
       expect(chk.some(d => d.code === 'W831' && d.message.includes('HiddenPort'))).toBe(true);
@@ -682,9 +732,21 @@ fn main() {
       config: parseCanonConfig('[project]\nspec_version = "1.0"\n'),
       workspaceRoot: '/tmp/ws-pr7-qual',
       files: [
-        { path: 'src/bad_qual/p.ts', content: 'import type { BlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
-        { path: 'src/bad_guard/p.ts', content: 'import { guardBlobStorePort } from "../gen/other.ports.canon.ts";\nexport const make = (r: never) => guardBlobStorePort(r);\n' },
-        { path: 'src/ok_qual/p.ts', content: 'import { guardBlobStorePort } from "../gen/storage.ports.canon.ts";\nexport const make = (r: never) => guardBlobStorePort(r);\n' },
+        {
+          path: 'src/bad_qual/p.ts',
+          content:
+            'import type { BlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n',
+        },
+        {
+          path: 'src/bad_guard/p.ts',
+          content:
+            'import { guardBlobStorePort } from "../gen/other.ports.canon.ts";\nexport const make = (r: never) => guardBlobStorePort(r);\n',
+        },
+        {
+          path: 'src/ok_qual/p.ts',
+          content:
+            'import { guardBlobStorePort } from "../gen/storage.ports.canon.ts";\nexport const make = (r: never) => guardBlobStorePort(r);\n',
+        },
       ],
     });
     expect(qDiags.some(d => d.code === 'E826' && d.message.includes('src/bad_qual/'))).toBe(true);
@@ -696,37 +758,43 @@ fn main() {
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-c-r7-'));
     try {
       execFileSync('mkdir', ['-p', join(dir, 'specs')]);
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[codegen.ts]',
-        'features = ["port"]',
-        'out_dir = "gen/ts"',
-        '[codegen.python]',
-        'features = ["port"]',
-        'out_dir = "gen/py"',
-        '[codegen.rust]',
-        'features = ["port"]',
-        'out_dir = "gen/rs"',
-      ].join('\n'));
-      writeFileSync(join(dir, 'specs', 'jobs.canon'), [
-        'canon 1.0',
-        'area jobs',
-        'pub enum JobKind = email | sms',
-        'pub record JobReq {',
-        '  op_key: String',
-        '  kind: JobKind',
-        '  payload: Bytes',
-        '}',
-        'pub port JobQueue because "Async job queue." {',
-        '  @idempotent',
-        '  op enqueue(req: JobReq) -> Result<Bytes, String>',
-        '    because "Enqueues a job idempotently."',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[codegen.ts]',
+          'features = ["port"]',
+          'out_dir = "gen/ts"',
+          '[codegen.python]',
+          'features = ["port"]',
+          'out_dir = "gen/py"',
+          '[codegen.rust]',
+          'features = ["port"]',
+          'out_dir = "gen/rs"',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'specs', 'jobs.canon'),
+        [
+          'canon 1.0',
+          'area jobs',
+          'pub enum JobKind = email | sms',
+          'pub record JobReq {',
+          '  op_key: String',
+          '  kind: JobKind',
+          '  payload: Bytes',
+          '}',
+          'pub port JobQueue because "Async job queue." {',
+          '  @idempotent',
+          '  op enqueue(req: JobReq) -> Result<Bytes, String>',
+          '    because "Enqueues a job idempotently."',
+          '}',
+        ].join('\n'),
+      );
       const cg = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
       expect(cg.stderr || '').toBe('');
       expect(cg.status).toBe(0);
@@ -786,9 +854,9 @@ fn main() {
       if (r3.ok) expect(r3.value[0]).toBe(7); // cached receipt uncorrupted!
       expect(fake.commits).toBe(1);
       // Same op_key, changed payload -> IDEM_CONFLICT!
-      await expect(
-        fake.port.enqueue({ op_key: 'k1', kind: 'email', payload: new Uint8Array([8]) }),
-      ).rejects.toMatchObject({ code: 'IDEM_CONFLICT' });
+      await expect(fake.port.enqueue({ op_key: 'k1', kind: 'email', payload: new Uint8Array([8]) })).rejects.toMatchObject({
+        code: 'IDEM_CONFLICT',
+      });
 
       // Python standalone execution (ContextVar asyncio isolation + defensive copy + op_key IDEM_CONFLICT + domain err)
       const pyBin = process.env.CANON_PYTHON;
@@ -898,10 +966,13 @@ fn main() {
     expect(shape).toContain('"b": "set"');
 
     // #7 Ambiguous @idempotent Bytes-only op warns W830
-    const ambRes = parseAndCheck([{
-      path: 'amb.canon',
-      content: 'canon 1.0\narea amb\nport P because "Ambiguous key." {\n  @idempotent\n  op put(a: Bytes, b: Bytes) -> Result<Int, String>\n    because "No unambiguous key."\n}\n',
-    }]);
+    const ambRes = parseAndCheck([
+      {
+        path: 'amb.canon',
+        content:
+          'canon 1.0\narea amb\nport P because "Ambiguous key." {\n  @idempotent\n  op put(a: Bytes, b: Bytes) -> Result<Int, String>\n    because "No unambiguous key."\n}\n',
+      },
+    ]);
     expect(ambRes.diagnostics.some(d => d.code === 'W830' && d.message.includes('idempotency key'))).toBe(true);
 
     // #1, #2, #6, #7, #8, #9 combined spec
@@ -950,7 +1021,10 @@ fn main() {
       writeFileSync(tsPath, tsPorts);
       const tsMod = await import(tsPath);
       const g = tsMod.guardBlobSvcPort({
-        fetch: async (n: bigint) => ({ ok: true as const, value: n === 1n ? { tag: 'raw' as const, value: 0n } : { tag: 'raw' as const, value: 2n } }),
+        fetch: async (n: bigint) => ({
+          ok: true as const,
+          value: n === 1n ? { tag: 'raw' as const, value: 0n } : { tag: 'raw' as const, value: 2n },
+        }),
         write: async () => ({ ok: true as const, value: 1n }),
         writeTagged: async () => ({ ok: true as const, value: 1n }),
       });

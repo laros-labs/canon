@@ -121,7 +121,10 @@ export function emitTsPortsModule(
     'export interface FakePortLogEntry { readonly op: string; readonly step: FakeScheduleStepKind; readonly frame: string; readonly committed: boolean; }',
     '',
     ...emitTsNamedTypeDefs(collectPortNamedTypeDefs(plans)),
-    ...helpers.map(h => `function ${h.fnName}(${h.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ')}): ${tsTypeFor(h.returnType)} { return ${h.bodyExpr}; }`),
+    ...helpers.map(
+      h =>
+        `function ${h.fnName}(${h.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ')}): ${tsTypeFor(h.returnType)} { return ${h.bodyExpr}; }`,
+    ),
     ...(helpers.length > 0 ? [''] : []),
   ];
 
@@ -141,12 +144,15 @@ export function emitTsPortsModule(
       const fn = toCamelPortName(op.opName);
       const ps = op.params.map(p => `${p.name}: ${p.type}`).join(', ');
       lines.push(`    async ${fn}(${ps}) {`);
-      lines.push(`      if (txCheck()) throw new CanonPortError("E822", ${JSON.stringify(`E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)});`);
+      lines.push(
+        `      if (txCheck()) throw new CanonPortError("E822", ${JSON.stringify(`E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)});`,
+      );
       for (const s of op.guards.steps) {
         if (s.snapshotExpr !== undefined) lines.push(`      const ${s.callArg} = ${s.snapshotExpr};`);
         for (const chk of s.checks) lines.push(`      if (!(${chk.cond})) throw new CanonPortError("E506", ${JSON.stringify(chk.msg)});`);
       }
-      for (const chk of op.guards.requiresChecks) lines.push(`      if (!(${chk.cond})) throw new CanonPortError("E506", ${JSON.stringify(chk.msg)});`);
+      for (const chk of op.guards.requiresChecks)
+        lines.push(`      if (!(${chk.cond})) throw new CanonPortError("E506", ${JSON.stringify(chk.msg)});`);
       lines.push(`      const _res = await raw.${fn}(${op.guards.callArgs.join(', ')});`);
       for (const chk of [...op.guards.returnChecks, ...op.guards.ensuresChecks]) {
         lines.push(`      if (!(${chk.cond})) throw new CanonPortError("E506", ${JSON.stringify(chk.msg)});`);
@@ -158,31 +164,43 @@ export function emitTsPortsModule(
 
     const commitOnDomainErr = FAKE_TRANSITION_POLICY.commitOnDomainErr ? 'true' : 'false';
     const cacheOnDomainErr = FAKE_TRANSITION_POLICY.cacheOnDomainErr ? 'true' : 'false';
-    lines.push(`export function createFake${iface}(options: { readonly schedule?: readonly FakeScheduleStepKind[]; readonly handler: ${iface} }): { readonly port: ${iface}; readonly log: readonly FakePortLogEntry[]; readonly completions: readonly string[]; readonly commits: number } {`);
+    lines.push(
+      `export function createFake${iface}(options: { readonly schedule?: readonly FakeScheduleStepKind[]; readonly handler: ${iface} }): { readonly port: ${iface}; readonly log: readonly FakePortLogEntry[]; readonly completions: readonly string[]; readonly commits: number } {`,
+    );
     lines.push('  const queue: FakeScheduleStepKind[] = [...(options.schedule ?? [])];');
     lines.push('  const log: FakePortLogEntry[] = [];');
     lines.push('  const completions: string[] = [];');
     lines.push('  const receipts = new Map<string, { readonly frame: string; readonly value: unknown }>();');
     lines.push('  const inFlight = new Map<string, { readonly frame: string; readonly promise: Promise<unknown> }>();');
     lines.push('  let commits = 0;');
-    lines.push('  const runStep = async (opName: string, isIdem: boolean, opKey: string, frame: string, invoke: () => Promise<unknown>): Promise<unknown> => {');
+    lines.push(
+      '  const runStep = async (opName: string, isIdem: boolean, opKey: string, frame: string, invoke: () => Promise<unknown>): Promise<unknown> => {',
+    );
     lines.push('    const rKey = `${opName}::${opKey}`;');
     lines.push('    const step: FakeScheduleStepKind = queue.length > 0 ? queue.shift()! : "fake_step_ok";');
-    lines.push('    if (step === "fake_step_transient_transport_err") { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("TRANSPORT", "Transient transport error on " + opName); }');
+    lines.push(
+      '    if (step === "fake_step_transient_transport_err") { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("TRANSPORT", "Transient transport error on " + opName); }',
+    );
     lines.push('    if (isIdem && receipts.has(rKey)) {');
     lines.push('      const prev = receipts.get(rKey)!;');
-    lines.push('      if (prev.frame !== frame) { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("IDEM_CONFLICT", "Idempotent payload mismatch for key " + rKey); }');
+    lines.push(
+      '      if (prev.frame !== frame) { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("IDEM_CONFLICT", "Idempotent payload mismatch for key " + rKey); }',
+    );
     lines.push('      log.push({ op: opName, step, frame, committed: false }); completions.push(rKey); return _deepCopyBytes(prev.value);');
     lines.push('    }');
     lines.push('    if (isIdem && inFlight.has(rKey)) {');
     lines.push('      const fl = inFlight.get(rKey)!;');
-    lines.push('      if (fl.frame !== frame) { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("IDEM_CONFLICT", "Concurrent payload mismatch for key " + rKey); }');
+    lines.push(
+      '      if (fl.frame !== frame) { log.push({ op: opName, step, frame, committed: false }); throw new CanonPortError("IDEM_CONFLICT", "Concurrent payload mismatch for key " + rKey); }',
+    );
     lines.push('      log.push({ op: opName, step, frame, committed: false }); return fl.promise.then(v => _deepCopyBytes(v));');
     lines.push('    }');
     lines.push('    if (step === "fake_step_domain_err") {');
     lines.push('      log.push({ op: opName, step, frame, committed: false });');
     lines.push('      const er = await invoke();');
-    lines.push('      if (er !== null && typeof er === "object" && (er as { ok?: unknown }).ok === true) throw new CanonPortError("E506", "fake_step_domain_err must not return ok on " + opName);');
+    lines.push(
+      '      if (er !== null && typeof er === "object" && (er as { ok?: unknown }).ok === true) throw new CanonPortError("E506", "fake_step_domain_err must not return ok on " + opName);',
+    );
     lines.push('      completions.push(rKey); return _deepCopyBytes(er);');
     lines.push('    }');
     lines.push('    const exec = (async () => {');
@@ -200,7 +218,9 @@ export function emitTsPortsModule(
     lines.push('      log.push({ op: opName, step, frame, committed });');
     lines.push('      if (step === "fake_step_duplicate_delivery") { log.push({ op: opName, step, frame, committed: false }); }');
     lines.push('      if (step === "fake_step_reordered_completion") completions.unshift(rKey); else completions.push(rKey);');
-    lines.push('      if (!isDomainErr && step === "fake_step_lost_ack_after_commit") throw new CanonPortError("TRANSPORT", "Lost acknowledgement after commit on " + opName);');
+    lines.push(
+      '      if (!isDomainErr && step === "fake_step_lost_ack_after_commit") throw new CanonPortError("TRANSPORT", "Lost acknowledgement after commit on " + opName);',
+    );
     lines.push('      return _deepCopyBytes(res);');
     lines.push('    } finally { if (isIdem) inFlight.delete(rKey); }');
     lines.push('  };');
@@ -211,7 +231,9 @@ export function emitTsPortsModule(
       const argNames = op.params.map(p => p.name);
       const keyExpr = formatIdempotencyKeyExpr(op.idempotencyKey, e => `_canonFrameKey(${e})`, '""');
       const frameExpr = `_canonFrameKey([${argNames.join(', ')}])`;
-      lines.push(`    async ${fn}(${ps}) { return (await runStep(${JSON.stringify(op.opName)}, ${op.isIdempotent}, ${keyExpr}, ${frameExpr}, () => options.handler.${fn}(${argNames.join(', ')}))) as ${op.returnType}; },`);
+      lines.push(
+        `    async ${fn}(${ps}) { return (await runStep(${JSON.stringify(op.opName)}, ${op.isIdempotent}, ${keyExpr}, ${frameExpr}, () => options.handler.${fn}(${argNames.join(', ')}))) as ${op.returnType}; },`,
+      );
     }
     lines.push('  };');
     lines.push('  return { port, log, completions, get commits() { return commits; } };');

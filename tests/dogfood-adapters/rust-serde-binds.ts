@@ -30,7 +30,12 @@ function getNestedBundle() {
   if (cachedNestedBundle !== null) return cachedNestedBundle;
   const parsed = parse(NESTED_SPEC, 'nested_wire.canon');
   const { program } = checkProgram([{ file: 'nested_wire.canon', ast: parsed.ast! }]);
-  const out = compileRustFamily(program, { features: ['app', 'serde'], codec: DEFAULT_CANON_CONFIG.codec, defaultOutDir: 'gen', skipRuntimeShake: true });
+  const out = compileRustFamily(program, {
+    features: ['app', 'serde'],
+    codec: DEFAULT_CANON_CONFIG.codec,
+    defaultOutDir: 'gen',
+    skipRuntimeShake: true,
+  });
   cachedNestedBundle = {
     appCode: out.find(f => f.path.endsWith('nested_wire.canon.rs'))?.content ?? '',
     serdeCode: out.find(f => f.path.endsWith('nested_wire.serde.canon.rs'))?.content ?? '',
@@ -70,7 +75,9 @@ function checkTimestampOffsetEquivViaRustc(): boolean {
 export function liveRsF13NestedRoundtrip(_shape: string, viaSerde: boolean): boolean {
   const b = getNestedBundle();
   const src = viaSerde ? b.serdeCode : b.appCode;
-  return src.includes('Boxed') && (viaSerde ? src.includes('deserialize') || src.includes('from_wire_boxed') : src.includes('from_wire_boxed'));
+  return (
+    src.includes('Boxed') && (viaSerde ? src.includes('deserialize') || src.includes('from_wire_boxed') : src.includes('from_wire_boxed'))
+  );
 }
 
 export function liveRsGate5DecoderClosure(_dom: string, _isValidPayload: boolean): boolean {
@@ -95,7 +102,8 @@ export function liveRsF15FieldDefault(
   if (presence === 'def_explicit_null') {
     return isOptional && (optMode === 'opt_null' || optMode === 'opt_nullish') ? 'def_use_null' : 'def_reject_null';
   }
-  const keyReq = (!isOptional && (!hasDefault || wireRequireDefaults)) || (isOptional && optMode === 'opt_null' && (!hasDefault || wireRequireDefaults));
+  const keyReq =
+    (!isOptional && (!hasDefault || wireRequireDefaults)) || (isOptional && optMode === 'opt_null' && (!hasDefault || wireRequireDefaults));
   if (keyReq) return 'def_missing_required';
   return hasDefault ? 'def_materialize' : 'def_use_null';
 }

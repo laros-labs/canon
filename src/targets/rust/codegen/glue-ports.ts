@@ -95,7 +95,7 @@ export function emitRustPortsModule(
     'pub enum FakeScheduleStepKind { Ok, DomainErr, TransientTransportErr, LostAckAfterCommit, DuplicateDelivery, ReorderedCompletion }',
     '',
     '#[derive(Debug, Clone, PartialEq, Eq)]',
-    'pub struct CanonPortError { pub code: &\'static str, pub message: String }',
+    "pub struct CanonPortError { pub code: &'static str, pub message: String }",
     '',
     'thread_local! { static CANON_PORT_TX_DEPTH: Cell<usize> = const { Cell::new(0) }; }',
     'pub fn enter_active_tx_scope() { CANON_PORT_TX_DEPTH.with(|d| d.set(d.get() + 1)); }',
@@ -128,15 +128,19 @@ export function emitRustPortsModule(
     for (const op of ops) {
       const ps = ['&mut self', ...op.params.map(p => `${p.name}: ${p.type}`)].join(', ');
       lines.push(`    pub fn ${op.opName}(${ps}) -> Result<${op.returnType}, CanonPortError> {`);
-      const errLit = (code: string, m: string) => `return Err(CanonPortError { code: ${JSON.stringify(code)}, message: ${JSON.stringify(m)}.to_string() });`;
-      lines.push(`        if is_active_tx_scope() || self.tx_check.is_some_and(|f| f()) { ${errLit('E822', `E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)} }`);
+      const errLit = (code: string, m: string) =>
+        `return Err(CanonPortError { code: ${JSON.stringify(code)}, message: ${JSON.stringify(m)}.to_string() });`;
+      lines.push(
+        `        if is_active_tx_scope() || self.tx_check.is_some_and(|f| f()) { ${errLit('E822', `E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)} }`,
+      );
       for (const s of op.guards.steps) {
         if (s.snapshotExpr !== undefined) lines.push(`        let ${s.callArg} = ${s.snapshotExpr};`);
         for (const chk of s.checks) lines.push(`        if !(${chk.cond}) { ${errLit('E506', chk.msg)} }`);
       }
       for (const chk of op.guards.requiresChecks) lines.push(`        if !(${chk.cond}) { ${errLit('E506', chk.msg)} }`);
       lines.push(`        let _res = self.raw.${op.opName}(${op.guards.callArgs.join(', ')});`);
-      for (const chk of [...op.guards.returnChecks, ...op.guards.ensuresChecks]) lines.push(`        if !(${chk.cond}) { ${errLit('E506', chk.msg)} }`);
+      for (const chk of [...op.guards.returnChecks, ...op.guards.ensuresChecks])
+        lines.push(`        if !(${chk.cond}) { ${errLit('E506', chk.msg)} }`);
       lines.push(op.guards.returnSnapshotExpr !== undefined ? `        Ok(${op.guards.returnSnapshotExpr})` : '        Ok(_res)');
       lines.push('    }');
     }
@@ -150,11 +154,14 @@ export function emitRustPortsModule(
     }
     lines.push('    pub commits: usize,');
     lines.push('    pub completions: Vec<String>,');
-    lines.push('    pub log: Vec<(&\'static str, FakeScheduleStepKind, bool)>,');
+    lines.push("    pub log: Vec<(&'static str, FakeScheduleStepKind, bool)>,");
     lines.push('}');
     lines.push(`impl<T: ${tr}> Fake${tr}<T> {`);
     lines.push('    pub fn new(handler: T, schedule: Vec<FakeScheduleStepKind>) -> Self {');
-    const recInit = ops.filter(o => o.isIdempotent).map(o => `receipts_${o.opName}: BTreeMap::new(), `).join('');
+    const recInit = ops
+      .filter(o => o.isIdempotent)
+      .map(o => `receipts_${o.opName}: BTreeMap::new(), `)
+      .join('');
     lines.push(`        Self { handler, queue: schedule.into(), ${recInit}commits: 0, completions: Vec::new(), log: Vec::new() }`);
     lines.push('    }');
     for (const op of ops) {
@@ -167,7 +174,9 @@ export function emitRustPortsModule(
       lines.push('        let step = self.queue.pop_front().unwrap_or(FakeScheduleStepKind::Ok);');
       lines.push('        if step == FakeScheduleStepKind::TransientTransportErr {');
       lines.push(`            self.log.push((${JSON.stringify(op.opName)}, step, false));`);
-      lines.push(`            return Err(CanonPortError { code: "TRANSPORT", message: "Transient transport error on ${op.opName}".to_string() });`);
+      lines.push(
+        `            return Err(CanonPortError { code: "TRANSPORT", message: "Transient transport error on ${op.opName}".to_string() });`,
+      );
       lines.push('        }');
       lines.push(`        let _key = ${keyFmt};`);
       lines.push(`        let _frame = ${frameFmt};`);
@@ -176,7 +185,9 @@ export function emitRustPortsModule(
         lines.push(`        if let Some((prev_frame, cached)) = self.receipts_${op.opName}.get(&_key) {`);
         lines.push('            if prev_frame != &_frame {');
         lines.push(`                self.log.push((${JSON.stringify(op.opName)}, step, false));`);
-        lines.push('                return Err(CanonPortError { code: "IDEM_CONFLICT", message: format!("Idempotent payload mismatch for key {}", _rkey) });');
+        lines.push(
+          '                return Err(CanonPortError { code: "IDEM_CONFLICT", message: format!("Idempotent payload mismatch for key {}", _rkey) });',
+        );
         lines.push('            }');
         lines.push(`            self.log.push((${JSON.stringify(op.opName)}, step, false));`);
         lines.push('            self.completions.push(_rkey);');
@@ -187,7 +198,9 @@ export function emitRustPortsModule(
       lines.push(`            self.log.push((${JSON.stringify(op.opName)}, step, false));`);
       lines.push(`            let _er = self.handler.${op.opName}(${argNames.join(', ')});`);
       if (op.isResultReturn) {
-        lines.push(`            if _er.is_ok() { return Err(CanonPortError { code: "E506", message: "fake_step_domain_err must not return ok on ${op.opName}".to_string() }); }`);
+        lines.push(
+          `            if _er.is_ok() { return Err(CanonPortError { code: "E506", message: "fake_step_domain_err must not return ok on ${op.opName}".to_string() }); }`,
+        );
       }
       lines.push('            self.completions.push(_rkey);');
       lines.push('            return Ok(_er);');
@@ -207,10 +220,16 @@ export function emitRustPortsModule(
       }
       lines.push('        if _should_commit { self.commits += 1; }');
       lines.push(`        self.log.push((${JSON.stringify(op.opName)}, step, _should_commit));`);
-      lines.push(`        if step == FakeScheduleStepKind::DuplicateDelivery { self.log.push((${JSON.stringify(op.opName)}, step, false)); }`);
-      lines.push('        if step == FakeScheduleStepKind::ReorderedCompletion { self.completions.insert(0, _rkey); } else { self.completions.push(_rkey); }');
+      lines.push(
+        `        if step == FakeScheduleStepKind::DuplicateDelivery { self.log.push((${JSON.stringify(op.opName)}, step, false)); }`,
+      );
+      lines.push(
+        '        if step == FakeScheduleStepKind::ReorderedCompletion { self.completions.insert(0, _rkey); } else { self.completions.push(_rkey); }',
+      );
       lines.push('        if !_is_dom_err && step == FakeScheduleStepKind::LostAckAfterCommit {');
-      lines.push(`            return Err(CanonPortError { code: "TRANSPORT", message: "Lost acknowledgement after commit on ${op.opName}".to_string() });`);
+      lines.push(
+        `            return Err(CanonPortError { code: "TRANSPORT", message: "Lost acknowledgement after commit on ${op.opName}".to_string() });`,
+      );
       lines.push('        }');
       lines.push('        Ok(_res)');
       lines.push('    }');

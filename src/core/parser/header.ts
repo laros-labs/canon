@@ -1,4 +1,15 @@
-import type { AreaClause, AreaHeader, CodecOpts, Endpoint, FieldInit, GlueRoleAst, GlueRoleAstKind, IdentNode, SpecFile, UseDecl } from '../ast.ts';
+import type {
+  AreaClause,
+  AreaHeader,
+  CodecOpts,
+  Endpoint,
+  FieldInit,
+  GlueRoleAst,
+  GlueRoleAstKind,
+  IdentNode,
+  SpecFile,
+  UseDecl,
+} from '../ast.ts';
 import { makeSpan, type Position } from '../diagnostics.ts';
 import { parseFieldInit } from './expr.ts';
 import type { ParserCursor } from './state.ts';

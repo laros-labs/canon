@@ -1,18 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  makeDiagnostic,
-  makeSpan,
-  parseCanonicalTraceJson,
-  type Diagnostic,
-  type WitnessFileInput,
-} from '../core/index.ts';
-import {
-  evaluateExternReplay,
-  parseExternProvenance,
-  type ExternProvenance,
-  type ExternReplayMode,
-} from '../core/glue/extern-plan.ts';
+import { makeDiagnostic, makeSpan, parseCanonicalTraceJson, type Diagnostic, type WitnessFileInput } from '../core/index.ts';
+import { evaluateExternReplay, parseExternProvenance, type ExternProvenance, type ExternReplayMode } from '../core/glue/extern-plan.ts';
 
 const ZERO_SPAN = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
 
@@ -43,13 +32,8 @@ export function checkWitnessExternProvenance(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  const hasFix = policy.hasValidatedFixture ?? (obj.fixture !== undefined);
-  const verdict = evaluateExternReplay({
-    mode: policy.mode,
-    recorded,
-    current: policy.currentProvenance,
-    hasValidatedFixture: hasFix,
-  });
+  const hasFix = policy.hasValidatedFixture ?? obj.fixture !== undefined;
+  const verdict = evaluateExternReplay({ mode: policy.mode, recorded, current: policy.currentProvenance, hasValidatedFixture: hasFix });
   if (verdict.verdict === 'replay_reject_profile_mismatch' || verdict.verdict === 'replay_reject_missing_fixture') {
     return { ok: false, error: verdict.reason ?? `Witness replay rejected (${verdict.verdict}).` };
   }
@@ -94,7 +78,12 @@ export interface CollectedWitnesses {
 function hasExternProvenanceField(rawJson: string): boolean {
   try {
     const parsed = JSON.parse(rawJson) as unknown;
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && (parsed as Record<string, unknown>).externProvenance !== undefined;
+    return (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).externProvenance !== undefined
+    );
   } catch {
     return false;
   }
@@ -125,17 +114,17 @@ export function extractValidatedRecordedFixtures(
       } else if ('value' in rec) {
         map.set(k, { response: rec.value, validated: true });
       } else if ('ok' in rec) {
-        map.set(k, { response: rec.ok ? { ok: true, value: rec.value ?? null } : { ok: false, error: rec.error ?? 'err' }, validated: true });
+        map.set(k, {
+          response: rec.ok ? { ok: true, value: rec.value ?? null } : { ok: false, error: rec.error ?? 'err' },
+          validated: true,
+        });
       }
     }
   }
   return map;
 }
 
-import {
-  buildRecordedResponseDispatcher,
-  type RecordedExternFixtureMap,
-} from '../core/glue/offline-stub-eval.ts';
+import { buildRecordedResponseDispatcher, type RecordedExternFixtureMap } from '../core/glue/offline-stub-eval.ts';
 import { exampleUsesExternalBindsFn, verifySingleExample } from '../core/runtime/examples.ts';
 import { lowerArea } from '../core/ir/lower.ts';
 import type { ProgramEnv } from '../core/env.ts';

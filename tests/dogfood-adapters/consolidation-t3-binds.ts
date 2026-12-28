@@ -312,7 +312,9 @@ function getPyDecResults(): Record<string, DecimalBoundOutcome> {
   try {
     for (const f of emitted) writeFileSync(join(dir, f.path), f.content, 'utf8');
     const modName = emitted[0]!.path.replace(/\.py$/, '');
-    const entries = F04_CASES.map(([suffix, , pyFn]) => `    '${suffix === 'div_by_zero' ? 'dec_div_by_zero_vec' : `dec_${suffix}`}': run(m.${pyFn})`).join(',\n');
+    const entries = F04_CASES.map(
+      ([suffix, , pyFn]) => `    '${suffix === 'div_by_zero' ? 'dec_div_by_zero_vec' : `dec_${suffix}`}': run(m.${pyFn})`,
+    ).join(',\n');
     const driver = `import json, sys\nsys.path.insert(0, ${JSON.stringify(dir)})\nimport ${modName} as m\nfrom decimal import Decimal\ndef run(fn):\n    try:\n        d = Decimal(str(fn()))\n        digits = format(d, 'f').lstrip('-').replace('.', '')\n        return 'dec_fits' if int(digits) < 10 ** 38 else 'dec_overflow'\n    except ZeroDivisionError:\n        return 'dec_div_by_zero'\n    except ValueError as e:\n        s = str(e).lower()\n        return 'dec_overflow' if ('overflow' in s or 'exceeds precision' in s) else 'dec_invalid_params'\nprint(json.dumps({\n${entries}\n}))\n`;
     const res = spawnSync(resolvePythonBin(), ['-c', driver], { encoding: 'utf8', timeout: 15_000 });
     if (res.status !== 0) {

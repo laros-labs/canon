@@ -3,10 +3,7 @@
  * Calls real production functions in `src/core/glue/` (never delegates back to the oracle).
  */
 
-import {
-  evaluateExternCallSite,
-  evaluateExternGuardVerdict,
-} from '../../src/core/glue/contracts.ts';
+import { evaluateExternCallSite, evaluateExternGuardVerdict } from '../../src/core/glue/contracts.ts';
 import {
   evaluateExternReplay,
   evaluateOfflineExternStub,
@@ -63,14 +60,8 @@ export function liveClassifyOfflineExternStub(
           { qualifiedName: 'pkg.echo', typeArgs: [], args: [1], answer: 'b', answerSatisfiesContract: stubSatisfiesContract },
         ]
       : [{ qualifiedName: 'pkg.echo', typeArgs: [], args: [1], answer: 'a', answerSatisfiesContract: stubSatisfiesContract }];
-  return evaluateOfflineExternStub({
-    qualifiedName: 'pkg.echo',
-    typeArgs: [],
-    args: [1],
-    stubs,
-    file: 'sample.canon',
-    span: ZERO_SPAN,
-  }).verdict;
+  return evaluateOfflineExternStub({ qualifiedName: 'pkg.echo', typeArgs: [], args: [1], stubs, file: 'sample.canon', span: ZERO_SPAN })
+    .verdict;
 }
 
 export { evaluateExternGuardVerdict };

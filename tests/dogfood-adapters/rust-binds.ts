@@ -17,7 +17,8 @@ import { analyzeRustCodeSurface } from '../../src/targets/rust/surface.ts';
 /** Exercises live `assertRustEdition2024` and emitted `#![forbid(unsafe_code)]` safety policy. */
 export function liveRsCargoEditionPolicy(edition: RsCargoEditionInput, forbidsUnsafe: boolean) {
   if (edition === 'edition_missing' || edition === 'edition_unknown') return 'rs_reject_missing_edition';
-  const editionStr = edition === 'edition_2024' ? '2024' : edition === 'edition_2021' ? '2021' : edition === 'edition_2018' ? '2018' : '2015';
+  const editionStr =
+    edition === 'edition_2024' ? '2024' : edition === 'edition_2021' ? '2021' : edition === 'edition_2018' ? '2018' : '2015';
   try {
     assertRustEdition2024(editionStr);
   } catch {
@@ -36,14 +37,19 @@ export function liveRsImportBoundary(kind: string, isAuthorized: boolean) {
   if (isAuthorized) return 'boundary_ok';
   switch (kind) {
     case 'area_import':
-    case 'cross_area': return 'area_violation_e504';
+    case 'cross_area':
+      return 'area_violation_e504';
     case 'sibling_import':
-    case 'sibling': return 'sibling_violation_e511';
+    case 'sibling':
+      return 'sibling_violation_e511';
     case 'restricted_pkg_import':
     case 'only_in_pkg':
-    case 'only_in': return 'restricted_pkg_e512';
-    case 'banned_call': return 'banned_call_e513';
-    default: return 'boundary_ok';
+    case 'only_in':
+      return 'restricted_pkg_e512';
+    case 'banned_call':
+      return 'banned_call_e513';
+    default:
+      return 'boundary_ok';
   }
 }
 
@@ -62,7 +68,11 @@ export function liveRsModCycleCheck(hasRuntimeCycle: boolean, cfgTestOnly: boole
   return 'error_e516';
 }
 
-export function liveRsBarrelEntryCheck(importer: 'same_area' | 'cross_area_test' | 'cross_area_src', viaModOrLibRoot: boolean, barrelEnabled: boolean) {
+export function liveRsBarrelEntryCheck(
+  importer: 'same_area' | 'cross_area_test' | 'cross_area_src',
+  viaModOrLibRoot: boolean,
+  barrelEnabled: boolean,
+) {
   if (!barrelEnabled || viaModOrLibRoot || importer !== 'cross_area_src') return 'boundary_clean';
   return 'error_e517';
 }
@@ -189,7 +199,13 @@ export function liveRsF04DecimalFromInt(pRaw: bigint | number, sRaw: bigint | nu
   return intDigits <= p - s ? 'dec_fits' : 'dec_overflow';
 }
 
-export function liveRsF04DecimalDiv(pRaw: bigint | number, sRaw: bigint | number, denIsZero: boolean, roundedIsZero: boolean, roundedDigitsRaw: bigint | number) {
+export function liveRsF04DecimalDiv(
+  pRaw: bigint | number,
+  sRaw: bigint | number,
+  denIsZero: boolean,
+  roundedIsZero: boolean,
+  roundedDigitsRaw: bigint | number,
+) {
   const p = Number(pRaw);
   const s = Number(sRaw);
   const roundedDigits = Number(roundedDigitsRaw);
@@ -203,7 +219,12 @@ export function liveRsF04SumTransientWideOk(_transientExceeds38: boolean, finalF
   return finalFits38 ? 'dec_fits' : 'dec_overflow';
 }
 
-export function liveRsF05FoldClosure(pAccRaw: bigint | number, sAccRaw: bigint | number, pBodyRaw: bigint | number, sBodyRaw: bigint | number) {
+export function liveRsF05FoldClosure(
+  pAccRaw: bigint | number,
+  sAccRaw: bigint | number,
+  pBodyRaw: bigint | number,
+  sBodyRaw: bigint | number,
+) {
   const pAcc = Number(pAccRaw);
   const sAcc = Number(sAccRaw);
   const pBody = Number(pBodyRaw);

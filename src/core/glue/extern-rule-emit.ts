@@ -42,9 +42,7 @@ export function collectExternDependentRules(
     if (reqs === undefined || reqs.length === 0) continue;
     const entry = area.callables.get(decl.name.name);
     if (entry === undefined || entry.kind !== 'rule') continue;
-    const hasLocal = reqs.some(
-      k => k.startsWith(`${area.areaName}::`) && localExternNames.has(k.slice(area.areaName.length + 2)),
-    );
+    const hasLocal = reqs.some(k => k.startsWith(`${area.areaName}::`) && localExternNames.has(k.slice(area.areaName.length + 2)));
     const hasCross = reqs.some(k => !k.startsWith(`${area.areaName}::`) && k.includes('::'));
     if (!hasLocal && !hasCross) continue;
     out.push({
@@ -61,7 +59,11 @@ export function collectExternDependentRules(
 }
 
 function toPascal(snake: string): string {
-  return snake.split('_').filter(s => s.length > 0).map(s => s[0]!.toUpperCase() + s.slice(1)).join('');
+  return snake
+    .split('_')
+    .filter(s => s.length > 0)
+    .map(s => s[0]!.toUpperCase() + s.slice(1))
+    .join('');
 }
 
 function toCamel(snake: string): string {
@@ -80,7 +82,11 @@ interface RuleEmitCtx {
   readonly program?: ProgramEnv;
 }
 
-function emitPatternCond(pat: Pattern, target: string, dialect: ContractTargetDialect): { readonly cond: string; readonly bindings: readonly [string, string][] } | null {
+function emitPatternCond(
+  pat: Pattern,
+  target: string,
+  dialect: ContractTargetDialect,
+): { readonly cond: string; readonly bindings: readonly [string, string][] } | null {
   switch (pat.kind) {
     case 'wildcard':
       return { cond: dialect === 'python' ? 'True' : 'true', bindings: [] };
@@ -147,11 +153,7 @@ function emitPatternCond(pat: Pattern, target: string, dialect: ContractTargetDi
   }
 }
 
-function emitCasesBody(
-  whens: readonly WhenClause[],
-  otherwise: import('../ast.ts').Outcome | undefined,
-  ctx: RuleEmitCtx,
-): string | null {
+function emitCasesBody(whens: readonly WhenClause[], otherwise: import('../ast.ts').Outcome | undefined, ctx: RuleEmitCtx): string | null {
   let chain: string | null = null;
   if (otherwise !== undefined && otherwise.kind === 'expr') {
     chain = emitExternAwareExprWithCtx(otherwise.expr, ctx);
@@ -209,7 +211,16 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       return `(${l} ${expr.op} ${r})`;
     }
     if (expr.op === 'div') return dialect === 'python' ? `(${l} // ${r})` : `(${l} / ${r})`;
-    if (expr.op === '+' || expr.op === '-' || expr.op === '*' || expr.op === 'mod' || expr.op === '<' || expr.op === '<=' || expr.op === '>' || expr.op === '>=') {
+    if (
+      expr.op === '+' ||
+      expr.op === '-' ||
+      expr.op === '*' ||
+      expr.op === 'mod' ||
+      expr.op === '<' ||
+      expr.op === '<=' ||
+      expr.op === '>' ||
+      expr.op === '>='
+    ) {
       const op = expr.op === 'mod' ? '%' : expr.op;
       return `(${l} ${op} ${r})`;
     }
@@ -440,7 +451,9 @@ export function emitExternAwareRuleLines(params: {
       body = emitCasesBody(r.decl.body.whens, r.decl.body.otherwise, ctx);
     }
     if (body === null) {
-      throw new Error(`E824: Cannot lower extern-dependent rule "${areaName}::${r.name}" for ${dialect} (refusing to silently drop wrapper).`);
+      throw new Error(
+        `E824: Cannot lower extern-dependent rule "${areaName}::${r.name}" for ${dialect} (refusing to silently drop wrapper).`,
+      );
     }
 
     const ret = formatExternTargetType(r.returnType, typeTable);
@@ -467,13 +480,17 @@ export function emitExternAwareRuleLines(params: {
       const crossRefArgs = sortedCrossAreas.map((ca, i) => `_g_${ca}: &Guarded${toPascal(ca)}Externs<C${i}>`);
       const crossValArgs = sortedCrossAreas.map((ca, i) => `_g_${ca}: C${i}`);
       const crossPass = sortedCrossAreas.map(ca => `&_g_${ca}`);
-      lines.push(`fn _${r.name}_impl<${tParams.join(', ')}>(${[...ps, `_g: &Guarded${iface}<T>`, ...crossRefArgs].join(', ')}) -> Result<${ret}, CanonExternContractError> {`);
+      lines.push(
+        `fn _${r.name}_impl<${tParams.join(', ')}>(${[...ps, `_g: &Guarded${iface}<T>`, ...crossRefArgs].join(', ')}) -> Result<${ret}, CanonExternContractError> {`,
+      );
       const patchedImpl = body.replace(/\b([a-z_][a-z0-9_]*)\(([^)]*), _g\)\?/g, (m, fn: string, a: string) =>
         helperNames.has(fn) ? `_${fn}_impl(${a}, _g)?` : m,
       );
       lines.push(`    Ok(${patchedImpl})`);
       lines.push('}');
-      lines.push(`pub fn ${r.name}<${tParams.join(', ')}>(${[...ps, `externs: T`, ...crossValArgs].join(', ')}) -> Result<${ret}, CanonExternContractError> {`);
+      lines.push(
+        `pub fn ${r.name}<${tParams.join(', ')}>(${[...ps, `externs: T`, ...crossValArgs].join(', ')}) -> Result<${ret}, CanonExternContractError> {`,
+      );
       lines.push(`    let _g = Guarded${iface}::new(externs);`);
       for (const ca of sortedCrossAreas) {
         lines.push(`    let _g_${ca} = Guarded${toPascal(ca)}Externs::new(_g_${ca});`);

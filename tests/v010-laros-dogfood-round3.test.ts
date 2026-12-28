@@ -121,7 +121,9 @@ law view_plus_rule_not_recite [pure] because "Law composing view with rule." {
     id_ok(EnvView(s, a).id)
 }
 `;
-    const checked = checkProgram([{ file: 'specs/view_rec.canon', ast: parse(src, 'specs/view_rec.canon', { checkFileName: false }).ast! }]);
+    const checked = checkProgram([
+      { file: 'specs/view_rec.canon', ast: parse(src, 'specs/view_rec.canon', { checkFileName: false }).ast! },
+    ]);
     const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n`);
     const msgs = analyzeCanonSpecHygiene(checked.program!, cfg, new Map([['specs/view_rec.canon', src]]))
       .filter(d => d.code === 'W528')
@@ -146,7 +148,9 @@ pub const IS_VALID: Bool = BLOB_FRAME_OVERHEAD_BYTES > 0
 pub const LABEL: String = concat_str("hdr-", "v1")
 pub const RAW_BYTES: Bytes = bytes_hex("0a0b0c0d")
 `;
-    const checked = checkProgram([{ file: 'specs/frame_consts.canon', ast: parse(src, 'specs/frame_consts.canon', { checkFileName: false }).ast! }]);
+    const checked = checkProgram([
+      { file: 'specs/frame_consts.canon', ast: parse(src, 'specs/frame_consts.canon', { checkFileName: false }).ast! },
+    ]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     for (const [intMode, suf] of [
@@ -170,8 +174,19 @@ pub const RAW_BYTES: Bytes = bytes_hex("0a0b0c0d")
         execFileSync(
           'bunx',
           [
-            'tsc', '--noEmit', '--strict', '--noUnusedLocals', '--declaration', '--skipLibCheck',
-            '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--allowImportingTsExtensions',
+            'tsc',
+            '--noEmit',
+            '--strict',
+            '--noUnusedLocals',
+            '--declaration',
+            '--skipLibCheck',
+            '--target',
+            'ES2022',
+            '--module',
+            'ESNext',
+            '--moduleResolution',
+            'Bundler',
+            '--allowImportingTsExtensions',
             ...emitted.filter(f => f.path.endsWith('.ts')).map(f => join(dir, f.path)),
           ],
           { cwd: ROOT, stdio: 'pipe' },

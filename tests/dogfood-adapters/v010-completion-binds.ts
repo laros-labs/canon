@@ -203,10 +203,14 @@ export function liveClassifyViewFieldPartition(
 
 const taintProbe = createMemoProbe((key: string): ViewTaintVerdict => {
   const [fc, site] = key.split('|') as [ViewSourceFieldClass, ViewAccessSite];
-  const expr = fc === 'view_field_kept' ? 'self.id'
-    : fc === 'view_field_dropped' ? 'self.dropped_f'
-    : fc === 'view_field_redacted' ? 'self.secret'
-    : 'self';
+  const expr =
+    fc === 'view_field_kept'
+      ? 'self.id'
+      : fc === 'view_field_dropped'
+        ? 'self.dropped_f'
+        : fc === 'view_field_redacted'
+          ? 'self.secret'
+          : 'self';
   const isChild = site === 'site_child_view_projection';
   const isRawNonChild = fc === 'view_field_raw_self' && !isChild;
 
@@ -321,11 +325,7 @@ export function liveResolveHygienePresetModes(
   if (specOv !== null) toml += `spec_strictness = "${STRICT_TO_TOML[specOv]}"\n`;
   if (codeOv !== null) toml += `code_strictness = "${STRICT_TO_TOML[codeOv]}"\n`;
   const cfg = parseCanonConfig(toml);
-  return resolveEffectiveHygienePreset(
-    cfg.hygiene,
-    hasCodegenFamily,
-    unusedPubOv !== null ? MODE_TO_CFG[unusedPubOv] : undefined,
-  );
+  return resolveEffectiveHygienePreset(cfg.hygiene, hasCodegenFamily, unusedPubOv !== null ? MODE_TO_CFG[unusedPubOv] : undefined);
 }
 
 export function liveResolveDefaultCloneFloor(explicitMinNodes: number | null): number {
@@ -348,7 +348,12 @@ export function liveClassifyPipelineClone(
   hooksOverBudget: boolean,
 ): PipelineCloneVerdict {
   const matchedFuncPairs = funcAlreadyMatched ? new Set(['a/foo.ts::fnA|b/bar.ts::fnB']) : new Set<string>();
-  const shingles = new Map<string, number>([['a>b>c>d', 2], ['b>c>d>e', 2], ['c>d>e>f', 2], ['d>e>f>g', 2]]);
+  const shingles = new Map<string, number>([
+    ['a>b>c>d', 2],
+    ['b>c>d>e', 2],
+    ['c>d>e>f', 2],
+    ['d>e>f>g', 2],
+  ]);
   const subBlocks = isSubblockMatch
     ? [
         { file: 'a/foo.ts', parentName: 'fnA', name: 'fnA#1', line: 1, endLine: 10, nodeCount: 80, exactKey: 'sb:1', shingles },
@@ -360,9 +365,7 @@ export function liveClassifyPipelineClone(
     const safeDist = Math.min(upstreamLcs, Math.max(1, upstreamDistinct));
     for (let i = 0; i < upstreamLcs; i++) out.push(`s${i < safeDist ? i : safeDist - 1}`);
     const targetLen =
-      upstreamLcs > 0 && upstreamContainmentPct > 0
-        ? Math.max(upstreamLcs, Math.floor((upstreamLcs * 100) / upstreamContainmentPct))
-        : 0;
+      upstreamLcs > 0 && upstreamContainmentPct > 0 ? Math.max(upstreamLcs, Math.floor((upstreamLcs * 100) / upstreamContainmentPct)) : 0;
     while (out.length < targetLen) out.push(`${prefix}${out.length}`);
     return out;
   };

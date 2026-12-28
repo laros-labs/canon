@@ -223,7 +223,8 @@ export const liveAppContractEmitter = memoTuple((target: string, isStateful: boo
     return hasStateful ? 'stateful_contract_emitted' : 'pure_contract_emitted';
   }
   if (target === 'rs_app_target') {
-    const { generateRustAppCode } = require('../../src/targets/rust/app-emitter.ts') as typeof import('../../src/targets/rust/app-emitter.ts');
+    const { generateRustAppCode } =
+      require('../../src/targets/rust/app-emitter.ts') as typeof import('../../src/targets/rust/app-emitter.ts');
     const code = generateRustAppCode({ area, program, options: { codec: DEFAULT_CANON_CONFIG.codec } });
     const hasCommon = !code.includes('serde') && code.includes('from_wire_invoice');
     const hasStateful =

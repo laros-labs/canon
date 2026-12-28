@@ -35,7 +35,11 @@ const RS_TYPE_TABLE: ExternTypeTable = {
 const rsTypeFor = (t: SemType): string => formatExternTargetType(t, RS_TYPE_TABLE);
 
 function toPascal(snake: string): string {
-  return snake.split(/[_-]/).filter(s => s.length > 0).map(s => s[0]!.toUpperCase() + s.slice(1)).join('');
+  return snake
+    .split(/[_-]/)
+    .filter(s => s.length > 0)
+    .map(s => s[0]!.toUpperCase() + s.slice(1))
+    .join('');
 }
 
 /** Emits standalone Rust Edition 2024 declarations for a collected set of named types. */
@@ -89,10 +93,7 @@ export function emitRustExternsModule(
   options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): string {
   const tr = `${toPascal(areaName)}Externs`;
-  const guardPlans = plans.map(plan => ({
-    plan,
-    guard: buildExternParamGuardSteps(plan, 'rust', options),
-  }));
+  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'rust', options) }));
   const helpers = new Map<string, PureHelperDef>();
   let needsDecimal = false;
   for (const { guard } of guardPlans) {
@@ -157,7 +158,15 @@ export function emitRustExternsModule(
       g.ensuresChecks.length > 0
         ? g.callArgs.map((arg, i) => {
             const pt = plan.params[i]?.type;
-            if (pt === undefined || pt.kind === 'bool' || pt.kind === 'int' || pt.kind === 'unit' || pt.kind === 'enum' || pt.kind === 'subset' || (pt.kind === 'refined' && pt.base === 'int')) {
+            if (
+              pt === undefined ||
+              pt.kind === 'bool' ||
+              pt.kind === 'int' ||
+              pt.kind === 'unit' ||
+              pt.kind === 'enum' ||
+              pt.kind === 'subset' ||
+              (pt.kind === 'refined' && pt.base === 'int')
+            ) {
               return arg;
             }
             return `${arg}.clone()`;

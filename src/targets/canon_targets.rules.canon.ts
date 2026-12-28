@@ -3,14 +3,26 @@
 import { _fromSafeNum, _toSafeNum } from "./_runtime.canon.ts";
 import type { _O_JsonSchemaRecursionMode, JsonSchemaRecursionMode, JsonSchemaResidualAction, JsonSchemaStrictMode } from "./canon_targets.types.canon.ts";
 
+export function autoBarrelImportAllowed(caller_inside_folder: boolean, imports_barrel_file: boolean, exempted: boolean): boolean {
+  return caller_inside_folder || imports_barrel_file || exempted;
+}
 export function effectiveFcSeed(cli_seed: (number | null), adapter_seed: (number | null), global_seed: (number | null)): number { return _toSafeNum(fn_effective_fc_seed(cli_seed === null ? null : _fromSafeNum(cli_seed), adapter_seed === null ? null : _fromSafeNum(adapter_seed), global_seed === null ? null : _fromSafeNum(global_seed))); }
 export function jsonSchemaResidualAction(mode: JsonSchemaStrictMode, has_residual: boolean): JsonSchemaResidualAction {
   return !has_residual ? "js_residual_none" as const : (mode as string) === "js_mode_strict" as const ? "js_residual_error_e338" as const : "js_residual_emit_x_meta" as const;
 }
+export function layerImportAllowed(src_idx: number, dst_idx: number, exempted: boolean): boolean { return fn_layer_import_allowed(_fromSafeNum(src_idx), _fromSafeNum(dst_idx), exempted); }
 export function resolveJsonSchemaRecursion(explicit_cyclic: boolean, max_depth: number): JsonSchemaRecursionMode { return fn_resolve_json_schema_recursion(explicit_cyclic, _fromSafeNum(max_depth)); }
+export function workspacePkgImportAllowed(same_pkg: boolean, in_deps: boolean, is_test_file: boolean, in_dev_deps: boolean, exempted: boolean): boolean {
+  return same_pkg || in_deps || exempted || is_test_file && in_dev_deps;
+}
 
 function fn_effective_fc_seed(v_cli_seed: bigint | null, v_adapter_seed: bigint | null, v_global_seed: bigint | null): bigint {
   return v_cli_seed ?? (v_adapter_seed ?? (v_global_seed ?? 42n));
+}
+
+
+function fn_layer_import_allowed(v_src_idx: bigint, v_dst_idx: bigint, v_exempted: boolean): boolean {
+  return v_exempted || v_dst_idx <= v_src_idx;
 }
 
 

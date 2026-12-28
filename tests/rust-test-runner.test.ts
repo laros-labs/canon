@@ -374,10 +374,7 @@ law fee_non_negative [pure]
       const outGenDir = join(wsDir, 'gen');
 
       // 1. Valid Rust implementation passes cleanly.
-      writeFileSync(
-        join(srcDir, 'fees.rs'),
-        `pub fn calc_fee(cents: i64) -> i64 { if cents <= 0 { 0 } else { cents / 10 } }\n`,
-      );
+      writeFileSync(join(srcDir, 'fees.rs'), `pub fn calc_fee(cents: i64) -> i64 { if cents <= 0 { 0 } else { cents / 10 } }\n`);
       const passRes = await runRustAreaTests({
         area,
         program,
@@ -393,10 +390,7 @@ law fee_non_negative [pure]
       expect(passRes.diagnostics.filter(d => d.code === 'E506')).toEqual([]);
 
       // 2. Buggy Rust implementation emits E506 + failure witness.
-      writeFileSync(
-        join(srcDir, 'fees.rs'),
-        `pub fn calc_fee(cents: i64) -> i64 { -cents - 1 }\n`,
-      );
+      writeFileSync(join(srcDir, 'fees.rs'), `pub fn calc_fee(cents: i64) -> i64 { -cents - 1 }\n`);
       const failRes = await runRustAreaTests({
         area,
         program,

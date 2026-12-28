@@ -306,9 +306,7 @@ export function emitInMemoryStore(plan: StoreAreaPlan): string[] {
           const fs = idx.fields.map(fn => ent.fields.find(x => x.name === fn)).filter(x => x !== undefined);
           if (fs.length === idx.fields.length) {
             const keyExpr =
-              fs.length === 1
-                ? `format!("{:?}", _r.${fs[0]!.rsName})`
-                : `format!("{:?}", (${fs.map(f => `&_r.${f.rsName}`).join(', ')}))`;
+              fs.length === 1 ? `format!("{:?}", _r.${fs[0]!.rsName})` : `format!("{:?}", (${fs.map(f => `&_r.${f.rsName}`).join(', ')}))`;
             checks.push(
               '        {',
               '            let mut _seen = BTreeSet::new();',

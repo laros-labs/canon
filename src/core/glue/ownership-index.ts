@@ -129,10 +129,7 @@ export function canonicalRoleKindToKey(kind: GlueRoleKind): GlueRoleAstKind {
 
 /** Converts an AST glue role into the canonical `GlueRole` value. */
 export function toGlueRole(ast: GlueRoleAst): GlueRole {
-  return {
-    kind: roleAstKindToCanonical(ast.kind),
-    target: ast.target !== undefined ? ast.target : null,
-  };
+  return { kind: roleAstKindToCanonical(ast.kind), target: ast.target !== undefined ? ast.target : null };
 }
 
 /** Formats a canonical `GlueRole` back to its source representation. */
@@ -191,11 +188,7 @@ export function normalizeGluePathInfo(
   }
 
   const segments =
-    rawParts.length === 0
-      ? [...root]
-      : root.length > 0
-        ? normalizeSegments(rawParts, aliases, root)
-        : normalizedPrefix(rawParts, aliases);
+    rawParts.length === 0 ? [...root] : root.length > 0 ? normalizeSegments(rawParts, aliases, root) : normalizedPrefix(rawParts, aliases);
   const normalizedPath = isAbsolute ? `/${segments.join('/')}` : segments.join('/');
   return { segments, isAbsolute, escapesRoot, normalizedPath };
 }
@@ -347,7 +340,11 @@ export function checkGlueOwnershipDiagnostics(index: GlueOwnershipIndex): readon
           : a.isGlue && b.isGlue
             ? `duplicate/overlapping owns glue declarations in area "${a.area}" ("${a.rawPath}" and "${b.rawPath}") — combine all roles on one owns glue entry`
             : `same-area owns code vs owns glue overlap in area "${a.area}" ("${a.rawPath}" and "${b.rawPath}")`;
-        diags.push(makeDiagnostic(registrationErrorCode('ownership_conflict_e825'), b.file, b.span, `Ownership conflict: ${reason}.`, { area: b.area }));
+        diags.push(
+          makeDiagnostic(registrationErrorCode('ownership_conflict_e825'), b.file, b.span, `Ownership conflict: ${reason}.`, {
+            area: b.area,
+          }),
+        );
       }
     }
   }
@@ -490,13 +487,7 @@ export function diffAreaGlueHeaders(
     const eq = inBase && inHead ? glueRolesEqual(baseRoles, headRoles) : false;
     const kind = classifyGlueHeaderDiff(inBase, inHead, eq);
     if (kind !== 'glue_diff_none') {
-      diffs.push({
-        area: areaName,
-        normalizedPath: key,
-        kind,
-        baseRoles: baseRoles ?? [],
-        headRoles: headRoles ?? [],
-      });
+      diffs.push({ area: areaName, normalizedPath: key, kind, baseRoles: baseRoles ?? [], headRoles: headRoles ?? [] });
     }
   }
 

@@ -233,9 +233,7 @@ export async function run() {
   });
 
   test('Issue 2: W514 skips conventional *.generated.{ts,py,rs} files while flagging normal files', () => {
-    const program = checkSpec([
-      { file: 'gen_ex.canon', source: 'canon 1.0\narea gen_ex\npub rule id(x: Int) -> Int because "Id." = x\n' },
-    ]);
+    const program = checkSpec([{ file: 'gen_ex.canon', source: 'canon 1.0\narea gen_ex\npub rule id(x: Int) -> Int because "Id." = x\n' }]);
     const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\nmax_code_lines = 600\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-i2-'));
     try {
@@ -309,9 +307,7 @@ export async function run() {
         source: `canon 1.0\narea cfg\npub record CfgRec { host: String\n port: Int\n tls: Bool\n timeout: Int\n retries: Int }\n`,
       },
     ]);
-    const cfg = parseCanonConfig(
-      `[project]\n[hygiene]\npreset = "full"\ncontract_allowlist = ["src/twin.ts::LocalCfgDto|cfg::CfgRec"]\n`,
-    );
+    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\ncontract_allowlist = ["src/twin.ts::LocalCfgDto|cfg::CfgRec"]\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-i4-'));
     try {
       const files: Record<string, string> = {
@@ -330,11 +326,12 @@ export async function run() {
         'shells/server/start/routes.ts': `export function registerRoutes(): string { return 'ok'; }\n`,
         'shells/client/index.html': `<!doctype html><script type="module" src="/src/main.ts"></script>\n`,
         'shells/client/src/main.ts': `export function boot(): string { return 'ready'; }\n`,
-        'shells/client/src/ui.ts': [
-          `export class LarosPrimitiveElement extends LitElement { value = ''; disabled = false; name = ''; label = ''; role = ''; }`,
-          `export class LarosCheckboxElement extends LarosPrimitiveElement { value = ''; disabled = false; name = ''; label = ''; role = ''; checked = false; }`,
-          `export class LarosSwitchElement extends LarosPrimitiveElement { value = ''; disabled = false; name = ''; label = ''; role = ''; checked = false; }`,
-        ].join('\n') + '\n',
+        'shells/client/src/ui.ts':
+          [
+            `export class LarosPrimitiveElement extends LitElement { value = ''; disabled = false; name = ''; label = ''; role = ''; }`,
+            `export class LarosCheckboxElement extends LarosPrimitiveElement { value = ''; disabled = false; name = ''; label = ''; role = ''; checked = false; }`,
+            `export class LarosSwitchElement extends LarosPrimitiveElement { value = ''; disabled = false; name = ''; label = ''; role = ''; checked = false; }`,
+          ].join('\n') + '\n',
         'src/twin.ts': `export interface LocalCfgDto { host: string; port: number; tls: boolean; timeout: number; retries: number; }\n`,
       };
       writeTree(ws, files);
@@ -377,10 +374,7 @@ export async function run() {
         }),
         'node_modules/@laros/celo/src/ci/index.ts': `export const scanFiles = (): unknown[] => [];\nexport const checkForbiddenPath = (): string | null => null;\n`,
       });
-      const out = execFileSync('node', [DIST_BIN, 'check', '--no-cache', '--json'], {
-        cwd: ws,
-        encoding: 'utf8',
-      });
+      const out = execFileSync('node', [DIST_BIN, 'check', '--no-cache', '--json'], { cwd: ws, encoding: 'utf8' });
       expect(JSON.parse(out)).toEqual([]);
     } finally {
       rmSync(ws, { recursive: true, force: true });

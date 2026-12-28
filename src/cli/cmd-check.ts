@@ -174,13 +174,9 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     const cfgSpan = { start: zeroPos, end: zeroPos };
     for (const key of cfgRes.config.explicitReservedKeys) {
       allDiags.push(
-        makeDiagnostic(
-          'W538',
-          cfgRes.configFileName,
-          cfgSpan,
-          `Config key "${key}" is reserved and currently has no runtime effect.`,
-          { severity: 'warning' },
-        ),
+        makeDiagnostic('W538', cfgRes.configFileName, cfgSpan, `Config key "${key}" is reserved and currently has no runtime effect.`, {
+          severity: 'warning',
+        }),
       );
     }
   }
@@ -214,9 +210,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       .map(e => ({ file: e.file, ast: e.ast }));
   }
 
-  const depRes = cfgRes.hasConfigFile
-    ? loadWorkspaceDependencies(cfgRes.config, workspaceRoot)
-    : undefined;
+  const depRes = cfgRes.hasConfigFile ? loadWorkspaceDependencies(cfgRes.config, workspaceRoot) : undefined;
   if (depRes !== undefined && !depRes.ok) {
     console.error(`canon check: ${depRes.error}`);
     return 2;
@@ -246,9 +240,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
   });
 
   const glueIdxForW831 = buildGlueOwnershipIndex(staticRes.program, cfgRes.config, { resolveRealPath });
-  const hasAnyExternFn = staticRes.program.areaOrder.some(a =>
-    a.spec.decls.some(d => d.kind === 'ExternFnDecl' || d.kind === 'PortDecl'),
-  );
+  const hasAnyExternFn = staticRes.program.areaOrder.some(a => a.spec.decls.some(d => d.kind === 'ExternFnDecl' || d.kind === 'PortDecl'));
   if (hasAnyExternFn) {
     const specConsumers = collectSpecExternConsumers(staticRes.program);
     const glueConsumers = new Set<string>();

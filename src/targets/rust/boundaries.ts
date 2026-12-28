@@ -136,7 +136,16 @@ function checkOnlyInCrates(
       if (inCfgTest || item.kind !== 'use') continue;
       for (const u of flattenUseTree(item.tree, item.leadingColon)) {
         const rootCrate = u.root.replace(/-/g, '_');
-        if (!rootCrate || rootCrate === 'crate' || rootCrate === 'super' || rootCrate === 'self' || rootCrate === 'std' || rootCrate === 'core' || rootCrate === 'alloc') continue;
+        if (
+          !rootCrate ||
+          rootCrate === 'crate' ||
+          rootCrate === 'super' ||
+          rootCrate === 'self' ||
+          rootCrate === 'std' ||
+          rootCrate === 'core' ||
+          rootCrate === 'alloc'
+        )
+          continue;
         for (const rule of rules) {
           const pkgMatch = rule.packages.some(p => p.replace(/-/g, '_') === rootCrate || p === u.root);
           if (!pkgMatch) continue;
@@ -159,11 +168,7 @@ function checkOnlyInCrates(
 
   for (const manifest of cargoManifests) {
     const manifestDir = manifest.path.includes('/') ? manifest.path.slice(0, manifest.path.lastIndexOf('/')) : '.';
-    const allDeps = [
-      ...manifest.info.dependencies,
-      ...manifest.info.buildDependencies,
-      ...manifest.info.workspaceDependencies,
-    ];
+    const allDeps = [...manifest.info.dependencies, ...manifest.info.buildDependencies, ...manifest.info.workspaceDependencies];
     for (const dep of allDeps) {
       for (const rule of rules) {
         if (!rule.packages.includes(dep.packageName) && !rule.packages.includes(dep.alias)) continue;
@@ -192,9 +197,7 @@ function checkBannedCalls(ctx: TargetAnalysisContext, parsed: readonly ParsedRus
 
   for (const file of parsed) {
     if (isGeneratedRustPath(file.path)) continue;
-    const active = rules.filter(
-      r => matchesAnyFolder(file.path, r.folders) && !(r.except && matchesAnyFolder(file.path, r.except)),
-    );
+    const active = rules.filter(r => matchesAnyFolder(file.path, r.folders) && !(r.except && matchesAnyFolder(file.path, r.except)));
     if (active.length === 0) continue;
 
     for (const { item, inCfgTest } of collectRustItemsRecursive(file.ast.items)) {
@@ -217,12 +220,7 @@ function checkBannedCalls(ctx: TargetAnalysisContext, parsed: readonly ParsedRus
           });
           if (hit) {
             diags.push(
-              makeRsDiag(
-                'E513',
-                file.path,
-                call.span,
-                `Banned call "${call.callee}" matches pattern "${hit}" in "${file.path}".`,
-              ),
+              makeRsDiag('E513', file.path, call.span, `Banned call "${call.callee}" matches pattern "${hit}" in "${file.path}".`),
             );
           }
         }
@@ -245,7 +243,10 @@ export function analyzeRustBoundaries(ctx: TargetAnalysisContext): readonly Diag
 
   const diags: Diagnostic[] = [];
   diags.push(...checkRustBinds(ctx, parsed));
-  if (!ctx.skipImportBoundaries && (hasConfiguredBoundaries(ctx.config.boundaries) || sortedAreas.length > 0 || glueIndex.entries.some(e => e.isGlue))) {
+  if (
+    !ctx.skipImportBoundaries &&
+    (hasConfiguredBoundaries(ctx.config.boundaries) || sortedAreas.length > 0 || glueIndex.entries.some(e => e.isGlue))
+  ) {
     diags.push(...checkCrossAreaAndSiblings(ctx, parsed, fileSet, sortedAreas, importsByArea));
     diags.push(...checkOnlyInCrates(ctx, parsed, cargoManifests));
     diags.push(...checkBannedCalls(ctx, parsed));
@@ -260,7 +261,10 @@ export function analyzeRustBoundaries(ctx: TargetAnalysisContext): readonly Diag
       if (isGeneratedRustPath(file.path)) continue;
       rsPaths.push(file.path);
       const bannedPackages = collectActiveForbidPackages(ctx.config.boundaries.forbid_imports, file.path);
-      const imports: { specifier: string; span: { start: { line: number; col: number; offset: number }; end: { line: number; col: number; offset: number } } }[] = [];
+      const imports: {
+        specifier: string;
+        span: { start: { line: number; col: number; offset: number }; end: { line: number; col: number; offset: number } };
+      }[] = [];
       for (const { item, inCfgTest } of collectRustItemsRecursive(file.ast.items)) {
         if (inCfgTest || item.kind !== 'use') continue;
         for (const u of flattenUseTree(item.tree, item.leadingColon)) {

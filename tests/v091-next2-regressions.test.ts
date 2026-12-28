@@ -159,7 +159,10 @@ function checkWithDep(consumerCode: string) {
   if (pRes.diagnostics.length > 0 || cRes.diagnostics.length > 0) {
     return [...pRes.diagnostics, ...cRes.diagnostics].filter(d => d.severity === 'error');
   }
-  const inputs: CheckedFileInput[] = [{ file: pf, ast: pRes.ast! }, { file: cf, ast: cRes.ast! }];
+  const inputs: CheckedFileInput[] = [
+    { file: pf, ast: pRes.ast! },
+    { file: cf, ast: cRes.ast! },
+  ];
   const originByFile = new Map<string, SpecOriginMeta>([
     [pf, { origin: 'area_direct_dep', depKey: 'protocol', canonicalPackageId: '/virtual/protocol' }],
     [cf, { origin: 'area_local' }],
@@ -173,12 +176,18 @@ describe('Canon 0.9.1-next2 upstream [dependencies] regressions', () => {
 
     const missingFifth = CONSUMER_EXT_SPEC.replace(/\n\s*\|\s*claim_empty => 5/, '');
     const e302 = checkWithDep(missingFifth);
-    expect(e302.some(d => d.code === 'E302' && d.message.includes('claim_empty')), e302.map(d => `${d.code}: ${d.message}`).join('\n')).toBe(true);
+    expect(
+      e302.some(d => d.code === 'E302' && d.message.includes('claim_empty')),
+      e302.map(d => `${d.code}: ${d.message}`).join('\n'),
+    ).toBe(true);
     expect(e302.some(d => d.code === 'E306')).toBe(false);
 
     const deepDestructure = `canon 1.0\narea consumer_ext\nuse protocol::{ Selector, TextQuoteSelector }\nrule bad(s: Selector) -> Int because "Deep destructure past cycle boundary." = match s {\n  | text_quote(TextQuoteSelector { exact: _, pos: _, refined_by: some(fragment { value: _ }) }) => 1\n  | text_quote(_) => 2\n  | fragment { value: _ } => 3\n}\n`;
     const e306 = checkWithDep(deepDestructure);
-    expect(e306.some(d => d.code === 'E306'), e306.map(d => `${d.code}: ${d.message}`).join('\n')).toBe(true);
+    expect(
+      e306.some(d => d.code === 'E306'),
+      e306.map(d => `${d.code}: ${d.message}`).join('\n'),
+    ).toBe(true);
   });
 
   test('TS, Python, and Rust compile & execute recursive dep refinements (depth >= 3) and reject invalid deep payloads', async () => {
@@ -210,16 +219,7 @@ describe('Canon 0.9.1-next2 upstream [dependencies] regressions', () => {
             {
               exact: 'lvl1',
               pos: 1,
-              refined_by: {
-                tag: 'text_quote',
-                args: [
-                  {
-                    exact: 'lvl2',
-                    pos: 2,
-                    refined_by: { tag: 'fragment', value: 'lvl3' },
-                  },
-                ],
-              },
+              refined_by: { tag: 'text_quote', args: [{ exact: 'lvl2', pos: 2, refined_by: { tag: 'fragment', value: 'lvl3' } }] },
             },
           ],
         };
@@ -229,16 +229,7 @@ describe('Canon 0.9.1-next2 upstream [dependencies] regressions', () => {
             {
               exact: 'lvl1',
               pos: 1,
-              refined_by: {
-                tag: 'text_quote',
-                args: [
-                  {
-                    exact: 'lvl2',
-                    pos: 2,
-                    refined_by: { tag: 'fragment', value: '' },
-                  },
-                ],
-              },
+              refined_by: { tag: 'text_quote', args: [{ exact: 'lvl2', pos: 2, refined_by: { tag: 'fragment', value: '' } }] },
             },
           ],
         };
@@ -252,8 +243,18 @@ describe('Canon 0.9.1-next2 upstream [dependencies] regressions', () => {
         const tsCheck = spawnSync(
           resolveTscBin(),
           [
-            '--noEmit', '--strict', '--noUnusedLocals', '--declaration', '--emitDeclarationOnly',
-            '--target', 'ES2023', '--module', 'ESNext', '--moduleResolution', 'bundler', '--allowImportingTsExtensions',
+            '--noEmit',
+            '--strict',
+            '--noUnusedLocals',
+            '--declaration',
+            '--emitDeclarationOnly',
+            '--target',
+            'ES2023',
+            '--module',
+            'ESNext',
+            '--moduleResolution',
+            'bundler',
+            '--allowImportingTsExtensions',
             join(consDir, 'gen_ts_oracle', 'consumer_ext.oracle.gen.ts'),
             join(consDir, 'gen_ts_oracle', 'consumer_state.oracle.gen.ts'),
             join(consDir, 'gen_ts', 'consumer_ext.rules.gen.ts'),
@@ -348,7 +349,8 @@ fn main() {
   println!("\\"RS_OK\\"");
 }
 `;
-        void goodClaim; void badClaim;
+        void goodClaim;
+        void badClaim;
         const rsRun = await runRustGeneratedModule({ files: rsFiles, mainRs, cargoDependencies: OFFLINE_SERDE_DEPS, timeoutMs: 60_000 });
         expect(rsRun.compileOk, rsRun.compileOutput).toBe(true);
         expect(rsRun.runStatus, rsRun.stderr).toBe(0);

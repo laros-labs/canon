@@ -21,10 +21,7 @@ export interface RefinementEmitContext {
   readonly emitPredicate: (
     expr: Expr,
     dialect: RefinementDialect,
-    options?: {
-      readonly selfExpr?: string;
-      readonly selfType?: SemType;
-    },
+    options?: { readonly selfExpr?: string; readonly selfType?: SemType },
   ) => string | null;
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
@@ -88,11 +85,7 @@ export function emitRecursiveRefinementChecks(
       }
     } else if (t.base === 'string') {
       const lenExpr =
-        dialect === 'ts'
-          ? `${valueExpr}.length`
-          : dialect === 'python'
-            ? `len(${valueExpr})`
-            : `${valueExpr}.chars().count()`;
+        dialect === 'ts' ? `${valueExpr}.length` : dialect === 'python' ? `len(${valueExpr})` : `${valueExpr}.chars().count()`;
       if (Number.isFinite(t.min)) {
         out.push({ cond: `(${lenExpr} >= ${t.min})`, msg: `E506: ${label} length must be >= ${t.min}.` });
       }
@@ -129,12 +122,7 @@ export function emitRecursiveRefinementChecks(
   }
 
   if (t.kind === 'bytes' && t.lenBounds !== undefined) {
-    const lenExpr =
-      dialect === 'ts'
-        ? `${valueExpr}.byteLength`
-        : dialect === 'python'
-          ? `len(${valueExpr})`
-          : `${valueExpr}.len()`;
+    const lenExpr = dialect === 'ts' ? `${valueExpr}.byteLength` : dialect === 'python' ? `len(${valueExpr})` : `${valueExpr}.len()`;
     const andOp = dialect === 'python' ? 'and' : '&&';
     out.push({
       cond: `(${lenExpr} >= ${t.lenBounds.min} ${andOp} ${lenExpr} <= ${t.lenBounds.max})`,
@@ -147,7 +135,10 @@ export function emitRecursiveRefinementChecks(
     const binder = `_el${depth}`;
     const inner = emitRecursiveRefinementChecks(t.elem, binder, dialect, `${label}[]`, ctx, depth + 1, true);
     if (inner.length === 0) return out;
-    const joined = andAll(inner.map(c => c.cond), dialect);
+    const joined = andAll(
+      inner.map(c => c.cond),
+      dialect,
+    );
     const cond =
       dialect === 'ts'
         ? `${valueExpr}.every((${binder}) => ${joined})`
@@ -164,7 +155,10 @@ export function emitRecursiveRefinementChecks(
     const kChecks = emitRecursiveRefinementChecks(t.key, kb, dialect, `${label}.key`, ctx, depth + 1, true);
     const vChecks = emitRecursiveRefinementChecks(t.value, vb, dialect, `${label}.value`, ctx, depth + 1, true);
     if (kChecks.length === 0 && vChecks.length === 0) return out;
-    const joined = andAll([...kChecks, ...vChecks].map(c => c.cond), dialect);
+    const joined = andAll(
+      [...kChecks, ...vChecks].map(c => c.cond),
+      dialect,
+    );
     const cond =
       dialect === 'ts'
         ? `[...${valueExpr}.entries()].every(([${kb}, ${vb}]) => ${joined})`
@@ -177,9 +171,20 @@ export function emitRecursiveRefinementChecks(
 
   if (t.kind === 'option') {
     const ob = `_opt${depth}`;
-    const inner = emitRecursiveRefinementChecks(t.elem, dialect === 'ts' ? valueExpr : dialect === 'python' ? valueExpr : ob, dialect, `${label}?`, ctx, depth + 1, dialect === 'rust');
+    const inner = emitRecursiveRefinementChecks(
+      t.elem,
+      dialect === 'ts' ? valueExpr : dialect === 'python' ? valueExpr : ob,
+      dialect,
+      `${label}?`,
+      ctx,
+      depth + 1,
+      dialect === 'rust',
+    );
     if (inner.length === 0) return out;
-    const joined = andAll(inner.map(c => c.cond), dialect);
+    const joined = andAll(
+      inner.map(c => c.cond),
+      dialect,
+    );
     const cond =
       dialect === 'ts'
         ? `(${valueExpr} === null || ${joined})`
@@ -200,8 +205,7 @@ export function emitRecursiveRefinementChecks(
 
   if (t.kind === 'record') {
     for (const [fName, fType] of t.fields.entries()) {
-      const fieldExpr =
-        dialect === 'python' ? `${valueExpr}[${JSON.stringify(fName)}]` : `${valueExpr}.${fName}`;
+      const fieldExpr = dialect === 'python' ? `${valueExpr}[${JSON.stringify(fName)}]` : `${valueExpr}.${fName}`;
       out.push(...emitRecursiveRefinementChecks(fType, fieldExpr, dialect, `${label}.${fName}`, ctx, depth + 1, isRustRef));
     }
     if (t.where !== undefined) {
@@ -232,8 +236,14 @@ export function emitRecursiveRefinementChecks(
     const okChecks = emitRecursiveRefinementChecks(t.ok, okVar, dialect, `${label}.ok`, ctx, depth + 1, dialect === 'rust');
     const errChecks = emitRecursiveRefinementChecks(t.err, errVar, dialect, `${label}.err`, ctx, depth + 1, dialect === 'rust');
     if (okChecks.length === 0 && errChecks.length === 0) return out;
-    const okCond = andAll(okChecks.map(c => c.cond), dialect);
-    const errCond = andAll(errChecks.map(c => c.cond), dialect);
+    const okCond = andAll(
+      okChecks.map(c => c.cond),
+      dialect,
+    );
+    const errCond = andAll(
+      errChecks.map(c => c.cond),
+      dialect,
+    );
     const cond =
       dialect === 'ts'
         ? `(${valueExpr}.ok ? ${okCond} : ${errCond})`
@@ -249,7 +259,11 @@ export function emitRecursiveRefinementChecks(
     const armsPy: string[] = [];
     const armsRs: string[] = [];
     const toPascal = (s: string): string =>
-      s.split(/[_-]/).filter(p => p.length > 0).map(p => p[0]!.toUpperCase() + p.slice(1)).join('');
+      s
+        .split(/[_-]/)
+        .filter(p => p.length > 0)
+        .map(p => p[0]!.toUpperCase() + p.slice(1))
+        .join('');
     let hasAnyCheck = false;
 
     for (const [vName, posArgs] of t.variants.entries()) {
@@ -261,23 +275,73 @@ export function emitRecursiveRefinementChecks(
         const rsFieldNames: string[] = [];
         for (const f of namedF) {
           rsFieldNames.push(f.name);
-          checksTs.push(...emitRecursiveRefinementChecks(f.type, `${valueExpr}.${f.name}`, 'ts', `${label}.${vName}.${f.name}`, ctx, depth + 1, false));
-          checksPy.push(...emitRecursiveRefinementChecks(f.type, `${valueExpr}[${JSON.stringify(f.name)}]`, 'python', `${label}.${vName}.${f.name}`, ctx, depth + 1, false));
+          checksTs.push(
+            ...emitRecursiveRefinementChecks(f.type, `${valueExpr}.${f.name}`, 'ts', `${label}.${vName}.${f.name}`, ctx, depth + 1, false),
+          );
+          checksPy.push(
+            ...emitRecursiveRefinementChecks(
+              f.type,
+              `${valueExpr}[${JSON.stringify(f.name)}]`,
+              'python',
+              `${label}.${vName}.${f.name}`,
+              ctx,
+              depth + 1,
+              false,
+            ),
+          );
           checksRs.push(...emitRecursiveRefinementChecks(f.type, f.name, 'rust', `${label}.${vName}.${f.name}`, ctx, depth + 1, true));
         }
         if (checksTs.length > 0 || checksPy.length > 0 || checksRs.length > 0) hasAnyCheck = true;
-        armsTs.push(`(${valueExpr}.tag !== ${JSON.stringify(vName)} || ${andAll(checksTs.map(c => c.cond), 'ts')})`);
-        armsPy.push(`(${valueExpr}.get("tag") != ${JSON.stringify(vName)} or ${andAll(checksPy.map(c => c.cond), 'python')})`);
-        armsRs.push(`${t.name}::${toPascal(vName)} { ${rsFieldNames.join(', ')} } => ${andAll(checksRs.map(c => c.cond), 'rust')}`);
+        armsTs.push(
+          `(${valueExpr}.tag !== ${JSON.stringify(vName)} || ${andAll(
+            checksTs.map(c => c.cond),
+            'ts',
+          )})`,
+        );
+        armsPy.push(
+          `(${valueExpr}.get("tag") != ${JSON.stringify(vName)} or ${andAll(
+            checksPy.map(c => c.cond),
+            'python',
+          )})`,
+        );
+        armsRs.push(
+          `${t.name}::${toPascal(vName)} { ${rsFieldNames.join(', ')} } => ${andAll(
+            checksRs.map(c => c.cond),
+            'rust',
+          )}`,
+        );
       } else if (posArgs.length === 1) {
         const pVar = `_uv${depth}_0`;
         const checksTs = emitRecursiveRefinementChecks(posArgs[0]!, `${valueExpr}.value`, 'ts', `${label}.${vName}`, ctx, depth + 1, false);
-        const checksPy = emitRecursiveRefinementChecks(posArgs[0]!, `${valueExpr}["value"]`, 'python', `${label}.${vName}`, ctx, depth + 1, false);
+        const checksPy = emitRecursiveRefinementChecks(
+          posArgs[0]!,
+          `${valueExpr}["value"]`,
+          'python',
+          `${label}.${vName}`,
+          ctx,
+          depth + 1,
+          false,
+        );
         const checksRs = emitRecursiveRefinementChecks(posArgs[0]!, pVar, 'rust', `${label}.${vName}`, ctx, depth + 1, true);
         if (checksTs.length > 0 || checksPy.length > 0 || checksRs.length > 0) hasAnyCheck = true;
-        armsTs.push(`(${valueExpr}.tag !== ${JSON.stringify(vName)} || ${andAll(checksTs.map(c => c.cond), 'ts')})`);
-        armsPy.push(`(${valueExpr}.get("tag") != ${JSON.stringify(vName)} or ${andAll(checksPy.map(c => c.cond), 'python')})`);
-        armsRs.push(`${t.name}::${toPascal(vName)}(${pVar}) => ${andAll(checksRs.map(c => c.cond), 'rust')}`);
+        armsTs.push(
+          `(${valueExpr}.tag !== ${JSON.stringify(vName)} || ${andAll(
+            checksTs.map(c => c.cond),
+            'ts',
+          )})`,
+        );
+        armsPy.push(
+          `(${valueExpr}.get("tag") != ${JSON.stringify(vName)} or ${andAll(
+            checksPy.map(c => c.cond),
+            'python',
+          )})`,
+        );
+        armsRs.push(
+          `${t.name}::${toPascal(vName)}(${pVar}) => ${andAll(
+            checksRs.map(c => c.cond),
+            'rust',
+          )}`,
+        );
       } else if (posArgs.length > 1) {
         const checksTs: RefinementCheck[] = [];
         const checksPy: RefinementCheck[] = [];
@@ -286,14 +350,49 @@ export function emitRecursiveRefinementChecks(
         for (let i = 0; i < posArgs.length; i++) {
           const pv = `_uv${depth}_${i}`;
           rsBinds.push(pv);
-          checksTs.push(...emitRecursiveRefinementChecks(posArgs[i]!, `${valueExpr}.values[${i}]`, 'ts', `${label}.${vName}.${i}`, ctx, depth + 1, false));
-          checksPy.push(...emitRecursiveRefinementChecks(posArgs[i]!, `${valueExpr}["values"][${i}]`, 'python', `${label}.${vName}.${i}`, ctx, depth + 1, false));
+          checksTs.push(
+            ...emitRecursiveRefinementChecks(
+              posArgs[i]!,
+              `${valueExpr}.values[${i}]`,
+              'ts',
+              `${label}.${vName}.${i}`,
+              ctx,
+              depth + 1,
+              false,
+            ),
+          );
+          checksPy.push(
+            ...emitRecursiveRefinementChecks(
+              posArgs[i]!,
+              `${valueExpr}["values"][${i}]`,
+              'python',
+              `${label}.${vName}.${i}`,
+              ctx,
+              depth + 1,
+              false,
+            ),
+          );
           checksRs.push(...emitRecursiveRefinementChecks(posArgs[i]!, pv, 'rust', `${label}.${vName}.${i}`, ctx, depth + 1, true));
         }
         if (checksTs.length > 0 || checksPy.length > 0 || checksRs.length > 0) hasAnyCheck = true;
-        armsTs.push(`(${valueExpr}.tag !== ${JSON.stringify(vName)} || ${andAll(checksTs.map(c => c.cond), 'ts')})`);
-        armsPy.push(`(${valueExpr}.get("tag") != ${JSON.stringify(vName)} or ${andAll(checksPy.map(c => c.cond), 'python')})`);
-        armsRs.push(`${t.name}::${toPascal(vName)}(${rsBinds.join(', ')}) => ${andAll(checksRs.map(c => c.cond), 'rust')}`);
+        armsTs.push(
+          `(${valueExpr}.tag !== ${JSON.stringify(vName)} || ${andAll(
+            checksTs.map(c => c.cond),
+            'ts',
+          )})`,
+        );
+        armsPy.push(
+          `(${valueExpr}.get("tag") != ${JSON.stringify(vName)} or ${andAll(
+            checksPy.map(c => c.cond),
+            'python',
+          )})`,
+        );
+        armsRs.push(
+          `${t.name}::${toPascal(vName)}(${rsBinds.join(', ')}) => ${andAll(
+            checksRs.map(c => c.cond),
+            'rust',
+          )}`,
+        );
       } else {
         armsRs.push(`${t.name}::${toPascal(vName)} => true`);
       }

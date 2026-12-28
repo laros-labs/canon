@@ -35,7 +35,11 @@ const PY_TYPE_TABLE: ExternTypeTable = {
 const pyTypeFor = (t: SemType): string => formatExternTargetType(t, PY_TYPE_TABLE);
 
 function toPascal(snake: string): string {
-  return snake.split('_').filter(s => s.length > 0).map(s => s[0]!.toUpperCase() + s.slice(1)).join('');
+  return snake
+    .split('_')
+    .filter(s => s.length > 0)
+    .map(s => s[0]!.toUpperCase() + s.slice(1))
+    .join('');
 }
 
 function emitPyNamedTypes(plans: readonly ContractSpecPlan[], rules: readonly ExternDependentRule[]): readonly string[] {
@@ -88,10 +92,7 @@ export function emitPythonExternsModule(
   options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): string {
   const cls = `${toPascal(areaName)}Externs`;
-  const guardPlans = plans.map(plan => ({
-    plan,
-    guard: buildExternParamGuardSteps(plan, 'python', options),
-  }));
+  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'python', options) }));
   const helpers = new Map<string, PureHelperDef>();
   let needsDecimal = false;
   for (const { guard } of guardPlans) {
@@ -166,7 +167,9 @@ export function emitPythonExternsModule(
     lines.push(`        _res = self._raw.${plan.ownerName}(${g.callArgs.join(', ')})`);
     if (plan.returnType.kind === 'result') {
       lines.push('        if not isinstance(_res, dict) or not isinstance(_res.get("ok"), bool):');
-      lines.push(`            raise CanonExternContractError(${JSON.stringify(`E506: extern fn ${plan.qualifiedName} returned invalid Result shape.`)})`);
+      lines.push(
+        `            raise CanonExternContractError(${JSON.stringify(`E506: extern fn ${plan.qualifiedName} returned invalid Result shape.`)})`,
+      );
     }
     for (const chk of [...g.returnChecks, ...g.ensuresChecks]) {
       lines.push(`        if not (${chk.cond}):`);

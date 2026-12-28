@@ -1,9 +1,5 @@
 import type { EffectKind, ErasedContextKind, IndexKind } from '../../src/core/canon_core.types.canon.ts';
-import type {
-  RsAdapterChannel,
-  RsProjKeyClass,
-  RsValueRemapRole,
-} from '../../src/targets/rust/canon_rust.types.canon.ts';
+import type { RsAdapterChannel, RsProjKeyClass, RsValueRemapRole } from '../../src/targets/rust/canon_rust.types.canon.ts';
 import { checkProgram } from '../../src/core/checker.ts';
 import { parse } from '../../src/core/parser.ts';
 import { compileRustFamily } from '../../src/targets/rust/family.ts';
@@ -39,15 +35,26 @@ export function liveRsGate4SubsetAuth(role: string, subsetOnly: boolean): boolea
 
 export function liveRsGate4ExactSetMatch(hasRead: boolean, hasWrite: boolean, pattern: string): boolean {
   switch (pattern) {
-    case 'rs_pat_read_only': return hasRead && !hasWrite;
-    case 'rs_pat_write_only': return !hasRead && hasWrite;
-    case 'rs_pat_read_write': return hasRead && hasWrite;
-    case 'rs_pat_empty': return !hasRead && !hasWrite;
-    default: return false;
+    case 'rs_pat_read_only':
+      return hasRead && !hasWrite;
+    case 'rs_pat_write_only':
+      return !hasRead && hasWrite;
+    case 'rs_pat_read_write':
+      return hasRead && hasWrite;
+    case 'rs_pat_empty':
+      return !hasRead && !hasWrite;
+    default:
+      return false;
   }
 }
 
-export function liveRsIndexDispatch(hasCoveringIndex: boolean, kind: IndexKind, hasEqPrefix: boolean, hasInOnly: boolean, scanAllOptIn: boolean) {
+export function liveRsIndexDispatch(
+  hasCoveringIndex: boolean,
+  kind: IndexKind,
+  hasEqPrefix: boolean,
+  hasInOnly: boolean,
+  scanAllOptIn: boolean,
+) {
   if (!hasCoveringIndex) return scanAllOptIn ? 'rs_dispatch_scan_all_w431' : 'rs_dispatch_reject_e426';
   if (kind === 'idx_key') {
     if (hasEqPrefix && !hasInOnly) return 'rs_dispatch_by_key';
@@ -95,7 +102,13 @@ export function liveRsAdapterGhostWitness(hasGhostEntity: boolean, hasGhostState
   return required;
 }
 
-export function liveRsAdapterStepVerdict(outcomeMatches: boolean, isRefused: boolean, hasCreates: boolean, queueMatches: boolean, projectionMatches: boolean) {
+export function liveRsAdapterStepVerdict(
+  outcomeMatches: boolean,
+  isRefused: boolean,
+  hasCreates: boolean,
+  queueMatches: boolean,
+  projectionMatches: boolean,
+) {
   if (!outcomeMatches) return 'rs_step_outcome_e506';
   if (isRefused && hasCreates) return 'rs_step_handle_e509';
   if (!isRefused && !queueMatches) return 'rs_step_handle_e509';
@@ -109,7 +122,12 @@ export function liveRsAdapterCapabilities(needsProject: boolean, hasProject: boo
   return 'capability_ok';
 }
 
-export function liveRsF02ProjectionPair(sameEntityKind: boolean, firstKey: RsProjKeyClass, secondKey: RsProjKeyClass, sameCanonicalHandle: boolean) {
+export function liveRsF02ProjectionPair(
+  sameEntityKind: boolean,
+  firstKey: RsProjKeyClass,
+  secondKey: RsProjKeyClass,
+  sameCanonicalHandle: boolean,
+) {
   if (firstKey === 'rs_pkey_ambiguous' || secondKey === 'rs_pkey_ambiguous') return 'rs_proj_err_ambiguous';
   if (firstKey === 'rs_pkey_unknown' || secondKey === 'rs_pkey_unknown') return 'rs_proj_err_unknown_id';
   if (sameEntityKind && sameCanonicalHandle) return 'rs_proj_err_dup_canonical';

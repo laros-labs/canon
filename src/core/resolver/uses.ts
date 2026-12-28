@@ -24,9 +24,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
     }
     const crossPkgAreaErr = checkCrossPackageAreaRef(area, targetArea, false);
     if (crossPkgAreaErr !== null) {
-      addDiag(diags, crossPkgAreaErr.code, fileForSpan(area, u.area.span), u.area.span, crossPkgAreaErr.message, {
-        area: area.areaName,
-      });
+      addDiag(diags, crossPkgAreaErr.code, fileForSpan(area, u.area.span), u.area.span, crossPkgAreaErr.message, { area: area.areaName });
       continue;
     }
     const crossPkg = isCrossPackageRef(area, targetArea);

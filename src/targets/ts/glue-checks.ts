@@ -127,11 +127,7 @@ function collectExplicitBannedPackages(ctx: TargetAnalysisContext, normPath: str
 }
 
 /** Follows local barrel re-exports (`export ... from "..."`) to gather every transitive package specifier. */
-function collectReexportPackageChains(
-  ws: TsTargetWorkspace,
-  startRelPath: string,
-  visited = new Set<string>(),
-): readonly string[] {
+function collectReexportPackageChains(ws: TsTargetWorkspace, startRelPath: string, visited = new Set<string>()): readonly string[] {
   if (visited.has(startRelPath)) return [];
   visited.add(startRelPath);
   const sf = ws.sourceFiles.get(startRelPath);
@@ -161,8 +157,7 @@ export function checkTsGluePackageBoundaries(
   diags: Diagnostic[],
 ): void {
   const glueRoles = ctx.config.boundaries.glue_roles;
-  const hasExplicitBans =
-    (ctx.config.boundaries.forbid_imports?.length ?? 0) > 0 || ctx.config.boundaries.banned_calls.length > 0;
+  const hasExplicitBans = (ctx.config.boundaries.forbid_imports?.length ?? 0) > 0 || ctx.config.boundaries.banned_calls.length > 0;
   if ((glueRoles === undefined || Object.keys(glueRoles).length === 0) && !hasExplicitBans) return;
   const testPatterns = ctx.config.hygiene.test_patterns;
 
@@ -245,7 +240,12 @@ function classifyRoleInFiles(
     summaryByFile.set(fp, summarizeGlueSourceFile(sf));
     evidenceByFile.push(analyzeFileGlueEvidence(fp, sf, contractEnv));
     for (const stmt of sf.statements) {
-      if (ts.isExportDeclaration(stmt) && !stmt.isTypeOnly && stmt.moduleSpecifier !== undefined && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      if (
+        ts.isExportDeclaration(stmt) &&
+        !stmt.isTypeOnly &&
+        stmt.moduleSpecifier !== undefined &&
+        ts.isStringLiteral(stmt.moduleSpecifier)
+      ) {
         const res = ws.resolveModule(fp, stmt.moduleSpecifier.text);
         if (res !== null && !seenFiles.has(res)) queue.push(res);
       }
@@ -262,7 +262,13 @@ function classifyRoleInFiles(
     summaryByFile.set(filePath, sum);
     if (sum.exportedCallableNames.has(exportName)) return true;
     for (const stmt of sf.statements) {
-      if (!ts.isExportDeclaration(stmt) || stmt.isTypeOnly || stmt.moduleSpecifier === undefined || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+      if (
+        !ts.isExportDeclaration(stmt) ||
+        stmt.isTypeOnly ||
+        stmt.moduleSpecifier === undefined ||
+        !ts.isStringLiteral(stmt.moduleSpecifier)
+      )
+        continue;
       const target = ws.resolveModule(filePath, stmt.moduleSpecifier.text);
       if (target === null) continue;
       if (stmt.exportClause === undefined) {
@@ -353,8 +359,7 @@ function classifyRoleInFiles(
       const missing: string[] = [];
       for (const bc of boundClauses) {
         const resolvedFile =
-          ws.resolveModule(areaEnv!.file, bc.endpoint.module.value) ??
-          toPosixPath(bc.endpoint.module.value).replace(/^(?:\.\/)+/, '');
+          ws.resolveModule(areaEnv!.file, bc.endpoint.module.value) ?? toPosixPath(bc.endpoint.module.value).replace(/^(?:\.\/)+/, '');
         if (!fileExportsCallable(resolvedFile, bc.endpoint.exportName.name)) {
           missing.push(`${resolvedFile}::${bc.endpoint.exportName.name}`);
         }
@@ -382,7 +387,11 @@ function classifyRoleInFiles(
         return s === `guard${tail}Port`;
       };
       if (hasExportedGeneratedUsage(matchesTarget, false)) {
-        return { resolved: { kind: 'role_port', target: role.target }, symbol: 'provider_export', evidence: 'ev_resolved_contract_and_export' };
+        return {
+          resolved: { kind: 'role_port', target: role.target },
+          symbol: 'provider_export',
+          evidence: 'ev_resolved_contract_and_export',
+        };
       }
       if (hasGeneratedBinding(matchesTarget)) {
         return {
@@ -451,8 +460,7 @@ function classifyRoleInFiles(
           ? exactGlueTargetSymbolMatches(s, role.target, 'component', declaredArea)
           : /(?:Machine|Driver|create.*Controller)/i.test(s));
       const propsOnly =
-        hasGeneratedBinding(s => hasPropsOnly(s) && (tgt.length === 0 || s === `${tgt}Props`)) &&
-        !hasGeneratedBinding(driverOrMachine);
+        hasGeneratedBinding(s => hasPropsOnly(s) && (tgt.length === 0 || s === `${tgt}Props`)) && !hasGeneratedBinding(driverOrMachine);
       if (propsOnly) {
         return {
           resolved: { kind: 'role_component', target: null },
@@ -521,7 +529,15 @@ export function checkTsGlueRoleEvidence(
           detail: `no non-test TypeScript files found under glue path "${entry.rawPath}"`,
         });
         if (res.diagnostic !== null) {
-          addDiagWithDedup(seen, diags, res.diagnostic.code, res.diagnostic.file, res.diagnostic.span, res.diagnostic.message, res.diagnostic.area);
+          addDiagWithDedup(
+            seen,
+            diags,
+            res.diagnostic.code,
+            res.diagnostic.file,
+            res.diagnostic.span,
+            res.diagnostic.message,
+            res.diagnostic.area,
+          );
         }
         continue;
       }
@@ -536,7 +552,15 @@ export function checkTsGlueRoleEvidence(
         ...(obs.detail !== undefined ? { detail: obs.detail } : {}),
       });
       if (res.diagnostic !== null) {
-        addDiagWithDedup(seen, diags, res.diagnostic.code, res.diagnostic.file, res.diagnostic.span, res.diagnostic.message, res.diagnostic.area);
+        addDiagWithDedup(
+          seen,
+          diags,
+          res.diagnostic.code,
+          res.diagnostic.file,
+          res.diagnostic.span,
+          res.diagnostic.message,
+          res.diagnostic.area,
+        );
       }
     }
   }

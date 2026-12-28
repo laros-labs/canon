@@ -28,11 +28,7 @@ function runRustBinary(files: Record<string, string>, mainRs: string): string {
     const mainPath = join(dir, 'main.rs');
     const binPath = join(dir, 'test_bin');
     writeFileSync(mainPath, mainRs, 'utf8');
-    execFileSync('rustc', ['--edition', '2024', '-D', 'warnings', mainPath, '-o', binPath], {
-      cwd: dir,
-      stdio: 'pipe',
-      encoding: 'utf8',
-    });
+    execFileSync('rustc', ['--edition', '2024', '-D', 'warnings', mainPath, '-o', binPath], { cwd: dir, stdio: 'pipe', encoding: 'utf8' });
     return execFileSync(binPath, [], { cwd: dir, stdio: 'pipe', encoding: 'utf8' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -82,8 +78,7 @@ pub rule is_high(i: Item) -> Bool because "priority check" = i.prio == Priority:
     const appThenSerde = compileRustFamily(prog, { features: ['app', 'serde', 'store'] });
     const reversedOrder = compileRustFamily(prog, { features: ['adapter', 'oracle', 'store', 'serde', 'app'] });
 
-    const findApp = (files: readonly { path: string; content: string }[]) =>
-      files.find(f => f.path.endsWith('iso_demo.canon.rs'))!.content;
+    const findApp = (files: readonly { path: string; content: string }[]) => files.find(f => f.path.endsWith('iso_demo.canon.rs'))!.content;
 
     expect(findApp(appOnly)).toBe(findApp(appThenSerde));
     expect(findApp(appOnly)).toBe(findApp(reversedOrder));
@@ -304,10 +299,7 @@ fn main() {
     );
     expect(out.trim()).toBe('INLINE_OK');
 
-    const splitFiles = compileRustFamily(prog, {
-      features: ['app'],
-      config: { split: ['types', 'rules', 'transitions', 'machine'] },
-    });
+    const splitFiles = compileRustFamily(prog, { features: ['app'], config: { split: ['types', 'rules', 'transitions', 'machine'] } });
     const names = splitFiles.map(f => f.path);
     expect(names).toContain('mod_demo.types.canon.rs');
     expect(names).toContain('mod_demo.rules.canon.rs');

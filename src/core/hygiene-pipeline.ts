@@ -140,7 +140,13 @@ export function runTargetHygienePipeline(
   }
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
-    const overItems: Array<{ readonly file: string; readonly contentLength: number; readonly lines: number; readonly limit: number; readonly label: string }> = [];
+    const overItems: Array<{
+      readonly file: string;
+      readonly contentLength: number;
+      readonly lines: number;
+      readonly limit: number;
+      readonly label: string;
+    }> = [];
     for (const file of parsedFiles) {
       const adapterMatch = adapterCandidates.has(file.normPath);
       const testMatch = isTest(file.normPath, test_patterns);

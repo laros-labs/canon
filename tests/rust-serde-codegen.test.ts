@@ -30,8 +30,7 @@ pub record Order {
     const appAndSerde = compileRustFamily(prog, { features: ['app', 'serde'] });
     const serdeAndApp = compileRustFamily(prog, { features: ['serde', 'app'] });
 
-    const get = (files: readonly { path: string; content: string }[], suffix: string) =>
-      files.find(f => f.path.endsWith(suffix))!.content;
+    const get = (files: readonly { path: string; content: string }[], suffix: string) => files.find(f => f.path.endsWith(suffix))!.content;
 
     expect(get(appOnly, 'orders.canon.rs')).toBe(get(appAndSerde, 'orders.canon.rs'));
     expect(get(appOnly, 'orders.canon.rs')).toBe(get(serdeAndApp, 'orders.canon.rs'));

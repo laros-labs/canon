@@ -18,10 +18,7 @@ import { collectWorkspaceTargetFiles, isRustTargetId } from '../src/cli/workspac
 import { rsTaskReproDomainVerdict, rsTaskReproRedToGreenPolicy } from '../src/targets/rust/canon_rust.rules.canon.ts';
 
 function runCanon(args: readonly string[], cwd: string) {
-  return spawnSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), ...args], {
-    cwd,
-    encoding: 'utf8',
-  });
+  return spawnSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), ...args], { cwd, encoding: 'utf8' });
 }
 
 function withTempDir(fn: (dir: string) => void): void {

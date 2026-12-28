@@ -85,8 +85,7 @@ export function verifySingleExample(
   options?: VerifyExampleOptions,
 ): SingleExampleTraceResult {
   const exFile = fileForSpan(area, ex.span);
-  const callExt =
-    options?.callExternalFn ?? buildExampleOfflineExternDispatcher(ex, exFile, irArea, area, program, diags);
+  const callExt = options?.callExternalFn ?? buildExampleOfflineExternDispatcher(ex, exFile, irArea, area, program, diags);
   if (callExt === undefined && exampleUsesExternalBindsFn(ex, irArea, program)) {
     warnSkippedExample(diags, area, ex);
     return { ok: false, skippedW411: true, hasCustomSetup: false, executedActions: [], reachableStates: [] };

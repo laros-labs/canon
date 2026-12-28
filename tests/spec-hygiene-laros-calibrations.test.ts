@@ -71,7 +71,10 @@ law seals_two [pure] because "Recites seals_on_write on literal list." {
 }
 `;
     const w528 = runHygiene({ 'seals.canon': spec }).filter(d => d.code === 'W528');
-    expect(w528.some(d => d.message.includes('seals_two')), w528.map(d => d.message).join('\n')).toBe(true);
+    expect(
+      w528.some(d => d.message.includes('seals_two')),
+      w528.map(d => d.message).join('\n'),
+    ).toBe(true);
   });
 
   test('3. W528 detects reflexive 0-call tautologies (x == x, p implies p, p or not p)', () => {
@@ -87,7 +90,10 @@ law excluded_mid [pure] because "Law of excluded middle." {
   for any p: Bool: p or not p
 }
 `;
-    const msgs = runHygiene({ 'taut.canon': spec }).filter(d => d.code === 'W528').map(d => d.message).join('\n');
+    const msgs = runHygiene({ 'taut.canon': spec })
+      .filter(d => d.code === 'W528')
+      .map(d => d.message)
+      .join('\n');
     expect(msgs).toContain('eq_self');
     expect(msgs).toContain('imp_self');
     expect(msgs).toContain('excluded_mid');
@@ -117,7 +123,10 @@ pub rule standing_is_retired(st: Standing) -> Bool
       { 'standing_a.canon': aDomain, 'standing_b.canon': bDomain },
       `[hygiene]\nspec_strictness = "warn"\nclone_mode = "all"\nmin_canon_clone_nodes = 20\n`,
     );
-    expect(domDiags.some(d => d.code === 'W515'), domDiags.map(d => `${d.code}: ${d.message}`).join('\n')).toBe(true);
+    expect(
+      domDiags.some(d => d.code === 'W515'),
+      domDiags.map(d => `${d.code}: ${d.message}`).join('\n'),
+    ).toBe(true);
 
     const aGen = `canon 1.0\narea gen_a\npub rule p_a(x: Int, y: Bool) -> Bool because "Generic A." = (x >= 0 and x <= 10 and y) or (x > 20 and not y)\n`;
     const bGen = `canon 1.0\narea gen_b\npub rule p_b(a: Int, b: Bool) -> Bool because "Generic B." = (a >= 0 and a <= 10 and b) or (a > 20 and not b)\n`;
@@ -186,7 +195,10 @@ pub record SlotB { ...SlotMeta, gamma: Int, delta: String }
     const up = `canon 1.0\narea up\npub record BaseRec { a: Int, b: String, c: Bool, d: Int, e: String }\n`;
     const down = `canon 1.0\narea down\nuse up::{ BaseRec }\npub record CopyRec { a: Int, b: String, c: Bool, d: Int, e: String }\npub rule use_base(x: BaseRec) -> Int because "Keep import live." = x.a\n`;
     const crossDiags = runHygiene({ 'up.canon': up, 'down.canon': down }).filter(d => d.code === 'W529');
-    expect(crossDiags.some(d => d.message.includes('CopyRec') && d.message.includes('shadow twin')), crossDiags.map(d => d.message).join('\n')).toBe(true);
+    expect(
+      crossDiags.some(d => d.message.includes('CopyRec') && d.message.includes('shadow twin')),
+      crossDiags.map(d => d.message).join('\n'),
+    ).toBe(true);
 
     const prodBind = `canon 1.0
 area prod_island
@@ -199,15 +211,24 @@ law island_bridge [pure] because "Does not keep prod_island alive." {
 }
 `;
     const prodDiags = runHygiene({ 'prod_island.canon': prodBind }).filter(d => d.code === 'W529');
-    expect(prodDiags.some(d => d.message.includes('IslandEnum')), prodDiags.map(d => d.message).join('\n')).toBe(true);
-    expect(prodDiags.some(d => d.message.includes('island_rule')), prodDiags.map(d => d.message).join('\n')).toBe(true);
+    expect(
+      prodDiags.some(d => d.message.includes('IslandEnum')),
+      prodDiags.map(d => d.message).join('\n'),
+    ).toBe(true);
+    expect(
+      prodDiags.some(d => d.message.includes('island_rule')),
+      prodDiags.map(d => d.message).join('\n'),
+    ).toBe(true);
   });
 
   test('8. W529 superset containment (>=0.85) catches un-factored cross-area record copies and passes with mixin', () => {
     const up = `canon 1.0\narea hdr_up\npub record StreamHeaderBody { stream_id: String, author: String, seq: Int, created_at: Int, prev_hash: String }\n`;
     const copy = `canon 1.0\narea hdr_down\nuse hdr_up::{ StreamHeaderBody }\npub record L3StreamHeaderBody { stream_id: String, author: String, seq: Int, created_at: Int, prev_hash: String, f6: Int, f7: Int, f8: Int, f9: Int, f10: Int, f11: Int, f12: Int }\npub rule use_hdr(h: StreamHeaderBody) -> Int because "Keep import live." = h.seq\n`;
     const dCopy = runHygiene({ 'hdr_up.canon': up, 'hdr_down.canon': copy }).filter(d => d.code === 'W529');
-    expect(dCopy.some(d => d.message.includes('L3StreamHeaderBody') && d.message.includes('copy 100%')), dCopy.map(d => d.message).join('\n')).toBe(true);
+    expect(
+      dCopy.some(d => d.message.includes('L3StreamHeaderBody') && d.message.includes('copy 100%')),
+      dCopy.map(d => d.message).join('\n'),
+    ).toBe(true);
 
     const mixed = `canon 1.0\narea hdr_down\nuse hdr_up::{ StreamHeaderBody }\npub record L3StreamHeaderBody { ...StreamHeaderBody, f6: Int, f7: Int, f8: Int, f9: Int, f10: Int, f11: Int, f12: Int }\n`;
     const dMix = runHygiene({ 'hdr_up.canon': up, 'hdr_down.canon': mixed }).filter(d => d.code === 'W529');
@@ -246,7 +267,10 @@ law badge_unsupported_dominates_below [pure] because "Slice 2 on badge resolver.
     resolve_epistemic_badge(false, true, flag_a, flag_b) == unsupported
 }
 `;
-    const w528 = runHygiene({ 'slices.canon': spec }).filter(d => d.code === 'W528').map(d => d.message).join('\n');
+    const w528 = runHygiene({ 'slices.canon': spec })
+      .filter(d => d.code === 'W528')
+      .map(d => d.message)
+      .join('\n');
     expect(w528).not.toContain('door_secret_never_crosses_answer');
     expect(w528).not.toContain('hidden_superseder_never_creates_search_oracle');
     expect(w528).toContain('badge_contested_dominates');
@@ -283,7 +307,10 @@ law seals_two_list_any_neutral [pure] because "Neutral name unrolling list_any."
     seals_via_list_any(Row { holders: [Holder { active: a1 }, Holder { active: a2 }] }) == (a1 or a2)
 }
 `;
-    const w528 = runHygiene({ 'unroll.canon': spec }).filter(d => d.code === 'W528').map(d => d.message).join('\n');
+    const w528 = runHygiene({ 'unroll.canon': spec })
+      .filter(d => d.code === 'W528')
+      .map(d => d.message)
+      .join('\n');
     expect(w528).not.toContain('lease_requires_live_space_token_and_vault_bound');
     expect(w528).toContain('live_lease_check');
     expect(w528).toContain('lease_matches_spec');

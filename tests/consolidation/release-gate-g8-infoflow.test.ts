@@ -115,10 +115,7 @@ function canonicalizeJson(v: unknown): unknown {
 
 describe('Permanent Differential Release Gate #8: Information-Flow Equivalence (All 9 Axes)', () => {
   test('spec checks cleanly across auth_area + g8_records with mixin, Bytes, optional, collections, nested view, declassify, and cross-area rule', () => {
-    const program = compileAll({
-      'auth_area.canon': AUTH_SPEC,
-      'g8_records.canon': RECORDS_SPEC,
-    });
+    const program = compileAll({ 'auth_area.canon': AUTH_SPEC, 'g8_records.canon': RECORDS_SPEC });
     expect(program.areas.has('g8_records')).toBe(true);
     const view = program.areas.get('g8_records')!.views?.get('PublicDocument');
     expect(view).toBeDefined();
@@ -130,10 +127,7 @@ describe('Permanent Differential Release Gate #8: Information-Flow Equivalence (
   });
 
   test('2-safety & 4-target wire JSON equivalence across guest/staff/admin and null/omit + base64/base64url/hex', () => {
-    const program = compileAll({
-      'auth_area.canon': AUTH_SPEC,
-      'g8_records.canon': RECORDS_SPEC,
-    });
+    const program = compileAll({ 'auth_area.canon': AUTH_SPEC, 'g8_records.canon': RECORDS_SPEC });
 
     // Axis 8: Draft 2020-12 JSON Schema omits dropped & ghost fields under all 3 Bytes encodings
     const area = program.areas.get('g8_records')!;

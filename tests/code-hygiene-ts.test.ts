@@ -50,23 +50,17 @@ function runTsHygiene(
   const checked = checkProgram(inputs);
   if (checked.program === null || checked.diagnostics.some(d => d.severity === 'error')) {
     throw new Error(
-      `Check failed: ${checked.diagnostics.filter(d => d.severity === 'error').map(d => `${d.code}: ${d.message}`).join('; ')}`,
+      `Check failed: ${checked.diagnostics
+        .filter(d => d.severity === 'error')
+        .map(d => `${d.code}: ${d.message}`)
+        .join('; ')}`,
     );
   }
   const config: CanonConfig = {
     ...DEFAULT_CANON_CONFIG,
-    hygiene: {
-      ...DEFAULT_HYGIENE_CONFIG,
-      code_strictness: 'warn',
-      ...hygieneOverrides,
-    },
+    hygiene: { ...DEFAULT_HYGIENE_CONFIG, code_strictness: 'warn', ...hygieneOverrides },
   };
-  return analyzeTsHygiene({
-    program: checked.program,
-    config,
-    workspaceRoot: '/virtual/ts-code-hygiene',
-    files,
-  });
+  return analyzeTsHygiene({ program: checked.program, config, workspaceRoot: '/virtual/ts-code-hygiene', files });
 }
 
 describe('TypeScript Semantic Code Hygiene (6 pillars: W515 + W534-W537)', () => {
@@ -279,7 +273,10 @@ law clamp_sel_pos [pure] because "Selective clamp guard for positives." {
     const diags = runTsHygiene(
       { 'specs/calc.canon': spec },
       [
-        { path: 'src/calc.ts', content: `export function addOne(x: number): number { return x + 1; }\nexport function clampSel(x: number): number { return Math.max(1, x); }\n` },
+        {
+          path: 'src/calc.ts',
+          content: `export function addOne(x: number): number { return x + 1; }\nexport function clampSel(x: number): number { return Math.max(1, x); }\n`,
+        },
         {
           path: 'tests/calc.test.ts',
           content: `
@@ -327,7 +324,10 @@ pub rule can_buy(c: Cart, cap: Int) -> Bool
   = c.active and (c.total > 0) and (c.total <= cap) and ((c.role == "buyer") or (c.role == "vip"))
 `;
     const baseTests = (count: number) =>
-      Array.from({ length: count }, (_, i) => `test('u${i}', () => { const a = ${i + 1} + 10; const b = a * ${i + 2}; expect(b).toBe(${(i + 11) * (i + 2)}); });`).join('\n');
+      Array.from(
+        { length: count },
+        (_, i) => `test('u${i}', () => { const a = ${i + 1} + 10; const b = a * ${i + 2}; expect(b).toBe(${(i + 11) * (i + 2)}); });`,
+      ).join('\n');
 
     withTemp(
       'cli',
@@ -350,7 +350,11 @@ pub rule can_buy(c: Cart, cap: Int) -> Bool
         writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "strict"\n`, 'utf8');
         expect(runCanon(['check', '--no-cache'], dir).status).toBe(1);
 
-        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\ndeny = ["W534"]\n`, 'utf8');
+        writeFileSync(
+          join(dir, 'canon.toml'),
+          `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\ndeny = ["W534"]\n`,
+          'utf8',
+        );
         expect(runCanon(['check', '--no-cache'], dir).status).toBe(1);
 
         writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`, 'utf8');

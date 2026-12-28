@@ -267,10 +267,7 @@ describe('3-way wire validator shootout: Zod 4 ≡ Pydantic v2 ≡ Rust Serde', 
         areaName: 'shootout',
         program,
         codec,
-        probes: [...byType.entries()].map(([typeName, list]) => ({
-          typeName,
-          rawJsonPayloads: list.map(x => x.rawJson),
-        })),
+        probes: [...byType.entries()].map(([typeName, list]) => ({ typeName, rawJsonPayloads: list.map(x => x.rawJson) })),
       },
     ]);
     const rsRes = rsOut['shootout']!;
@@ -341,12 +338,7 @@ print(json.dumps({"wholeFloatOk": ok("42.0")}))`,
 
     // Rust zero-dep app & Serde both reject raw 42.0 and i64::MAX + 1
     const rsOut = await runRustWireProbeBatch([
-      {
-        areaName: 'shootout',
-        program,
-        codec,
-        probes: [{ typeName: 'PlainInt', rawJsonPayloads: rawIntProbes }],
-      },
+      { areaName: 'shootout', program, codec, probes: [{ typeName: 'PlainInt', rawJsonPayloads: rawIntProbes }] },
     ]);
     expect(rsOut['shootout']?.appWire['PlainInt']).toEqual([false, false]);
     expect(rsOut['shootout']?.serdeWire['PlainInt']).toEqual([false, false]);

@@ -172,18 +172,17 @@ describe('Host Glue Slice B: ContractSpecPlan, E231, E822, E824, E820, E821, W83
   });
 
   test('enforces live binding E821 (skipped on draft), W831 unused pub, and witness extern_provenance/replay', () => {
-    const src = [
-      'canon 1.0',
-      'area ext',
-      'pub extern fn compute_rate(n: Int) -> Int',
-      '  because "Rate lookup."',
-    ].join('\n');
+    const src = ['canon 1.0', 'area ext', 'pub extern fn compute_rate(n: Int) -> Int', '  because "Rate lookup."'].join('\n');
     const { program } = parseAndCheck([{ path: 'ext.canon', content: src }]);
     const area = program.areas.get('ext')!;
     expect(
-      checkLiveExternBindings({ area, targetId: 'typescript', targetActive: true, isDraft: false, reachableExternNames: ['compute_rate'] }).some(
-        d => d.code === 'E821',
-      ),
+      checkLiveExternBindings({
+        area,
+        targetId: 'typescript',
+        targetActive: true,
+        isDraft: false,
+        reachableExternNames: ['compute_rate'],
+      }).some(d => d.code === 'E821'),
     ).toBe(true);
     expect(
       checkLiveExternBindings({ area, targetId: 'typescript', targetActive: true, isDraft: true, reachableExternNames: ['compute_rate'] }),
@@ -233,9 +232,10 @@ describe('Host Glue Slice B: ContractSpecPlan, E231, E822, E824, E820, E821, W83
         hasValidatedFixture: false,
       }).verdict,
     ).toBe('replay_run_live');
-    expect(
-      evaluateExternReplay({ mode: 'replay_recorded_response', recorded, current: recorded, hasValidatedFixture: true }),
-    ).toEqual({ verdict: 'replay_run_simulated', simulated: true });
+    expect(evaluateExternReplay({ mode: 'replay_recorded_response', recorded, current: recorded, hasValidatedFixture: true })).toEqual({
+      verdict: 'replay_run_simulated',
+      simulated: true,
+    });
     expect(
       evaluateExternReplay({ mode: 'replay_recorded_response', recorded, current: recorded, hasValidatedFixture: false }).verdict,
     ).toBe('replay_reject_missing_fixture');
@@ -252,9 +252,9 @@ describe('Host Glue Slice B: ContractSpecPlan, E231, E822, E824, E820, E821, W83
       guardFingerprint: 'fp',
       seed: 1,
     };
-    expect(parseCoverageWitnessJson(JSON.stringify({ ...baseWitness, externProvenance: recorded })).externProvenance?.providerIdentity).toBe(
-      'unit_catalog',
-    );
+    expect(
+      parseCoverageWitnessJson(JSON.stringify({ ...baseWitness, externProvenance: recorded })).externProvenance?.providerIdentity,
+    ).toBe('unit_catalog');
     expect(() =>
       parseCoverageWitnessJson(JSON.stringify({ ...baseWitness, externProvenance: { ...recorded, api_key: 'sk-leak' } })),
     ).toThrow(/secret/i);
@@ -285,7 +285,15 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
     expect(plans).toHaveLength(1);
     expect(typeContainsBytes(plans[0]!.params[0]!.type)).toBe(true);
     expect(isResultSemType(plans[0]!.returnType)).toBe(true);
-    expect(evaluateExternGuardVerdict({ inputRefinementOk: true, requiresOk: true, outputShapeOk: true, isDomainErrVariant: true, ensuresOk: true })).toBe('guard_pass_domain_err');
+    expect(
+      evaluateExternGuardVerdict({
+        inputRefinementOk: true,
+        requiresOk: true,
+        outputShapeOk: true,
+        isDomainErrVariant: true,
+        ensuresOk: true,
+      }),
+    ).toBe('guard_pass_domain_err');
 
     const tsCode = emitTsExternsModule('codec', plans);
     const pyCode = emitPythonExternsModule('codec', plans);
@@ -304,7 +312,14 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
       if (pyBin) {
         const pyPath = join(dir, 'codec_externs.py');
         writeFileSync(pyPath, pyCode);
-        const out = execFileSync(pyBin, ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(dir)}); import codec_externs as m\nclass Impl:\n    def echo_frame(self, frame): return {"ok": True, "value": frame}\ng = m.create_guarded_codec_externs(Impl())\nassert g.echo_frame(b"\\xff\\x00") == {"ok": True, "value": b"\\xff\\x00"}\n`], { encoding: 'utf8' });
+        const out = execFileSync(
+          pyBin,
+          [
+            '-c',
+            `import sys; sys.path.insert(0, ${JSON.stringify(dir)}); import codec_externs as m\nclass Impl:\n    def echo_frame(self, frame): return {"ok": True, "value": frame}\ng = m.create_guarded_codec_externs(Impl())\nassert g.echo_frame(b"\\xff\\x00") == {"ok": True, "value": b"\\xff\\x00"}\n`,
+          ],
+          { encoding: 'utf8' },
+        );
         expect(out).toBe('');
       }
       // Rust Edition 2024 compile check (std-only)
@@ -322,41 +337,40 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
   test('end-to-end CLI: callable resolution, indirect E231, cycles, ensures type, port E822, given fn stubs, E821, W831, codegen execution', () => {
     const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-b-e2e-'));
-    const runCli = (args: string[], cwd = dir) =>
-      spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
+    const runCli = (args: string[], cwd = dir) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
 
     try {
       // 1. Negative static checks: non-Bool ensures, indirect E231, mutual contract cycle, port ref E822
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'target = "typescript"',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        ['[project]', 'spec_version = "1.0"', 'specs_dir = "specs"', 'gen_dir = "gen"', 'target = "typescript"'].join('\n'),
+      );
       const specsDir = join(dir, 'specs');
       execFileSync('mkdir', ['-p', specsDir, join(dir, 'glue')]);
       writeFileSync(join(dir, 'glue', 'port.ts'), 'export const port = true;\n');
-      writeFileSync(join(specsDir, 'bad.canon'), [
-        'canon 1.0',
-        'area bad owns glue "glue" implements port(ClockPort)',
-        'pub extern fn bad_ensures(n: Int) -> Int',
-        '  ensures 42',
-        '  because "Non-bool ensures must fail."',
-        'pub extern fn cyc_a(n: Int) -> Int',
-        '  ensures cyc_b(n) > 0',
-        '  because "Cycle A."',
-        'pub extern fn cyc_b(n: Int) -> Int',
-        '  ensures cyc_a(n) > 0',
-        '  because "Cycle B."',
-        'pub extern fn port_bad(n: Int) -> Int',
-        '  requires ClockPort > 0',
-        '  because "Port forbidden."',
-        'pub rule helper(n: Int) -> Int',
-        '  because "Calls extern indirectly."',
-        '  = bad_ensures(n)',
-        'pub const INDIRECT_BAD: Int = helper(1)',
-      ].join('\n'));
+      writeFileSync(
+        join(specsDir, 'bad.canon'),
+        [
+          'canon 1.0',
+          'area bad owns glue "glue" implements port(ClockPort)',
+          'pub extern fn bad_ensures(n: Int) -> Int',
+          '  ensures 42',
+          '  because "Non-bool ensures must fail."',
+          'pub extern fn cyc_a(n: Int) -> Int',
+          '  ensures cyc_b(n) > 0',
+          '  because "Cycle A."',
+          'pub extern fn cyc_b(n: Int) -> Int',
+          '  ensures cyc_a(n) > 0',
+          '  because "Cycle B."',
+          'pub extern fn port_bad(n: Int) -> Int',
+          '  requires ClockPort > 0',
+          '  because "Port forbidden."',
+          'pub rule helper(n: Int) -> Int',
+          '  because "Calls extern indirectly."',
+          '  = bad_ensures(n)',
+          'pub const INDIRECT_BAD: Int = helper(1)',
+        ].join('\n'),
+      );
       const badCheck = runCli(['check', '--json']);
       const badDiags = JSON.parse(badCheck.stdout || '[]') as { code: string; message: string }[];
       expect(badDiags.some(d => d.code === 'E824' && d.message.includes('Bool'))).toBe(true);
@@ -366,32 +380,35 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
 
       // 2. Clean app spec: callable resolves, given fn offline stubs (taken E820 / untaken skip / bad E506 / contra E824), W831, E821
       rmSync(join(specsDir, 'bad.canon'));
-      writeFileSync(join(specsDir, 'calc.canon'), [
-        'canon 1.0',
-        'area calc',
-        'pub extern fn double_pos(n: Int) -> Int',
-        '  requires n > 0',
-        '  ensures r => r > n',
-        '  because "Host doubles positive ints."',
-        'pub extern fn unused_pub(n: Int) -> Int',
-        '  because "Never referenced anywhere."',
-        'pub extern fn echo_list(xs: List<Bytes>) -> List<Bytes>',
-        '  because "Defensive nested Bytes copy."',
-        'pub rule guarded_double(flag: Bool, n: Int) -> Int',
-        '  because "Calls extern only when flag is true."',
-        '  = if flag then double_pos(n) else 0',
-        'example "untaken branch skips stub"',
-        '  because "No stub needed when extern is not called."',
-        '{',
-        '  expect guarded_double(false, 3) == 0',
-        '}',
-        'example "valid stub passes"',
-        '  because "Stub satisfies requires and ensures."',
-        '{',
-        '  given fn double_pos(3) = 6',
-        '  expect guarded_double(true, 3) == 6',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(specsDir, 'calc.canon'),
+        [
+          'canon 1.0',
+          'area calc',
+          'pub extern fn double_pos(n: Int) -> Int',
+          '  requires n > 0',
+          '  ensures r => r > n',
+          '  because "Host doubles positive ints."',
+          'pub extern fn unused_pub(n: Int) -> Int',
+          '  because "Never referenced anywhere."',
+          'pub extern fn echo_list(xs: List<Bytes>) -> List<Bytes>',
+          '  because "Defensive nested Bytes copy."',
+          'pub rule guarded_double(flag: Bool, n: Int) -> Int',
+          '  because "Calls extern only when flag is true."',
+          '  = if flag then double_pos(n) else 0',
+          'example "untaken branch skips stub"',
+          '  because "No stub needed when extern is not called."',
+          '{',
+          '  expect guarded_double(false, 3) == 0',
+          '}',
+          'example "valid stub passes"',
+          '  because "Stub satisfies requires and ensures."',
+          '{',
+          '  given fn double_pos(3) = 6',
+          '  expect guarded_double(true, 3) == 6',
+          '}',
+        ].join('\n'),
+      );
       const cleanCheck = runCli(['check', '--json']);
       const cleanDiags = JSON.parse(cleanCheck.stdout || '[]') as { code: string; severity: string; message: string }[];
       expect(cleanDiags.filter(d => d.code === 'E201')).toEqual([]);
@@ -405,32 +422,35 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
       expect(testDiags.some(d => d.code === 'E821')).toBe(true);
 
       // Offline stub failures: E820 missing on taken branch, E824 contradictory, E506 contract violation
-      writeFileSync(join(specsDir, 'stubfail.canon'), [
-        'canon 1.0',
-        'area stubfail',
-        'pub extern fn inc_pos(n: Int) -> Int',
-        '  requires n > 0',
-        '  ensures r => r > n',
-        '  because "Strict positive increment."',
-        'example "missing stub"',
-        '  because "Should emit E820."',
-        '{',
-        '  expect inc_pos(2) == 3',
-        '}',
-        'example "contradictory stub"',
-        '  because "Should emit E824."',
-        '{',
-        '  given fn inc_pos(2) = 3',
-        '  given fn inc_pos(2) = 4',
-        '  expect inc_pos(2) == 3',
-        '}',
-        'example "bad stub"',
-        '  because "Should emit E506."',
-        '{',
-        '  given fn inc_pos(2) = 1',
-        '  expect inc_pos(2) == 1',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(specsDir, 'stubfail.canon'),
+        [
+          'canon 1.0',
+          'area stubfail',
+          'pub extern fn inc_pos(n: Int) -> Int',
+          '  requires n > 0',
+          '  ensures r => r > n',
+          '  because "Strict positive increment."',
+          'example "missing stub"',
+          '  because "Should emit E820."',
+          '{',
+          '  expect inc_pos(2) == 3',
+          '}',
+          'example "contradictory stub"',
+          '  because "Should emit E824."',
+          '{',
+          '  given fn inc_pos(2) = 3',
+          '  given fn inc_pos(2) = 4',
+          '  expect inc_pos(2) == 3',
+          '}',
+          'example "bad stub"',
+          '  because "Should emit E506."',
+          '{',
+          '  given fn inc_pos(2) = 1',
+          '  expect inc_pos(2) == 1',
+          '}',
+        ].join('\n'),
+      );
       const stubCheck = runCli(['check', '--json']);
       const stubDiags = JSON.parse(stubCheck.stdout || '[]') as { code: string }[];
       expect(stubDiags.some(d => d.code === 'E820')).toBe(true);
@@ -439,22 +459,25 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
       rmSync(join(specsDir, 'stubfail.canon'));
 
       // 3. Real CLI codegen + execution across TS, Python, and Rust (guards + nested Bytes copy!)
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[codegen.ts]',
-        'features = ["app"]',
-        'out_dir = "gen/ts"',
-        '[codegen.python]',
-        'features = ["app"]',
-        'out_dir = "gen/py"',
-        '[codegen.rust]',
-        'features = ["app"]',
-        'out_dir = "gen/rs"',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[codegen.ts]',
+          'features = ["app"]',
+          'out_dir = "gen/ts"',
+          '[codegen.python]',
+          'features = ["app"]',
+          'out_dir = "gen/py"',
+          '[codegen.rust]',
+          'features = ["app"]',
+          'out_dir = "gen/rs"',
+        ].join('\n'),
+      );
       const cgRes = runCli(['codegen']);
       expect(cgRes.status).toBe(0);
 
@@ -548,44 +571,52 @@ fn main() {
   test('round-2 codex fixes: arithmetic ensures r == n + 1, injected externs rules, union Bytes copy, generic stubs, E821 cross-area, W831 glue scan, provenance stability, recorded_response validation', () => {
     const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-b-r2-'));
-    const runCli = (args: string[], cwd = dir) =>
-      spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
+    const runCli = (args: string[], cwd = dir) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
 
     try {
       // 1. #6 ensures r => r == n + 1 + #5 injected externs rule in TS, Python, Rust
       execFileSync('mkdir', ['-p', join(dir, 'specs'), join(dir, 'glue')]);
-      writeFileSync(join(dir, 'glue', 'host.ts'), 'export const use = (ext: { usedByGlue: (n: bigint) => bigint }) => ext.usedByGlue(1n);\n');
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[codegen.ts]',
-        'features = ["app"]',
-        'out_dir = "gen/ts"',
-        '[codegen.python]',
-        'features = ["app"]',
-        'out_dir = "gen/py"',
-        '[codegen.rust]',
-        'features = ["app"]',
-        'out_dir = "gen/rs"',
-      ].join('\n'));
-      writeFileSync(join(dir, 'specs', 'math.canon'), [
-        'canon 1.0',
-        'area math owns glue "glue" implements externs',
-        'pub extern fn inc_exact(n: Int) -> Int',
-        '  requires n >= 0',
-        '  ensures r => r == n + 1',
-        '  because "Exact arithmetic postcondition."',
-        'pub extern fn used_by_glue(n: Int) -> Int',
-        '  because "Consumed inside owns glue."',
-        'pub extern fn unreachable_unused(n: Int) -> Int',
-        '  because "Never called by any rule or example."',
-        'pub rule step_if(flag: Bool, n: Int) -> Int',
-        '  because "Rule calls extern conditionally."',
-        '  = if flag then inc_exact(n) else 0',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'glue', 'host.ts'),
+        'export const use = (ext: { usedByGlue: (n: bigint) => bigint }) => ext.usedByGlue(1n);\n',
+      );
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[codegen.ts]',
+          'features = ["app"]',
+          'out_dir = "gen/ts"',
+          '[codegen.python]',
+          'features = ["app"]',
+          'out_dir = "gen/py"',
+          '[codegen.rust]',
+          'features = ["app"]',
+          'out_dir = "gen/rs"',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'specs', 'math.canon'),
+        [
+          'canon 1.0',
+          'area math owns glue "glue" implements externs',
+          'pub extern fn inc_exact(n: Int) -> Int',
+          '  requires n >= 0',
+          '  ensures r => r == n + 1',
+          '  because "Exact arithmetic postcondition."',
+          'pub extern fn used_by_glue(n: Int) -> Int',
+          '  because "Consumed inside owns glue."',
+          'pub extern fn unreachable_unused(n: Int) -> Int',
+          '  because "Never called by any rule or example."',
+          'pub rule step_if(flag: Bool, n: Int) -> Int',
+          '  because "Rule calls extern conditionally."',
+          '  = if flag then inc_exact(n) else 0',
+        ].join('\n'),
+      );
 
       const chk = JSON.parse(runCli(['check', '--json']).stdout || '[]') as { code: string; message: string }[];
       // #4 W831 ignores used_by_glue (in glue/host.ts) and still warns on unreachable_unused
@@ -674,16 +705,18 @@ fn main() {
       expect(spawnSync(rsBin, [], { encoding: 'utf8' }).status).toBe(0);
 
       // 2. #7 union variant carrying Bytes detected & defensively copied
-      const uRes = parseAndCheck([{
-        path: 'u.canon',
-        content: [
-          'canon 1.0',
-          'area u',
-          'type Packet = Raw(Bytes) | Empty',
-          'pub extern fn send(p: Packet) -> Packet',
-          '  because "Union Bytes copy."',
-        ].join('\n'),
-      }]);
+      const uRes = parseAndCheck([
+        {
+          path: 'u.canon',
+          content: [
+            'canon 1.0',
+            'area u',
+            'type Packet = Raw(Bytes) | Empty',
+            'pub extern fn send(p: Packet) -> Packet',
+            '  because "Union Bytes copy."',
+          ].join('\n'),
+        },
+      ]);
       const uArea = uRes.program.areas.get('u')!;
       const uPlans = [...buildAreaExternPlans(uArea, uRes.program, []).values()];
       expect(uPlans[0]!.params[0]!.needsBytesCopy).toBe(true);
@@ -691,8 +724,18 @@ fn main() {
 
       // 3. #8 provenance rename-stability (zero basename(workspaceRoot))
       const { computeExternProvenance } = require('../src/core/glue/extern-plan.ts') as typeof import('../src/core/glue/extern-plan.ts');
-      const pA = computeExternProvenance({ program: uRes.program, activeAreas: new Set(['u']), targetId: 'typescript', specVersion: '1.0' });
-      const pB = computeExternProvenance({ program: uRes.program, activeAreas: new Set(['u']), targetId: 'typescript', specVersion: '1.0' });
+      const pA = computeExternProvenance({
+        program: uRes.program,
+        activeAreas: new Set(['u']),
+        targetId: 'typescript',
+        specVersion: '1.0',
+      });
+      const pB = computeExternProvenance({
+        program: uRes.program,
+        activeAreas: new Set(['u']),
+        targetId: 'typescript',
+        specVersion: '1.0',
+      });
       expect(pA.semanticProfile).toBe(pB.semanticProfile);
       expect(pA.providerIdentity).toBe(pB.providerIdentity);
       expect(pA.semanticProfile.startsWith('fnv1a64:')).toBe(true);
@@ -735,91 +778,102 @@ fn main() {
   test('round-3 codex fixes: comprehension dep, generic List<T> stub, law/example E821, dep pkg W831, inc(n)+1, TS structural Bytes eq, Rust unit+tuple+named enum Bytes compile+run, provenance AST hash, Gate #8 view taint', () => {
     const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-b-r3-'));
-    const runCli = (args: string[], cwd = dir) =>
-      spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
+    const runCli = (args: string[], cwd = dir) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
 
     try {
       // 1. #1 comprehension collects extern dep + #3 law/example E821
-      const compRes = parseAndCheck([{
-        path: 'comp.canon',
-        content: [
-          'canon 1.0',
-          'area comp',
-          'pub extern fn inc_c(x: Int) -> Int',
-          '  because "Ext."',
-          'pub rule map_inc(xs: List<Int>) -> List<Int>',
-          '  because "Comprehension calls extern."',
-          '  = [inc_c(x) for x in xs]',
-        ].join('\n'),
-      }]);
-      const { getAreaRequiredExterns } = require('../src/core/checker/extern-check.ts') as typeof import('../src/core/checker/extern-check.ts');
+      const compRes = parseAndCheck([
+        {
+          path: 'comp.canon',
+          content: [
+            'canon 1.0',
+            'area comp',
+            'pub extern fn inc_c(x: Int) -> Int',
+            '  because "Ext."',
+            'pub rule map_inc(xs: List<Int>) -> List<Int>',
+            '  because "Comprehension calls extern."',
+            '  = [inc_c(x) for x in xs]',
+          ].join('\n'),
+        },
+      ]);
+      const { getAreaRequiredExterns } =
+        require('../src/core/checker/extern-check.ts') as typeof import('../src/core/checker/extern-check.ts');
       expect(getAreaRequiredExterns(compRes.program.areas.get('comp')!).get('map_inc')).toEqual(['comp::inc_c']);
 
       // 2. #2 generic List<T> stub evaluation
-      const glRes = parseAndCheck([{
-        path: 'gl.canon',
-        content: [
-          'canon 1.0',
-          'area gl',
-          'pub extern fn first_or<T>(xs: List<T>, fallback: T) -> T',
-          '  because "Generic List<T> extern."',
-          'example "list generic stub"',
-          '  because "Recursive unification infers T = Int."',
-          '{',
-          '  given fn first_or<Int>([1, 2], 0) = 1',
-          '  expect first_or([1, 2], 0) == 1',
-          '}',
-        ].join('\n'),
-      }]);
+      const glRes = parseAndCheck([
+        {
+          path: 'gl.canon',
+          content: [
+            'canon 1.0',
+            'area gl',
+            'pub extern fn first_or<T>(xs: List<T>, fallback: T) -> T',
+            '  because "Generic List<T> extern."',
+            'example "list generic stub"',
+            '  because "Recursive unification infers T = Int."',
+            '{',
+            '  given fn first_or<Int>([1, 2], 0) = 1',
+            '  expect first_or([1, 2], 0) == 1',
+            '}',
+          ].join('\n'),
+        },
+      ]);
       expect(glRes.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
       // 3. #3 E821 catches extern reachable only from a law/example
       const depDir = join(dir, 'pkgdep');
       execFileSync('mkdir', ['-p', join(dir, 'specs'), join(depDir, 'specs'), join(depDir, 'src')]);
       writeFileSync(join(depDir, 'canon.toml'), '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n');
-      writeFileSync(join(depDir, 'specs', 'shared.canon'), [
-        'canon 1.0',
-        'area shared',
-        'pub extern fn pkg_used(n: Int) -> Int',
-        '  because "Consumed by package host file."',
-      ].join('\n'));
-      writeFileSync(join(depDir, 'src', 'consumer.ts'), 'export const ref = (ext: { pkgUsed: (n: bigint) => bigint }) => ext.pkgUsed(1n);\n');
-      writeFileSync(join(dir, 'canon.toml'), [
-        '[project]',
-        'spec_version = "1.0"',
-        'specs_dir = "specs"',
-        'gen_dir = "gen"',
-        'targets = ["typescript", "python", "rust"]',
-        '[dependencies]',
-        'pkgdep = { path = "pkgdep" }',
-        '[codegen.ts]',
-        'features = ["app"]',
-        'out_dir = "gen/ts"',
-        '[codegen.python]',
-        'features = ["app"]',
-        'out_dir = "gen/py"',
-        '[codegen.rust]',
-        'features = ["app"]',
-        'out_dir = "gen/rs"',
-      ].join('\n'));
-      writeFileSync(join(dir, 'specs', 'r3.canon'), [
-        'canon 1.0',
-        'area r3',
-        'pub extern fn ex_only(n: Int) -> Int',
-        '  because "Only reached from example."',
-        'pub extern fn echo_eq(payload: Bytes) -> Bytes',
-        '  ensures r => r == payload',
-        '  because "Structural Bytes equality in TS."',
-        'pub rule inc_plus(n: Int) -> Int',
-        '  because "Arithmetic over extern call."',
-        '  = ex_only(n) + 1',
-        'example "hits ex_only"',
-        '  because "Reachable root for E821."',
-        '{',
-        '  given fn ex_only(2) = 3',
-        '  expect ex_only(2) == 3',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(depDir, 'specs', 'shared.canon'),
+        ['canon 1.0', 'area shared', 'pub extern fn pkg_used(n: Int) -> Int', '  because "Consumed by package host file."'].join('\n'),
+      );
+      writeFileSync(
+        join(depDir, 'src', 'consumer.ts'),
+        'export const ref = (ext: { pkgUsed: (n: bigint) => bigint }) => ext.pkgUsed(1n);\n',
+      );
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        [
+          '[project]',
+          'spec_version = "1.0"',
+          'specs_dir = "specs"',
+          'gen_dir = "gen"',
+          'targets = ["typescript", "python", "rust"]',
+          '[dependencies]',
+          'pkgdep = { path = "pkgdep" }',
+          '[codegen.ts]',
+          'features = ["app"]',
+          'out_dir = "gen/ts"',
+          '[codegen.python]',
+          'features = ["app"]',
+          'out_dir = "gen/py"',
+          '[codegen.rust]',
+          'features = ["app"]',
+          'out_dir = "gen/rs"',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'specs', 'r3.canon'),
+        [
+          'canon 1.0',
+          'area r3',
+          'pub extern fn ex_only(n: Int) -> Int',
+          '  because "Only reached from example."',
+          'pub extern fn echo_eq(payload: Bytes) -> Bytes',
+          '  ensures r => r == payload',
+          '  because "Structural Bytes equality in TS."',
+          'pub rule inc_plus(n: Int) -> Int',
+          '  because "Arithmetic over extern call."',
+          '  = ex_only(n) + 1',
+          'example "hits ex_only"',
+          '  because "Reachable root for E821."',
+          '{',
+          '  given fn ex_only(2) = 3',
+          '  expect ex_only(2) == 3',
+          '}',
+        ].join('\n'),
+      );
       const chk3 = JSON.parse(runCli(['check', '--json']).stdout || '[]') as { code: string; message: string }[];
       expect(chk3.some(d => d.code === 'W831' && d.message.includes('pkg_used'))).toBe(false);
       const tst3 = JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '[]') as { code: string; message: string }[];
@@ -845,16 +899,18 @@ if (out.byteLength !== 3 || out[1] !== 2) throw new Error('bytes eq failed');`,
       expect(tsRun.status).toBe(0);
 
       // 5. #7 Rust enum with unit + tuple + named-field variants containing Bytes compiles & runs
-      const enumRes = parseAndCheck([{
-        path: 'pkt.canon',
-        content: [
-          'canon 1.0',
-          'area pkt',
-          'type Packet = Empty | Raw(Bytes) | Named { data: Bytes, tag: String }',
-          'pub extern fn pass_pkt(p: Packet) -> Packet',
-          '  because "Enum Bytes copy."',
-        ].join('\n'),
-      }]);
+      const enumRes = parseAndCheck([
+        {
+          path: 'pkt.canon',
+          content: [
+            'canon 1.0',
+            'area pkt',
+            'type Packet = Empty | Raw(Bytes) | Named { data: Bytes, tag: String }',
+            'pub extern fn pass_pkt(p: Packet) -> Packet',
+            '  because "Enum Bytes copy."',
+          ].join('\n'),
+        },
+      ]);
       const pktArea = enumRes.program.areas.get('pkt')!;
       const pktPlans = [...buildAreaExternPlans(pktArea, enumRes.program, []).values()];
       const pktRs = emitRustExternsModule('pkt', pktPlans);
@@ -872,46 +928,52 @@ if (out.byteLength !== 3 || out[1] !== 2) throw new Error('bytes eq failed');`,
       // 6. #8 computeExternProvenance changes when n + 1 changes to n + 2
       const { computeExternProvenance } = require('../src/core/glue/extern-plan.ts') as typeof import('../src/core/glue/extern-plan.ts');
       const mkProv = (expr: string) => {
-        const pr = parseAndCheck([{
-          path: 'p.canon',
-          content: `canon 1.0\narea p\npub extern fn f(n: Int) -> Int\n  ensures r => r == ${expr}\n  because "Hash test."\n`,
-        }]);
+        const pr = parseAndCheck([
+          {
+            path: 'p.canon',
+            content: `canon 1.0\narea p\npub extern fn f(n: Int) -> Int\n  ensures r => r == ${expr}\n  because "Hash test."\n`,
+          },
+        ]);
         return computeExternProvenance({ program: pr.program, activeAreas: new Set(['p']), targetId: 'typescript', specVersion: '1.0' });
       };
       expect(mkProv('n + 1').semanticProfile).not.toBe(mkProv('n + 2').semanticProfile);
 
       // 7. #10 Gate #8 view taint non-interference across extern fn
-      const taintBad = parseAndCheck([{
-        path: 'vt.canon',
-        content: [
-          'canon 1.0',
-          'area vt',
-          'record User { name: String, secret_ssn: String }',
-          'pub extern fn fmt_str(s: String) -> String',
-          '  because "Pure formatter."',
-          'view PublicUser of User {',
-          '  keep name',
-          '  drop secret_ssn',
-          '  compute leaked: String = fmt_str(self.secret_ssn)',
-          '}',
-        ].join('\n'),
-      }]);
+      const taintBad = parseAndCheck([
+        {
+          path: 'vt.canon',
+          content: [
+            'canon 1.0',
+            'area vt',
+            'record User { name: String, secret_ssn: String }',
+            'pub extern fn fmt_str(s: String) -> String',
+            '  because "Pure formatter."',
+            'view PublicUser of User {',
+            '  keep name',
+            '  drop secret_ssn',
+            '  compute leaked: String = fmt_str(self.secret_ssn)',
+            '}',
+          ].join('\n'),
+        },
+      ]);
       expect(taintBad.diagnostics.some(d => d.code === 'E343')).toBe(true);
-      const taintOk = parseAndCheck([{
-        path: 'vt2.canon',
-        content: [
-          'canon 1.0',
-          'area vt2',
-          'record User { name: String, secret_ssn: String }',
-          'pub extern fn fmt_str(s: String) -> String',
-          '  because "Pure formatter."',
-          'view PublicUser of User {',
-          '  keep name',
-          '  drop secret_ssn',
-          '  compute safe: String = fmt_str(self.name)',
-          '}',
-        ].join('\n'),
-      }]);
+      const taintOk = parseAndCheck([
+        {
+          path: 'vt2.canon',
+          content: [
+            'canon 1.0',
+            'area vt2',
+            'record User { name: String, secret_ssn: String }',
+            'pub extern fn fmt_str(s: String) -> String',
+            '  because "Pure formatter."',
+            'view PublicUser of User {',
+            '  keep name',
+            '  drop secret_ssn',
+            '  compute safe: String = fmt_str(self.name)',
+            '}',
+          ].join('\n'),
+        },
+      ]);
       expect(taintOk.diagnostics.filter(d => d.code === 'E343')).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -921,57 +983,57 @@ if (out.byteLength !== 3 || out[1] !== 2) throw new Error('bytes eq failed');`,
   test('round-4 hardening (#21): empty generic List<T> stub, string-named example E821, symlink loop/escape safety, Map/Set _canonEq, type change provenance, mixed witness dir, stub div-by-zero', () => {
     const bin = join(import.meta.dir, '..', 'src', 'cli', 'bin.ts');
     const dir = mkdtempSync(join(tmpdir(), 'canon-glue-b-r4-'));
-    const runCli = (args: string[], cwd = dir) =>
-      spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
+    const runCli = (args: string[], cwd = dir) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
 
     try {
       // #1 empty generic List<T> stub matches unique specialization instead of E820
-      const emptyGen = parseAndCheck([{
-        path: 'eg.canon',
-        content: [
-          'canon 1.0',
-          'area eg',
-          'pub extern fn count_ext<T>(xs: List<T>) -> Int',
-          '  because "Empty list generic stub."',
-          'example "empty generic"',
-          '  because "Should match single Int specialization."',
-          '{',
-          '  given fn count_ext<Int>([]) = 0',
-          '  let xs: List<Int> = []',
-          '  expect count_ext(xs) == 0',
-          '}',
-        ].join('\n'),
-      }]);
+      const emptyGen = parseAndCheck([
+        {
+          path: 'eg.canon',
+          content: [
+            'canon 1.0',
+            'area eg',
+            'pub extern fn count_ext<T>(xs: List<T>) -> Int',
+            '  because "Empty list generic stub."',
+            'example "empty generic"',
+            '  because "Should match single Int specialization."',
+            '{',
+            '  given fn count_ext<Int>([]) = 0',
+            '  let xs: List<Int> = []',
+            '  expect count_ext(xs) == 0',
+            '}',
+          ].join('\n'),
+        },
+      ]);
       expect(emptyGen.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
       // #8 given fn inc(1) = 1 div 0 returns diagnostic instead of crashing checkProgram()
-      const divZero = parseAndCheck([{
-        path: 'dz.canon',
-        content: [
-          'canon 1.0',
-          'area dz',
-          'pub extern fn inc_dz(n: Int) -> Int',
-          '  because "Stub eval abort test."',
-          'example "div zero stub"',
-          '  because "Must emit E824 instead of crashing."',
-          '{',
-          '  given fn inc_dz(1) = 1 div 0',
-          '  expect inc_dz(1) == 1',
-          '}',
-        ].join('\n'),
-      }]);
+      const divZero = parseAndCheck([
+        {
+          path: 'dz.canon',
+          content: [
+            'canon 1.0',
+            'area dz',
+            'pub extern fn inc_dz(n: Int) -> Int',
+            '  because "Stub eval abort test."',
+            'example "div zero stub"',
+            '  because "Must emit E824 instead of crashing."',
+            '{',
+            '  given fn inc_dz(1) = 1 div 0',
+            '  expect inc_dz(1) == 1',
+            '}',
+          ].join('\n'),
+        },
+      ]);
       expect(divZero.diagnostics.some(d => d.code === 'E824' || d.code === 'E506')).toBe(true);
 
       // #5 TS _canonEq distinguishes Map and Set entries
-      const eqRes = parseAndCheck([{
-        path: 'eq.canon',
-        content: [
-          'canon 1.0',
-          'area eq',
-          'pub extern fn id_int(n: Int) -> Int',
-          '  because "Emit _canonEq helper."',
-        ].join('\n'),
-      }]);
+      const eqRes = parseAndCheck([
+        {
+          path: 'eq.canon',
+          content: ['canon 1.0', 'area eq', 'pub extern fn id_int(n: Int) -> Int', '  because "Emit _canonEq helper."'].join('\n'),
+        },
+      ]);
       const eqTs = emitTsExternsModule('eq', [...buildAreaExternPlans(eqRes.program.areas.get('eq')!, eqRes.program, []).values()]);
       const eqModPath = join(dir, 'eq.externs.ts');
       writeFileSync(eqModPath, `${eqTs}\nexport { _canonEq };\n`);
@@ -993,10 +1055,12 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       // #6 provenance shifts when referenced record field type changes
       const { computeExternProvenance } = require('../src/core/glue/extern-plan.ts') as typeof import('../src/core/glue/extern-plan.ts');
       const mkRecProv = (fieldType: string) => {
-        const pr = parseAndCheck([{
-          path: 'rp.canon',
-          content: `canon 1.0\narea rp\nrecord Msg { val: ${fieldType} }\npub extern fn send_msg(m: Msg) -> Int\n  because "Type hash."\n`,
-        }]);
+        const pr = parseAndCheck([
+          {
+            path: 'rp.canon',
+            content: `canon 1.0\narea rp\nrecord Msg { val: ${fieldType} }\npub extern fn send_msg(m: Msg) -> Int\n  because "Type hash."\n`,
+          },
+        ]);
         return computeExternProvenance({ program: pr.program, activeAreas: new Set(['rp']), targetId: 'typescript', specVersion: '1.0' });
       };
       expect(mkRecProv('Int').semanticProfile).not.toBe(mkRecProv('String').semanticProfile);
@@ -1006,19 +1070,25 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       writeFileSync(join(dir, 'outside', 'leak.ts'), 'export const x = "str_ex_ext";\n');
       execFileSync('ln', ['-s', join(dir, 'glue'), join(dir, 'glue', 'loop')]);
       execFileSync('ln', ['-s', join(dir, 'outside', 'leak.ts'), join(dir, 'glue', 'escape.ts')]);
-      writeFileSync(join(dir, 'canon.toml'), '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n');
-      writeFileSync(join(dir, 'specs', 's21.canon'), [
-        'canon 1.0',
-        'area s21 owns glue "glue" implements externs',
-        'pub extern fn str_ex_ext(n: Int) -> Int',
-        '  because "Only used in string-named example."',
-        'example "quoted name example"',
-        '  because "Must be tracked in E821."',
-        '{',
-        '  given fn str_ex_ext(1) = 2',
-        '  expect str_ex_ext(1) == 2',
-        '}',
-      ].join('\n'));
+      writeFileSync(
+        join(dir, 'canon.toml'),
+        '[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n',
+      );
+      writeFileSync(
+        join(dir, 'specs', 's21.canon'),
+        [
+          'canon 1.0',
+          'area s21 owns glue "glue" implements externs',
+          'pub extern fn str_ex_ext(n: Int) -> Int',
+          '  because "Only used in string-named example."',
+          'example "quoted name example"',
+          '  because "Must be tracked in E821."',
+          '{',
+          '  given fn str_ex_ext(1) = 2',
+          '  expect str_ex_ext(1) == 2',
+          '}',
+        ].join('\n'),
+      );
       const chk21 = JSON.parse(runCli(['check', '--json']).stdout || '[]') as { code: string; message: string }[];
       expect(chk21.some(d => d.code === 'W831' && d.message.includes('str_ex_ext'))).toBe(false); // spec consumer in example
       const tst21 = JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '[]') as { code: string; message: string }[];
@@ -1027,17 +1097,20 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       // #7 mixed witness dir rejects recorded_response when any witness lacks externProvenance
       const witDir = join(dir, 'wits');
       execFileSync('mkdir', ['-p', witDir]);
-      writeFileSync(join(witDir, 'w1.json'), JSON.stringify({
-        version: 1,
-        area: 's21',
-        externProvenance: {
-          contractRevision: '1.0',
-          semanticProfile: 'fnv1a64:0000000000000000',
-          target: 'typescript',
-          providerIdentity: 'p',
-        },
-        fixture: { 's21::str_ex_ext': { ok: true, value: 2 } },
-      }));
+      writeFileSync(
+        join(witDir, 'w1.json'),
+        JSON.stringify({
+          version: 1,
+          area: 's21',
+          externProvenance: {
+            contractRevision: '1.0',
+            semanticProfile: 'fnv1a64:0000000000000000',
+            target: 'typescript',
+            providerIdentity: 'p',
+          },
+          fixture: { 's21::str_ex_ext': { ok: true, value: 2 } },
+        }),
+      );
       writeFileSync(join(witDir, 'w2.json'), JSON.stringify({ version: 1, area: 's21' }));
       const rep21 = runCli(['test', '--draft', '--replay-witnesses', witDir, '--replay-mode', 'recorded_response', '--json']);
       expect(rep21.status).not.toBe(0);
@@ -1135,14 +1208,16 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       // #4 Color enum
       expect(g.pickColor(1n)).toBe('red');
       // #5 wrap_box rule
-      expect(tsMod.wrapBox(2n, {
-        listBounded: () => [1n],
-        evenOnly: () => 2n,
-        decCheck: () => '12.00',
-        setEcho: (s: readonly bigint[]) => s,
-        pickColor: () => 'red',
-        withHelper: (n: bigint) => n + 1n,
-      })).toEqual({ v: 3n });
+      expect(
+        tsMod.wrapBox(2n, {
+          listBounded: () => [1n],
+          evenOnly: () => 2n,
+          decCheck: () => '12.00',
+          setEcho: (s: readonly bigint[]) => s,
+          pickColor: () => 'red',
+          withHelper: (n: bigint) => n + 1n,
+        }),
+      ).toEqual({ v: 3n });
       // #7 pure helper in ensures rejects violating result
       expect(() => g.withHelper(-10n)).toThrow(/E506/);
 
@@ -1217,7 +1292,9 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
 
       // #6 EnumDecl change shifts computeExternProvenance
       const mkEnumProv = (enumLine: string) => {
-        const pr = parseAndCheck([{ path: 'ep.canon', content: `canon 1.0\narea ep\n${enumLine}\npub extern fn f(c: Mode) -> Int\n  because "Enum provenance."` }]);
+        const pr = parseAndCheck([
+          { path: 'ep.canon', content: `canon 1.0\narea ep\n${enumLine}\npub extern fn f(c: Mode) -> Int\n  because "Enum provenance."` },
+        ]);
         return computeExternProvenance({ program: pr.program, activeAreas: new Set(['ep']), targetId: 'typescript', specVersion: '1.0' });
       };
       expect(mkEnumProv('pub enum Mode = fast | slow').semanticProfile).not.toBe(
@@ -1241,7 +1318,10 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       expect(diags.some(d => d.code === 'E506')).toBe(true);
 
       // #9 W831 AST identifier precision: comments/strings ignored, real call/import matched
-      const commentAndStr = collectTsReferencedIdentifiers('a.ts', '// unused_pub\nexport const msg = "unusedPub";\nexport const unused_pub = 1;\n');
+      const commentAndStr = collectTsReferencedIdentifiers(
+        'a.ts',
+        '// unused_pub\nexport const msg = "unusedPub";\nexport const unused_pub = 1;\n',
+      );
       expect(commentAndStr.has('unused_pub')).toBe(false);
       expect(commentAndStr.has('unusedPub')).toBe(false);
       const realCall = collectTsReferencedIdentifiers('b.ts', 'export const go = (ext: { unusedPub: () => void }) => ext.unusedPub();\n');

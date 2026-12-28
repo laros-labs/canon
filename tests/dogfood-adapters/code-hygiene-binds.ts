@@ -32,23 +32,17 @@ function runTsCodeHygiene(
   const checked = checkProgram(inputs);
   if (checked.program === null || checked.diagnostics.some(d => d.severity === 'error')) {
     throw new Error(
-      `Check failed: ${checked.diagnostics.filter(d => d.severity === 'error').map(d => `${d.code}: ${d.message}`).join('; ')}`,
+      `Check failed: ${checked.diagnostics
+        .filter(d => d.severity === 'error')
+        .map(d => `${d.code}: ${d.message}`)
+        .join('; ')}`,
     );
   }
   const config: CanonConfig = {
     ...DEFAULT_CANON_CONFIG,
-    hygiene: {
-      ...DEFAULT_HYGIENE_CONFIG,
-      code_strictness: 'warn',
-      ...hygieneOverrides,
-    },
+    hygiene: { ...DEFAULT_HYGIENE_CONFIG, code_strictness: 'warn', ...hygieneOverrides },
   };
-  const ctx: TargetAnalysisContext = {
-    program: checked.program,
-    config,
-    workspaceRoot: '/virtual/code-hygiene-probe',
-    files,
-  };
+  const ctx: TargetAnalysisContext = { program: checked.program, config, workspaceRoot: '/virtual/code-hygiene-probe', files };
   return analyzeTsHygiene(ctx);
 }
 
@@ -78,15 +72,17 @@ pub rule can_export(ctx: OrderCtx, limit: Int) -> Bool
   } else {
     body = `return a + b > c && d < e;`;
   }
-  const sig = shares || exact || isExempt
-    ? 'export function canExport(ctx: OrderCtx, limit: number): boolean'
-    : 'export function unrelatedMath(a: number, b: number, c: number, d: number, e: number): boolean';
+  const sig =
+    shares || exact || isExempt
+      ? 'export function canExport(ctx: OrderCtx, limit: number): boolean'
+      : 'export function unrelatedMath(a: number, b: number, c: number, d: number, e: number): boolean';
   const targetPath = isExempt ? 'src/gen/orders.gen.ts' : 'src/orders.ts';
-  const diags = runTsCodeHygiene(
-    { 'specs/orders.canon': spec },
-    [{ path: targetPath, content: `${sig} {\n  ${body}\n}\n` }],
-    { policy_shadow: 'warn', adapter_honesty: 'off', code_islands: 'off', test_hygiene: 'off' },
-  );
+  const diags = runTsCodeHygiene({ 'specs/orders.canon': spec }, [{ path: targetPath, content: `${sig} {\n  ${body}\n}\n` }], {
+    policy_shadow: 'warn',
+    adapter_honesty: 'off',
+    code_islands: 'off',
+    test_hygiene: 'off',
+  });
   const w534 = diags.find(d => d.code === 'W534');
   if (w534 === undefined) return 'policy_shadow_ok';
   if (w534.message.includes('drifted shadow')) return 'policy_drifted_domain_shadow_w534';
@@ -139,11 +135,12 @@ pub rule charge_ok(x: Int) -> Bool because "Positive charge amount." = x > 0
     lines.push(`export function chargeOk(x: number): boolean { return x > 0; }`);
   }
   const filePath = inAdapter || inOwned ? 'src/billing.ts' : 'src/misc.ts';
-  const diags = runTsCodeHygiene(
-    { 'specs/billing.canon': spec },
-    [{ path: filePath, content: `${lines.join('\n')}\n` }],
-    { policy_shadow: 'off', adapter_honesty: 'warn', code_islands: 'off', test_hygiene: 'off' },
-  );
+  const diags = runTsCodeHygiene({ 'specs/billing.canon': spec }, [{ path: filePath, content: `${lines.join('\n')}\n` }], {
+    policy_shadow: 'off',
+    adapter_honesty: 'warn',
+    code_islands: 'off',
+    test_hygiene: 'off',
+  });
   const w535 = diags.filter(d => d.code === 'W535');
   if (w535.some(d => d.message.includes('oracle/rules'))) return 'adapter_oracle_echo_w535';
   if (w535.some(d => d.message.toLowerCase().includes('hollow') || d.message.toLowerCase().includes('swallow'))) {
@@ -163,7 +160,9 @@ export function liveClassifyBoundaryHonesty(
   inOwnedProdFile: boolean,
   hasDomainCastOrUncheckedParse: boolean,
 ): AdapterHonestyVerdict {
-  return honestyCache(`${inAdapterOrBindsFile}|${importsGeneratedOracleOrRules}|${hasHollowHookOrSwallowedErr}|${inOwnedProdFile}|${hasDomainCastOrUncheckedParse}`);
+  return honestyCache(
+    `${inAdapterOrBindsFile}|${importsGeneratedOracleOrRules}|${hasHollowHookOrSwallowedErr}|${inOwnedProdFile}|${hasDomainCastOrUncheckedParse}`,
+  );
 }
 
 const islandCache = createMemoProbe((key: string): CodeIslandVerdict => {
@@ -189,11 +188,12 @@ pub rule ok_acct(x: Int) -> Bool because "Non-negative account id." = x >= 0
   if (hasCaller) {
     files.push({ path: 'src/app.ts', content: `import { targetFn } from './acct.ts';\nexport const out = targetFn(1);\n` });
   }
-  const diags = runTsCodeHygiene(
-    { 'specs/acct.canon': spec },
-    files,
-    { policy_shadow: 'off', adapter_honesty: 'off', code_islands: 'warn', test_hygiene: 'off' },
-  );
+  const diags = runTsCodeHygiene({ 'specs/acct.canon': spec }, files, {
+    policy_shadow: 'off',
+    adapter_honesty: 'off',
+    code_islands: 'warn',
+    test_hygiene: 'off',
+  });
   const w536 = diags.filter(d => d.code === 'W536');
   if (w536.some(d => d.message.includes('shadow/revision twin'))) return 'code_shadow_twin_w536';
   if (w536.some(d => d.message.includes('targetFn'))) return 'code_test_only_or_dead_export_w536';
@@ -223,7 +223,10 @@ law add_one_eq [pure] because "Increment equals input plus one." {
   for any x: Int: add_one(x) == x + 1
 }
 `;
-  const testLines: string[] = [`import { expect, test${mocks ? ', vi' : ''} } from 'bun:test';`, `import { addOne } from '../src/mathx.ts';`];
+  const testLines: string[] = [
+    `import { expect, test${mocks ? ', vi' : ''} } from 'bun:test';`,
+    `import { addOne } from '../src/mathx.ts';`,
+  ];
   if (mocks) testLines.push(`vi.mock('../src/mathx.ts', () => ({ addOne: (x: number) => x + 1 }));`);
   const bodyStmts: string[] = [];
   if (vacuous) {

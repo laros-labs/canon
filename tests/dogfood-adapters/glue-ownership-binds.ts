@@ -42,11 +42,7 @@ export function liveCheckOwnershipOverlap(
       'canon 1.0',
       'area alpha',
       existingIsGlue ? `  owns glue "${existingPath}" implements store` : `  owns code "${existingPath}"`,
-      sameArea
-        ? candidateIsGlue
-          ? `  owns glue "${candidatePath}" implements surface`
-          : `  owns code "${candidatePath}"`
-        : '',
+      sameArea ? (candidateIsGlue ? `  owns glue "${candidatePath}" implements surface` : `  owns code "${candidatePath}"`) : '',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -86,12 +82,7 @@ export function liveCheckGlueBudget(lines: number, maxLines: number, depth: numb
 }
 
 /** Runs production `evaluateGluePackageImport` against real `GlueOwnershipIndex`. */
-export function liveCheckGluePackageImport(
-  chain: readonly string[],
-  banned: readonly string[],
-  inGlue: boolean,
-  hasMatchingRole: boolean,
-) {
+export function liveCheckGluePackageImport(chain: readonly string[], banned: readonly string[], inGlue: boolean, hasMatchingRole: boolean) {
   const spec = parse(
     [
       'canon 1.0',

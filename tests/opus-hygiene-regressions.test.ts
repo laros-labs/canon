@@ -129,8 +129,14 @@ law law_z [pure] because "Over z." { for any z: Int: m(z) or z > 2 or z < 1 }
 `;
     const prog = checkSrc({ 'cap_inl.canon': spec });
     const ir = getOrLowerArea(prog.areas.get('cap_inl')!, prog);
-    const fk = canonicalizeIrExpr(inlineLocalPureCalls(ruleBodyToExpr(ir.rules.find(r => r.name === 'f')!)!, ir)).key.replace(/var:x/g, 'var:V');
-    const mk = canonicalizeIrExpr(inlineLocalPureCalls(ruleBodyToExpr(ir.rules.find(r => r.name === 'm')!)!, ir)).key.replace(/var:z/g, 'var:V');
+    const fk = canonicalizeIrExpr(inlineLocalPureCalls(ruleBodyToExpr(ir.rules.find(r => r.name === 'f')!)!, ir)).key.replace(
+      /var:x/g,
+      'var:V',
+    );
+    const mk = canonicalizeIrExpr(inlineLocalPureCalls(ruleBodyToExpr(ir.rules.find(r => r.name === 'm')!)!, ir)).key.replace(
+      /var:z/g,
+      'var:V',
+    );
     expect(fk).toBe(mk);
     expect(fk).not.toBe('bool:true');
     const diags = analyzeCanonSpecHygiene(
@@ -230,7 +236,10 @@ law last_seen_ts [pure] because "Legit _ts name." { for any x: Int: ok_fn(x) > x
 law bound_total_nonneg [pure] because "Legit bound_ name." { for any x: Int: x >= 0 implies ok_fn(x) >= 1 }
 law foo_matches_ts [pure] because "Fake parity name." { for any x: Int: ok_fn(x) > x }
 `;
-    const w528Msgs = runHygiene({ 'w528_p2.canon': w528Spec }).filter(d => d.code === 'W528').map(d => d.message).join('\n');
+    const w528Msgs = runHygiene({ 'w528_p2.canon': w528Spec })
+      .filter(d => d.code === 'W528')
+      .map(d => d.message)
+      .join('\n');
     expect(w528Msgs).toContain('conjoined');
     expect(w528Msgs).toContain('slice_direct');
     expect(w528Msgs).toContain('slice_alias');
@@ -269,22 +278,17 @@ pub rule ok_ex() -> Bool because "First element witnesses, second divides by zer
     const trProg = checkSrc({ 'tr_ex.canon': trSpec });
     const trIr = getOrLowerArea(trProg.areas.get('tr_ex')!, trProg);
     const hits: string[] = [];
-    const val = evalIrExpr(
-      ruleBodyToExpr(trIr.rules[0]!)!,
-      new Map(),
-      trIr,
-      trProg.areas.get('tr_ex')!,
-      trProg,
-      undefined,
-      0,
-      {
-        onTraceHit: tag => hits.push(tag),
-        readStateField: () => { throw new Error('unexpected readStateField'); },
-        readEntityField: () => { throw new Error('unexpected readEntityField'); },
-        instancesOf: () => [],
-        isLive: () => false,
+    const val = evalIrExpr(ruleBodyToExpr(trIr.rules[0]!)!, new Map(), trIr, trProg.areas.get('tr_ex')!, trProg, undefined, 0, {
+      onTraceHit: tag => hits.push(tag),
+      readStateField: () => {
+        throw new Error('unexpected readStateField');
       },
-    );
+      readEntityField: () => {
+        throw new Error('unexpected readEntityField');
+      },
+      instancesOf: () => [],
+      isLive: () => false,
+    });
     expect(val).toEqual({ kind: 'bool', value: true });
     expect(hits.length).toBe(1);
   });

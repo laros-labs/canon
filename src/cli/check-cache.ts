@@ -26,6 +26,7 @@ import {
 } from '../core/index.ts';
 
 import { getSpanFile } from '../core/span-files.ts';
+import { resolveEnumBranchAllowFolders } from '../core/config-boundaries-ergonomics.ts';
 import { collectExtraBoundaryCacheInputs, serializeSpecBoundarySurface } from './check-cache-surface.ts';
 import { depMutationInvalidatesConsumer } from './canon_cli.rules.canon.ts';
 import type { DepDigestInput } from './dependencies.ts';
@@ -213,7 +214,9 @@ function collectTransitiveAreaDeps(start: AreaEnv, program: ProgramEnv): Readonl
 function hashDepDigestInputs(depDigestInputs: readonly DepDigestInput[] | undefined): string {
   if (depDigestInputs === undefined || depDigestInputs.length === 0) return '';
   const parts: string[] = [];
-  for (const dep of [...depDigestInputs].sort((a, b) => (a.canonicalPackageId < b.canonicalPackageId ? -1 : a.canonicalPackageId > b.canonicalPackageId ? 1 : 0))) {
+  for (const dep of [...depDigestInputs].sort((a, b) =>
+    a.canonicalPackageId < b.canonicalPackageId ? -1 : a.canonicalPackageId > b.canonicalPackageId ? 1 : 0,
+  )) {
     parts.push(dep.canonicalPackageId, dep.depKey, dep.origin, dep.codecDigest, dep.digest);
     for (const s of dep.specFileDigests) parts.push(s.file, s.sha256);
   }
@@ -291,7 +294,9 @@ export function computeTargetHygieneCacheKey(
           `${prefix}_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}${optSuffix}`,
         );
       } else if (c.kind === 'binds_fn' || c.kind === 'binds_adapter') {
-        parts.push(`${prefix}_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
+        parts.push(
+          `${prefix}_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`,
+        );
       } else if (c.kind === 'owns_code') {
         parts.push(`${prefix}_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
       } else if (c.kind === 'owns_glue') {
@@ -358,8 +363,7 @@ export function computeTargetHygieneCacheKey(
   const codeIslandsOn =
     config.hygiene.code_islands === 'warn' ||
     config.hygiene.code_islands === 'error' ||
-    ((config.hygiene.code_strictness === 'warn' || config.hygiene.code_strictness === 'strict') &&
-      config.hygiene.code_islands !== 'off');
+    ((config.hygiene.code_strictness === 'warn' || config.hygiene.code_strictness === 'strict') && config.hygiene.code_islands !== 'off');
   if (codeIslandsOn && workspaceRoot !== undefined) {
     const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot);
     const seenFilePaths = new Set(sortedFiles.map(f => f.path.replace(/^(?:\.\/)+/, '')));
@@ -429,11 +433,25 @@ export function computeTargetBoundariesCacheKey(
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   const lockText = existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
   const extraInputs = collectExtraBoundaryCacheInputs(workspaceRoot, config, program, targetId, tsCfgPaths);
+  const wsPkgInputs: string[] = [];
+  if (config.boundaries.workspace_packages !== undefined) {
+    const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot, config.boundaries.workspace_packages.roots);
+    for (const [rel, raw] of [...pkgFiles.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      wsPkgInputs.push(`ws_pkg:${rel}:${raw}`);
+    }
+  }
+  const derivedEnumBranchFolders = (config.boundaries.enum_branch_allow ?? []).map(rule => ({
+    enum: rule.enum,
+    area: rule.area ?? null,
+    resolved: resolveEnumBranchAllowFolders(rule, program, config),
+    except: rule.except,
+  }));
   const parts = [
     VERSION,
     targetId.trim().toLowerCase(),
     JSON.stringify({
       boundaries: config.boundaries,
+      derivedEnumBranchFolders,
       codegen: config.codegen,
       code_areas: config.code_areas,
       targets: config.targets,
@@ -444,6 +462,7 @@ export function computeTargetBoundariesCacheKey(
     hashDepDigestInputs(depDigestInputs),
     lockText,
     readOptionalText(join(workspaceRoot, 'package.json')),
+    ...wsPkgInputs,
     ...extraInputs,
     serializeSpecBoundarySurface(program, config),
   ];

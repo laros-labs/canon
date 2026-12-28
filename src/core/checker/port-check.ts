@@ -51,10 +51,13 @@ function exposesGhostOrStorageField(semType: SemType, area: AreaEnv, seen: Set<S
     case 'tuple':
       return semType.elems.some(e => exposesGhostOrStorageField(e, area, seen));
     case 'record': {
-      const recDecl = semType.name !== undefined ? area.spec.decls.find(d => d.kind === 'RecordDecl' && d.name.name === semType.name) : undefined;
+      const recDecl =
+        semType.name !== undefined ? area.spec.decls.find(d => d.kind === 'RecordDecl' && d.name.name === semType.name) : undefined;
       if (recDecl !== undefined && recDecl.kind === 'RecordDecl') {
         for (const m of recDecl.mixins ?? []) {
-          const mDecl = area.spec.decls.find(d => d.kind === 'MixinDecl' && d.name.name === (m.target.kind === 'named' ? m.target.ref.name.name : ''));
+          const mDecl = area.spec.decls.find(
+            d => d.kind === 'MixinDecl' && d.name.name === (m.target.kind === 'named' ? m.target.ref.name.name : ''),
+          );
           if (mDecl !== undefined && mDecl.kind === 'MixinDecl' && mDecl.fields.some(f => f.isGhost === true)) return true;
         }
       }
@@ -135,11 +138,7 @@ export function buildAreaPortPlans(area: AreaEnv, program: ProgramEnv, diags: Di
   for (const decl of area.spec.decls) {
     if (decl.kind !== 'PortDecl') continue;
     const ops: PortOpPlan[] = decl.ops.map(op => {
-      const params = op.params.map(p => ({
-        name: p.name.name,
-        type: resolveTypeExpr(area, program, p.type, diags),
-        span: p.span,
-      }));
+      const params = op.params.map(p => ({ name: p.name.name, type: resolveTypeExpr(area, program, p.type, diags), span: p.span }));
       const returnType = resolveTypeExpr(area, program, op.returnType, diags);
       const contract = buildContractSpecPlan({
         area: area.areaName,
@@ -220,17 +219,21 @@ export function checkAreaPorts(area: AreaEnv, program: ProgramEnv, diags: Diagno
     for (const op of plan.ops) {
       const returnsResult = isResultSemType(op.contract.returnType);
       const exposesGhost =
-        op.contract.params.some(p => exposesGhostOrStorageField(p.type, area)) ||
-        exposesGhostOrStorageField(op.contract.returnType, area);
+        op.contract.params.some(p => exposesGhostOrStorageField(p.type, area)) || exposesGhostOrStorageField(op.contract.returnType, area);
       const sigVerdict = classifyPortOpSignature(returnsResult, exposesGhost);
       if (sigVerdict === 'port_sig_reject_e823') {
         addDiag(diags, 'E823', plan.file, op.span, `Port operation "${plan.name}.${op.opName}" must return a typed Result<Ok, Err>.`, {
           area: area.areaName,
         });
       } else if (sigVerdict === 'port_sig_reject_ghost_payload_e320') {
-        addDiag(diags, 'E320', plan.file, op.span, `Port operation "${plan.name}.${op.opName}" must not expose ghost or storage-only fields.`, {
-          area: area.areaName,
-        });
+        addDiag(
+          diags,
+          'E320',
+          plan.file,
+          op.span,
+          `Port operation "${plan.name}.${op.opName}" must not expose ghost or storage-only fields.`,
+          { area: area.areaName },
+        );
       }
 
       const ambiguousRetry = op.isReadOnly && op.isIdempotent;

@@ -220,19 +220,21 @@ function emitTsFamilyFeatures(
           ...(Object.keys(appCodegen).length > 0 ? { codegen: appCodegen } : {}),
         };
         for (const f of tsAppEmitter.emitProgram!(featureProgram, appOpts)) pushUnique(f);
-  const emitCompanion = (suffix: string, build: (area: ProgramEnv['areaOrder'][number]) => string | null): void => {
-    const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
-    for (const area of featureProgram.areaOrder) {
-      if (isExternalArea(area)) continue;
-      const content = build(area);
-      if (content === null) continue;
-      const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
-      pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}${suffix}` : `${area.areaName}${suffix}`, content });
-    }
-  };
+        const emitCompanion = (suffix: string, build: (area: ProgramEnv['areaOrder'][number]) => string | null): void => {
+          const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
+          for (const area of featureProgram.areaOrder) {
+            if (isExternalArea(area)) continue;
+            const content = build(area);
+            if (content === null) continue;
+            const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+            pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}${suffix}` : `${area.areaName}${suffix}`, content });
+          }
+        };
         emitCompanion('.externs.canon.ts', area => {
           const plans = [...getAreaExternPlans(area).values()];
-          return plans.length === 0 ? null : emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+          return plans.length === 0
+            ? null
+            : emitTsExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
         });
         break;
       }
@@ -286,7 +288,10 @@ function emitTsFamilyFeatures(
           const portPlans = [...ensureAreaPortPlans(area, program).values()];
           if (portPlans.length === 0) continue;
           const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
-          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.ports.canon.ts` : `${area.areaName}.ports.canon.ts`, content: emitTsPortsModule(area.areaName, portPlans, { area, program }) });
+          pushUnique({
+            path: dir.length > 0 ? `${dir}/${area.areaName}.ports.canon.ts` : `${area.areaName}.ports.canon.ts`,
+            content: emitTsPortsModule(area.areaName, portPlans, { area, program }),
+          });
         }
         break;
       }

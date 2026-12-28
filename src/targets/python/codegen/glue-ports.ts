@@ -76,7 +76,11 @@ export function emitPythonPortsModule(
   plans: readonly PortPlan[],
   options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): string {
-  const { renderedByPlan, helpers, usesDecimal: needsDecimal } = collectRenderedPortPlans(plans, 'python', PY_PORT_TYPES, 'Python', options);
+  const {
+    renderedByPlan,
+    helpers,
+    usesDecimal: needsDecimal,
+  } = collectRenderedPortPlans(plans, 'python', PY_PORT_TYPES, 'Python', options);
   const pyTypeFor = (t: SemType): string => formatExternTargetType(t, PY_PORT_TYPES);
   const commitOnDomainErr = FAKE_TRANSITION_POLICY.commitOnDomainErr ? 'True' : 'False';
   const cacheOnDomainErr = FAKE_TRANSITION_POLICY.cacheOnDomainErr ? 'True' : 'False';
@@ -178,7 +182,9 @@ export function emitPythonPortsModule(
       const ps = ['self', ...op.params.map(p => `${p.name}: ${p.type}`)].join(', ');
       lines.push(`    async def ${op.opName}(${ps}) -> ${op.returnType}:`);
       lines.push('        if is_active_tx_scope() or (self._is_tx_active is not None and self._is_tx_active()):');
-      lines.push(`            raise CanonPortError("E822", ${JSON.stringify(`E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)})`);
+      lines.push(
+        `            raise CanonPortError("E822", ${JSON.stringify(`E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)})`,
+      );
       emitPyGuardStepLines(lines, op.guards, msg => `raise CanonPortError("E506", ${JSON.stringify(msg)})`);
       lines.push(`        _res = await self._raw.${op.opName}(${op.guards.callArgs.join(', ')})`);
       for (const chk of [...op.guards.returnChecks, ...op.guards.ensuresChecks]) {
@@ -187,7 +193,12 @@ export function emitPythonPortsModule(
       }
       lines.push(op.guards.returnSnapshotExpr !== undefined ? `        return ${op.guards.returnSnapshotExpr}` : '        return _res');
     }
-    lines.push('', `def guard_${snake}_port(raw: ${cls}, is_tx_active: Callable[[], bool] | None = None) -> ${cls}:`, `    return _Guarded${cls}(raw, is_tx_active)`, '');
+    lines.push(
+      '',
+      `def guard_${snake}_port(raw: ${cls}, is_tx_active: Callable[[], bool] | None = None) -> ${cls}:`,
+      `    return _Guarded${cls}(raw, is_tx_active)`,
+      '',
+    );
 
     lines.push(`class Fake${cls}:`);
     lines.push(`    def __init__(self, handler: ${cls}, schedule: list[str] | None = None) -> None:`);
@@ -261,7 +272,9 @@ export function emitPythonPortsModule(
       const keyExpr = pyKeyExpr(op);
       const frameExpr = `_canon_frame_key([${argNames.join(', ')}])`;
       lines.push(`    async def ${op.opName}(${ps}) -> ${op.returnType}:`);
-      lines.push(`        return await self._run_step(${JSON.stringify(op.opName)}, ${op.isIdempotent ? 'True' : 'False'}, ${keyExpr}, ${frameExpr}, lambda: self._handler.${op.opName}(${argNames.join(', ')}))`);
+      lines.push(
+        `        return await self._run_step(${JSON.stringify(op.opName)}, ${op.isIdempotent ? 'True' : 'False'}, ${keyExpr}, ${frameExpr}, lambda: self._handler.${op.opName}(${argNames.join(', ')}))`,
+      );
     }
     lines.push('');
   }

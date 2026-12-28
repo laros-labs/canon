@@ -60,9 +60,7 @@ pub rule magic_len() -> Int
     expect(ok.diags.filter(d => d.severity === 'error')).toEqual([]);
 
     // E231 cycle
-    const cyc = checkSpecs({
-      'c.canon': `canon 1.0\narea c\npub const A: Int = B + 1\npub const B: Int = A + 1\n`,
-    });
+    const cyc = checkSpecs({ 'c.canon': `canon 1.0\narea c\npub const A: Int = B + 1\npub const B: Int = A + 1\n` });
     expect(cyc.diags.some(d => d.code === 'E231')).toBe(true);
 
     // E231 non-const initializer
@@ -72,15 +70,11 @@ pub rule magic_len() -> Int
     expect(nonConst.diags.some(d => d.code === 'E231')).toBe(true);
 
     // E205 refined where failure
-    const badRef = checkSpecs({
-      'br.canon': `canon 1.0\narea br\ntype Pos = Int(min: 1, max: 10)\npub const A: Pos = 99\n`,
-    });
+    const badRef = checkSpecs({ 'br.canon': `canon 1.0\narea br\ntype Pos = Int(min: 1, max: 10)\npub const A: Pos = 99\n` });
     expect(badRef.diags.some(d => d.code === 'E205')).toBe(true);
 
     // E205 invalid bytes_hex literal
-    const badHex = checkSpecs({
-      'bh.canon': `canon 1.0\narea bh\npub const H: Bytes = bytes_hex("zzzz")\n`,
-    });
+    const badHex = checkSpecs({ 'bh.canon': `canon 1.0\narea bh\npub const H: Bytes = bytes_hex("zzzz")\n` });
     expect(badHex.diags.some(d => d.code === 'E205' || d.code === 'E231')).toBe(true);
 
     // End-to-end 3-target codegen emits as const / Final[...] / pub const & LazyLock
@@ -153,7 +147,14 @@ pub rule cmp_unsigned(a: Bytes, b: Bytes) -> Bool
     for (const [enc, assertFn] of [
       ['base64', (s: Record<string, unknown>) => expect(s.contentEncoding).toBe('base64')],
       ['base64url', (s: Record<string, unknown>) => expect(s.contentEncoding).toBe('base64url')],
-      ['hex', (s: Record<string, unknown>) => { expect(s.pattern).toBe('^[0-9a-fA-F]*$'); expect(s.minLength).toBe(8); expect(s.maxLength).toBe(8); }],
+      [
+        'hex',
+        (s: Record<string, unknown>) => {
+          expect(s.pattern).toBe('^[0-9a-fA-F]*$');
+          expect(s.minLength).toBe(8);
+          expect(s.maxLength).toBe(8);
+        },
+      ],
       ['raw', (s: Record<string, unknown>) => expect(s.contentEncoding).toBe('binary')],
     ] as const) {
       const js = generateJsonSchemaForArea(area, checked.program!, { codec: { bytes_encoding: enc } }) as {
@@ -235,21 +236,15 @@ entity Order {
     expect(pk.diags.some(d => d.code === 'E420')).toBe(true);
 
     // E331 stateful mixin spread into plain record
-    const stInRec = checkSpecs({
-      'e331.canon': `canon 1.0\narea e331\nmixin M { var x: Int = 0 }\nrecord R { ...M\n y: Int }\n`,
-    });
+    const stInRec = checkSpecs({ 'e331.canon': `canon 1.0\narea e331\nmixin M { var x: Int = 0 }\nrecord R { ...M\n y: Int }\n` });
     expect(stInRec.diags.some(d => d.code === 'E331')).toBe(true);
 
     // E332 cycle between mixin and record
-    const cyc = checkSpecs({
-      'e332.canon': `canon 1.0\narea e332\nmixin A { ...B\n a: Int }\nrecord B { ...A\n b: Int }\n`,
-    });
+    const cyc = checkSpecs({ 'e332.canon': `canon 1.0\narea e332\nmixin A { ...B\n a: Int }\nrecord B { ...A\n b: Int }\n` });
     expect(cyc.diags.some(d => d.code === 'E332')).toBe(true);
 
     // E333 collision between record and mixin
-    const coll = checkSpecs({
-      'e333.canon': `canon 1.0\narea e333\nrecord S { a: Int }\nmixin M { ...S\n a: Int }\n`,
-    });
+    const coll = checkSpecs({ 'e333.canon': `canon 1.0\narea e333\nrecord S { a: Int }\nmixin M { ...S\n a: Int }\n` });
     expect(coll.diags.some(d => d.code === 'E333')).toBe(true);
 
     // Pure TS hygiene check on shared mixin doesn't emit bogus W536 errors for distinct entities
@@ -265,9 +260,7 @@ entity Order {
 
   test('Stage 1 audit regressions (#429/#430): const builtins/refinements/un-used cross-area and use pub mixin', () => {
     expect(
-      checkSpecs({ 'd.canon': `canon 1.0\narea d\nconst D: Decimal(6, 2) = decimal_from_int(1, -2)\n` }).diags.some(
-        d => d.code === 'E205',
-      ),
+      checkSpecs({ 'd.canon': `canon 1.0\narea d\nconst D: Decimal(6, 2) = decimal_from_int(1, -2)\n` }).diags.some(d => d.code === 'E205'),
     ).toBe(true);
     expect(checkSpecs({ 'o.canon': `canon 1.0\narea o\nconst X: Int? = some(1)\n` }).diags).toEqual([]);
     expect(

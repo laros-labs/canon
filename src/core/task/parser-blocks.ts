@@ -185,7 +185,10 @@ function parseTaskGlueRole(c: TaskCursor): GlueRoleAst | null {
   const roleTok = c.expectWord('glue role');
   if (roleTok === null) return null;
   if (!TASK_GLUE_ROLES.has(roleTok.text as GlueRoleAstKind)) {
-    c.err(roleTok.span, `Invalid glue role "${roleTok.text}" in owns_glue(...); expected store, externs, ffi, surface, port(Name), or component(Name).`);
+    c.err(
+      roleTok.span,
+      `Invalid glue role "${roleTok.text}" in owns_glue(...); expected store, externs, ffi, surface, port(Name), or component(Name).`,
+    );
     return null;
   }
   const roleKind = roleTok.text as GlueRoleAstKind;
@@ -240,14 +243,12 @@ function parseAllowCodeItem(c: TaskCursor): AllowCodeItem | null {
     }
     const close = c.expectText(')');
     if (areaTok === null || close === null) return null;
-    return {
-      kind: 'owns_glue',
-      area: areaTok.text,
-      ...(role !== undefined ? { role } : {}),
-      span: makeSpan(t.span.start, close.span.end),
-    };
+    return { kind: 'owns_glue', area: areaTok.text, ...(role !== undefined ? { role } : {}), span: makeSpan(t.span.start, close.span.end) };
   }
-  c.err(t.span, `Expected owns(<area>), owns_glue(<area>[, <role>]), owns_all(<area>), or path glob string in allow_code, got "${t.text || '<eof>'}".`);
+  c.err(
+    t.span,
+    `Expected owns(<area>), owns_glue(<area>[, <role>]), owns_all(<area>), or path glob string in allow_code, got "${t.text || '<eof>'}".`,
+  );
   c.advance();
   return null;
 }

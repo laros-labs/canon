@@ -26,9 +26,7 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   const diags: Diagnostic[] = [];
   const seen = new Set<string>();
   const ownedFolders = buildOwnedFolders(ctx);
-  const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config, {
-    resolveRealPath: makeWorkspaceRealPathResolver(ctx.workspaceRoot),
-  });
+  const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config, { resolveRealPath: makeWorkspaceRealPathResolver(ctx.workspaceRoot) });
 
   if (ctx.skipImportBoundaries !== true) {
     checkImportBoundaries(ctx, ws, ownedFolders, seen, diags);
@@ -45,7 +43,8 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   }
   if (
     ctx.program.areaOrder.some(
-      a => !isExternalArea(a) && a.header.clauses.some(c => c.kind === 'binds_schema' && clauseMatchesTarget(c.forTarget?.name, 'typescript')),
+      a =>
+        !isExternalArea(a) && a.header.clauses.some(c => c.kind === 'binds_schema' && clauseMatchesTarget(c.forTarget?.name, 'typescript')),
     )
   ) {
     checkBindsSchemas(ctx, ws, diags);

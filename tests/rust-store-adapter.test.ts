@@ -47,12 +47,7 @@ describe('rs-exec.ts', () => {
 
   test('compiles standalone Edition 2024 binary, parses JSON stdout, and hits cache', () => {
     withTempCache(cacheDir => {
-      const files = [
-        {
-          path: 'main.rs',
-          content: `fn main() { println!("{{\\"ok\\":true,\\"edition\\":2024}}"); }\n`,
-        },
-      ];
+      const files = [{ path: 'main.rs', content: `fn main() { println!("{{\\"ok\\":true,\\"edition\\":2024}}"); }\n` }];
       const first = compileAndRunRustStandalone({ files, cacheDir, parseJson: true });
       expect(first.ok).toBe(true);
       expect(first.cacheHit).toBe(false);
@@ -266,7 +261,7 @@ state { var count: Int = 0 }
     });
     const files = generateRustStoreFiles(program);
     const orders = files.find(f => f.path === 'orders.store.canon.rs')!;
-    expect(orders.content).toContain('pub auth: &\'a dyn super::auth_store::AuthReadStore');
+    expect(orders.content).toContain("pub auth: &'a dyn super::auth_store::AuthReadStore");
     expect(orders.content).not.toContain('secret');
   });
 });

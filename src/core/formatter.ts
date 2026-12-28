@@ -54,9 +54,7 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
         const head = `  op ${op.name.name}(${formatParams(op.params)}) -> ${formatTypeExpr(op.returnType)}`;
         const contractLines = formatContractClauses(op.contracts, '    ', cc);
         const opDec =
-          op.decisions !== undefined && op.decisions.length > 0
-            ? ` [${op.decisions.map(d => JSON.stringify(d.value)).join(', ')}]`
-            : '';
+          op.decisions !== undefined && op.decisions.length > 0 ? ` [${op.decisions.map(d => JSON.stringify(d.value)).join(', ')}]` : '';
         return [...tagLines, head, ...contractLines, `    because ${JSON.stringify(op.because.value)}${opDec}`].join('\n');
       });
       return `port ${decl.name.name} because ${JSON.stringify(decl.because.value)}${decSuffix} {\n${opBlocks.join('\n')}\n}`;
@@ -64,7 +62,8 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
     case 'MixinDecl': {
       const mixLines = (decl.mixins ?? []).map(m => `  ...${formatTypeExpr(m.target)}`);
       const fLines = decl.fields.map(
-        f => `  ${f.isGhost ? 'ghost ' : ''}${f.isKey ? 'key ' : f.explicitMutability ? `${f.mutability} ` : ''}${f.name.name}: ${formatTypeExpr(f.type)}${f.defaultValue !== undefined ? ` = ${formatExpr(f.defaultValue)}` : ''}`,
+        f =>
+          `  ${f.isGhost ? 'ghost ' : ''}${f.isKey ? 'key ' : f.explicitMutability ? `${f.mutability} ` : ''}${f.name.name}: ${formatTypeExpr(f.type)}${f.defaultValue !== undefined ? ` = ${formatExpr(f.defaultValue)}` : ''}`,
       );
       return `mixin ${decl.name.name} {\n${[...mixLines, ...fLines].join('\n')}\n}`;
     }

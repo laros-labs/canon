@@ -644,7 +644,17 @@ console.log(JSON.stringify({ allRejected: res.every(ok => ok === false), res }))
     const calcRule = irArea.rules.find(r => r.name === 'calc')!;
     const predRule = irArea.rules.find(r => r.name === 'check_pos')!;
     const coreCalc = pairs.map(([a, b]) => {
-      const v = evalIrRule(calcRule, [{ kind: 'int', value: BigInt(a) }, { kind: 'int', value: BigInt(b) }], irArea, area, checked.program!, 0);
+      const v = evalIrRule(
+        calcRule,
+        [
+          { kind: 'int', value: BigInt(a) },
+          { kind: 'int', value: BigInt(b) },
+        ],
+        irArea,
+        area,
+        checked.program!,
+        0,
+      );
       return v.kind === 'int' ? v.value.toString(10) : String(v);
     });
     const corePred = [-1, 0, 50, 100].map(x => {

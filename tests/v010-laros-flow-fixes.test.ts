@@ -3,14 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import {
-  analyzeCanonSpecHygiene,
-  checkProgram,
-  parse,
-  parseCanonConfig,
-  scopeProgramAreas,
-  lowerProgram,
-} from '../src/core/index.ts';
+import { analyzeCanonSpecHygiene, checkProgram, parse, parseCanonConfig, scopeProgramAreas, lowerProgram } from '../src/core/index.ts';
 import { codecForType, resolveAreaAppCodec } from '../src/core/app-codec.ts';
 import { buildBindsFnWireCodecPlan, buildEnumWireBijection } from '../src/core/ir/binds-codec-plan.ts';
 import { emitTsAppProgram } from '../src/targets/ts/codegen/app-modular.ts';
@@ -89,9 +82,7 @@ pub action enqueue(id: String) -> String
     const scoped = scopeProgramAreas(res.program, new Set(['flow']));
     const irArea = lowerProgram(scoped).areas.get('flow')!;
     expect(irArea.isStorePort).toBe(true);
-    const storeFiles = generateTsStoreProgram(scoped, {
-      areaFeatures: { flow: ['app', 'zod', 'store', 'adapter'] },
-    });
+    const storeFiles = generateTsStoreProgram(scoped, { areaFeatures: { flow: ['app', 'zod', 'store', 'adapter'] } });
     const paths = storeFiles.map(f => f.path);
     expect(paths.some(p => p.endsWith('flow.store.canon.ts'))).toBe(true);
     expect(paths.some(p => p.endsWith('flow.commands.canon.ts'))).toBe(true);

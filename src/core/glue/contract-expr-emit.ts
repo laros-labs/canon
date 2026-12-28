@@ -15,12 +15,7 @@ import type { SemType } from '../types.ts';
 import { pyDeepCopyBytesExpr, rsDeepCopyBytesExpr, tsDeepCopyBytesExpr } from './bytes-copy.ts';
 import { emitRecursiveRefinementChecks, type RefinementCheck } from './contract-refinement-emit.ts';
 import type { ContractSpecPlan } from './contracts.ts';
-import {
-  inferSimpleExprType,
-  isDecimalSemType,
-  tsEqShapeLiteral,
-  unwrapRefinedAlias,
-} from './extern-types.ts';
+import { inferSimpleExprType, isDecimalSemType, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
 
 export type ContractTargetDialect = 'ts' | 'python' | 'rust';
 
@@ -139,12 +134,8 @@ export function emitContractPredicateExpr(
   const flags = options?.flags;
 
   const rec = (e: Expr, overrideOpts?: Partial<ContractPredicateOptions>): string | null =>
-    emitContractPredicateExpr(e, dialect, resultVar, binderName, {
-      ...options,
-      ...overrideOpts,
-    });
-  const inferType = (e: Expr): SemType | undefined =>
-    inferSimpleExprType(e, typeEnv, area, program, selfType);
+    emitContractPredicateExpr(e, dialect, resultVar, binderName, { ...options, ...overrideOpts });
+  const inferType = (e: Expr): SemType | undefined => inferSimpleExprType(e, typeEnv, area, program, selfType);
 
   switch (expr.kind) {
     case 'bool':
@@ -197,7 +188,19 @@ export function emitContractPredicateExpr(
       const lt = inferType(expr.left);
       const rt = inferType(expr.right);
       const isDec = isDecimalSemType(lt) || isDecimalSemType(rt);
-      if (isDec && (expr.op === '==' || expr.op === '!=' || expr.op === '<' || expr.op === '<=' || expr.op === '>' || expr.op === '>=' || expr.op === '+' || expr.op === '-' || expr.op === '*' || expr.op === 'div')) {
+      if (
+        isDec &&
+        (expr.op === '==' ||
+          expr.op === '!=' ||
+          expr.op === '<' ||
+          expr.op === '<=' ||
+          expr.op === '>' ||
+          expr.op === '>=' ||
+          expr.op === '+' ||
+          expr.op === '-' ||
+          expr.op === '*' ||
+          expr.op === 'div')
+      ) {
         return emitDecimalBinary(expr.op, l, r, dialect, flags);
       }
       if (expr.op === '==' || expr.op === '!=') {
@@ -313,7 +316,15 @@ export function emitContractPredicateExpr(
           const rsArgs = args.map((a, i) => {
             const pt = entry.params[i]?.type;
             const u = pt !== undefined ? unwrapRefinedAlias(pt) : undefined;
-            if (u !== undefined && (u.kind === 'string' || u.kind === 'decimal' || u.kind === 'list' || u.kind === 'set' || u.kind === 'record' || u.kind === 'bytes')) {
+            if (
+              u !== undefined &&
+              (u.kind === 'string' ||
+                u.kind === 'decimal' ||
+                u.kind === 'list' ||
+                u.kind === 'set' ||
+                u.kind === 'record' ||
+                u.kind === 'bytes')
+            ) {
               return `(${a}).clone()`;
             }
             return a!;
@@ -359,7 +370,8 @@ export function emitContractPredicateExpr(
         const cmpOp = fnName === 'min' ? '<=' : '>=';
         if (isDecimalSemType(t0) && dialect !== 'python') {
           const cmp = emitDecimalBinary(cmpOp, a0, a1, dialect, flags);
-          if (cmp !== null) return dialect === 'ts' ? `(${cmp} ? ${a0} : ${a1})` : `(if ${cmp} { (${a0}).clone() } else { (${a1}).clone() })`;
+          if (cmp !== null)
+            return dialect === 'ts' ? `(${cmp} ? ${a0} : ${a1})` : `(if ${cmp} { (${a0}).clone() } else { (${a1}).clone() })`;
         }
         return dialect === 'ts'
           ? `(${a0} ${cmpOp} ${a1} ? ${a0} : ${a1})`
@@ -429,10 +441,7 @@ export interface ExternParamGuardStep {
 export function buildExternParamGuardSteps(
   plan: ContractSpecPlan,
   dialect: ContractTargetDialect,
-  context?: {
-    readonly area?: AreaEnv;
-    readonly program?: ProgramEnv;
-  },
+  context?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
 ): {
   readonly steps: readonly ExternParamGuardStep[];
   readonly callArgs: readonly string[];
@@ -445,8 +454,7 @@ export function buildExternParamGuardSteps(
   readonly usesTypedEq: boolean;
   readonly returnSnapshotExpr?: string;
 } {
-  const deepCopy =
-    dialect === 'ts' ? tsDeepCopyBytesExpr : dialect === 'python' ? pyDeepCopyBytesExpr : rsDeepCopyBytesExpr;
+  const deepCopy = dialect === 'ts' ? tsDeepCopyBytesExpr : dialect === 'python' ? pyDeepCopyBytesExpr : rsDeepCopyBytesExpr;
   const unsupportedPredicates: string[] = [];
   const usedHelpers = new Map<string, PureHelperDef>();
   const flags = { usesDecimal: false, usesTypedEq: false };

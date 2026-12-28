@@ -167,33 +167,19 @@ forbid_imports = [{ folders = ["src/store/banned.ts"], packages = ["pg"] }]
 store = { allow_packages = ["pg"] }
 `);
     const files: SourceFileInput[] = [
-      {
-        path: 'src/domain/order.ts',
-        content: `import { pg } from './barrel.ts';\nexport const x = pg;\n`,
-      },
-      {
-        path: 'src/domain/barrel.ts',
-        content: `export * from 'pg';\n`,
-      },
+      { path: 'src/domain/order.ts', content: `import { pg } from './barrel.ts';\nexport const x = pg;\n` },
+      { path: 'src/domain/barrel.ts', content: `export * from 'pg';\n` },
       {
         path: 'src/store/index.ts',
         content: `import pg from 'pg';\nimport type { OrderStorePort } from '../gen/orders.store.canon.ts';\nexport function createOrderStore(): OrderStorePort { return pg as unknown as OrderStorePort; }\n`,
       },
-      {
-        path: 'src/store/banned.ts',
-        content: `import pg from 'pg';\nexport const bad = pg;\n`,
-      },
+      { path: 'src/store/banned.ts', content: `import pg from 'pg';\nexport const bad = pg;\n` },
       {
         path: 'src/surface/route.ts',
         content: `import pg from 'pg';\nimport { CreateOrderWireSchema } from '../gen/orders.zod.canon.ts';\nexport const handle = (x: unknown) => CreateOrderWireSchema.safeParse(x ?? pg);\n`,
       },
     ];
-    const diags = analyzeTsBoundaries({
-      program,
-      config,
-      workspaceRoot: '/tmp/ws-glue-e827',
-      files,
-    });
+    const diags = analyzeTsBoundaries({ program, config, workspaceRoot: '/tmp/ws-glue-e827', files });
     expect(diags.some(d => d.code === 'E519')).toBe(false);
     // Domain barrel re-export of pg -> E827
     expect(diags.some(d => d.code === 'E827' && d.file === 'src/domain/order.ts')).toBe(true);
@@ -228,11 +214,24 @@ store = { allow_packages = ["pg"] }
     const files: SourceFileInput[] = [
       { path: 'src/filename_only/store.ts', content: 'export const noop = 1;\n' },
       { path: 'src/type_only/route.ts', content: 'import type { RouteWireSchema } from "./gen.ts";\nexport type R = RouteWireSchema;\n' },
-      { path: 'src/props_only/editor.ts', content: 'import type { EditorProps } from "./gen.ts";\nexport function render(p: EditorProps) { return p; }\n' },
+      {
+        path: 'src/props_only/editor.ts',
+        content: 'import type { EditorProps } from "./gen.ts";\nexport function render(p: EditorProps) { return p; }\n',
+      },
       { path: 'src/wrong_port/p.ts', content: 'import { PortBContract } from "./gen.ts";\nexport const makeB = () => PortBContract;\n' },
-      { path: 'src/ok_port/p.ts', content: 'import { PortAContract } from "./app.ports.canon.ts";\nexport const makeA = () => PortAContract;\n' },
-      { path: 'src/ok_component/ed.ts', content: 'import { createEditorDriver } from "./editor.canon.ts";\nexport const mount = () => createEditorDriver();\n' },
-      { path: 'src/ok_ffi/bridge.ts', content: 'import { decodeEnvelopeCodec } from "./bridge.canon.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
+      {
+        path: 'src/ok_port/p.ts',
+        content: 'import { PortAContract } from "./app.ports.canon.ts";\nexport const makeA = () => PortAContract;\n',
+      },
+      {
+        path: 'src/ok_component/ed.ts',
+        content: 'import { createEditorDriver } from "./editor.canon.ts";\nexport const mount = () => createEditorDriver();\n',
+      },
+      {
+        path: 'src/ok_ffi/bridge.ts',
+        content:
+          'import { decodeEnvelopeCodec } from "./bridge.canon.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n',
+      },
       { path: 'src/ok_externs/index.ts', content: 'export { calcTax } from "./impl.ts";\n' },
       { path: 'src/ok_externs/impl.ts', content: 'export function calcTax(n: number) { return n; }\n' },
     ];
@@ -251,10 +250,7 @@ store = { allow_packages = ["pg"] }
   });
 
   test('emits W829 on glue budget/depth excess and honors preset overrides', () => {
-    const spec: SourceFileInput = {
-      path: 'specs/g.canon',
-      content: 'canon 1.0\narea g\n  owns glue "src/glue/" implements store\n',
-    };
+    const spec: SourceFileInput = { path: 'specs/g.canon', content: 'canon 1.0\narea g\n  owns glue "src/glue/" implements store\n' };
     const { program } = parseAndCheck([spec]);
     const bigLines = Array.from({ length: 251 }, (_, i) => `export const v${i} = ${i};`).join('\n');
     const deep = [
@@ -297,10 +293,7 @@ store = { allow_packages = ["pg"] }
   });
 
   test('reports unsupported glue role evidence separately on Python and Rust targets', () => {
-    const spec: SourceFileInput = {
-      path: 'specs/pyrs.canon',
-      content: 'canon 1.0\narea pyrs\n  owns glue "src/glue/" implements store\n',
-    };
+    const spec: SourceFileInput = { path: 'specs/pyrs.canon', content: 'canon 1.0\narea pyrs\n  owns glue "src/glue/" implements store\n' };
     const { program } = parseAndCheck([spec]);
     const config = parseCanonConfig('[project]\nspec_version = "1.0"\n');
     const ws = makeTempDir('canon-glue-pyrs-');
@@ -366,7 +359,9 @@ describe('Host Glue Slice A: task selectors, hook G06 self-escalation block, and
 
     // owns_all admits domain and all baseline-authorized glue paths.
     const tAll = parseTask('owns_all(svc)');
-    expect(verifyTaskCodeScope(tAll, ['src/domain/a.ts', 'src/shared/s.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(0);
+    expect(verifyTaskCodeScope(tAll, ['src/domain/a.ts', 'src/shared/s.ts'], baseProg, config, '.canon/task.canon', baseProg)).toHaveLength(
+      0,
+    );
 
     // G06 self-escalation: editing owns glue in HEAD cannot widen access against locked base.
     const escalatedSpec: SourceFileInput = {
@@ -386,10 +381,7 @@ describe('Host Glue Slice A: task selectors, hook G06 self-escalation block, and
         baseProgram: baseProg,
         headProgram: headProg,
       },
-      {
-        specsDir: 'specs',
-        isProtectedSpec: p => p.endsWith('.canon'),
-      },
+      { specsDir: 'specs', isProtectedSpec: p => p.endsWith('.canon') },
     );
     expect(hookRes?.allow).toBe(false);
   });
@@ -462,7 +454,9 @@ describe('Host Glue Slice A: codex review regression suite (#1-#12)', () => {
       '.canon/task.canon',
     ).ast!;
     expect(verifyTaskCodeScope(task, ['src/base/a.ts'], program, headConfig, '.canon/task.canon', program, baseConfig)).toHaveLength(0);
-    expect(verifyTaskCodeScope(task, ['src/escalated/a.ts'], program, headConfig, '.canon/task.canon', program, baseConfig)).toHaveLength(1);
+    expect(verifyTaskCodeScope(task, ['src/escalated/a.ts'], program, headConfig, '.canon/task.canon', program, baseConfig)).toHaveLength(
+      1,
+    );
   });
 
   test('#6 rejects unused type imports alongside unrelated exports and externs without binds fn', () => {
@@ -488,10 +482,7 @@ describe('Host Glue Slice A: codex review regression suite (#1-#12)', () => {
   });
 
   test('#7 & #8 checks barrel packages individually and matches explicit bans on subpaths', () => {
-    const spec: SourceFileInput = {
-      path: 'specs/pkg.canon',
-      content: 'canon 1.0\narea pkg\n  owns glue "src/store/" implements store\n',
-    };
+    const spec: SourceFileInput = { path: 'specs/pkg.canon', content: 'canon 1.0\narea pkg\n  owns glue "src/store/" implements store\n' };
     const { program } = parseAndCheck([spec]);
     const config = parseCanonConfig(`
 [project]
@@ -542,8 +533,12 @@ surface = { allow_packages = ["hono"] }
 
   test('#10 hygiene cache key changes when owns_glue moves between equal-length paths', () => {
     const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\n[hygiene]\nmax_glue_lines = 250\n');
-    const { program: p1 } = parseAndCheck([{ path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/aa/" implements store\n' }]);
-    const { program: p2 } = parseAndCheck([{ path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/bb/" implements store\n' }]);
+    const { program: p1 } = parseAndCheck([
+      { path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/aa/" implements store\n' },
+    ]);
+    const { program: p2 } = parseAndCheck([
+      { path: 'specs/a.canon', content: 'canon 1.0\narea a\n  owns glue "src/bb/" implements store\n' },
+    ]);
     const k1 = computeTargetHygieneCacheKey('typescript', cfg, [], p1);
     const k2 = computeTargetHygieneCacheKey('typescript', cfg, [], p2);
     expect(k1).not.toBe(k2);
@@ -563,7 +558,8 @@ surface = { allow_packages = ["hono"] }
       '        return -1',
     ].join('\n');
     expect(measurePythonBranchDepth(pyDeep)).toBe(6);
-    const rsOneLine = 'fn f(a: i32) -> i32 { if a > 0 { if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { 1 } else { 0 } } else { 0 } } else { 0 } } else { 0 } } else { 0 } } else { 0 } }';
+    const rsOneLine =
+      'fn f(a: i32) -> i32 { if a > 0 { if a > 1 { if a > 2 { if a > 3 { if a > 4 { if a > 5 { 1 } else { 0 } } else { 0 } } else { 0 } } else { 0 } } else { 0 } } else { 0 } }';
     expect(measureRustBranchDepth(rsOneLine)).toBe(6);
   });
 
@@ -630,10 +626,7 @@ surface = { allow_packages = ["hono"] }
     expect(stDiags.some(d => d.code === 'E826' && d.message.includes('src/port_sub/'))).toBe(true);
 
     // #8 explicit ban hidden behind local barrel emits E522
-    const bSpec: SourceFileInput = {
-      path: 'specs/b.canon',
-      content: 'canon 1.0\narea b\n  owns glue "src/store/" implements store\n',
-    };
+    const bSpec: SourceFileInput = { path: 'specs/b.canon', content: 'canon 1.0\narea b\n  owns glue "src/store/" implements store\n' };
     const { program: bp } = parseAndCheck([bSpec]);
     const bCfg = parseCanonConfig(`
 [project]
@@ -699,7 +692,9 @@ store = { allow_packages = ["pg"] }
     // 3. Barrel explicit ban emits E522 even when [boundaries.glue_roles] is absent
     const spec3: SourceFileInput = { path: 'specs/s3.canon', content: 'canon 1.0\narea s3\n  owns code "src/app/"\n' };
     const { program: p3 } = parseAndCheck([spec3]);
-    const cfg3 = parseCanonConfig('[project]\nspec_version = "1.0"\n[boundaries]\nforbid_imports = [{ folders = ["src/app/"], packages = ["pg"] }]\n');
+    const cfg3 = parseCanonConfig(
+      '[project]\nspec_version = "1.0"\n[boundaries]\nforbid_imports = [{ folders = ["src/app/"], packages = ["pg"] }]\n',
+    );
     const d3 = analyzeTsBoundaries({
       program: p3,
       config: cfg3,
@@ -784,14 +779,7 @@ store = { allow_packages = ["pg"] }
       mkdirSync(join(ws, 'src', 'locked'), { recursive: true });
       writeFileSync(
         join(ws, 'canon.lock.json'),
-        JSON.stringify({
-          version: 1,
-          targets: {
-            typescript: {
-              'src/locked/custom_store_contract.ts': 'deadbeef',
-            },
-          },
-        }),
+        JSON.stringify({ version: 1, targets: { typescript: { 'src/locked/custom_store_contract.ts': 'deadbeef' } } }),
       );
       const config = parseCanonConfig(`
 [project]
@@ -804,32 +792,92 @@ storage = "src/custom_gen/storage"
         { path: 'src/fake_store/fake.ts', content: 'export const FakeStore = {};\n' },
         { path: 'src/fake_store/s.ts', content: 'import { FakeStore } from "./fake.ts";\nexport const unrelated = FakeStore;\n' },
         // Store: generated import + unrelated dummy export must fail
-        { path: 'src/unused_store_export/s.ts', content: 'import { RolesStorePort } from "../gen/roles.store.canon.ts";\nconst _ref = RolesStorePort;\nexport const dummy = () => 1;\n' },
+        {
+          path: 'src/unused_store_export/s.ts',
+          content:
+            'import { RolesStorePort } from "../gen/roles.store.canon.ts";\nconst _ref = RolesStorePort;\nexport const dummy = () => 1;\n',
+        },
         // Store: generated import + bare alias export must fail
-        { path: 'src/bare_alias_store/s.ts', content: 'import { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport const unrelated = RolesStorePort;\n' },
+        {
+          path: 'src/bare_alias_store/s.ts',
+          content: 'import { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport const unrelated = RolesStorePort;\n',
+        },
         // Store: generated import used only by non-exported helper must fail
-        { path: 'src/local_helper_store/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nfunction hidden(): RolesStorePort { return {} as RolesStorePort; }\nexport const unrelated = () => 42;\n' },
+        {
+          path: 'src/local_helper_store/s.ts',
+          content:
+            'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nfunction hidden(): RolesStorePort { return {} as RolesStorePort; }\nexport const unrelated = () => 42;\n',
+        },
         // Store: exported factory returning/implementing generated StorePort passes
-        { path: 'src/ok_store_fn/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport function createRolesStore(): RolesStorePort { return {} as RolesStorePort; }\n' },
-        { path: 'src/ok_store_arrow/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport const createRolesStore = (): RolesStorePort => ({} as RolesStorePort);\n' },
-        { path: 'src/ok_store_class/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport class PgRolesStore implements RolesStorePort {}\n' },
+        {
+          path: 'src/ok_store_fn/s.ts',
+          content:
+            'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport function createRolesStore(): RolesStorePort { return {} as RolesStorePort; }\n',
+        },
+        {
+          path: 'src/ok_store_arrow/s.ts',
+          content:
+            'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport const createRolesStore = (): RolesStorePort => ({} as RolesStorePort);\n',
+        },
+        {
+          path: 'src/ok_store_class/s.ts',
+          content:
+            'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport class PgRolesStore implements RolesStorePort {}\n',
+        },
         // Surface: unrelated import bluff fails; generated runtime consumer passes
         { path: 'src/fake_surface/fake.ts', content: 'export const OrderWireSchema = { safeParse: (x: unknown) => x };\n' },
-        { path: 'src/fake_surface/r.ts', content: 'import { OrderWireSchema } from "./fake.ts";\nexport const handle = (x: unknown) => OrderWireSchema.safeParse(x);\n' },
-        { path: 'src/unused_surface/r.ts', content: 'import { OrderWireSchema } from "../gen/roles.zod.canon.ts";\nexport const dummy = () => "ok";\n' },
-        { path: 'src/ok_surface/r.ts', content: 'import { OrderWireSchema } from "../gen/roles.zod.canon.ts";\nexport const handle = (x: unknown) => OrderWireSchema.safeParse(x);\n' },
+        {
+          path: 'src/fake_surface/r.ts',
+          content: 'import { OrderWireSchema } from "./fake.ts";\nexport const handle = (x: unknown) => OrderWireSchema.safeParse(x);\n',
+        },
+        {
+          path: 'src/unused_surface/r.ts',
+          content: 'import { OrderWireSchema } from "../gen/roles.zod.canon.ts";\nexport const dummy = () => "ok";\n',
+        },
+        {
+          path: 'src/ok_surface/r.ts',
+          content:
+            'import { OrderWireSchema } from "../gen/roles.zod.canon.ts";\nexport const handle = (x: unknown) => OrderWireSchema.safeParse(x);\n',
+        },
         // FFI: unrelated import bluff fails; generated envelope codec consumer passes
         { path: 'src/fake_ffi/fake.ts', content: 'export const decodeEnvelopeCodec = (b: Uint8Array) => b;\n' },
-        { path: 'src/fake_ffi/b.ts', content: 'import { decodeEnvelopeCodec } from "./fake.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
-        { path: 'src/ok_ffi/b.ts', content: 'import { decodeEnvelopeCodec } from "../gen/roles.gen.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
+        {
+          path: 'src/fake_ffi/b.ts',
+          content: 'import { decodeEnvelopeCodec } from "./fake.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n',
+        },
+        {
+          path: 'src/ok_ffi/b.ts',
+          content:
+            'import { decodeEnvelopeCodec } from "../gen/roles.gen.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n',
+        },
         // Qualified port(storage::BlobStore): rejects other::BlobStore's BlobStorePort and qualified sym from wrong area
-        { path: 'src/wrong_qual_port/p.ts', content: 'import type { BlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
-        { path: 'src/wrong_qual_sym/p.ts', content: 'import type { StorageBlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): StorageBlobStorePort { return {} as StorageBlobStorePort; }\n' },
+        {
+          path: 'src/wrong_qual_port/p.ts',
+          content:
+            'import type { BlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n',
+        },
+        {
+          path: 'src/wrong_qual_sym/p.ts',
+          content:
+            'import type { StorageBlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): StorageBlobStorePort { return {} as StorageBlobStorePort; }\n',
+        },
         // Qualified port(storage::BlobStore): accepts storage's generated contract via suffix or [codegen.ts.areas]
-        { path: 'src/ok_qual_port/p.ts', content: 'import type { BlobStorePort } from "../gen/storage.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
-        { path: 'src/ok_area_cfg_port/p.ts', content: 'import type { BlobStorePort } from "../custom_gen/storage/ports.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
+        {
+          path: 'src/ok_qual_port/p.ts',
+          content:
+            'import type { BlobStorePort } from "../gen/storage.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n',
+        },
+        {
+          path: 'src/ok_area_cfg_port/p.ts',
+          content:
+            'import type { BlobStorePort } from "../custom_gen/storage/ports.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n',
+        },
         // Store: canon.lock.json authorizes non-suffix emitted path
-        { path: 'src/ok_lock_store/s.ts', content: 'import type { LockedStorePort } from "../locked/custom_store_contract.ts";\nexport function createLockedStore(): LockedStorePort { return {} as LockedStorePort; }\n' },
+        {
+          path: 'src/ok_lock_store/s.ts',
+          content:
+            'import type { LockedStorePort } from "../locked/custom_store_contract.ts";\nexport function createLockedStore(): LockedStorePort { return {} as LockedStorePort; }\n',
+        },
       ];
       const diags = analyzeTsBoundaries({ program, config, workspaceRoot: ws, files });
       const e826 = diags.filter(d => d.code === 'E826');

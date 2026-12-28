@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { resolveEnumBranchAllowFolders } from '../../core/config-boundaries-ergonomics.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName } from '../../core/config-codec.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
@@ -283,17 +284,20 @@ export function checkOwnedEnumBranching(
   const ownedEnums = buildOwnedEnums(ctx, prefixesByArea);
   if (ownedEnums.length === 0) return;
 
-  const allowRules = ctx.config.boundaries.enum_branch_allow ?? [];
+  const allowRules = (ctx.config.boundaries.enum_branch_allow ?? []).map(r => ({
+    ...r,
+    resolvedFolders: resolveEnumBranchAllowFolders(r, ctx.program, ctx.config),
+  }));
   for (const [normPath, sf] of ws.sourceFiles.entries()) {
     const clean = toPosixPath(normPath);
     for (const owned of ownedEnums) {
       const isInOwningArea = owned.allowedPrefixes.length > 0 && owned.allowedPrefixes.some(p => matchesOwnedPathPattern(clean, p));
       const matchingAllow = allowRules.filter(r => r.enum === owned.enumName && (r.area === undefined || r.area === owned.areaName));
-      const inAllowFolders = matchingAllow.some(r => r.folders.some(p => matchesOwnedPathPattern(clean, p)));
+      const inAllowFolders = matchingAllow.some(r => r.resolvedFolders.some(p => matchesOwnedPathPattern(clean, p)));
       const inAllowExcept =
         matchingAllow.length > 0 &&
         matchingAllow
-          .filter(r => r.folders.some(p => matchesOwnedPathPattern(clean, p)))
+          .filter(r => r.resolvedFolders.some(p => matchesOwnedPathPattern(clean, p)))
           .every(r => r.except.some(p => matchesOwnedPathPattern(clean, p)));
       if (!enumBranchAllowed(isInOwningArea, inAllowFolders, inAllowExcept)) {
         checkFileAgainstOwnedEnum(normPath, sf, owned, ws.checker, diags);

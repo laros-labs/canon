@@ -56,6 +56,7 @@ Follow these rules closely — they eliminate almost every agent parse/check err
 - **`example` statements (`E205`)**: `step` only invokes an `action` or `query`. Evaluate pure `rule` or `grid` functions directly inside `expect` or `let`.
 - **Action return state (`W230`)**: Field reads in `action` return expressions read pre-state unless wrapped in `next(...)` (`return next(state.total)`).
 - **Avoid Cartesian `W415` blowups**: Split unrelated quantified variables into separate laws or dispatch over one scenario enum. Disjoint products `> 256` and finite domains `> 1024` emit `W415`.
+- **Boundaries ergonomics (`[boundaries]`)**: Supports ordered `layers` (flat list, array of stacks, or `{ folders, except? }` tables; `E522` on downward imports), `workspace_packages` (`true` or `{ roots?, except? }`; `E522` on undeclared bare or relative cross-workspace imports, allowing `devDependencies` in test files), `barrel` glob patterns and folder shorthand (`barrel = ["packages/ui/src/*/"]`, defaulting to `index.ts`) plus `auto_barrel` (`"index.ts"` or `{ file, roots?, except? }`; `E517`), optional array defaults to `[]`, and `enum_branch_allow` deriving `folders` from `areas` via `owns code`, `[code_areas]`, and `[codegen.<target>.areas]`.
 - **Secret scanning (`E527`)**: Enable `[hygiene] scan_secrets = true` (`@laros/celo/ci`) and run `canon check --changed` in CI; allowlist intentional fixtures only by 64-hex SHA-256 fingerprint in `allowlist_fingerprints`.
 - **Semantic spec & code hygiene (`W528`–`W538` + progressive `W514`/`W515`)**: Configure `[hygiene] preset = "none" | "progressive" | "full" | "strict"` (default progressive `clone_mode = "progressive"`, `clone_steps = [80, 70, 60, 50]`, code floor `50`, spec floor `25`, `near_clone_pct = 80`), with per-check overrides (`law_recitation`, `spec_islands`, `domain_opacity`, `unfactored_laws`, `example_bloat`, `witness_redundancy`, `policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`, `deny`), Bucket 2 progressive bands (`W514`/`W529`/`W531`/`W532`/`W536`/`W537`), and downward-only `--ratchet` / `--ratchet-update`. `W538` flags explicit reserved config keys. See `docs/reference/spec-hygiene.md` and `docs/reference/code-hygiene.md`.
 
@@ -83,17 +84,15 @@ area billing
       name: 'live_orders',
       supportsEnvActions: true,
       async init(_worldSeed, _atoms, handles, imported) {
-        const driver = await buildIsolatedDriver() // unique DB schema/tenant/tx per run
-        await hydrateImportedWorld(driver, handles, imported)
-        return driver
+        const driver = await buildIsolatedDriver(); // unique DB schema/tenant/tx per run
+        await hydrateImportedWorld(driver, handles, imported);
+        return driver;
       },
       hydrate: (driver, state, handles) => hydratePhysicalRows(driver, state, handles), // bind real IDs via handles.bind(h, id)
-      actions: {
-        place_order: async (driver, args, handles) => (await runPlaceOrder(driver, args, handles)).result,
-      },
+      actions: { place_order: async (driver, args, handles) => (await runPlaceOrder(driver, args, handles)).result },
       project: (driver, handles, audit) => projectPhysicalRows(driver, handles, audit), // read real rows back; never mirror spec state
       teardown: driver => disposeIsolatedDriver(driver),
-    })
+    });
     ```
   - **Two distinct generated adapter files**:
     - `<area>.adapter.canon.ts` (`--features adapter`): exports `create<Area>SpecAdapter({ name?, init, hydrate?, actions, queries?, project, teardown?, capabilities?, supportsEnvActions?, ghostWitnesses? })` returning a `canon test` `SpecAdapter`.

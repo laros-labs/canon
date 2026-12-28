@@ -85,9 +85,7 @@ function normalizeRustFeatures(raw: unknown, label = 'Rust target "features"'): 
       !Object.hasOwn(RUST_FEATURE_TO_CORE, item) ||
       !isTargetFeatureAllowed('fam_rust', RUST_FEATURE_TO_CORE[item as RustFeature])
     ) {
-      throw new Error(
-        `Feature "${String(item)}" is not allowed for target "rust" (allowed: ${CANONICAL_RUST_FEATURE_ORDER.join(', ')})`,
-      );
+      throw new Error(`Feature "${String(item)}" is not allowed for target "rust" (allowed: ${CANONICAL_RUST_FEATURE_ORDER.join(', ')})`);
     }
     seen.add(item as RustFeature);
   }
@@ -112,10 +110,7 @@ function resolveOptions(options?: RustFamilyCompileOptions | Readonly<Record<str
       : typeof rec.codegen === 'object' && rec.codegen !== null
         ? (rec.codegen as RustFamilyCodegenConfig)
         : undefined;
-  const codegen: RustFamilyCodegenConfig = {
-    ...(nested ?? {}),
-    ...(rec.out_dir !== undefined ? { out_dir: String(rec.out_dir) } : {}),
-  };
+  const codegen: RustFamilyCodegenConfig = { ...(nested ?? {}), ...(rec.out_dir !== undefined ? { out_dir: String(rec.out_dir) } : {}) };
   const features = normalizeRustFeatures(rec.features ?? codegen.features);
   const areaFeatures = normalizeRustAreaFeatures(rec.area_features ?? codegen.area_features);
   const outDir = codegen.out_dir ?? (typeof rec.defaultOutDir === 'string' ? rec.defaultOutDir : '');
@@ -145,7 +140,7 @@ export function compileRustFamily(
     files.push(file);
   };
 
-  const areasByFeature = new Map<RustFeature, typeof program.areaOrder[number][]>();
+  const areasByFeature = new Map<RustFeature, (typeof program.areaOrder)[number][]>();
   const wirePlans = new Map<string, WirePlan>();
   const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
   for (const area of localAreas) {
@@ -261,7 +256,10 @@ export function compileRustFamily(
 
   if (plan.emit_adapter) {
     const adapterAreas = new Set(areasByFeature.get('adapter')!.map(a => a.areaName));
-    const adapterProgram = adapterAreas.size === program.areaOrder.length ? program : { ...program, areaOrder: program.areaOrder.filter(a => adapterAreas.has(a.areaName)) };
+    const adapterProgram =
+      adapterAreas.size === program.areaOrder.length
+        ? program
+        : { ...program, areaOrder: program.areaOrder.filter(a => adapterAreas.has(a.areaName)) };
     const adapterOutDir = resolved.codegen.adapter_out_dir ?? resolved.outDir;
     const adapterCfg: Record<string, unknown> = {
       ...(adapterOutDir ? { out_dir: adapterOutDir } : {}),
@@ -275,12 +273,8 @@ export function compileRustFamily(
   }
 
   if (!isInlineRuntime && plan.emit_runtime) {
-    const skipShake =
-      resolved.skipRuntimeShake || plan.emit_store || plan.emit_serde || plan.emit_oracle || plan.emit_adapter;
-    pushUnique({
-      path: joinDir(resolved.outDir, '_runtime.canon.rs'),
-      content: generateRustRuntimeFile(allRuntimeHelpers, skipShake),
-    });
+    const skipShake = resolved.skipRuntimeShake || plan.emit_store || plan.emit_serde || plan.emit_oracle || plan.emit_adapter;
+    pushUnique({ path: joinDir(resolved.outDir, '_runtime.canon.rs'), content: generateRustRuntimeFile(allRuntimeHelpers, skipShake) });
   }
 
   for (const area of areasByFeature.get('app') ?? []) {
@@ -303,7 +297,10 @@ export function compileRustFamily(
       if (portPlans.length === 0) continue;
       const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
       const stem = rsAreaFileStem(area.areaName);
-      pushUnique({ path: joinDir(dir, `${stem}.ports.canon.rs`), content: emitRustPortsModule(area.areaName, portPlans, { area, program }) });
+      pushUnique({
+        path: joinDir(dir, `${stem}.ports.canon.rs`),
+        content: emitRustPortsModule(area.areaName, portPlans, { area, program }),
+      });
     }
   }
 

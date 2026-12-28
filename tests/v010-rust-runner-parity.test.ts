@@ -21,7 +21,12 @@ function compileSpec(src: string, file = 'rs_parity.canon') {
   }
   const c = checkProgram([{ file, ast: p.ast }]);
   if (!c.program || c.diagnostics.some(d => d.severity === 'error')) {
-    throw new Error(`Check failed: ${c.diagnostics.filter(d => d.severity === 'error').map(d => `${d.code}: ${d.message}`).join('; ')}`);
+    throw new Error(
+      `Check failed: ${c.diagnostics
+        .filter(d => d.severity === 'error')
+        .map(d => `${d.code}: ${d.message}`)
+        .join('; ')}`,
+    );
   }
   return c.program;
 }
@@ -146,11 +151,30 @@ fn main() {
         witnesses: [
           {
             path: join(dir, 'v1.json'),
-            trace: { version: 1, area: 'rs_parity', law: 'sanity', seed: 1, runIndex: 0, message: 'ok', input: { x: 1 }, steps: [{ kind: 'action', action: 'inc' }], shrunk: false } as never,
+            trace: {
+              version: 1,
+              area: 'rs_parity',
+              law: 'sanity',
+              seed: 1,
+              runIndex: 0,
+              message: 'ok',
+              input: { x: 1 },
+              steps: [{ kind: 'action', action: 'inc' }],
+              shrunk: false,
+            } as never,
           },
           {
             path: join(dir, 'legacy.json'),
-            trace: { area: 'rs_parity', law: 'sanity', seed: 1, runIndex: 0, message: 'ok', input: { x: 1 }, steps: [{ kind: 'action', action: 'inc' }], shrunk: false } as never,
+            trace: {
+              area: 'rs_parity',
+              law: 'sanity',
+              seed: 1,
+              runIndex: 0,
+              message: 'ok',
+              input: { x: 1 },
+              steps: [{ kind: 'action', action: 'inc' }],
+              shrunk: false,
+            } as never,
           },
         ],
       });
@@ -169,7 +193,17 @@ fn main() {
         witnesses: [
           {
             path: join(dir, 'bad_ver.json'),
-            trace: { version: 99, area: 'rs_parity', law: 'sanity', seed: 1, runIndex: 0, message: 'bad', input: { x: 1 }, steps: [{ kind: 'action', action: 'inc' }], shrunk: false } as never,
+            trace: {
+              version: 99,
+              area: 'rs_parity',
+              law: 'sanity',
+              seed: 1,
+              runIndex: 0,
+              message: 'bad',
+              input: { x: 1 },
+              steps: [{ kind: 'action', action: 'inc' }],
+              shrunk: false,
+            } as never,
           },
         ],
       });
@@ -250,108 +284,194 @@ fn main() {
     await withTempDir(async dir => {
       // P0 #2: HollowAdapter (self-reported booleans) MUST fail E506; verifiable adapter matching model passes;
       // diverging outcome/state fails E506; refused action with created() handles fails E509.
-      const adProg = compileSpec(`canon 1.0\narea ad_test\n  binds adapter broken for rust = "./broken.rs"::HollowAdapter\nstate { var n: Int = 0 }\npub action add(k: Int) because "add" { state.n := state.n + k }\n`, 'ad_test.canon');
+      const adProg = compileSpec(
+        `canon 1.0\narea ad_test\n  binds adapter broken for rust = "./broken.rs"::HollowAdapter\nstate { var n: Int = 0 }\npub action add(k: Int) because "add" { state.n := state.n + k }\n`,
+        'ad_test.canon',
+      );
       const adArea = adProg.areas.get('ad_test')!;
       const rtRs = generateRustRuntimeFile(new Set(), true);
       const adOracle = generateRustOracleCode(adArea, adProg);
-      writeFileSync(join(dir, 'broken.rs'), 'pub struct HollowAdapter;\nimpl HollowAdapter { pub fn new() -> Self { Self } pub fn init(&mut self) {} pub fn step(&mut self) -> bool { true } pub fn project(&mut self) -> bool { true } }\n');
-      const hollowRes = runLiveRustAdapterChecks({ area: adArea, program: adProg, workspaceRoot: dir, runtimeRs: rtRs, oracleCode: adOracle, seed: 1 });
+      writeFileSync(
+        join(dir, 'broken.rs'),
+        'pub struct HollowAdapter;\nimpl HollowAdapter { pub fn new() -> Self { Self } pub fn init(&mut self) {} pub fn step(&mut self) -> bool { true } pub fn project(&mut self) -> bool { true } }\n',
+      );
+      const hollowRes = runLiveRustAdapterChecks({
+        area: adArea,
+        program: adProg,
+        workspaceRoot: dir,
+        runtimeRs: rtRs,
+        oracleCode: adOracle,
+        seed: 1,
+      });
       expect(hollowRes.diagnostics.some(d => d.code === 'E506' && d.message.includes('step_action'))).toBe(true);
 
-      const adOkProg = compileSpec(`canon 1.0\narea ad_ok\n  binds adapter good for rust = "./good.rs"::GoodAdapter\n  binds adapter drift for rust = "./drift.rs"::DriftAdapter\n  binds adapter badref for rust = "./badref.rs"::BadRefAdapter\nstate { var n: Int = 0 }\npub enum BadInput = negative_k | other_err\npub action add(k: Int) ! BadInput because "add" {\n  refuse when k < 0 => negative_k\n  state.n := state.n + k\n}\n`, 'ad_ok.canon');
+      const adOkProg = compileSpec(
+        `canon 1.0\narea ad_ok\n  binds adapter good for rust = "./good.rs"::GoodAdapter\n  binds adapter drift for rust = "./drift.rs"::DriftAdapter\n  binds adapter badref for rust = "./badref.rs"::BadRefAdapter\nstate { var n: Int = 0 }\npub enum BadInput = negative_k | other_err\npub action add(k: Int) ! BadInput because "add" {\n  refuse when k < 0 => negative_k\n  state.n := state.n + k\n}\n`,
+        'ad_ok.canon',
+      );
       const adOkArea = adOkProg.areas.get('ad_ok')!;
       const adOkOracle = generateRustOracleCode(adOkArea, adOkProg);
-      writeFileSync(join(dir, 'good.rs'), [
-        'use crate::ad_ok::{ActionInput, ActionOutcome, AdOkState, BadInput};',
-        'pub struct GoodAdapter { st: AdOkState }',
-        'impl GoodAdapter {',
-        '    pub fn new() -> Self { Self { st: AdOkState { n: 0 } } }',
-        '    pub fn step_action(&mut self, op: &ActionInput) -> (ActionOutcome, Vec<(String, String)>) {',
-        '        match op { ActionInput::Add { k } => if *k < 0 { (ActionOutcome::Add(Err(BadInput::NegativeK)), vec![]) } else { self.st.n += *k; (ActionOutcome::Add(Ok(())), vec![]) } }',
-        '    }',
-        '    pub fn project_state(&self) -> AdOkState { self.st.clone() }',
-        '}',
-      ].join('\n'));
-      writeFileSync(join(dir, 'drift.rs'), [
-        'use crate::ad_ok::{ActionInput, ActionOutcome, AdOkState, BadInput};',
-        'pub struct DriftAdapter { st: AdOkState }',
-        'impl DriftAdapter {',
-        '    pub fn new() -> Self { Self { st: AdOkState { n: 0 } } }',
-        '    pub fn step_action(&mut self, op: &ActionInput) -> (ActionOutcome, Vec<(String, String)>) {',
-        '        match op { ActionInput::Add { k } => if *k < 0 { (ActionOutcome::Add(Err(BadInput::NegativeK)), vec![]) } else { self.st.n += *k + 1; (ActionOutcome::Add(Ok(())), vec![]) } }',
-        '    }',
-        '    pub fn project_state(&self) -> AdOkState { self.st.clone() }',
-        '}',
-      ].join('\n'));
-      writeFileSync(join(dir, 'badref.rs'), [
-        'use crate::ad_ok::{ActionInput, ActionOutcome, AdOkState, BadInput};',
-        'pub struct BadRefAdapter { st: AdOkState }',
-        'impl BadRefAdapter {',
-        '    pub fn new() -> Self { Self { st: AdOkState { n: 0 } } }',
-        '    pub fn step_action(&mut self, op: &ActionInput) -> (ActionOutcome, Vec<(String, String)>) {',
-        '        match op { ActionInput::Add { k } => if *k < 0 { (ActionOutcome::Add(Err(BadInput::NegativeK)), vec![("Item".into(), "h1".into())]) } else { self.st.n += *k; (ActionOutcome::Add(Ok(())), vec![]) } }',
-        '    }',
-        '    pub fn project_state(&self) -> AdOkState { self.st.clone() }',
-        '}',
-      ].join('\n'));
-      const goodAdRes = runLiveRustAdapterChecks({ area: adOkArea, program: adOkProg, workspaceRoot: dir, runtimeRs: rtRs, oracleCode: adOkOracle, seed: 3, selectedAdapterIds: ['good'] });
+      writeFileSync(
+        join(dir, 'good.rs'),
+        [
+          'use crate::ad_ok::{ActionInput, ActionOutcome, AdOkState, BadInput};',
+          'pub struct GoodAdapter { st: AdOkState }',
+          'impl GoodAdapter {',
+          '    pub fn new() -> Self { Self { st: AdOkState { n: 0 } } }',
+          '    pub fn step_action(&mut self, op: &ActionInput) -> (ActionOutcome, Vec<(String, String)>) {',
+          '        match op { ActionInput::Add { k } => if *k < 0 { (ActionOutcome::Add(Err(BadInput::NegativeK)), vec![]) } else { self.st.n += *k; (ActionOutcome::Add(Ok(())), vec![]) } }',
+          '    }',
+          '    pub fn project_state(&self) -> AdOkState { self.st.clone() }',
+          '}',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'drift.rs'),
+        [
+          'use crate::ad_ok::{ActionInput, ActionOutcome, AdOkState, BadInput};',
+          'pub struct DriftAdapter { st: AdOkState }',
+          'impl DriftAdapter {',
+          '    pub fn new() -> Self { Self { st: AdOkState { n: 0 } } }',
+          '    pub fn step_action(&mut self, op: &ActionInput) -> (ActionOutcome, Vec<(String, String)>) {',
+          '        match op { ActionInput::Add { k } => if *k < 0 { (ActionOutcome::Add(Err(BadInput::NegativeK)), vec![]) } else { self.st.n += *k + 1; (ActionOutcome::Add(Ok(())), vec![]) } }',
+          '    }',
+          '    pub fn project_state(&self) -> AdOkState { self.st.clone() }',
+          '}',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'badref.rs'),
+        [
+          'use crate::ad_ok::{ActionInput, ActionOutcome, AdOkState, BadInput};',
+          'pub struct BadRefAdapter { st: AdOkState }',
+          'impl BadRefAdapter {',
+          '    pub fn new() -> Self { Self { st: AdOkState { n: 0 } } }',
+          '    pub fn step_action(&mut self, op: &ActionInput) -> (ActionOutcome, Vec<(String, String)>) {',
+          '        match op { ActionInput::Add { k } => if *k < 0 { (ActionOutcome::Add(Err(BadInput::NegativeK)), vec![("Item".into(), "h1".into())]) } else { self.st.n += *k; (ActionOutcome::Add(Ok(())), vec![]) } }',
+          '    }',
+          '    pub fn project_state(&self) -> AdOkState { self.st.clone() }',
+          '}',
+        ].join('\n'),
+      );
+      const goodAdRes = runLiveRustAdapterChecks({
+        area: adOkArea,
+        program: adOkProg,
+        workspaceRoot: dir,
+        runtimeRs: rtRs,
+        oracleCode: adOkOracle,
+        seed: 3,
+        selectedAdapterIds: ['good'],
+      });
       expect(goodAdRes.diagnostics).toEqual([]);
       expect(goodAdRes.actionsRun).toBeGreaterThan(0);
       expect(goodAdRes.queriesRun).toBeGreaterThan(0);
-      const driftAdRes = runLiveRustAdapterChecks({ area: adOkArea, program: adOkProg, workspaceRoot: dir, runtimeRs: rtRs, oracleCode: adOkOracle, seed: 3, selectedAdapterIds: ['drift'] });
+      const driftAdRes = runLiveRustAdapterChecks({
+        area: adOkArea,
+        program: adOkProg,
+        workspaceRoot: dir,
+        runtimeRs: rtRs,
+        oracleCode: adOkOracle,
+        seed: 3,
+        selectedAdapterIds: ['drift'],
+      });
       expect(driftAdRes.diagnostics.some(d => d.code === 'E506' && d.message.includes('diverged'))).toBe(true);
-      const badRefRes = runLiveRustAdapterChecks({ area: adOkArea, program: adOkProg, workspaceRoot: dir, runtimeRs: rtRs, oracleCode: adOkOracle, seed: 3, selectedAdapterIds: ['badref'] });
+      const badRefRes = runLiveRustAdapterChecks({
+        area: adOkArea,
+        program: adOkProg,
+        workspaceRoot: dir,
+        runtimeRs: rtRs,
+        oracleCode: adOkOracle,
+        seed: 3,
+        selectedAdapterIds: ['badref'],
+      });
       expect(badRefRes.diagnostics.some(d => d.code === 'E509' && d.message.includes('created()'))).toBe(true);
 
       // P1 #3: Parameterized action concurrency (`pub action add(k: Int)`) runs `trials > 0` and detects race.
       const okConcRes = runRustConcurrencyChecks({
-        area: adArea, program: adProg, runtimeRs: rtRs, oracleCode: adOracle, seed: 1, trials: 6,
+        area: adArea,
+        program: adProg,
+        runtimeRs: rtRs,
+        oracleCode: adOracle,
+        seed: 1,
+        trials: 6,
       });
       expect(okConcRes.diagnostics).toEqual([]);
       expect(okConcRes.concurrencyTrials).toBe(6);
 
       const raceRes = runRustConcurrencyChecks({
-        area: adArea, program: adProg, runtimeRs: rtRs, oracleCode: adOracle, seed: 1, trials: 5,
+        area: adArea,
+        program: adProg,
+        runtimeRs: rtRs,
+        oracleCode: adOracle,
+        seed: 1,
+        trials: 5,
         customConcurrentRunnerRust: 'let mut st = pre.clone(); st.n = 999; (st, None, None)',
       });
       expect(raceRes.diagnostics.some(d => d.code === 'E506' && d.message.includes('linearizability'))).toBe(true);
 
       // P1 #4: Guard-miss replay fails E506; pure rule call law (`dbl(x) == x * 2`) executes as `ob_covered`.
-      const lawProg = compileSpec([
-        'canon 1.0',
-        'area law_rep',
-        'pub rule dbl(x: Int) -> Int because "doubles x" = x * 2',
-        'law always_neg [pure] because "checks negative ints" { for any x: Int: x < 0 }',
-        'law pos_only [pure] because "guarded law" { for any x: Int: (x > 0) implies (x > 10) }',
-        'law dbl_even [pure] because "pure rule law" { for any x: Int: dbl(x) == x * 2 }',
-        'law bytes_len_4 [pure] because "checks exact byte len" { for any b: Bytes(len: 4): byte_len(b) == 4 }',
-      ].join('\n'), 'law_rep.canon');
+      const lawProg = compileSpec(
+        [
+          'canon 1.0',
+          'area law_rep',
+          'pub rule dbl(x: Int) -> Int because "doubles x" = x * 2',
+          'law always_neg [pure] because "checks negative ints" { for any x: Int: x < 0 }',
+          'law pos_only [pure] because "guarded law" { for any x: Int: (x > 0) implies (x > 10) }',
+          'law dbl_even [pure] because "pure rule law" { for any x: Int: dbl(x) == x * 2 }',
+          'law bytes_len_4 [pure] because "checks exact byte len" { for any b: Bytes(len: 4): byte_len(b) == 4 }',
+        ].join('\n'),
+        'law_rep.canon',
+      );
       const lawArea = lawProg.areas.get('law_rep')!;
       const lawOracle = generateRustOracleCode(lawArea, lawProg);
       const badRep = await runRustAreaTests({
-        area: lawArea, program: lawProg, config: DEFAULT_CANON_CONFIG, workspaceRoot: dir, outGenDir: dir,
-        oracleCode: lawOracle, oracleFileName: 'law_rep.oracle.canon.rs', cliRuns: 1, replayWitnesses: true,
+        area: lawArea,
+        program: lawProg,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode: lawOracle,
+        oracleFileName: 'law_rep.oracle.canon.rs',
+        cliRuns: 1,
+        replayWitnesses: true,
         witnesses: [{ path: 'bad.json', trace: { version: 1, area: 'law_rep', law: 'always_neg', input: { x: 42 }, steps: [] } as never }],
       });
       expect(badRep.diagnostics.some(d => d.code === 'E506' && d.message.includes('always_neg'))).toBe(true);
 
       const guardMissRep = await runRustAreaTests({
-        area: lawArea, program: lawProg, config: DEFAULT_CANON_CONFIG, workspaceRoot: dir, outGenDir: dir,
-        oracleCode: lawOracle, oracleFileName: 'law_rep.oracle.canon.rs', cliRuns: 1, replayWitnesses: true,
+        area: lawArea,
+        program: lawProg,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode: lawOracle,
+        oracleFileName: 'law_rep.oracle.canon.rs',
+        cliRuns: 1,
+        replayWitnesses: true,
         witnesses: [{ path: 'gmiss.json', trace: { version: 1, area: 'law_rep', law: 'pos_only', input: { x: -5 }, steps: [] } as never }],
       });
       expect(guardMissRep.diagnostics.some(d => d.code === 'E506' && d.message.includes('witness did not satisfy law guard'))).toBe(true);
 
       const okRep = await runRustAreaTests({
-        area: lawArea, program: lawProg, config: DEFAULT_CANON_CONFIG, workspaceRoot: dir, outGenDir: dir,
-        oracleCode: lawOracle, oracleFileName: 'law_rep.oracle.canon.rs', cliRuns: 1, replayWitnesses: true,
+        area: lawArea,
+        program: lawProg,
+        config: DEFAULT_CANON_CONFIG,
+        workspaceRoot: dir,
+        outGenDir: dir,
+        oracleCode: lawOracle,
+        oracleFileName: 'law_rep.oracle.canon.rs',
+        cliRuns: 1,
+        replayWitnesses: true,
         witnesses: [{ path: 'ok.json', trace: { version: 1, area: 'law_rep', law: 'always_neg', input: { x: -1 }, steps: [] } as never }],
       });
       expect(okRep.diagnostics.filter(d => d.message.includes('replay'))).toEqual([]);
 
       // P0 #1 + P2 #6: Real `check_view_2safety_<view>` passes valid view, catches leaked dropped field,
       // and standalone oracle reports `ob_unsupported` honestly.
-      const vProg = compileSpec(`canon 1.0\narea vw\n  codec with { field_case: "camel", option: "omit", bytes_encoding: "hex" }\npub record Item { tenant_id: String, display_name: String, secret_val: String, tag: Bytes(len: 4) }\npub view ItemView of Item for (is_admin: Bool) because "Stage 1 view test" {\n  keep tenant_id as tenant_id\n  keep display_name, tag\n  redact secret_val when is_admin\n  compute has_secret: Bool because "Presence bit." = declassify(self.secret_val != "")\n}\n`, 'vw.canon');
+      const vProg = compileSpec(
+        `canon 1.0\narea vw\n  codec with { field_case: "camel", option: "omit", bytes_encoding: "hex" }\npub record Item { tenant_id: String, display_name: String, secret_val: String, tag: Bytes(len: 4) }\npub view ItemView of Item for (is_admin: Bool) because "Stage 1 view test" {\n  keep tenant_id as tenant_id\n  keep display_name, tag\n  redact secret_val when is_admin\n  compute has_secret: Bool because "Presence bit." = declassify(self.secret_val != "")\n}\n`,
+        'vw.canon',
+      );
       const vArea = vProg.areas.get('vw')!;
       const vApp = generateRustAppFiles({ area: vArea, program: vProg, runtimeModPath: 'super::_runtime' }).files[0]!.content;
       const vAppLeaked = vApp.replace(
@@ -410,15 +530,18 @@ fn main() {
   test('Gate 2 regressions: oracle pub enum + nested Option<E>, lattice join_over borrow, repeated pure rule law, and progressive W515', async () => {
     await withTempDir(dir => {
       // #483 P1 #2 + P2 #7: pub rule taking Option<Tier> + law calling pure rule dbl() multiple times
-      const enumProg = compileSpec([
-        'canon 1.0',
-        'area g2_rs',
-        'pub enum Tier = low | high',
-        'pub rule tier_or(o: Tier?) -> Int because "tier score" = match o { | some(low) => 1 | some(high) => 2 | none => 0 }',
-        'pub rule dbl(x: Int) -> Int because "doubles x" = x * 2',
-        'law tier_nonneg [pure] because "nested enum rule" { for any x: Int: tier_or(if x > 0 then some(high) else none) >= 0 }',
-        'law dbl_add [pure] because "repeated pure rule call" { for any x: Int, y: Int: dbl(x) + dbl(y) == dbl(x + y) }',
-      ].join('\n'), 'g2_rs.canon');
+      const enumProg = compileSpec(
+        [
+          'canon 1.0',
+          'area g2_rs',
+          'pub enum Tier = low | high',
+          'pub rule tier_or(o: Tier?) -> Int because "tier score" = match o { | some(low) => 1 | some(high) => 2 | none => 0 }',
+          'pub rule dbl(x: Int) -> Int because "doubles x" = x * 2',
+          'law tier_nonneg [pure] because "nested enum rule" { for any x: Int: tier_or(if x > 0 then some(high) else none) >= 0 }',
+          'law dbl_add [pure] because "repeated pure rule call" { for any x: Int, y: Int: dbl(x) + dbl(y) == dbl(x + y) }',
+        ].join('\n'),
+        'g2_rs.canon',
+      );
       const enumArea = enumProg.areas.get('g2_rs')!;
       const enumOracle = generateRustOracleCode(enumArea, enumProg);
       expect(enumOracle).toContain('pub enum Tier');
@@ -446,12 +569,15 @@ fn main() {
       expect(runEnum.json).toEqual({ ok: true });
 
       // #483 P1 #3: lattice join_over must not move `caps` when reused and must init from `::BOTTOM`
-      const latProg = compileSpec([
-        'canon 1.0',
-        'area g2_lat',
-        'pub lattice Cap = c_none < c_read < c_all',
-        'pub rule all_and_many(caps: Set<Cap>) -> Bool because "reuses caps" = (join_over(c in caps: c) == c_all) and (size(caps) >= 2)',
-      ].join('\n'), 'g2_lat.canon');
+      const latProg = compileSpec(
+        [
+          'canon 1.0',
+          'area g2_lat',
+          'pub lattice Cap = c_none < c_read < c_all',
+          'pub rule all_and_many(caps: Set<Cap>) -> Bool because "reuses caps" = (join_over(c in caps: c) == c_all) and (size(caps) >= 2)',
+        ].join('\n'),
+        'g2_lat.canon',
+      );
       const latArea = latProg.areas.get('g2_lat')!;
       const latApp = generateRustAppFiles({ area: latArea, program: latProg, runtimeModPath: 'super::_runtime' }).files[0]!.content;
       expect(latApp).toContain('Cap::BOTTOM');
@@ -481,21 +607,22 @@ fn main() {
       expect(runLat.json).toEqual({ ok: true });
 
       // Progressive W515 clone scanning (default-on progressive ladder, off disables)
-      const makeHeavyFn = (name: string) => [
-        `pub fn ${name}(x: i64, y: i64, z: i64) -> i64 {`,
-        '    let a = x + y * 2;',
-        '    let b = y + z * 3;',
-        '    let c = z + x * 4;',
-        '    let d = a + b + c;',
-        '    let e = d * 2 - a;',
-        '    let f = e + b - c;',
-        '    let g = if f > 0 { f + d } else { d - f };',
-        '    let h = if g > 10 { g + e } else { g + f };',
-        '    let i = h + a + b + c + d;',
-        '    let j = i * 3 + e - f + g;',
-        '    j + h + i',
-        '}',
-      ].join('\n');
+      const makeHeavyFn = (name: string) =>
+        [
+          `pub fn ${name}(x: i64, y: i64, z: i64) -> i64 {`,
+          '    let a = x + y * 2;',
+          '    let b = y + z * 3;',
+          '    let c = z + x * 4;',
+          '    let d = a + b + c;',
+          '    let e = d * 2 - a;',
+          '    let f = e + b - c;',
+          '    let g = if f > 0 { f + d } else { d - f };',
+          '    let h = if g > 10 { g + e } else { g + f };',
+          '    let i = h + a + b + c + d;',
+          '    let j = i * 3 + e - f + g;',
+          '    j + h + i',
+          '}',
+        ].join('\n');
       const files = [
         { path: 'src/a.rs', content: makeHeavyFn('fn_alpha') },
         { path: 'src/b.rs', content: makeHeavyFn('fn_beta') },
