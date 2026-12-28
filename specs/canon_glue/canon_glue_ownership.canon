@@ -52,12 +52,24 @@ pub grid classify_glue_role_package_import(explicitly_banned: Bool, is_role_rest
 pub enum GlueBudgetVerdict = glue_budget_ok | glue_budget_warn_w829
 
 pub rule resolve_default_max_glue_lines(explicit: Int?) -> Int
-  because "Glue files default to a 400-line hygiene budget unless explicitly overridden."
-  = unwrap_or(explicit, 400)
+  because "Thin I/O glue files default to a 250-line hygiene budget unless explicitly overridden."
+  = unwrap_or(explicit, 250)
 
 pub rule resolve_default_max_glue_branch_depth(explicit: Int?) -> Int
   because "Glue files default to a branch depth limit of 5 unless explicitly overridden."
   = unwrap_or(explicit, 5)
+
+pub rule resolve_role_max_glue_lines(role: GlueRoleKind, role_override: Int?, global_override: Int?, max_code_lines: Int?) -> Int
+  because "Externs default to max_code_lines (600) while thin I/O roles default to 250; per-role override beats global max_glue_lines."
+  = unwrap_or(role_override, unwrap_or(global_override, if role == role_externs then unwrap_or(max_code_lines, 600) else 250))
+
+pub rule resolve_role_max_glue_branch_depth(role: GlueRoleKind, role_override: Int?, global_override: Int?) -> Int
+  because "Externs default to branch depth 8 while thin I/O roles default to 5; per-role override beats global max_glue_branch_depth."
+  = unwrap_or(role_override, unwrap_or(global_override, if role == role_externs then 8 else 5))
+
+pub rule strictest_glue_budget(a: Int, b: Int) -> Int
+  because "Multi-role owns glue paths apply the strictest (minimum) line and branch-depth budget across all declared roles."
+  = if a <= b then a else b
 
 pub rule classify_glue_budget(lines: Int, max_lines: Int, branch_depth: Int, max_branch_depth: Int) -> GlueBudgetVerdict
   because "Glue files exceeding max_glue_lines or max_glue_branch_depth emit W829."
@@ -206,11 +218,18 @@ law glue_overlap_symmetry [pure]
     classify_ownership_overlap(same_area, a_glue, b_glue, overlap) == classify_ownership_overlap(same_area, b_glue, a_glue, overlap)
 }
 
+law role_budget_strictest_bound [pure]
+  because "Multi-role minimum is bounded by both inputs and externs default line budget is at least thin I/O role budget."
+{
+  for any a: Int(range: 1..1000), b: Int(range: 1..1000), code_limit: Int(range: 250..1000):
+    strictest_glue_budget(a, b) <= a and strictest_glue_budget(a, b) <= b and resolve_role_max_glue_lines(role_externs, none, none, some(code_limit)) >= resolve_role_max_glue_lines(role_store, none, none, some(code_limit))
+}
+
 law budget_monotone [pure]
   because "Increasing either allowance cannot turn a passing file into a warning."
 {
   for any lines: Int(range: 0..500), depth: Int(range: 0..12), extra: Int(range: 0..100):
-    classify_glue_budget(lines, 400, depth, 5) == glue_budget_ok implies classify_glue_budget(lines, 400 + extra, depth, 5 + extra) == glue_budget_ok
+    classify_glue_budget(lines, 250, depth, 5) == glue_budget_ok implies classify_glue_budget(lines, 250 + extra, depth, 5 + extra) == glue_budget_ok
 }
 
 law budget_boundaries [pure]
@@ -224,7 +243,7 @@ law live_glue_ownership_parity [pure]
   because "Live production ownership overlap, budget, and package-import implementations agree with the spec contracts."
 {
   for any same_area: Bool, a_glue: Bool, b_glue: Bool, overlap: Bool, banned: Bool, restricted: Bool, has_role: Bool:
-    live_classify_ownership_overlap(same_area, a_glue, b_glue, overlap) == classify_ownership_overlap(same_area, a_glue, b_glue, overlap) and live_classify_glue_package_import(banned, restricted, a_glue, has_role) == classify_glue_role_package_import(banned, restricted, a_glue, has_role) and live_classify_glue_budget(400, 400, 5, 5) == classify_glue_budget(400, 400, 5, 5) and live_classify_glue_budget(401, 400, 5, 5) == classify_glue_budget(401, 400, 5, 5) and live_classify_glue_budget(200, 400, 6, 5) == classify_glue_budget(200, 400, 6, 5)
+    live_classify_ownership_overlap(same_area, a_glue, b_glue, overlap) == classify_ownership_overlap(same_area, a_glue, b_glue, overlap) and live_classify_glue_package_import(banned, restricted, a_glue, has_role) == classify_glue_role_package_import(banned, restricted, a_glue, has_role) and live_classify_glue_budget(250, 250, 5, 5) == classify_glue_budget(250, 250, 5, 5) and live_classify_glue_budget(251, 250, 5, 5) == classify_glue_budget(251, 250, 5, 5) and live_classify_glue_budget(200, 250, 6, 5) == classify_glue_budget(200, 250, 6, 5)
 }
 
 example "G06 ownership overlap and role evidence"
@@ -249,9 +268,14 @@ example "G06 package rules, budgets, selectors, and header diff"
   expect classify_glue_role_package_import(false, true, true, false) == pkg_import_reject_e827
   expect classify_glue_role_package_import(false, true, false, true) == pkg_import_reject_e827
   expect classify_glue_role_package_import(false, false, false, false) == pkg_import_ok
-  expect classify_glue_budget(400, 400, 5, 5) == glue_budget_ok
-  expect classify_glue_budget(401, 400, 5, 5) == glue_budget_warn_w829
-  expect classify_glue_budget(200, 400, 6, 5) == glue_budget_warn_w829
+  expect classify_glue_budget(250, 250, 5, 5) == glue_budget_ok
+  expect classify_glue_budget(251, 250, 5, 5) == glue_budget_warn_w829
+  expect classify_glue_budget(200, 250, 6, 5) == glue_budget_warn_w829
+  expect resolve_role_max_glue_lines(role_externs, none, none, none) == 600
+  expect resolve_role_max_glue_branch_depth(role_externs, none, none) == 8
+  expect resolve_role_max_glue_lines(role_port, none, none, none) == 250
+  expect resolve_role_max_glue_branch_depth(role_port, none, none) == 5
+  expect strictest_glue_budget(250, 600) == 250
   expect task_selector_admits_path(sel_owns_code, true, false, false) == true
   expect task_selector_admits_path(sel_owns_code, false, true, true) == false
   expect task_selector_admits_path(sel_owns_glue_role, false, true, false) == false

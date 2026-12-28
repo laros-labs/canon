@@ -439,6 +439,11 @@ export function computeTargetBoundariesCacheKey(
     for (const [rel, raw] of [...pkgFiles.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
       wsPkgInputs.push(`ws_pkg:${rel}:${raw}`);
     }
+  } else if (config.codegen.ts?.auto_imports === true) {
+    const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot);
+    for (const [rel, raw] of [...pkgFiles.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      wsPkgInputs.push(`auto_imp_pkg:${rel}:${raw}`);
+    }
   }
   const derivedEnumBranchFolders = (config.boundaries.enum_branch_allow ?? []).map(rule => ({
     enum: rule.enum,

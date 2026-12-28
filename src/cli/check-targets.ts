@@ -9,6 +9,7 @@ import {
   type ProgramEnv,
 } from '../core/index.ts';
 import { resolveEffectiveHygienePreset, resolvePresetUnusedPubMode } from '../core/config-hygiene.ts';
+import { hasExplicitGlueBudgetOverride } from '../core/glue/role-budgets.ts';
 import { areaObligationsForOrigin } from '../core/canon_core.rules.canon.ts';
 import { needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
 import { computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey, runCachedTargetStep, type CheckCacheStore } from './check-cache.ts';
@@ -41,7 +42,10 @@ export function needsTargetBoundaryCheck(program: ProgramEnv, config: CanonConfi
 }
 
 export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false): boolean {
-  if (skipHygiene || config.hygiene.preset === 'none') return false;
+  if (skipHygiene) return false;
+  if (config.hygiene.preset === 'none') {
+    return hasExplicitGlueBudgetOverride(config.hygiene, config.boundaries.glue_roles);
+  }
   const {
     max_code_lines,
     max_test_lines,

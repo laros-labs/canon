@@ -166,11 +166,11 @@ export function resolveTsAppRuntimeDir(areaOutDir: string, runtimeRoots: readonl
   return best.length > 0 ? best : areaOutDir;
 }
 
-/** Collects normalized relative output directory prefixes configured for generated code. */
-export function collectCodegenOutputDirs(config: {
-  readonly project: { readonly gen_dir: string };
-  readonly codegen: CodegenConfig;
-}): readonly string[] {
+/** Collects normalized relative output directory prefixes configured for generated code (including `auto_areas`). */
+export function collectCodegenOutputDirs(
+  config: { readonly project: { readonly gen_dir: string }; readonly codegen: CodegenConfig },
+  derivedTsAreas?: Readonly<Record<string, string>>,
+): readonly string[] {
   const dirs = new Set<string>();
   const addDir = (raw: string | undefined): void => {
     if (raw === undefined) return;
@@ -184,6 +184,9 @@ export function collectCodegenOutputDirs(config: {
     for (const dir of Object.values(cfg.areas)) addDir(dir);
   };
   addFamilyCfg(config.codegen.ts);
+  if (derivedTsAreas !== undefined) {
+    for (const dir of Object.values(derivedTsAreas)) addDir(dir);
+  }
   addFamilyCfg(config.codegen.python);
   addFamilyCfg(config.codegen.rust);
   return [...dirs].sort();

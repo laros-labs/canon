@@ -5,21 +5,18 @@
  */
 
 import type { ForbidImportRule, GlueRoleConfigKey, GlueRolesBoundaryConfig } from '../config-boundaries.ts';
-import { resolveEffectiveGlueBudgets, type HygieneConfig, type HygienePresetMode, type SpecStrictnessMode } from '../config-hygiene.ts';
-import type { HygienePreset, SpecStrictnessProfile } from '../canon_guardrails.types.canon.ts';
-import { makeDiagnostic, makeSpan, type Diagnostic, type Severity, type Span } from '../diagnostics.ts';
-import { attachCodeHygieneRatchetKey } from '../hygiene-ratchet.ts';
+import { makeDiagnostic, makeSpan, type Diagnostic, type Span } from '../diagnostics.ts';
 import { matchesOwnedPathPattern } from '../paths.ts';
+import { evaluateGlueBudgetDiagnostic } from './role-budgets.ts';
 import {
   checkBarrelImport,
   checkRoleExport,
-  classifyGlueBudget,
   classifyGlueRoleEvidence,
   classifyGlueRolePackageImport,
-  glueStrictness,
   importsAny,
   requiredExport,
 } from './canon_glue_ownership.rules.canon.ts';
+export { evaluateGlueBudgetDiagnostic };
 import type {
   ExportEvidence,
   GlueEvidenceKind,
@@ -254,65 +251,6 @@ export function buildGluePackageImportDiagnostic(params: {
     `Role-restricted package "${specifier}" rejected: ${location}.`,
     ownership.owningArea !== undefined ? { area: ownership.owningArea } : undefined,
   );
-}
-
-function toHygienePreset(p: HygienePresetMode | undefined): HygienePreset {
-  switch (p) {
-    case 'none':
-      return 'preset_none';
-    case 'full':
-      return 'preset_full';
-    case 'strict':
-      return 'preset_strict';
-    case 'progressive':
-    case undefined:
-      return 'preset_progressive';
-  }
-}
-
-function toStrictnessProfile(m: SpecStrictnessMode | undefined): SpecStrictnessProfile | null {
-  switch (m) {
-    case 'standard':
-      return 'strictness_standard';
-    case 'warn':
-      return 'strictness_warn';
-    case 'strict':
-      return 'strictness_strict';
-    case undefined:
-      return null;
-  }
-}
-
-/** Evaluates glue line & branch-depth budget (`W829`), honoring `[hygiene].preset`, overrides, and ratchets. */
-export function evaluateGlueBudgetDiagnostic(params: {
-  readonly filePath: string;
-  readonly lines: number;
-  readonly branchDepth: number;
-  readonly contentLength: number;
-  readonly hygiene: HygieneConfig;
-  readonly area?: string;
-}): Diagnostic | null {
-  const { filePath, lines, branchDepth, contentLength, hygiene, area } = params;
-  if (hygiene.preset === 'none') return null;
-  const { maxLines, maxBranchDepth } = resolveEffectiveGlueBudgets(hygiene);
-  const verdict = classifyGlueBudget(lines, maxLines, branchDepth, maxBranchDepth);
-  if (verdict !== 'glue_budget_warn_w829') return null;
-
-  const strictness = glueStrictness(toHygienePreset(hygiene.preset), toStrictnessProfile(hygiene.code_strictness));
-  const severity: Severity = strictness === 'strictness_strict' ? 'error' : 'warning';
-  const exceeded: string[] = [];
-  if (lines > maxLines) exceeded.push(`${lines} lines > max_glue_lines ${maxLines}`);
-  if (branchDepth > maxBranchDepth) exceeded.push(`branch depth ${branchDepth} > max_glue_branch_depth ${maxBranchDepth}`);
-  const span = makeSpan(
-    { line: Math.min(Math.max(1, maxLines + 1), Math.max(1, lines)), col: 1, offset: 0 },
-    { line: Math.max(1, lines), col: 1, offset: Math.max(0, contentLength) },
-  );
-  const diag = makeDiagnostic('W829', filePath, span, `Glue file "${filePath}" exceeds budget (${exceeded.join(', ')}).`, {
-    severity,
-    ...(area !== undefined ? { area } : {}),
-    hint: 'Keep host glue thin: move business logic into pure Canon rules/grids or split adapter helpers.',
-  });
-  return attachCodeHygieneRatchetKey(diag, `W829|${filePath}|glue_budget`);
 }
 
 /** Evaluates structural evidence for a single declared glue role (`E826` or unsupported warning). */

@@ -16,6 +16,7 @@ import {
   type PipelineFunctionProfile,
   type SubBlockCloneSkeleton,
 } from './clone-pipeline.ts';
+import { deriveAutoCodegenAreas } from './codegen-auto.ts';
 import { collectCodegenOutputDirs } from './config-codegen.ts';
 import {
   resolveDefaultCloneFloor,
@@ -25,6 +26,7 @@ import {
 } from './config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
 import { buildGlueOwnershipIndex, matchGlueOwnershipForPath } from './glue/ownership-index.ts';
+import { hasExplicitGlueBudgetOverride } from './glue/role-budgets.ts';
 import { estimateGlueBranchDepth, evaluateGlueBudgetDiagnostic } from './glue/role-checks.ts';
 import { collectBoundAdapterCandidatePaths, countLines } from './hygiene-canon.ts';
 import { matchesGlobPattern, toPosixPath } from './paths.ts';
@@ -89,7 +91,8 @@ export function runTargetHygienePipeline(
   ctx: TargetAnalysisContext,
   extractor: TargetHygieneExtractor<TargetHygieneFileView, CloneCandidateSkeleton>,
 ): readonly Diagnostic[] {
-  if (ctx.config.hygiene.preset === 'none') return [];
+  const isPresetNone = ctx.config.hygiene.preset === 'none';
+  if (isPresetNone && !hasExplicitGlueBudgetOverride(ctx.config.hygiene, ctx.config.boundaries.glue_roles)) return [];
   const diags: Diagnostic[] = [];
   const {
     max_code_lines,
@@ -103,7 +106,9 @@ export function runTargetHygienePipeline(
     near_clone_pct,
   } = ctx.config.hygiene;
   const adapterCandidates = collectBoundAdapterCandidatePaths(ctx.program, extractor.targetId);
-  const genDirs = collectCodegenOutputDirs(ctx.config);
+  const derivedTsAreas =
+    ctx.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas) : undefined;
+  const genDirs = collectCodegenOutputDirs(ctx.config, derivedTsAreas);
   const lockMap = extractor.lockMap ?? null;
   const isTest = extractor.isTestFile ?? ((normPath, pats) => pats.some(pat => matchesGlobPattern(normPath, pat)));
   const labels = extractor.fileKindLabels ?? DEFAULT_LABELS;
@@ -133,11 +138,15 @@ export function runTargetHygienePipeline(
         branchDepth: depth,
         contentLength: file.content.length,
         hygiene: ctx.config.hygiene,
+        roles: [...match.roleKinds],
+        ...(ctx.config.boundaries.glue_roles !== undefined ? { boundaryGlueRoles: ctx.config.boundaries.glue_roles } : {}),
         ...(match.owningArea !== undefined ? { area: match.owningArea } : {}),
       });
       if (budgetDiag !== null) diags.push(budgetDiag);
     }
   }
+
+  if (isPresetNone) return diags;
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
     const overItems: Array<{

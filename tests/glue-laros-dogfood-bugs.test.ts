@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { checkProgram, parse, type SourceFileInput } from '../src/core/index.ts';
 import { buildContractSpecPlan } from '../src/core/glue/contracts.ts';
 import { buildExternParamGuardSteps } from '../src/core/glue/contract-expr-emit.ts';
-import { resolveDefaultMaxGlueLines } from '../src/core/glue/canon_glue_ownership.rules.canon.ts';
+import { resolveDefaultMaxGlueLines, resolveRoleMaxGlueLines } from '../src/core/glue/canon_glue_ownership.rules.canon.ts';
 import { resolveExternTsCodecTable } from '../src/core/glue/extern-types.ts';
 import { parseExternProvenance } from '../src/core/glue/extern-plan.ts';
 import { compileTsFamily } from '../src/targets/ts/family.ts';
@@ -298,9 +298,10 @@ example "double works"
     }
   });
 
-  test('Bug #8: default max_glue_lines is 400', () => {
-    expect(resolveDefaultMaxGlueLines(null)).toBe(400);
-    expect(resolveDefaultMaxGlueLines(250)).toBe(250);
+  test('Bug #8: thin I/O default max_glue_lines is 250; externs default to 600', () => {
+    expect(resolveDefaultMaxGlueLines(null)).toBe(250);
+    expect(resolveDefaultMaxGlueLines(400)).toBe(400);
+    expect(resolveRoleMaxGlueLines('role_externs', null, null, null)).toBe(600);
   });
 
   test('P1 codex regressions: optionMode=undefined refinements, enum_strip_prefix match/set/any_of, and extern-rule/refinement enum lowering under tsc --strict + runtime', () => {

@@ -7,6 +7,7 @@ import { getOrLowerArea } from '../ir/lower.ts';
 import { lowerExpr } from '../ir/lower-expr.ts';
 import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
 import { irExprHasDependency } from '../ir/dependencies.ts';
+import { visitIrEffect } from '../ir/visit.ts';
 import { clauseMatchesTarget } from '../target.ts';
 import { forEachSemType, typeEquals, unwrapType, type SemType } from '../types.ts';
 import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr } from './state.ts';
@@ -363,6 +364,32 @@ function ceHasError(entry: { readonly errorType: SemType }): boolean {
   return entry.errorType.kind !== 'never';
 }
 
+/** Returns `true` if a Core IR expression transitively references an external `binds fn` or `extern fn`. */
+function irExprUsesHostCallable(
+  expr: IrExpr,
+  irArea: IrArea,
+  program: ProgramEnv,
+  wantExternFn: boolean,
+  visited: Set<string> = new Set(),
+  targetKeys?: ReadonlySet<string>,
+): boolean {
+  return irExprHasDependency(
+    expr,
+    irArea,
+    program,
+    (node, owner) => {
+      if (node.kind !== 'call' || node.target.kind !== 'binds_fn') return false;
+      const areaName = node.target.area ?? owner.areaName;
+      const callable = program.areas.get(areaName)?.callables.get(node.target.name);
+      if (callable?.kind !== 'binds_fn') return false;
+      const isExt = callable.isExternFn === true;
+      if (isExt !== wantExternFn) return false;
+      return targetKeys === undefined || targetKeys.has(`${areaName}::${node.target.name}`);
+    },
+    visited,
+  );
+}
+
 /** Returns `true` if a Core IR expression transitively references an external `binds fn` (optionally matching `targetKeys`). */
 export function irExprUsesExternalBindsFn(
   expr: IrExpr,
@@ -371,19 +398,7 @@ export function irExprUsesExternalBindsFn(
   visited: Set<string> = new Set(),
   targetKeys?: ReadonlySet<string>,
 ): boolean {
-  return irExprHasDependency(
-    expr,
-    irArea,
-    program,
-    (node, owner) =>
-      node.kind === 'call' &&
-      node.target.kind === 'binds_fn' &&
-      program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name)?.kind === 'binds_fn' &&
-      (program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name) as { readonly isExternFn?: boolean })
-        .isExternFn !== true &&
-      (targetKeys === undefined || targetKeys.has(`${node.target.area ?? owner.areaName}::${node.target.name}`)),
-    visited,
-  );
+  return irExprUsesHostCallable(expr, irArea, program, false, visited, targetKeys);
 }
 
 /** Returns `true` if an AST `Expr` transitively references an external `binds fn`. */
@@ -393,9 +408,14 @@ export function exprUsesExternalBindsFn(expr: Expr, area: AreaEnv, program: Prog
   return irExprUsesExternalBindsFn(irExpr, irArea, program);
 }
 
-/** Returns `true` if an `IrExample` block invokes any external `binds fn` (optionally filtered by `"area::fn"`). */
-export function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetKeys?: ReadonlySet<string>): boolean {
-  const uses = (e: IrExpr): boolean => irExprUsesExternalBindsFn(e, irArea, program, new Set(), targetKeys);
+function exampleUsesHostCallable(
+  ex: IrExample,
+  irArea: IrArea,
+  program: ProgramEnv,
+  wantExternFn: boolean,
+  targetKeys?: ReadonlySet<string>,
+): boolean {
+  const uses = (e: IrExpr): boolean => irExprUsesHostCallable(e, irArea, program, wantExternFn, new Set(), targetKeys);
   for (const g of ex.givens) {
     if (g.kind === 'given_fn') continue;
     if ((g.kind === 'assigned' || g.kind === 'state') && uses(g.value)) return true;
@@ -404,9 +424,49 @@ export function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, progra
   for (const s of ex.stmts) {
     if (s.kind === 'let' && uses(s.value)) return true;
     if (s.kind === 'expect' && uses(s.expr)) return true;
-    if (s.kind === 'step' && s.args.some(a => uses(a))) return true;
+    if (s.kind === 'step') {
+      if (s.args.some(a => uses(a))) return true;
+      const targetArea = s.actionArea !== undefined ? program.areas.get(s.actionArea) : undefined;
+      const targetIr = targetArea !== undefined ? getOrLowerArea(targetArea, program) : irArea;
+      const act = targetIr.actions.find(a => a.name === s.actionName);
+      if (act !== undefined) {
+        if (act.requires.some(r => uses(r))) return true;
+        if (act.returnExpr !== undefined && uses(act.returnExpr)) return true;
+        for (const pe of act.preEffects) {
+          if (pe.kind === 'let_expr' && uses(pe.value)) return true;
+          if ((pe.kind === 'create' || pe.kind === 'create_each') && pe.fields.some(f => uses(f.value))) return true;
+          if (pe.kind === 'create_each' && uses(pe.iter)) return true;
+          if (pe.kind === 'create' && pe.when !== undefined && uses(pe.when)) return true;
+          if (pe.kind === 'choose' && ((pe.domain.kind === 'in' && uses(pe.domain.iter)) || (pe.where !== undefined && uses(pe.where))))
+            return true;
+          if (pe.kind === 'refuse' && (uses(pe.condition) || uses(pe.errorExpr))) return true;
+        }
+        let effHit = false;
+        for (const eff of act.effects) {
+          visitIrEffect(eff, node => {
+            if (effHit) return false;
+            if (uses(node)) {
+              effHit = true;
+              return false;
+            }
+          });
+          if (effHit) return true;
+        }
+      }
+    }
   }
+  if (irArea.invariants.some(inv => uses(inv.expr))) return true;
   return false;
+}
+
+/** Returns `true` if an `IrExample` block invokes any external `binds fn` (optionally filtered by `"area::fn"`). */
+export function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetKeys?: ReadonlySet<string>): boolean {
+  return exampleUsesHostCallable(ex, irArea, program, false, targetKeys);
+}
+
+/** Returns `true` if an `IrExample` block invokes any `extern fn` (excluding legacy `binds fn`). */
+export function exampleUsesExternFn(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetKeys?: ReadonlySet<string>): boolean {
+  return exampleUsesHostCallable(ex, irArea, program, true, targetKeys);
 }
 
 /** Returns `true` if an `IrExample` block invokes any external `binds fn` targeting `targetFilter`. */

@@ -454,6 +454,7 @@ export function planExternNamedTypeImports(
   area?: AreaEnv,
   importTypesFrom?: string,
   resolveCrossAreaTypesFrom?: (ownerArea: string) => string | undefined,
+  isExportedFromTypes?: (ownerArea: string, typeName: string) => boolean,
 ): {
   readonly importedNames: readonly string[];
   readonly importsByModule: readonly { readonly from: string; readonly names: readonly string[] }[];
@@ -465,6 +466,7 @@ export function planExternNamedTypeImports(
   const byMod = new Map<string, Set<string>>();
   const importedSet = new Set<string>();
   const tryImport = (name: string, ownerArea: string | undefined): boolean => {
+    const effOwner = ownerArea ?? area?.areaName ?? '';
     const isCross = area !== undefined && ownerArea !== undefined && ownerArea !== area.areaName;
     const mod = isCross
       ? resolveCrossAreaTypesFrom?.(ownerArea)
@@ -472,6 +474,7 @@ export function planExternNamedTypeImports(
         ? importTypesFrom
         : undefined;
     if (mod === undefined) return false;
+    if (isExportedFromTypes !== undefined && !isExportedFromTypes(effOwner, name)) return false;
     let set = byMod.get(mod);
     if (set === undefined) {
       set = new Set<string>();

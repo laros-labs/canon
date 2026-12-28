@@ -34,6 +34,9 @@ export function pathsOverlap(left: readonly (string)[], right: readonly (string)
 export function requiredExport(kind: GlueRoleKind): ExportEvidence { return fn_required_export(kind); }
 export function resolveDefaultMaxGlueBranchDepth(explicit: (number | null)): number { return _toSafeNum(fn_resolve_default_max_glue_branch_depth(explicit === null ? null : _fromSafeNum(explicit))); }
 export function resolveDefaultMaxGlueLines(explicit: (number | null)): number { return _toSafeNum(fn_resolve_default_max_glue_lines(explicit === null ? null : _fromSafeNum(explicit))); }
+export function resolveRoleMaxGlueBranchDepth(role: GlueRoleKind, role_override: (number | null), global_override: (number | null)): number { return _toSafeNum(fn_resolve_role_max_glue_branch_depth(role, role_override === null ? null : _fromSafeNum(role_override), global_override === null ? null : _fromSafeNum(global_override))); }
+export function resolveRoleMaxGlueLines(role: GlueRoleKind, role_override: (number | null), global_override: (number | null), max_code_lines: (number | null)): number { return _toSafeNum(fn_resolve_role_max_glue_lines(role, role_override === null ? null : _fromSafeNum(role_override), global_override === null ? null : _fromSafeNum(global_override), max_code_lines === null ? null : _fromSafeNum(max_code_lines))); }
+export function strictestGlueBudget(a: number, b: number): number { return _toSafeNum(fn_strictest_glue_budget(_fromSafeNum(a), _fromSafeNum(b))); }
 export function taskSelectorAdmitsPath(selector: TaskSelectorKind, baseline_is_code: boolean, baseline_is_glue: boolean, all_path_roles_authorized: boolean): boolean { return fn_task_selector_admits_path(selector, baseline_is_code, baseline_is_glue, all_path_roles_authorized); }
 export function validGlueRoles(roles: readonly (GlueRole)[]): boolean { return fn_valid_glue_roles((roles).map((_el) => _toI_GlueRole(_el))); }
 export function validRole(r: GlueRole): boolean { return fn_valid_role(_toI_GlueRole(r)); }
@@ -115,7 +118,22 @@ function fn_resolve_default_max_glue_branch_depth(v_explicit: bigint | null): bi
 
 
 function fn_resolve_default_max_glue_lines(v_explicit: bigint | null): bigint {
-  return v_explicit ?? 400n;
+  return v_explicit ?? 250n;
+}
+
+
+function fn_resolve_role_max_glue_branch_depth(v_role: _O_GlueRoleKind, v_role_override: bigint | null, v_global_override: bigint | null): bigint {
+  return v_role_override ?? (v_global_override ?? ((v_role as string) === "role_externs" as const ? 8n : 5n));
+}
+
+
+function fn_resolve_role_max_glue_lines(v_role: _O_GlueRoleKind, v_role_override: bigint | null, v_global_override: bigint | null, v_max_code_lines: bigint | null): bigint {
+  return v_role_override ?? (v_global_override ?? ((v_role as string) === "role_externs" as const ? v_max_code_lines ?? 600n : 250n));
+}
+
+
+function fn_strictest_glue_budget(v_a: bigint, v_b: bigint): bigint {
+  return v_a <= v_b ? v_a : v_b;
 }
 
 

@@ -163,12 +163,22 @@ export function collectRenderedPortPlans(
   return { renderedByPlan, helpers: [...helpers.values()], usesDecimal, usesTypedEq };
 }
 
-export function formatIdempotencyKeyExpr(keyPlan: IdempotencyKeyPlan, wrap: (expr: string) => string, emptyLit: string): string {
+export function formatPortInterfaceName(portName: string): string {
+  return portName.endsWith('Port') ? portName : `${portName}Port`;
+}
+
+export function formatIdempotencyKeyExpr(
+  keyPlan: IdempotencyKeyPlan,
+  wrap: (expr: string) => string,
+  emptyLit: string,
+  resolveFieldName?: (name: string) => string,
+): string {
   if ((keyPlan.mode === 'param' || keyPlan.mode === 'first_scalar') && keyPlan.paramName !== undefined) {
     return wrap(keyPlan.paramName);
   }
   if (keyPlan.mode === 'record_field' && keyPlan.paramName !== undefined && keyPlan.fieldName !== undefined) {
-    return wrap(`${keyPlan.paramName}.${keyPlan.fieldName}`);
+    const field = resolveFieldName !== undefined ? resolveFieldName(keyPlan.fieldName) : keyPlan.fieldName;
+    return wrap(`${keyPlan.paramName}.${field}`);
   }
   return emptyLit;
 }

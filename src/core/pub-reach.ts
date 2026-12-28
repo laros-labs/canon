@@ -1,13 +1,19 @@
-import type { Decl, TypeExpr } from '../../core/ast.ts';
-import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
-import { getOrLowerArea } from '../../core/ir/lower.ts';
-import { callableKey } from '../../core/ir/name-tables.ts';
-import { createIrWalker } from '../../core/ir/name-walk.ts';
-import type { IrAction, IrArea } from '../../core/ir/types.ts';
-import { collectAreaPubDeclsAndMixinEdges, collectTransitiveViewTypeKeys } from '../../core/pub-inventory.ts';
-import { getAreaAssumes } from '../../core/runtime/assumes.ts';
-import { BUILTIN_TYPE_NAMES, forEachSemType, type SemType } from '../../core/types.ts';
-import { typeKey } from './codegen/names.ts';
+/**
+ * Pure transitive reachability analysis for unused-`pub` (`E518` / `W518`) detection.
+ * Shared across targets so TS/Python/Rust can compute reachable public types and symbols identically.
+ *
+ * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
+ */
+
+import type { Decl, TypeExpr } from './ast.ts';
+import type { AreaEnv, ProgramEnv } from './env.ts';
+import { getOrLowerArea } from './ir/lower.ts';
+import { callableKey, typeKey } from './ir/name-tables.ts';
+import { createIrWalker } from './ir/name-walk.ts';
+import type { IrAction, IrArea } from './ir/types.ts';
+import { collectAreaPubDeclsAndMixinEdges, collectTransitiveViewTypeKeys } from './pub-inventory.ts';
+import { getAreaAssumes } from './runtime/assumes.ts';
+import { BUILTIN_TYPE_NAMES, forEachSemType, type SemType } from './types.ts';
 
 function resolveTypeRefArea(areaIdent: { readonly name: string } | undefined, typeName: string, scopeArea: AreaEnv): string | undefined {
   return (
@@ -52,6 +58,16 @@ export function collectDeclTypeExprRefs(decl: Decl, scopeArea: AreaEnv, enqueueK
       if (decl.returnType !== undefined) collectTypeExprRefs(decl.returnType, scopeArea, enqueueKey);
       if (decl.errorType !== undefined) collectTypeExprRefs(decl.errorType, scopeArea, enqueueKey);
       return;
+    case 'ExternFnDecl':
+      for (const p of decl.params) collectTypeExprRefs(p.type, scopeArea, enqueueKey);
+      collectTypeExprRefs(decl.returnType, scopeArea, enqueueKey);
+      return;
+    case 'PortDecl':
+      for (const op of decl.ops) {
+        for (const p of op.params) collectTypeExprRefs(p.type, scopeArea, enqueueKey);
+        collectTypeExprRefs(op.returnType, scopeArea, enqueueKey);
+      }
+      return;
     case 'RecordDecl':
     case 'AtomDecl':
     case 'EntityDecl':
@@ -80,6 +96,8 @@ export interface UsedPubSeed {
   readonly usedRules: ReadonlySet<string>;
   readonly usedActions: ReadonlySet<string>;
   readonly usedQueries: ReadonlySet<string>;
+  readonly usedPorts: ReadonlySet<string>;
+  readonly usedExterns: ReadonlySet<string>;
   readonly hasMachineCaller: boolean;
 }
 
@@ -127,7 +145,7 @@ function walkUsedAction(
 
 /**
  * Computes the transitive closure of `area::TypeName` keys reachable from directly imported
- * types/companions and from used `pub` rules, grids, and actions.
+ * types/companions and from used `pub` rules, grids, actions, ports, and externs.
  */
 export function computeReachableUsedTypes(program: ProgramEnv, seeds: readonly UsedPubSeed[]): ReadonlySet<string> {
   const reachable = new Set<string>();
@@ -193,6 +211,10 @@ export function computeReachableUsedTypes(program: ProgramEnv, seeds: readonly U
         collectDeclTypeExprRefs(decl, seed.area, enqueueKey);
       } else if (decl.kind === 'QueryDecl' && seed.usedQueries.has(decl.name.name)) {
         collectDeclTypeExprRefs(decl, seed.area, enqueueKey);
+      } else if (decl.kind === 'PortDecl' && seed.usedPorts.has(decl.name.name)) {
+        collectDeclTypeExprRefs(decl, seed.area, enqueueKey);
+      } else if (decl.kind === 'ExternFnDecl' && seed.usedExterns.has(decl.name.name)) {
+        collectDeclTypeExprRefs(decl, seed.area, enqueueKey);
       }
     }
     for (const act of seed.irArea.actions) {
@@ -232,7 +254,11 @@ export function computeReachableUsedTypes(program: ProgramEnv, seeds: readonly U
       if (owner === undefined) continue;
       for (const edge of collectAreaPubDeclsAndMixinEdges(owner).mixinEdges) {
         if (edge.hostKey !== k) continue;
-        const targetArea = resolveTypeRefArea(edge.targetArea !== undefined ? { name: edge.targetArea } : undefined, edge.targetName, owner);
+        const targetArea = resolveTypeRefArea(
+          edge.targetArea !== undefined ? { name: edge.targetArea } : undefined,
+          edge.targetName,
+          owner,
+        );
         if (targetArea !== undefined) enqueueKey(typeKey(targetArea, edge.targetName));
       }
       const mixinDecl = owner.mixins?.get(tName)?.decl;

@@ -25,6 +25,7 @@ export interface TsGlueEmitOptions {
   readonly importTypesFrom?: string;
   readonly runtimeImportFrom?: string;
   readonly resolveCrossAreaTypesFrom?: (ownerArea: string) => string | undefined;
+  readonly isExportedFromTypes?: (ownerArea: string, typeName: string) => boolean;
   readonly enumStripPrefix?: boolean;
   readonly enumPrefixes?: Readonly<Record<string, string>>;
 }
@@ -34,6 +35,7 @@ export interface TsGlueSetup {
   readonly intMode: 'bigint' | 'number';
   readonly optionMode: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember: ((enumName: string, member: string) => string) | undefined;
+  readonly resolveFieldName: ((name: string) => string) | undefined;
   readonly guardModeOpts: ContractModeOptions;
   readonly tsTypeFor: (t: SemType) => string;
 }
@@ -52,15 +54,18 @@ export function resolveTsGlueSetup(options?: TsGlueEmitOptions): TsGlueSetup {
     ...(options?.codec?.enum_variants !== undefined ? { enumVariants: options.codec.enum_variants } : {}),
   });
   const bytesEncoding = resolveExternBytesEncoding(options?.codec);
+  const resolveFieldName = options?.codec !== undefined ? (name: string) => resolveWireFieldName(name, options.codec!) : undefined;
   const guardModeOpts: ContractModeOptions = {
     resultErrKey: 'value',
     intMode,
     optionMode,
     bytesEncoding,
+    ...(options?.importTypesFrom !== undefined ? { unionTagKey: 'kind' as const } : {}),
     ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
+    ...(resolveFieldName !== undefined ? { resolveFieldName } : {}),
   };
   const tsTypeFor = (t: SemType): string => formatExternTargetType(t, typeTable);
-  return { typeTable, intMode, optionMode, resolveEnumMember, guardModeOpts, tsTypeFor };
+  return { typeTable, intMode, optionMode, resolveEnumMember, resolveFieldName, guardModeOpts, tsTypeFor };
 }
 
 function formatEnumLikeUnion(
@@ -100,7 +105,10 @@ export function emitTsNamedTypeDefs(
     if (r.name === undefined) continue;
     const rest = r.restField;
     const fixed = [...r.fields.entries()].filter(([k]) => rest === undefined || k !== rest.name);
-    const fields = fixed.map(([k, ft]) => `  readonly ${codec !== undefined ? resolveWireFieldName(k, codec) : k}: ${fmt(ft)};`);
+    const fields = fixed.map(([k, ft]) => {
+      const optMark = codec?.option === 'omit' && ft.kind === 'option' ? '?' : '';
+      return `  readonly ${codec !== undefined ? resolveWireFieldName(k, codec) : k}${optMark}: ${fmt(ft)};`;
+    });
     if (rest !== undefined) {
       fields.push(`  readonly [key: string]: ${fmt(rest.valueType)};`);
     }
@@ -108,16 +116,25 @@ export function emitTsNamedTypeDefs(
   }
   for (const u of named.unions) {
     const parts: string[] = [];
+    const tagKey = codec?.tag_field ?? 'tag';
     for (const [vName, args] of u.variants.entries()) {
       const namedF = u.namedVariants?.get(vName);
       if (namedF !== undefined && namedF.length > 0) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; ${namedF.map(f => `readonly ${f.name}: ${fmt(f.type)}`).join('; ')} }`);
+        parts.push(
+          `{ readonly ${tagKey}: ${JSON.stringify(vName)}; ${namedF
+            .map(f => {
+              const wf = codec !== undefined ? resolveWireFieldName(f.name, codec) : f.name;
+              const optMark = codec?.option === 'omit' && f.type.kind === 'option' ? '?' : '';
+              return `readonly ${wf}${optMark}: ${fmt(f.type)}`;
+            })
+            .join('; ')} }`,
+        );
       } else if (args.length === 0) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)} }`);
+        parts.push(`{ readonly ${tagKey}: ${JSON.stringify(vName)} }`);
       } else if (args.length === 1) {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly value: ${fmt(args[0]!)} }`);
+        parts.push(`{ readonly ${tagKey}: ${JSON.stringify(vName)}; readonly value: ${fmt(args[0]!)} }`);
       } else {
-        parts.push(`{ readonly tag: ${JSON.stringify(vName)}; readonly values: readonly [${args.map(fmt).join(', ')}] }`);
+        parts.push(`{ readonly ${tagKey}: ${JSON.stringify(vName)}; readonly values: readonly [${args.map(fmt).join(', ')}] }`);
       }
     }
     out.push(`export type ${u.name} = ${parts.join(' | ') || 'never'};`);
@@ -153,6 +170,7 @@ export function emitTsGlueTypeAndResultLines(params: {
     options?.area,
     options?.importTypesFrom,
     options?.resolveCrossAreaTypesFrom,
+    options?.isExportedFromTypes,
   );
   if (importsByModule.length > 0) {
     for (const grp of importsByModule) {

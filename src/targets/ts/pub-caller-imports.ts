@@ -27,7 +27,11 @@ function suffixAlternatives(fileSuffix: string, includeModuleExts = false): stri
 }
 
 export function buildGeneratedModuleRegex(fileSuffix: string): RegExp {
-  return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(rules|transitions|contract|machine|types)${suffixAlternatives(fileSuffix)}$`);
+  const sfx =
+    fileSuffix === '.canon.ts'
+      ? suffixAlternatives(fileSuffix)
+      : `(?:${suffixAlternatives(fileSuffix)}|${suffixAlternatives('.canon.ts')})`;
+  return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(rules|transitions|contract|machine|types|ports|externs)${sfx}$`);
 }
 
 export function buildZodModuleRegexes(fileSuffix: string, defaultZodSuffix: string, zodFileSuffix?: string): readonly RegExp[] {

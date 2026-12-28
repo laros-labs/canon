@@ -1,4 +1,5 @@
 import { autoBarrelImportAllowed, layerImportAllowed, workspacePkgImportAllowed } from '../targets/canon_targets.rules.canon.ts';
+import { deriveAutoCodegenAreas } from './codegen-auto.ts';
 import type { CanonConfig } from './config.ts';
 import { asStringArray, asTable, assertKnownKeys, validateBarrelFilename } from './config-sections.ts';
 import type { ProgramEnv } from './env.ts';
@@ -415,7 +416,11 @@ export function resolveAreaFolders(
     if (extraCode !== undefined) {
       for (const p of extraCode) add(p);
     }
-    const mapped = targetAreas?.[areaName] ?? config.codegen.ts?.areas?.[areaName];
+    const mapped =
+      targetAreas?.[areaName] ??
+      (config.codegen.ts?.auto_areas === true
+        ? deriveAutoCodegenAreas(program, config.codegen.ts.areas)[areaName]
+        : config.codegen.ts?.areas?.[areaName]);
     if (mapped !== undefined && mapped.trim() !== '') {
       add(mapped.endsWith('/') ? mapped : `${mapped}/`);
     }

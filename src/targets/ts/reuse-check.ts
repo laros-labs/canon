@@ -1,5 +1,6 @@
 import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
+import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
@@ -193,7 +194,9 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
     files: filesWithChanged,
   });
 
-  const codegenDirs = collectCodegenOutputDirs(ctx.config);
+  const derivedTsAreas =
+    ctx.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas) : undefined;
+  const codegenDirs = collectCodegenOutputDirs(ctx.config, derivedTsAreas);
   const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
   const exportedFns = collectExportedFunctions(ws, ctx, codegenDirs, lockMap);
   const domainSet = new Set(ctx.domainTypeNames);

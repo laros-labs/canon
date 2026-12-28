@@ -21,6 +21,7 @@ export * from './runtime/witness-trace.ts';
 export * from './ast.ts';
 export * from './ast-visit.ts';
 export * from './checker.ts';
+export * from './codegen-auto.ts';
 export * from './config.ts';
 export * from './config-codec.ts';
 export * from './config-codegen.ts';
@@ -45,6 +46,8 @@ export {
   effectiveSpecHygieneMode,
   hasAnyCodeHygieneEnabled,
   isCodeHygieneAllowlisted,
+  isDiagnosticCodeDenied,
+  isValidHygieneDenyEntry,
 } from './config-hygiene.ts';
 export * from './law-coverage.ts';
 export * from './law-obligations.ts';
@@ -52,6 +55,7 @@ export * from './ir/index.ts';
 export * from './lexer.ts';
 export * from './parser.ts';
 export * from './paths.ts';
+export * from './pub-reach.ts';
 export * from './resolver.ts';
 export * from './runtime.ts';
 export * from './span-files.ts';

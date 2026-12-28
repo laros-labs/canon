@@ -294,6 +294,74 @@ store = { allow_packages = ["pg"] }
     expect(noneDiags.filter(d => d.code === 'W829')).toHaveLength(0);
   });
 
+  test('Wave 2: role-aware W829 budgets (externs 600/8, thin I/O 250/5, multi-role strictest, overrides)', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/roles.canon',
+      content: [
+        'canon 1.0',
+        'area roles',
+        '  owns glue "src/math/" implements externs',
+        '  owns glue "src/providers/" implements port(Llm)',
+        '  owns glue "src/hybrid/" implements store, externs',
+        'pub port Llm because "LLM provider port." ["R-01"] {',
+        '  op complete(s: String) -> Result<String, String> because "Completes text." ["R-02"]',
+        '}',
+      ].join('\n'),
+    };
+    const { program } = parseAndCheck([spec]);
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `export const v${i} = ${i};`).join('\n');
+    const nested = (d: number) => `export function f(a: number) { ${'if (a > 0) { '.repeat(d)}return 1;${' }'.repeat(d)} return 0; }`;
+    const run = (toml: string, files: SourceFileInput[]) =>
+      analyzeTsHygiene({ program, config: parseCanonConfig(toml), workspaceRoot: '/tmp/ws-w2', files }).filter(d => d.code === 'W829');
+
+    const baseToml = '[project]\nspec_version = "1.0"\n[hygiene]\nmax_code_lines = 600\n';
+    expect(
+      run(baseToml, [
+        { path: 'src/math/alg.ts', content: lines(390) },
+        { path: 'src/math/depth7.ts', content: nested(7) },
+      ]),
+    ).toEqual([]);
+    expect(
+      run(baseToml, [
+        { path: 'src/math/huge.ts', content: lines(601) },
+        { path: 'src/math/depth9.ts', content: nested(9) },
+      ])
+        .map(d => d.file)
+        .sort(),
+    ).toEqual(['src/math/depth9.ts', 'src/math/huge.ts']);
+
+    expect(run(baseToml, [{ path: 'src/providers/llm.ts', content: lines(290) }]).map(d => d.file)).toEqual(['src/providers/llm.ts']);
+    expect(
+      run(`${baseToml}\n[boundaries.glue_roles.port]\nmax_lines = 320\n`, [{ path: 'src/providers/llm.ts', content: lines(290) }]),
+    ).toEqual([]);
+    expect(
+      run(`${baseToml}\n[hygiene.glue_roles.port]\nmax_lines = 320\n`, [{ path: 'src/providers/llm.ts', content: lines(290) }]),
+    ).toEqual([]);
+
+    // Multi-role applies strictest (minimum) budget: store (250/5) beats externs (600/8).
+    expect(
+      run(baseToml, [
+        { path: 'src/hybrid/mix.ts', content: lines(290) },
+        { path: 'src/hybrid/depth6.ts', content: nested(6) },
+      ])
+        .map(d => d.file)
+        .sort(),
+    ).toEqual(['src/hybrid/depth6.ts', 'src/hybrid/mix.ts']);
+
+    // Precedence: [hygiene.glue_roles.<role>] > [boundaries.glue_roles.<role>] > [hygiene].max_glue_lines.
+    const precToml = [
+      baseToml,
+      'max_glue_lines = 500',
+      '[boundaries.glue_roles.port]',
+      'max_lines = 350',
+      '[hygiene.glue_roles.port]',
+      'max_lines = 260',
+    ].join('\n');
+    expect(run(precToml, [{ path: 'src/providers/llm.ts', content: lines(290) }]).map(d => d.file)).toEqual(['src/providers/llm.ts']);
+    const bndOverGlobal = [baseToml, 'max_glue_lines = 500', '[boundaries.glue_roles.port]', 'max_lines = 260'].join('\n');
+    expect(run(bndOverGlobal, [{ path: 'src/providers/llm.ts', content: lines(290) }]).map(d => d.file)).toEqual(['src/providers/llm.ts']);
+  });
+
   test('reports unsupported glue role evidence separately on Python and Rust targets', () => {
     const spec: SourceFileInput = { path: 'specs/pyrs.canon', content: 'canon 1.0\narea pyrs\n  owns glue "src/glue/" implements store\n' };
     const { program } = parseAndCheck([spec]);

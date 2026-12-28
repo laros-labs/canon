@@ -1008,13 +1008,13 @@ describe('Release Gate #11 Â· SQL Store Driver & Transactional Equivalence (G09â
         const portPath = join(tmpPortDir, 'billing_tx.ports.canon.ts');
         writeFileSync(portPath, emitTsPortsModule('billing_tx', portPlans, { area: pArea, program: pProg }), 'utf8');
         const genPortMod = (await import(pathToFileURL(portPath).href)) as {
-          guardBillingPortPort: (raw: { charge(opId: string): Promise<{ ok: true; value: string }> }) => {
+          guardBillingPort: (raw: { charge(opId: string): Promise<{ ok: true; value: string }> }) => {
             charge(opId: string): Promise<{ ok: true; value: string }>;
           };
           CanonPortError: new (code: string, msg: string) => Error & { code: string };
         };
         let providerInvocations = 0;
-        const guardedPort = genPortMod.guardBillingPortPort({
+        const guardedPort = genPortMod.guardBillingPort({
           async charge(opId: string) {
             providerInvocations += 1;
             return { ok: true, value: `charged:${opId}` };

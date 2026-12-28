@@ -10,11 +10,7 @@ import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './app-shared-runtim
 import { tsAppImportPathPolicy } from '../canon_typescript.rules.canon.ts';
 import type { AppCodecMeta } from './app-codec.ts';
 import type { AreaPubSurface } from './app-modular-pub.ts';
-import {
-  hasImportMappingForArea,
-  isExternalImportArea,
-  type ExternalDepExportTable,
-} from './dep-external.ts';
+import { hasImportMappingForArea, isExternalImportArea, type ExternalDepExportTable } from './dep-external.ts';
 import type { RowActionAnalysis } from './app-row-analysis.ts';
 import { type CompileContext, type LocalAtomInfo, type LocalEntityInfo } from './context.ts';
 import { typeKey } from './names.ts';
@@ -69,7 +65,10 @@ export function isLocallyEmittedModularType(
   const owner = program.areas.get(td.areaName);
   if (owner === undefined || !owner.types.has(td.origName)) return true;
   if (isExternalArea(owner)) {
-    return resolveDepCodegenLinkMode(owner.origin ?? 'area_local', hasImportMappingForArea(importsCfg, td.areaName)) === 'dep_link_inline_standalone';
+    return (
+      resolveDepCodegenLinkMode(owner.origin ?? 'area_local', hasImportMappingForArea(importsCfg, td.areaName)) ===
+      'dep_link_inline_standalone'
+    );
   }
   return false;
 }
@@ -154,7 +153,8 @@ export function collectAreaExternalBindings(
       if (currentKind !== 'types' && entry.hasTypesFile) {
         const ownFile = `${entry.areaName}.types${entry.fileSuffix}`;
         const addOwnSym = (sym: string, isTypeOnly: boolean): void => {
-          if (entry.ownedTypeExports.has(sym)) out.set(sym, { targetArea: entry.areaName, targetFile: ownFile, ownerName: sym, isTypeOnly });
+          if (entry.ownedTypeExports.has(sym))
+            out.set(sym, { targetArea: entry.areaName, targetFile: ownFile, ownerName: sym, isTypeOnly });
         };
         addOwnSym(lo, true);
         addOwnSym(`${lo}_Fields`, true);
@@ -228,7 +228,7 @@ export function collectAreaExternalBindings(
     const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
     if (isReader) continue;
     const isOwn = r.irRule.area === entry.areaName;
-    if (isOwn && currentKind === 'rules') continue;
+    if (isOwn && (currentKind === 'rules' || currentKind === 'types')) continue;
     const extRule = extExports?.rules.get(callableKey(r.irRule.area, r.irRule.name));
     if (extRule !== undefined) {
       out.set(`_ext_rule_${r.fnName}`, {

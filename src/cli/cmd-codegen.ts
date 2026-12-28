@@ -445,6 +445,6 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
     const { jsonSchemaEmitter } = await import('../targets/json-schema/emitter.ts');
     registry.register(jsonSchemaEmitter);
   }
-  const targetOptions = buildCodegenTargetOptions(cfgRes.config, parsed.usedExplicitOutDir, parsed.usedExplicitFiles);
+  const targetOptions = buildCodegenTargetOptions(cfgRes.config, parsed.usedExplicitOutDir, parsed.usedExplicitFiles, cfgRes.workspaceRoot);
   return executeCodegen({ ...parsed, targets: effectiveTargets }, registry, loadedIds, targetOptions);
 }

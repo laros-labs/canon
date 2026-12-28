@@ -8,12 +8,15 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
 import { resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { requiredExport } from '../../core/glue/canon_glue_ownership.rules.canon.ts';
+import { formatPortInterfaceName } from '../../core/glue/port-codegen-plan.ts';
 import {
   buildGlueOwnershipIndex,
   formatCanonicalGlueRole,
+  groupGlueOwnershipEntriesByClause,
   matchGlueOwnershipForPath,
   type GlueOwnershipEntry,
   type GlueOwnershipIndex,
@@ -108,12 +111,11 @@ export function measureTsBranchDepth(sf: ts.SourceFile): number {
 /** Collects active explicit package bans (`forbid_imports` + module-like `banned_calls`) for `normPath`. */
 function collectExplicitBannedPackages(ctx: TargetAnalysisContext, normPath: string): readonly string[] {
   const banned = new Set<string>();
-  for (const rule of resolveForbidImportRules(
-    ctx.config.boundaries.forbid_imports,
-    ctx.program,
-    ctx.config,
-    ctx.config.codegen.ts?.areas,
-  )) {
+  const effectiveTsAreas =
+    ctx.config.codegen.ts?.auto_areas === true
+      ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas)
+      : ctx.config.codegen.ts?.areas;
+  for (const rule of resolveForbidImportRules(ctx.config.boundaries.forbid_imports, ctx.program, ctx.config, effectiveTsAreas)) {
     const inFolders = rule.folders.some(f => matchesOwnedPathPattern(normPath, f));
     const inExcept = rule.except.some(f => matchesOwnedPathPattern(normPath, f));
     if (boundaryRuleApplies(inFolders, inExcept)) {
@@ -390,7 +392,7 @@ function classifyRoleInFiles(
           if (declaredArea === null || declaredArea.toLowerCase().replace(/::|\./g, '_') !== qualifierArea) return false;
         }
         const tail = parts[parts.length - 1] ?? '';
-        return s === `guard${tail}Port`;
+        return s === `guard${formatPortInterfaceName(tail)}`;
       };
       if (hasExportedGeneratedUsage(matchesTarget, false)) {
         return {
@@ -518,11 +520,13 @@ export function checkTsGlueRoleEvidence(
     resolveModule: (importerRel, specifier) => ws.resolveModule(importerRel, specifier),
   };
 
-  for (const entry of glueIndex.entries) {
-    if (!entry.isGlue) continue;
-    const entryFiles = allNonTestTs.filter(fp =>
-      matchGlueOwnershipForPath(glueIndex, fp).glueEntries.some(e => e.area === entry.area && e.normalizedPath === entry.normalizedPath),
-    );
+  for (const groupEntries of groupGlueOwnershipEntriesByClause(glueIndex.entries)) {
+    const entry = groupEntries[0]!;
+    const entryFiles = allNonTestTs.filter(fp => {
+      const m = matchGlueOwnershipForPath(glueIndex, fp).glueEntries;
+      return groupEntries.some(ge => m.some(e => e.area === ge.area && e.normalizedPath === ge.normalizedPath));
+    });
+    const rawPaths = groupEntries.map(e => `"${e.rawPath}"`).join(', ');
     for (const role of entry.roles) {
       if (entryFiles.length === 0) {
         const res = evaluateGlueRoleEvidence({
@@ -532,7 +536,7 @@ export function checkTsGlueRoleEvidence(
           symbol: requiredExport(role.kind),
           evidence: 'ev_none',
           analysisSupported: true,
-          detail: `no non-test TypeScript files found under glue path "${entry.rawPath}"`,
+          detail: `no non-test TypeScript files found under glue path(s) ${rawPaths}`,
         });
         if (res.diagnostic !== null) {
           addDiagWithDedup(

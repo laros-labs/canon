@@ -24,6 +24,7 @@ contract_allowlist = ["src/core/law-coverage.ts::ConjunctOutcomeCode|canon_cli::
 max_spec_lines = 400
 max_adapter_lines = 500
 scan_secrets = true
+deny = ["W*"]
 
 [verification]
 fc_runs = 30

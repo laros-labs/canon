@@ -46,6 +46,19 @@ export function shouldUseTsSubprocessWorker(config: CanonConfig): boolean {
   return false;
 }
 
+/** Resolves a runnable `bun` or `node` executable (never an AOT compiled `canon` binary). */
+export function resolveTsScriptRuntime(
+  config?: CanonConfig,
+): { readonly ok: true; readonly cmd: string; readonly kind: 'bun' | 'node' } | { readonly ok: false; readonly error: string } {
+  if (config !== undefined) return resolveWorkerRuntime(config);
+  if (isRunningUnderBun() && !isCompiledBunExecutable()) {
+    return { ok: true, cmd: process.execPath, kind: 'bun' };
+  }
+  if (isExecutableAvailable('bun')) return { ok: true, cmd: 'bun', kind: 'bun' };
+  if (isExecutableAvailable('node')) return { ok: true, cmd: 'node', kind: 'node' };
+  return { ok: false, error: 'Neither "bun" nor "node" was found on PATH to execute TypeScript helper script.' };
+}
+
 function resolveWorkerRuntime(
   config: CanonConfig,
 ): { readonly ok: true; readonly cmd: string; readonly kind: 'bun' | 'node' } | { readonly ok: false; readonly error: string } {

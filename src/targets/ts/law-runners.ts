@@ -1,7 +1,13 @@
 import type * as fc from 'fast-check';
 import { codecForType, resolveAreaAppCodec, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { OracleStateLike } from '../../core/adapter-step.ts';
-import { resolveWireFieldName, type CodecOptions } from '../../core/config-codec.ts';
+import {
+  extractRawCodecOpts,
+  mergeCodecOptions,
+  parseAstCodecOpts,
+  resolveWireFieldName,
+  type CodecOptions,
+} from '../../core/config-codec.ts';
 import { buildBindsFnWireCodecPlan, type BindsCodecTransformNode } from '../../core/ir/binds-codec-plan.ts';
 import { unwrapTopImplies } from '../../core/ir/temporal.ts';
 import { resolveEffectiveFcRuns } from '../../core/config.ts';
@@ -313,7 +319,7 @@ export async function loadBoundExternalFns(
           : callable,
         areaMeta,
       );
-      const codecOpts = resolveEffectiveCodecOptions(config, ownerArea.header, clause);
+      const codecOpts = mergeCodecOptions(areaMeta.areaCodec, parseAstCodecOpts(extractRawCodecOpts(clause)));
       const retTransform = bindsPlan.returnTransform.kind !== 'identity' ? bindsPlan.returnTransform : undefined;
       loadedMap.set(fnKey, {
         fn: resolvedFn,
@@ -322,7 +328,8 @@ export async function loadBoundExternalFns(
         paramTypes: effParams.map(p => p.type),
         returnType: effReturnType,
         ...(externPlan !== undefined ? { plan: externPlan } : {}),
-        ...(retTransform !== undefined ? { returnTransform: retTransform, areaMeta } : {}),
+        ...(retTransform !== undefined ? { returnTransform: retTransform } : {}),
+        areaMeta,
       });
       if (externPlan !== undefined) {
         loadedExterns.set(fnKey, {
@@ -334,7 +341,8 @@ export async function loadBoundExternalFns(
           paramTypes: effParams.map(p => p.type),
           returnType: effReturnType,
           plan: externPlan,
-          ...(retTransform !== undefined ? { returnTransform: retTransform, areaMeta } : {}),
+          ...(retTransform !== undefined ? { returnTransform: retTransform } : {}),
+          areaMeta,
           normalizeReturn: (rawOut: unknown) =>
             retTransform !== undefined ? normalizeBindsReturnToCanon(rawOut, retTransform, codecOpts, effReturnType, areaMeta) : rawOut,
         });
@@ -356,14 +364,14 @@ export async function loadBoundExternalFns(
     const wireArgs = argVals.map((v, i) => {
       const pt = entry.paramTypes[i] ?? { kind: 'unit' };
       const argCodec = entry.areaMeta !== undefined ? codecForType(pt, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
-      return canonValueToWire(v, pt, argCodec, entry.ownerArea, program);
+      return canonValueToWire(v, pt, argCodec, entry.ownerArea, program, entry.areaMeta);
     });
     const rawOut = entry.fn(...wireArgs);
     const normOut =
       entry.returnTransform !== undefined
         ? normalizeBindsReturnToCanon(rawOut, entry.returnTransform, entry.codecOpts, entry.returnType, entry.areaMeta)
         : rawOut;
-    const canonOut = wireToCanonValue(normOut, entry.returnType, entry.codecOpts, entry.ownerArea, program);
+    const canonOut = wireToCanonValue(normOut, entry.returnType, entry.codecOpts, entry.ownerArea, program, false, entry.areaMeta);
     if (entry.plan !== undefined) {
       const irOwner = getOrLowerArea(entry.ownerArea, program);
       const post = checkExternPostContract(entry.plan, argVals, canonOut, entry.ownerArea, irOwner, program);

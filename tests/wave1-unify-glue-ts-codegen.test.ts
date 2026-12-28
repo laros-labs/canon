@@ -201,7 +201,7 @@ enum_strip_prefix = true
         join(dir, 'src/check-consumer.ts'),
         `import { wrap_scale } from './gen/wave1_glue.rules.canon.ts';
 import { createGuardedWave1GlueExterns, type Wave1GlueExterns } from './gen/wave1_glue.externs.canon.ts';
-import { createFakeKindPortPort, guardKindPortPort, type KindPortPort } from './gen/wave1_glue.ports.canon.ts';
+import { createFakeKindPort, guardKindPort, type KindPort } from './gen/wave1_glue.ports.canon.ts';
 import type { MyErr, SubKind, RiskLevel } from './gen/wave1_glue.types.canon.ts';
 import { scaleAmount } from './ext/scale.ts';
 
@@ -216,15 +216,15 @@ if (!ruleRes.ok || ruleRes.value !== 14) throw new Error('unexpected wrap_scale 
 const ruleDenied = wrap_scale(150, 'high', 'big', extImpl);
 if (ruleDenied.ok || ruleDenied.value !== 'denied') throw new Error('unexpected wrap_scale denied: ' + JSON.stringify(ruleDenied));
 
-const rawPort: KindPortPort = {
+const rawPort: KindPort = {
   async resolveKind(_opId, amount, _risk, _note) {
     if (amount < 0) return { ok: false, value: 'invalid' as MyErr };
     return { ok: true, value: (amount % 2 === 0 ? 'beta' : 'gamma') as SubKind };
   },
 };
 const risk: RiskLevel = 'medium';
-export const guardedPort = guardKindPortPort(rawPort);
-export const fakePort = createFakeKindPortPort({ handler: rawPort });
+export const guardedPort = guardKindPort(rawPort);
+export const fakePort = createFakeKindPort({ handler: rawPort });
 export const checkRisk: RiskLevel = risk;
 `,
         'utf8',
@@ -330,7 +330,14 @@ pub port MetaPort because "Cross-area port returning imported record and error e
     const aliasFiles = compileTsFamily(checked.program, {
       features: ['app', 'port'],
       codec: { int: 'number', option: 'undefined' },
-      codegen: { runtime: 'shared', file_suffix: '.canon.ts', enum_strip_prefix: true, imports: { shared_types: '@pkg/shared' } },
+      codegen: {
+        runtime: 'shared',
+        file_suffix: '.canon.ts',
+        enum_strip_prefix: true,
+        areas: { shared_types: 'packages/shared/src', consumer: 'packages/app/src' },
+        runtime_roots: ['packages/shared/src', 'packages/app/src'],
+        imports: { shared_types: '@pkg/shared' },
+      },
     });
     const aliasExt = aliasFiles.find(f => f.path.endsWith('consumer.externs.canon.ts'))!;
     const aliasPort = aliasFiles.find(f => f.path.endsWith('consumer.ports.canon.ts'))!;
@@ -354,9 +361,9 @@ pub port MetaPort because "Cross-area port returning imported record and error e
             noEmit: true,
             skipLibCheck: true,
             allowImportingTsExtensions: true,
-            paths: { '@pkg/shared/*': ['./*'] },
+            paths: { '@pkg/shared/*': ['./packages/shared/src/*'] },
           },
-          include: ['./*.canon.ts'],
+          include: ['./packages/**/*.canon.ts'],
         }),
         'utf8',
       );

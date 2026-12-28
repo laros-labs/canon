@@ -1,3 +1,4 @@
+import { resolveEffectiveTsCodegenConfig } from '../../core/codegen-auto.ts';
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir, type TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
@@ -46,7 +47,7 @@ function joinDirFile(dir: string, fileName: string): string {
  * and lattice contracts from the checked `program` and `config` without reading generated files.
  */
 export function buildTsGeneratedContractIndex(program: ProgramEnv, config: CanonConfig): GeneratedContractIndex {
-  const tsCfg = config.codegen.ts;
+  const tsCfg = resolveEffectiveTsCodegenConfig(config, program);
   const tsAppCfg = tsCfg?.features?.includes('app') ? tsCfg : undefined;
   if (tsAppCfg === undefined) {
     return buildGeneratedContractIndex([]);
@@ -170,9 +171,7 @@ export function buildTsGeneratedContractIndex(program: ProgramEnv, config: Canon
       const extExp = isExt ? extDepTypes.get(key) : undefined;
       const acc = ensureAcc({ areaName: td.area, origName: td.name, tsName: extExp?.wireTsName, semType: td.semType }, members, true);
       if (isExt && acc !== undefined && extExp !== undefined && !acc.emissions.some(e => e.isOwner)) {
-        const alias = hasImportMappingForArea(tsAppCfg.imports, area.areaName)
-          ? tsAppCfg.imports![area.areaName]!.replace(/\/+$/, '')
-          : '';
+        const alias = hasImportMappingForArea(tsAppCfg.imports, area.areaName) ? tsAppCfg.imports![area.areaName]!.replace(/\/+$/, '') : '';
         const fileName = tsAppCfg.runtime === 'inline' ? `${area.areaName}.contract${suffix}` : extExp.depFile;
         const outDir = alias.length > 0 ? alias : (tsAppCfg.areas?.[area.areaName] ?? fallbackOutDir);
         acc.emissions.push({

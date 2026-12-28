@@ -7,11 +7,9 @@
 import type { Expr, RuleDecl } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
-import { pyDeepCopyBytesExpr, rsDeepCopyBytesExpr, tsDeepCopyBytesExpr } from './bytes-copy.ts';
 import { emitContractMatchExpr } from './contract-match-emit.ts';
-import { emitRecursiveRefinementChecks, type RefinementCheck } from './contract-refinement-emit.ts';
-import type { ContractSpecPlan } from './contracts.ts';
 import { inferSimpleExprType, isDecimalSemType, resolveContractCtorLiteral, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
+export { buildExternParamGuardSteps, emitRefinementGuardChecks, type ExternParamGuardStep } from './contract-guard-plan.ts';
 
 export type ContractTargetDialect = 'ts' | 'python' | 'rust';
 
@@ -27,6 +25,7 @@ export interface ContractModeOptions {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly resolveFieldName?: (name: string) => string;
   readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
   readonly unionTagKey?: 'kind' | 'tag';
 }
@@ -196,7 +195,7 @@ export function emitContractPredicateExpr(
       const tgt = rec(expr.target);
       if (tgt === null) return null;
       if (dialect === 'python') return `${tgt}[${JSON.stringify(expr.field.name)}]`;
-      return `${tgt}.${expr.field.name}`;
+      return `${tgt}.${dialect === 'ts' && options?.resolveFieldName ? options.resolveFieldName(expr.field.name) : expr.field.name}`;
     }
     case 'unary': {
       const op = rec(expr.operand);
@@ -370,6 +369,24 @@ export function emitContractPredicateExpr(
       const a1 = args[1];
       const t0 = expr.args[0] !== undefined ? inferType(expr.args[0]) : undefined;
       if (fnName === 'len' || fnName === 'byte_len') {
+        if (fnName === 'byte_len' && options?.bytesEncoding !== undefined && options.bytesEncoding !== 'raw') {
+          const enc = options.bytesEncoding;
+          const exprLen =
+            enc === 'hex'
+              ? dialect === 'ts'
+                ? `Math.floor(${a0}.length / 2)`
+                : dialect === 'python'
+                  ? `(${a0} // 2)`
+                  : `(${a0}.len() / 2)`
+              : dialect === 'ts'
+                ? `Math.floor((${a0}.replace(/=+$/, "").length * 3) / 4)`
+                : dialect === 'python'
+                  ? `((len(${a0}.rstrip("=")) * 3) // 4)`
+                  : `((${a0}.trim_end_matches('=').len() * 3) / 4)`;
+          if (dialect === 'ts') return options?.intMode === 'number' ? exprLen : `BigInt(${exprLen})`;
+          if (dialect === 'python') return enc === 'hex' ? `(len(${a0}) // 2)` : exprLen;
+          return `(${exprLen} as i64)`;
+        }
         if (dialect === 'ts') return options?.intMode === 'number' ? `${a0}.length` : `BigInt(${a0}.length)`;
         if (dialect === 'python') return `len(${a0})`;
         return `(${a0}.len() as i64)`;
@@ -421,176 +438,4 @@ export function emitContractPredicateExpr(
     default:
       return null;
   }
-}
-
-/** Emits recursive target refinement guard checks (including `where` predicates & container payloads). */
-export function emitRefinementGuardChecks(
-  t: SemType,
-  valueExpr: string,
-  dialect: ContractTargetDialect,
-  label: string,
-  options?: ContractModeOptions & {
-    readonly area?: AreaEnv;
-    readonly program?: ProgramEnv;
-    readonly usedHelpers?: Map<string, PureHelperDef>;
-    readonly flags?: { usesDecimal: boolean; usesTypedEq: boolean };
-    readonly unsupported?: string[];
-  },
-): readonly RefinementCheck[] {
-  const unsupported = options?.unsupported ?? [];
-  const mode = {
-    ...(options?.resultErrKey !== undefined ? { resultErrKey: options.resultErrKey } : {}),
-    ...(options?.intMode !== undefined ? { intMode: options.intMode } : {}),
-    ...(options?.optionMode !== undefined ? { optionMode: options.optionMode } : {}),
-    ...(options?.resolveEnumMember !== undefined ? { resolveEnumMember: options.resolveEnumMember } : {}),
-  };
-  return emitRecursiveRefinementChecks(t, valueExpr, dialect, label, {
-    emitPredicate: (expr, d, predOpts) => {
-      const env = new Map<string, SemType>();
-      if (predOpts?.selfType !== undefined) env.set('self', predOpts.selfType);
-      return emitContractPredicateExpr(expr, d, undefined, undefined, {
-        typeEnv: env,
-        ...(options?.area !== undefined ? { area: options.area } : {}),
-        ...(options?.program !== undefined ? { program: options.program } : {}),
-        ...(predOpts?.selfExpr !== undefined ? { selfExpr: predOpts.selfExpr } : {}),
-        ...(predOpts?.selfType !== undefined ? { selfType: predOpts.selfType } : {}),
-        ...(options?.usedHelpers !== undefined ? { usedHelpers: options.usedHelpers } : {}),
-        ...(options?.flags !== undefined ? { flags: options.flags } : {}),
-        ...mode,
-      });
-    },
-    ...(options?.area !== undefined ? { area: options.area } : {}),
-    ...(options?.program !== undefined ? { program: options.program } : {}),
-    ...mode,
-    unsupported,
-  });
-}
-
-export interface ExternParamGuardStep {
-  readonly paramName: string;
-  readonly callArg: string;
-  readonly snapshotExpr?: string;
-  readonly checks: readonly RefinementCheck[];
-}
-
-/**
- * Shared target-agnostic planner for `extern fn` parameter snapshot and refinement guards.
- * Each target adapter renders the returned steps in its own statement syntax.
- */
-export function buildExternParamGuardSteps(
-  plan: ContractSpecPlan,
-  dialect: ContractTargetDialect,
-  context?: ContractModeOptions & { readonly area?: AreaEnv; readonly program?: ProgramEnv },
-): {
-  readonly steps: readonly ExternParamGuardStep[];
-  readonly callArgs: readonly string[];
-  readonly requiresChecks: readonly RefinementCheck[];
-  readonly returnChecks: readonly RefinementCheck[];
-  readonly ensuresChecks: readonly RefinementCheck[];
-  readonly unsupportedPredicates: readonly string[];
-  readonly helperDefs: readonly PureHelperDef[];
-  readonly usesDecimal: boolean;
-  readonly usesTypedEq: boolean;
-  readonly returnSnapshotExpr?: string;
-} {
-  const errKey = context?.resultErrKey ?? 'error';
-  const deepCopy =
-    dialect === 'ts'
-      ? (t: SemType, v: string) => tsDeepCopyBytesExpr(t, v, errKey)
-      : dialect === 'python'
-        ? pyDeepCopyBytesExpr
-        : rsDeepCopyBytesExpr;
-  const unsupportedPredicates: string[] = [];
-  const usedHelpers = new Map<string, PureHelperDef>();
-  const flags = { usesDecimal: false, usesTypedEq: false };
-  const area = context?.area ?? context?.program?.areas.get(plan.area);
-  const program = context?.program;
-  const modeOpts = {
-    ...(context?.resultErrKey !== undefined ? { resultErrKey: context.resultErrKey } : {}),
-    ...(context?.intMode !== undefined ? { intMode: context.intMode } : {}),
-    ...(context?.optionMode !== undefined ? { optionMode: context.optionMode } : {}),
-    ...(context?.resolveEnumMember !== undefined ? { resolveEnumMember: context.resolveEnumMember } : {}),
-  };
-
-  const baseTypeEnv = new Map<string, SemType>();
-  for (const p of plan.params) baseTypeEnv.set(p.name, p.type);
-
-  const steps: ExternParamGuardStep[] = [];
-  const callArgs: string[] = [];
-  const copyBytes = context?.bytesEncoding === undefined || context.bytesEncoding === 'raw';
-  for (const p of plan.params) {
-    const needCopy = copyBytes && p.needsBytesCopy;
-    const callArg = needCopy ? `_snap_${p.name}` : p.name;
-    callArgs.push(callArg);
-    steps.push({
-      paramName: p.name,
-      callArg,
-      ...(needCopy ? { snapshotExpr: deepCopy(p.type, p.name) } : {}),
-      checks: emitRefinementGuardChecks(p.type, callArg, dialect, `${plan.qualifiedName}.${p.name}`, {
-        ...(area !== undefined ? { area } : {}),
-        ...(program !== undefined ? { program } : {}),
-        usedHelpers,
-        flags,
-        unsupported: unsupportedPredicates,
-        ...modeOpts,
-      }),
-    });
-  }
-
-  const requiresChecks = plan.requires.flatMap(req => {
-    const cond = emitContractPredicateExpr(req.expr, dialect, undefined, undefined, {
-      typeEnv: baseTypeEnv,
-      ...(area !== undefined ? { area } : {}),
-      ...(program !== undefined ? { program } : {}),
-      usedHelpers,
-      flags,
-      ...modeOpts,
-    });
-    if (cond === null) {
-      unsupportedPredicates.push(`requires on ${plan.qualifiedName}`);
-      return [];
-    }
-    return [{ cond, msg: `E506: requires failed on ${plan.qualifiedName}.` }];
-  });
-
-  const returnChecks = emitRefinementGuardChecks(plan.returnType, '_res', dialect, `${plan.qualifiedName}.result`, {
-    ...(area !== undefined ? { area } : {}),
-    ...(program !== undefined ? { program } : {}),
-    usedHelpers,
-    flags,
-    unsupported: unsupportedPredicates,
-    ...modeOpts,
-  });
-
-  const ensuresChecks = plan.ensures.flatMap(ens => {
-    const ensEnv = new Map(baseTypeEnv);
-    ensEnv.set(ens.binder, plan.returnType);
-    ensEnv.set('result', plan.returnType);
-    const cond = emitContractPredicateExpr(ens.expr, dialect, '_res', ens.binder, {
-      typeEnv: ensEnv,
-      ...(area !== undefined ? { area } : {}),
-      ...(program !== undefined ? { program } : {}),
-      usedHelpers,
-      flags,
-      ...modeOpts,
-    });
-    if (cond === null) {
-      unsupportedPredicates.push(`ensures on ${plan.qualifiedName}`);
-      return [];
-    }
-    return [{ cond, msg: `E506: ensures failed on ${plan.qualifiedName}.` }];
-  });
-
-  return {
-    steps,
-    callArgs,
-    requiresChecks,
-    returnChecks,
-    ensuresChecks,
-    unsupportedPredicates,
-    helperDefs: [...usedHelpers.values()],
-    usesDecimal: flags.usesDecimal,
-    usesTypedEq: flags.usesTypedEq,
-    ...(copyBytes && plan.returnNeedsBytesCopy ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') } : {}),
-  };
 }

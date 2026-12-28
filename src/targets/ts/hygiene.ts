@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { PipelineFunctionProfile, SubBlockCloneSkeleton } from '../../core/clone-pipeline.ts';
+import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import { resolvePipelineClonesMode } from '../../core/config-hygiene.ts';
 import { type Diagnostic } from '../../core/diagnostics.ts';
@@ -250,7 +251,9 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
   const warnings: string[] = [];
 
   const testPatterns = ctx.config.hygiene.test_patterns;
-  const codegenDirs = collectCodegenOutputDirs(ctx.config);
+  const derivedTsAreas =
+    ctx.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas) : undefined;
+  const codegenDirs = collectCodegenOutputDirs(ctx.config, derivedTsAreas);
   const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const isNonTestTs = (p: string): boolean => {
     const norm = toPosixPath(p);

@@ -89,6 +89,19 @@ export interface NormalizedGluePathInfo {
   readonly normalizedPath: string;
 }
 
+/** Groups glue ownership entries that originated from the same `owns glue` header clause. */
+export function groupGlueOwnershipEntriesByClause(entries: readonly GlueOwnershipEntry[]): readonly (readonly GlueOwnershipEntry[])[] {
+  const grouped = new Map<string, GlueOwnershipEntry[]>();
+  for (const entry of entries) {
+    if (!entry.isGlue) continue;
+    const key = `${entry.area}\0${entry.file}\0${entry.span.start.offset}\0${entry.span.end.offset}`;
+    const list = grouped.get(key) ?? [];
+    list.push(entry);
+    grouped.set(key, list);
+  }
+  return [...grouped.values()];
+}
+
 const ZERO_SPAN: Span = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
 
 /** Maps parser role kind (`store`, `port`, ...) to generated `GlueRoleKind` (`role_store`, ...). */

@@ -4,8 +4,29 @@
 
 import { resolveDefaultCloneFloor, resolveDefaultNearClonePct } from './canon_core.rules.canon.ts';
 export { resolveDefaultCloneFloor, resolveDefaultNearClonePct };
-import { resolveDefaultMaxGlueBranchDepth, resolveDefaultMaxGlueLines } from './glue/canon_glue_ownership.rules.canon.ts';
-export { resolveDefaultMaxGlueBranchDepth, resolveDefaultMaxGlueLines };
+import {
+  parseHygieneGlueRoles,
+  resolveDefaultMaxGlueBranchDepth,
+  resolveDefaultMaxGlueLines,
+  resolveEffectiveGlueBudgets,
+  resolveEffectiveGlueBudgetsForRoles,
+  resolveRoleMaxGlueBranchDepth,
+  resolveRoleMaxGlueLines,
+  strictestGlueBudget,
+  type GlueRoleBudgetOverride,
+  type GlueRolesHygieneConfig,
+} from './glue/role-budgets.ts';
+export {
+  resolveDefaultMaxGlueBranchDepth,
+  resolveDefaultMaxGlueLines,
+  resolveEffectiveGlueBudgets,
+  resolveEffectiveGlueBudgetsForRoles,
+  resolveRoleMaxGlueBranchDepth,
+  resolveRoleMaxGlueLines,
+  strictestGlueBudget,
+  type GlueRoleBudgetOverride,
+  type GlueRolesHygieneConfig,
+};
 import type { CloneScanMode } from './canon_core.types.canon.ts';
 import { resolveHygienePresetModes, resolveSpecHygieneMode } from './canon_guardrails.rules.canon.ts';
 import { DEFAULT_CLONE_STEPS } from './clone-groups.ts';
@@ -43,6 +64,7 @@ export interface HygieneConfig {
   readonly max_adapter_lines?: number;
   readonly max_glue_lines?: number;
   readonly max_glue_branch_depth?: number;
+  readonly glue_roles?: GlueRolesHygieneConfig;
   readonly test_patterns: readonly string[];
   readonly scan_secrets: boolean;
   readonly secrets?: HygieneSecretsConfig;
@@ -99,6 +121,17 @@ export const DEFAULT_HYGIENE_CONFIG: HygieneConfig = {
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const DIAG_CODE_RE = /^[WE]\d{3}$/;
 
+/** Returns `true` iff `entry` is a valid `[hygiene].deny` code or wildcard (`"W*"` / `"*"`). */
+export function isValidHygieneDenyEntry(entry: string): boolean {
+  return entry === 'W*' || entry === '*' || DIAG_CODE_RE.test(entry);
+}
+
+/** Returns `true` iff `code` matches an entry in `[hygiene].deny` (supporting `"W*"` and `"*"`). */
+export function isDiagnosticCodeDenied(code: string, deny: readonly string[] | undefined): boolean {
+  if (deny === undefined || deny.length === 0) return false;
+  return deny.includes('*') || deny.includes(code) || (deny.includes('W*') && code.startsWith('W'));
+}
+
 const ALLOWED_HYGIENE_KEYS = new Set([
   'preset',
   'max_code_lines',
@@ -107,6 +140,7 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'max_adapter_lines',
   'max_glue_lines',
   'max_glue_branch_depth',
+  'glue_roles',
   'test_patterns',
   'scan_secrets',
   'secrets',
@@ -237,7 +271,7 @@ export function resolvePipelineClonesMode(hygiene: HygieneConfig): HygieneCloneM
   if (hygiene.preset === 'none' && hygiene.pipeline_clones === undefined) return 'off';
   if (hygiene.pipeline_clones !== undefined) return hygiene.pipeline_clones;
   if (hygiene.clone_mode === 'off' || hygiene.min_clone_nodes === 0) return 'off';
-  if (hygiene.preset === 'strict' || hygiene.deny?.includes('W515') === true) return 'error';
+  if (hygiene.preset === 'strict' || isDiagnosticCodeDenied('W515', hygiene.deny)) return 'error';
   return 'warn';
 }
 
@@ -321,7 +355,7 @@ function resolveEffectiveHygieneMode(
   code: DiagnosticCode,
 ): SpecHygieneMode {
   if (hygiene.preset === 'none' && override === undefined) return 'hygiene_off';
-  const inDeny = hygiene.deny?.includes(code) === true;
+  const inDeny = isDiagnosticCodeDenied(code, hygiene.deny);
   return resolveSpecHygieneMode(toSpecStrictnessProfile(strictness), override !== undefined, toSpecHygieneMode(override), inDeny);
 }
 
@@ -396,14 +430,6 @@ function parseHygieneSecretsConfig(rawVal: TomlValue | undefined): HygieneSecret
   return { ignore_paths: ignorePaths, enabled_rules: enabledRules, disabled_rules: disabledRules, allowlist_fingerprints: allowlist };
 }
 
-/** Resolves effective `max_glue_lines` (default 250) and `max_glue_branch_depth` (default 5). */
-export function resolveEffectiveGlueBudgets(hygiene: HygieneConfig): { readonly maxLines: number; readonly maxBranchDepth: number } {
-  return {
-    maxLines: resolveDefaultMaxGlueLines(hygiene.max_glue_lines ?? null),
-    maxBranchDepth: resolveDefaultMaxGlueBranchDepth(hygiene.max_glue_branch_depth ?? null),
-  };
-}
-
 /** Parses and validates the `[hygiene]` section of `canon.toml`. */
 export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneConfig {
   const hygT = asTable(rawHygiene, 'hygiene');
@@ -414,6 +440,7 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
   const maxAdapterLines = readTomlScalar(hygT.max_adapter_lines, 'hygiene.max_adapter_lines', 'opt_pos_int');
   const maxGlueLines = readTomlScalar(hygT.max_glue_lines, 'hygiene.max_glue_lines', 'opt_pos_int');
   const maxGlueBranchDepth = readTomlScalar(hygT.max_glue_branch_depth, 'hygiene.max_glue_branch_depth', 'opt_pos_int');
+  const glueRoles = parseHygieneGlueRoles(hygT.glue_roles);
   const rawCloneMode = readOptionalCloneScanMode(hygT.clone_mode);
   const cloneSteps = readCloneSteps(hygT.clone_steps);
   const rawMinCloneNodes = readTomlScalar(hygT.min_clone_nodes, 'hygiene.min_clone_nodes', 'seed_int');
@@ -469,9 +496,9 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
   const deny = asStringArray(hygT.deny, 'hygiene.deny', []);
   for (let i = 0; i < deny.length; i++) {
     const entry = deny[i]!;
-    if (!DIAG_CODE_RE.test(entry)) {
+    if (!isValidHygieneDenyEntry(entry)) {
       throw new CanonConfigError(
-        `Invalid "hygiene.deny[${i}] = ${JSON.stringify(entry)}": expected diagnostic code matching /^[WE]\\d{3}$/.`,
+        `Invalid "hygiene.deny[${i}] = ${JSON.stringify(entry)}": expected diagnostic code matching /^[WE]\\d{3}$/, "W*", or "*".`,
       );
     }
   }
@@ -489,6 +516,7 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     ...(maxAdapterLines !== undefined ? { max_adapter_lines: maxAdapterLines } : {}),
     ...(maxGlueLines !== undefined ? { max_glue_lines: maxGlueLines } : {}),
     ...(maxGlueBranchDepth !== undefined ? { max_glue_branch_depth: maxGlueBranchDepth } : {}),
+    ...(glueRoles !== undefined ? { glue_roles: glueRoles } : {}),
     test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_HYGIENE_CONFIG.test_patterns),
     scan_secrets: scanSecrets,
     ...(secrets !== undefined ? { secrets } : {}),

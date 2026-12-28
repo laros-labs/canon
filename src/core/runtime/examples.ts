@@ -5,7 +5,7 @@ import { formatCanonValue, isExternalCallAbort, isUnresolvedHoleAbort, type Cano
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExample } from '../ir/types.ts';
 import { evaluateRuntimeAssumes } from './assumes.ts';
-import { exampleUsesExternalBindsFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn } from './example-external.ts';
+import { exampleUsesExternalBindsFn, exampleUsesExternFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn } from './example-external.ts';
 import { buildExampleOfflineExternDispatcher, OfflineStubDiagError } from '../glue/offline-stub-eval.ts';
 import { applyExampleGivens } from './example-given.ts';
 import { advanceExampleTemporalMemory, checkInitialExampleLaws, checkStepExampleLaws, initExampleTemporalMemory } from './example-laws.ts';
@@ -85,6 +85,15 @@ export function verifySingleExample(
   options?: VerifyExampleOptions,
 ): SingleExampleTraceResult {
   const exFile = fileForSpan(area, ex.span);
+  if (
+    options?.callExternalFn === undefined &&
+    ex.givens.every(g => g.kind !== 'given_fn') &&
+    exampleUsesExternalBindsFn(ex, irArea, program) &&
+    !exampleUsesExternFn(ex, irArea, program)
+  ) {
+    warnSkippedExample(diags, area, ex);
+    return { ok: false, skippedW411: true, hasCustomSetup: false, executedActions: [], reachableStates: [] };
+  }
   const callExt = options?.callExternalFn ?? buildExampleOfflineExternDispatcher(ex, exFile, irArea, area, program, diags);
   if (callExt === undefined && exampleUsesExternalBindsFn(ex, irArea, program)) {
     warnSkippedExample(diags, area, ex);

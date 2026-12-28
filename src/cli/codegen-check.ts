@@ -17,6 +17,7 @@ import {
   type ProgramEnv,
 } from '../core/index.ts';
 import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
+import { collectDiskPackageJsonFiles } from '../targets/ts/workspace-pkg-files.ts';
 import { buildTargetLockEntries, isFeatureScopedLockKey, sha256Text, verifyCodegenOutputs } from './generated-lock.ts';
 import { resolveCliCodegenTarget } from './target-resolve.ts';
 
@@ -141,21 +142,37 @@ export function buildCodegenTargetOptions(
   config: CanonConfig,
   usedExplicitOutDir: boolean,
   usedExplicitFiles = false,
+  workspaceRoot?: string,
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
   const stripRouting = <
     T extends {
       readonly out_dir?: string;
       readonly areas: Readonly<Record<string, string>>;
       readonly imports?: Readonly<Record<string, string>>;
+      readonly auto_areas?: boolean;
+      readonly auto_imports?: boolean;
     },
   >(
     cfg: T,
-  ): Omit<T, 'out_dir'> & { readonly areas: Readonly<Record<string, string>>; readonly imports?: Readonly<Record<string, string>> } => {
+  ): Omit<T, 'out_dir'> & {
+    readonly areas: Readonly<Record<string, string>>;
+    readonly imports?: Readonly<Record<string, string>>;
+    readonly auto_areas?: boolean;
+    readonly auto_imports?: boolean;
+  } => {
     const { out_dir: _drop, ...rest } = cfg;
-    return { ...rest, areas: {}, ...(rest.imports !== undefined ? { imports: {} } : {}) };
+    return {
+      ...rest,
+      areas: {},
+      ...(rest.imports !== undefined ? { imports: {} } : {}),
+      ...(rest.auto_areas !== undefined ? { auto_areas: false } : {}),
+      ...(rest.auto_imports !== undefined ? { auto_imports: false } : {}),
+    };
   };
-  const needsFallbackDir = (cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>> } | undefined): boolean =>
-    !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && Object.keys(cfg.areas).length > 0;
+  const needsFallbackDir = (
+    cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>>; readonly auto_areas?: boolean } | undefined,
+  ): boolean =>
+    !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && (Object.keys(cfg.areas).length > 0 || cfg.auto_areas === true);
 
   const rawTs = config.codegen.ts;
   const tsCodegen = rawTs !== undefined && usedExplicitOutDir ? { ...stripRouting(rawTs), runtime_roots: [] } : rawTs;
@@ -170,6 +187,9 @@ export function buildCodegenTargetOptions(
       ...(tsCodegen !== undefined ? { codegen: tsCodegen } : {}),
       ...(needsFallbackDir(rawTs) ? { defaultOutDir: config.project.gen_dir } : {}),
       ...(usedExplicitFiles ? { skipRuntimeShake: true } : {}),
+      ...(!usedExplicitOutDir && tsCodegen?.auto_imports === true && workspaceRoot !== undefined
+        ? { packageJsonFiles: collectDiskPackageJsonFiles(workspaceRoot) }
+        : {}),
     },
     python: {
       codec: config.codec,
@@ -193,10 +213,12 @@ export function isRoutedCodegenTarget(
 ): boolean {
   if (targetId !== 'ts' && targetId !== 'python' && targetId !== 'rust') return false;
   const cfg = targetOptions?.[targetId]?.codegen as
-    { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>> } | undefined;
+    { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>>; readonly auto_areas?: boolean } | undefined;
   return (
-    tsAppOutRootMode(usedExplicitOutDir, cfg !== undefined && (cfg.out_dir !== undefined || Object.keys(cfg.areas ?? {}).length > 0)) ===
-    'workspace_routed'
+    tsAppOutRootMode(
+      usedExplicitOutDir,
+      cfg !== undefined && (cfg.out_dir !== undefined || Object.keys(cfg.areas ?? {}).length > 0 || cfg.auto_areas === true),
+    ) === 'workspace_routed'
   );
 }
 
@@ -369,7 +391,7 @@ export async function checkWorkspaceCodegenFreshness(params: {
       ? config.project.gen_dir
       : resolve(workspaceRoot, config.project.gen_dir)
     : '.';
-  const targetOptions = buildCodegenTargetOptions(config, false, usedExplicitFiles);
+  const targetOptions = buildCodegenTargetOptions(config, false, usedExplicitFiles, workspaceRoot);
   let outputs;
   try {
     outputs = emitProgram(program, { registry, targets: checkableTargets, targetOptions });

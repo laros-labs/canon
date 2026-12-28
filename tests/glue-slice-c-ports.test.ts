@@ -534,9 +534,9 @@ fn main() {
         process.execPath,
         [
           '-e',
-          `import { guardHiddenPortPort, createFakeAsyncStorePort, withActiveTxScope } from ${JSON.stringify(tsMod)};
+          `import { guardHiddenPort, createFakeAsyncStorePort, withActiveTxScope } from ${JSON.stringify(tsMod)};
 let calls = 0;
-const hp = guardHiddenPortPort({ ping: async n => { calls += 1; return n === 1n ? { ok: true, value: 99n } : { ok: true, value: 2n }; } });
+const hp = guardHiddenPort({ ping: async n => { calls += 1; return n === 1n ? { ok: true, value: 99n } : { ok: true, value: 2n }; } });
 let txCode = '';
 try { await withActiveTxScope(async () => { await Promise.resolve(); await hp.ping(1n); }); } catch (e) { txCode = e.code; }
 if (txCode !== 'E822' || calls !== 0) throw new Error('async tx trap failed: ' + txCode + ' calls=' + calls);
@@ -640,8 +640,8 @@ fn main() {
         process.execPath,
         [
           '-e',
-          `import { guardHiddenPortPort, createFakeAsyncStorePort } from ${JSON.stringify(tsMod)};
-const badDisc = guardHiddenPortPort({ ping: async () => ({ bogus: true }) });
+          `import { guardHiddenPort, createFakeAsyncStorePort } from ${JSON.stringify(tsMod)};
+const badDisc = guardHiddenPort({ ping: async () => ({ bogus: true }) });
 let discCode = ''; try { await badDisc.ping(1n); } catch (e) { discCode = e.code; }
 if (discCode !== 'E506') throw new Error('expected E506 on malformed Result discriminant, got ' + discCode);
 const fkErr = createFakeAsyncStorePort({ schedule: ["fake_step_domain_err", "fake_step_duplicate_delivery"], handler: { saveBytes: async (_k, d) => ({ ok: true, value: d }) } });

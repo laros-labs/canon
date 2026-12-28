@@ -154,6 +154,7 @@ function collectKnownVectorsFromArea(
   program: ProgramEnv,
   codecOpts: CodecOptions,
   areaMeta?: AppCodecMeta,
+  normalizeReturn?: (rawOut: unknown) => unknown,
 ): { readonly vectors: readonly ExternKnownVector[]; readonly hasPositiveExpectation: boolean } {
   const vectors: ExternKnownVector[] = [];
   let hasPositiveExpectation = false;
@@ -170,9 +171,11 @@ function collectKnownVectorsFromArea(
           const wireArgs = argVals.map((v, i) => {
             const pt = plan.params[i]?.type ?? { kind: 'unit' };
             const argCodec = areaMeta !== undefined ? codecForType(pt, areaMeta, codecOpts) : codecOpts;
-            return canonValueToWire(v, pt, argCodec, ownerArea, program);
+            return canonValueToWire(v, pt, argCodec, ownerArea, program, areaMeta);
           });
-          const wireAns = canonValueToWire(ansVal, plan.returnType, codecOpts, ownerArea, program);
+          const retCodec = areaMeta !== undefined ? codecForType(plan.returnType, areaMeta, codecOpts) : codecOpts;
+          const rawWireAns = canonValueToWire(ansVal, plan.returnType, retCodec, ownerArea, program, areaMeta);
+          const wireAns = normalizeReturn !== undefined ? normalizeReturn(rawWireAns) : rawWireAns;
           const expectsOk = wireAns !== null && typeof wireAns === 'object' && (wireAns as { ok?: unknown }).ok === true;
           if (expectsOk) hasPositiveExpectation = true;
           vectors.push({ args: wireArgs, expected: wireAns, expectsOk });
@@ -219,7 +222,15 @@ export function runLiveExternProbes(params: {
     if (entry === undefined) continue;
 
     const irArea = getOrLowerArea(area, program);
-    const { vectors, hasPositiveExpectation } = collectKnownVectorsFromArea(area, area, plan, program, entry.codecOpts, entry.areaMeta);
+    const { vectors, hasPositiveExpectation } = collectKnownVectorsFromArea(
+      area,
+      area,
+      plan,
+      program,
+      entry.codecOpts,
+      entry.areaMeta,
+      entry.normalizeReturn,
+    );
     const sampleCandidates = buildExternSampleInputs(
       plan.params.map(p => p.type),
       6,
@@ -229,13 +240,15 @@ export function runLiveExternProbes(params: {
       canonArgs.map((c, i) => {
         const pt = plan.params[i]!.type;
         const argCodec = entry.areaMeta !== undefined ? codecForType(pt, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
-        return canonValueToWire(c, pt, argCodec, area, program);
+        return canonValueToWire(c, pt, argCodec, area, program, entry.areaMeta);
       });
 
     const validSamples: { readonly wire: readonly unknown[]; readonly canon: readonly CanonValue[] }[] = [];
     for (const rawArgs of sampleCandidates) {
       try {
-        const canonArgs = rawArgs.map((w, i) => wireToCanonValue(w, plan.params[i]!.type, entry.codecOpts, area, program));
+        const canonArgs = rawArgs.map((w, i) =>
+          wireToCanonValue(w, plan.params[i]!.type, entry.codecOpts, area, program, false, entry.areaMeta),
+        );
         if (checkExternPreContract(plan, canonArgs, area, irArea, program).ok) {
           validSamples.push({ wire: toHostWireArgs(canonArgs), canon: canonArgs });
         }
@@ -251,7 +264,7 @@ export function runLiveExternProbes(params: {
         const canonArgs = v.args.map((w, i) => {
           const pt = plan.params[i]!.type;
           const argCodec = entry.areaMeta !== undefined ? codecForType(pt, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
-          return wireToCanonValue(w, pt, argCodec, area, program);
+          return wireToCanonValue(w, pt, argCodec, area, program, false, entry.areaMeta);
         });
         if (checkExternPreContract(plan, canonArgs, area, irArea, program).ok) {
           validSamples.push({ wire: v.args, canon: canonArgs });
@@ -284,7 +297,8 @@ export function runLiveExternProbes(params: {
       observedOutputs.push(rawOut);
       let canonOut: CanonValue;
       try {
-        canonOut = wireToCanonValue(rawOut, plan.returnType, entry.codecOpts, area, program);
+        const retCodec = entry.areaMeta !== undefined ? codecForType(plan.returnType, entry.areaMeta, entry.codecOpts) : entry.codecOpts;
+        canonOut = wireToCanonValue(rawOut, plan.returnType, retCodec, area, program, false, entry.areaMeta);
       } catch (err) {
         emitE506(
           `E506: Live extern fn "${plan.qualifiedName}" returned malformed value: ${err instanceof Error ? err.message : String(err)}.`,

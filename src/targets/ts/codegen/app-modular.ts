@@ -20,6 +20,7 @@ import {
   finalizePendingRulesFile,
   finalizePendingTypesFile,
   recordModularImports,
+  treeShakeNamedBlocks,
   type PendingRulesFile,
   type PendingTypesFile,
   type StructuredTypeBlock,
@@ -29,7 +30,7 @@ import { rewriteOracleLinesSafe, splitOracleStatefulBlocksSafe } from './app-rew
 import { emitRowTransitionBody } from './app-row-transitions.ts';
 import { buildTsAppRuntime, emitPublicPureRules, emitPublicStatefulApi } from './app-runtime.ts';
 import { emitTsAppSharedRuntime } from './app-shared-runtime.ts';
-import { collectReferencedIdents } from './context.ts';
+import { collectReferencedIdents, type CompileContext } from './context.ts';
 import { emitTsConstDecls, emitTsViewDecls } from './const-view-emit.ts';
 import { typeKey } from './names.ts';
 import { compileRuleLines } from './rules.ts';
@@ -158,7 +159,35 @@ function buildPendingTypesFile(
     meta: entry.meta,
     baseOpts: entry.meta.areaCodec,
   });
-  return { entry, path, publicLines: [...codecOut.publicLines, ...contractLines, ...constLines, ...viewLines], internalBlocks };
+  const publicLines = [...codecOut.publicLines, ...contractLines, ...constLines, ...viewLines];
+  const ownRuleBlocks = compileOwnPureRuleBlocks(entry, viewOracleCtx, new Set(internalBlocks.map(b => b.name)));
+  if (ownRuleBlocks.length > 0) {
+    const rootText = [...publicLines, ...internalBlocks.flatMap(b => b.lines)].join('\n');
+    for (const blk of treeShakeNamedBlocks(rootText, ownRuleBlocks)) internalBlocks.push(blk);
+  }
+  return { entry, path, publicLines, internalBlocks };
+}
+
+function compileOwnPureRuleBlocks(
+  entry: AreaModularEntry,
+  baseOracleCtx: CompileContext,
+  skipNames?: ReadonlySet<string>,
+): readonly NamedHelperBlock[] {
+  const localBlocks: NamedHelperBlock[] = [];
+  const ruleRefHelpers = new Map<string, { readonly name: string; readonly lines: readonly string[] }>();
+  const rulesOracleCtx = { ...baseOracleCtx, refinementHelpers: ruleRefHelpers };
+  for (const r of entry.tables.rulesToEmit) {
+    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
+    if (isReader || r.irRule.area !== entry.areaName) continue;
+    if (skipNames?.has(r.fnName)) continue;
+    const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName ?? r.fnName}` }, rulesOracleCtx);
+    const cleaned = raw.filter(l => !l.startsWith('export function _o_pure_')).map(l => rewriteOracleLinesSafe([l])[0]!);
+    localBlocks.push({ name: r.fnName, lines: cleaned });
+  }
+  for (const h of ruleRefHelpers.values()) {
+    if (!skipNames?.has(h.name)) localBlocks.push(h);
+  }
+  return localBlocks;
 }
 
 function buildPendingRulesFile(
@@ -182,17 +211,7 @@ function buildPendingRulesFile(
     entry.areaName,
     entry.allowedPublicRules,
   );
-  const localBlocks: NamedHelperBlock[] = [];
-  const ruleRefHelpers = new Map<string, { readonly name: string; readonly lines: readonly string[] }>();
-  const rulesOracleCtx = { ...ruleBaseOracleCtx, refinementHelpers: ruleRefHelpers };
-  for (const r of entry.tables.rulesToEmit) {
-    const isReader = entry.tables.isReaderByKey.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.irRule.purity === 'state_reader';
-    if (isReader || r.irRule.area !== entry.areaName || r.exportedName === null) continue;
-    const raw = compileRuleLines({ ...r, exportedName: `_o_pure_${r.exportedName}` }, rulesOracleCtx);
-    const cleaned = raw.filter(l => !l.startsWith('export function _o_pure_')).map(l => rewriteOracleLinesSafe([l])[0]!);
-    localBlocks.push({ name: r.fnName, lines: cleaned });
-  }
-  for (const h of ruleRefHelpers.values()) localBlocks.push(h);
+  const localBlocks = compileOwnPureRuleBlocks(entry, ruleBaseOracleCtx);
   return { entry, path, pubLines, localBlocks, inlineBlocks: collectInlineRuleBlocksForMissingRules(entry, catalog) };
 }
 

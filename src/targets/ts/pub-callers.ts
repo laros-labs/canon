@@ -26,7 +26,7 @@ import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './codegen/app-share
 import { buildNameTables, sanitizeIdent, typeKey } from './codegen/names.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
 import { buildGeneratedModuleRegex, buildZodModuleRegexes, isTypeDirectlyImported, recordSpecImports } from './pub-caller-imports.ts';
-import { computeReachableUsedTypes, type UsedPubSeed } from './pub-caller-reach.ts';
+import { computeReachableUsedTypes, type UsedPubSeed } from '../../core/pub-reach.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
 
 function resolveUnusedPubVerdict(
@@ -128,6 +128,8 @@ export function analyzeUnusedPubCallers(
     const hasTypesWildcard = typeWildcardKeys.has(`${area.areaName}:types`);
     const hasContractWildcard = typeWildcardKeys.has(`${area.areaName}:contract`);
     const hasZodWildcard = typeWildcardKeys.has(`${area.areaName}:zod`);
+    const hasPortsWildcard = wildcardKeys.has(`${area.areaName}:ports`) || typeWildcardKeys.has(`${area.areaName}:ports`);
+    const hasExternsWildcard = wildcardKeys.has(`${area.areaName}:externs`) || typeWildcardKeys.has(`${area.areaName}:externs`);
     const hasTypeWildcard = hasTypesWildcard || hasContractWildcard || hasZodWildcard;
     const hasMachineCaller =
       hasActionWildcard ||
@@ -145,10 +147,39 @@ export function analyzeUnusedPubCallers(
     const usedRules = new Set<string>();
     const usedActions = new Set<string>();
     const usedQueries = new Set<string>();
+    const usedPorts = new Set<string>();
+    const usedExterns = new Set<string>();
     for (const decl of area.spec.decls) {
-      if (!('isPub' in decl) || decl.isPub !== true) continue;
       const declName = getDeclName(decl);
       if (declName === undefined) continue;
+      if (decl.kind === 'PortDecl') {
+        const portSyms = [
+          declName,
+          `${declName}Port`,
+          `guard${declName}Port`,
+          `createFake${declName}Port`,
+          `guard${declName}`,
+          `createFake${declName}`,
+        ];
+        if (hasPortsWildcard || portSyms.some(sym => (typeImported?.has(sym) ?? false) || (imported?.has(sym) ?? false))) {
+          usedPorts.add(declName);
+        }
+        continue;
+      }
+      if (decl.kind === 'ExternFnDecl') {
+        const camelName = toCamelFunctionName(sanitizeIdent(declName));
+        if (
+          hasExternsWildcard ||
+          (typeImported?.has(`${areaPascal}Externs`) ?? false) ||
+          (imported?.has(`createGuarded${areaPascal}Externs`) ?? false) ||
+          (imported?.has(declName) ?? false) ||
+          (imported?.has(camelName) ?? false)
+        ) {
+          usedExterns.add(declName);
+        }
+        continue;
+      }
+      if (!('isPub' in decl) || decl.isPub !== true) continue;
       if (decl.kind === 'RuleDecl' || decl.kind === 'GridDecl') {
         const expName =
           exportedRuleNames.get(declName) ?? (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
@@ -171,7 +202,8 @@ export function analyzeUnusedPubCallers(
       const wildcardCovers =
         hasContractWildcard ||
         hasZodWildcard ||
-        (hasTypesWildcard && (tsAppCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program, tsAppCfg?.imports)));
+        (hasTypesWildcard &&
+          (tsAppCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program, tsAppCfg?.imports)));
       if (wildcardCovers || isTypeDirectlyImported(td, area.areaName, typeImported, companions)) directTypeKeys.add(k);
     }
     if (hasTypeWildcard) {
@@ -206,12 +238,7 @@ export function analyzeUnusedPubCallers(
         continue;
       }
       if (!pubDecl.isTypeSurface || localTypeTsNames.has(pubDecl.name)) continue;
-      if (
-        pubDecl.kind !== 'ConstDecl' &&
-        pubDecl.kind !== 'MixinDecl' &&
-        pubDecl.kind !== 'RecordDecl' &&
-        pubDecl.kind !== 'TypeDecl'
-      ) {
+      if (pubDecl.kind !== 'ConstDecl' && pubDecl.kind !== 'MixinDecl' && pubDecl.kind !== 'RecordDecl' && pubDecl.kind !== 'TypeDecl') {
         continue;
       }
       const expName = sanitizeIdent(pubDecl.name);
@@ -237,6 +264,8 @@ export function analyzeUnusedPubCallers(
       usedRules,
       usedActions,
       usedQueries,
+      usedPorts,
+      usedExterns,
       localTypeTsNames,
     });
   }
@@ -259,6 +288,7 @@ export function analyzeUnusedPubCallers(
     const areaPascal = pascalAreaName(area.areaName);
     for (const decl of area.spec.decls) {
       if (!('isPub' in decl) || decl.isPub !== true) continue;
+      if (decl.kind === 'PortDecl' || decl.kind === 'ExternFnDecl') continue;
       const declName = getDeclName(decl);
       if (declName === undefined) continue;
 

@@ -27,6 +27,7 @@ import {
   resolveWireMemberName,
   type CodecOptions,
 } from '../../core/config-codec.ts';
+import { codecForType, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { CanonConfig } from '../../core/config.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { makeCanonMap, makeCanonSet, type CanonValue } from '../../core/eval/values.ts';
@@ -119,7 +120,16 @@ function toWireInt(bv: bigint, opts: CodecOptions): bigint | number {
 }
 
 /** Converts an internal `CanonValue` into a TypeScript/wire value governed by `opts`. */
-export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOptions, area: AreaEnv, program: ProgramEnv): unknown {
+export function canonValueToWire(
+  val: CanonValue,
+  type: SemType,
+  opts: CodecOptions,
+  area: AreaEnv,
+  program: ProgramEnv,
+  areaMeta?: AppCodecMeta,
+): unknown {
+  const effOpts = areaMeta !== undefined ? codecForType(type, areaMeta, opts) : opts;
+  const sub = (v: CanonValue, t: SemType): unknown => canonValueToWire(v, t, opts, area, program, areaMeta);
   const u = unwrapType(type);
   switch (u.kind) {
     case 'unit':
@@ -130,39 +140,43 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
     case 'refined':
       if (u.kind === 'refined' && u.base === 'int') {
         const bv = val.kind === 'int' ? val.value : 0n;
-        return toWireInt(bv, opts);
+        return toWireInt(bv, effOpts);
       }
       return val.kind === 'string' ? val.value : '';
+    case 'bytes':
+      return val.kind === 'bytes' ? new Uint8Array(val.value) : new Uint8Array();
     case 'int': {
       const bv = val.kind === 'int' ? val.value : 0n;
-      return toWireInt(bv, opts);
+      return toWireInt(bv, effOpts);
     }
     case 'decimal':
-      return decimalCanonToWire(val, u, opts);
+      return decimalCanonToWire(val, u, effOpts);
     case 'interval':
-      return intervalCanonToWire(val, u, (v, t) => canonValueToWire(v, t, opts, area, program));
+      return intervalCanonToWire(val, u, sub);
     case 'duration': {
       const tv = val.kind === 'duration' ? val.ticks : 0n;
-      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return formatIsoDurationTicks(tv);
-      return toWireInt(tv, opts);
+      if (effOpts.temporal === 'iso_string' || effOpts.temporal === 'temporal_api') return formatIsoDurationTicks(tv);
+      if (effOpts.duration_int === 'bigint') return tv;
+      return toWireInt(tv, effOpts);
     }
     case 'timestamp': {
       const tv = val.kind === 'timestamp' ? val.ticks : 0n;
-      if (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api') return new Date(Number(tv)).toISOString();
-      if (opts.wire === 'bytes') return UTF8_ENCODER.encode(tv.toString());
-      if (opts.wire === 'string') return tv.toString();
-      return toWireInt(tv, opts);
+      if (effOpts.temporal === 'iso_string' || effOpts.temporal === 'temporal_api') return new Date(Number(tv)).toISOString();
+      if (effOpts.wire === 'bytes') return UTF8_ENCODER.encode(tv.toString());
+      if (effOpts.wire === 'string') return tv.toString();
+      if (effOpts.timestamp_int === 'bigint') return tv;
+      return toWireInt(tv, effOpts);
     }
     case 'opaque': {
       const id = val.kind === 'opaque_val' ? val.id : '';
-      return opts.wire === 'bytes' ? UTF8_ENCODER.encode(id) : id;
+      return effOpts.wire === 'bytes' ? UTF8_ENCODER.encode(id) : id;
     }
     case 'enum':
     case 'lattice':
     case 'subset':
       if (val.kind === 'enum' || val.kind === 'lattice') {
         if (u.intValues !== undefined) return (val.kind === 'enum' ? val.intValue : undefined) ?? u.intValues.get(val.member) ?? 0;
-        return resolveWireMemberName(val.member, opts);
+        return resolveWireMemberName(val.member, effOpts);
       }
       return '';
     case 'atom':
@@ -171,28 +185,23 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
     case 'option':
       if (needsBoxedOption(u.elem)) {
         if (val.kind !== 'option' || val.value === null) return { tag: 'none' };
-        return { tag: 'some', value: canonValueToWire(val.value, u.elem, opts, area, program) };
+        return { tag: 'some', value: sub(val.value, u.elem) };
       }
       if (val.kind !== 'option' || val.value === null) {
-        return opts.option === 'undefined' || opts.option === 'omit' ? undefined : null;
+        return effOpts.option === 'undefined' || effOpts.option === 'omit' ? undefined : null;
       }
-      return canonValueToWire(val.value, u.elem, opts, area, program);
+      return sub(val.value, u.elem);
     case 'result': {
       if (val.kind !== 'result') return val;
-      return { ok: val.ok, value: canonValueToWire(val.value, val.ok ? u.ok : u.err, opts, area, program) };
+      return { ok: val.ok, value: sub(val.value, val.ok ? u.ok : u.err) };
     }
     case 'list':
     case 'set':
-      return val.kind === 'list' || val.kind === 'set' ? val.elements.map(el => canonValueToWire(el, u.elem, opts, area, program)) : [];
+      return val.kind === 'list' || val.kind === 'set' ? val.elements.map(el => sub(el, u.elem)) : [];
     case 'tuple':
-      return val.kind === 'tuple' ? val.elements.map((el, i) => canonValueToWire(el, u.elems[i]!, opts, area, program)) : [];
+      return val.kind === 'tuple' ? val.elements.map((el, i) => sub(el, u.elems[i]!)) : [];
     case 'map':
-      return val.kind === 'map'
-        ? val.entries.map(e => [
-            canonValueToWire(e.key, u.key, opts, area, program),
-            canonValueToWire(e.value, u.value, opts, area, program),
-          ])
-        : [];
+      return val.kind === 'map' ? val.entries.map(e => [sub(e.key, u.key), sub(e.value, u.value)]) : [];
     case 'record': {
       const rawMap = new Map<string, CanonValue>();
       if (val.kind === 'record') {
@@ -204,18 +213,18 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
         if (rest !== undefined && fn === rest.name) continue;
         const fv = rawMap.get(fn);
         if (fv !== undefined) {
-          const wk = resolveWireFieldName(fn, opts);
+          const wk = resolveWireFieldName(fn, effOpts);
           const uf = unwrapType(ft);
           if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (fv.kind !== 'option' || fv.value === null)) {
-            const fMode = resolveFieldOptionMode(fn, wk, opts);
+            const fMode = resolveFieldOptionMode(fn, wk, effOpts);
             if (fMode !== 'omit') out[wk] = fMode === 'undefined' ? undefined : null;
           } else {
-            out[wk] = canonValueToWire(fv, ft, opts, area, program);
+            out[wk] = sub(fv, ft);
           }
         }
       }
       if (rest !== undefined) {
-        writeRestEntriesToWire(out, rawMap.get(rest.name), rest, (v, t) => canonValueToWire(v, t, opts, area, program));
+        writeRestEntriesToWire(out, rawMap.get(rest.name), rest, sub);
       }
       return out;
     }
@@ -223,66 +232,66 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
       if (val.kind !== 'union') return val;
       const argTs = u.variants.get(val.variant) ?? [];
       const namedFields = u.namedVariants?.get(val.variant);
-      const vCfg = opts.variants?.[val.variant];
-      if (opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged') {
+      const vCfg = effOpts.variants?.[val.variant];
+      if (effOpts.union_style === 'untagged_exclusive' || effOpts.union_style === 'untagged') {
         if (namedFields !== undefined) {
           const out: Record<string, unknown> = {};
           namedFields.forEach((nf, i) => {
-            const wk = resolveWireFieldName(nf.name, opts);
+            const wk = resolveWireFieldName(nf.name, effOpts);
             const av = val.args[i];
             if (av === undefined) return;
             const uf = unwrapType(nf.type);
             if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (av.kind !== 'option' || av.value === null)) {
-              const fMode = resolveFieldOptionMode(nf.name, wk, opts);
+              const fMode = resolveFieldOptionMode(nf.name, wk, effOpts);
               if (fMode !== 'omit') out[wk] = fMode === 'undefined' ? undefined : null;
             } else {
-              out[wk] = canonValueToWire(av, nf.type, opts, area, program);
+              out[wk] = sub(av, nf.type);
             }
           });
           return out;
         }
-        if (val.args.length === 0) return resolveUnionVariantWireTag(val.variant, opts);
-        if (val.args.length === 1) return canonValueToWire(val.args[0]!, argTs[0]!, opts, area, program);
-        return val.args.map((a, i) => canonValueToWire(a, argTs[i]!, opts, area, program));
+        if (val.args.length === 0) return resolveUnionVariantWireTag(val.variant, effOpts);
+        if (val.args.length === 1) return sub(val.args[0]!, argTs[0]!);
+        return val.args.map((a, i) => sub(a, argTs[i]!));
       }
       if (vCfg !== undefined || namedFields !== undefined) {
-        const tagField = vCfg?.tag_field ?? opts.tag_field ?? 'tag';
-        const wireTag = vCfg?.tag ?? resolveUnionVariantWireTag(val.variant, opts);
+        const tagField = vCfg?.tag_field ?? effOpts.tag_field ?? 'tag';
+        const wireTag = vCfg?.tag ?? resolveUnionVariantWireTag(val.variant, effOpts);
         const out: Record<string, unknown> = { [tagField]: wireTag };
         if (namedFields !== undefined) {
           namedFields.forEach((nf, i) => {
-            const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, opts);
+            const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, effOpts);
             const av = val.args[i];
             if (av === undefined) return;
             const uf = unwrapType(nf.type);
             if (uf.kind === 'option' && !needsBoxedOption(uf.elem) && (av.kind !== 'option' || av.value === null)) {
-              const fMode = resolveFieldOptionMode(nf.name, fname, opts);
+              const fMode = resolveFieldOptionMode(nf.name, fname, effOpts);
               if (fMode !== 'omit') out[fname] = fMode === 'undefined' ? undefined : null;
             } else {
-              out[fname] = canonValueToWire(av, nf.type, opts, area, program);
+              out[fname] = sub(av, nf.type);
             }
           });
         } else {
           for (let i = 0; i < val.args.length && i < argTs.length; i++) {
-            const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts);
-            out[fname] = canonValueToWire(val.args[i]!, argTs[i]!, opts, area, program);
+            const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(`arg${i}`, effOpts);
+            out[fname] = sub(val.args[i]!, argTs[i]!);
           }
         }
         return out;
       }
-      if (opts.tag_field !== undefined || opts.strip_prefix !== undefined) {
-        const tagField = opts.tag_field ?? 'tag';
-        const wireTag = resolveUnionVariantWireTag(val.variant, opts);
+      if (effOpts.tag_field !== undefined || effOpts.strip_prefix !== undefined) {
+        const tagField = effOpts.tag_field ?? 'tag';
+        const wireTag = resolveUnionVariantWireTag(val.variant, effOpts);
         if (val.args.length === 0) return { [tagField]: wireTag };
-        const contentKey = opts.content_field ?? 'args';
-        return { [tagField]: wireTag, [contentKey]: val.args.map((a, i) => canonValueToWire(a, argTs[i]!, opts, area, program)) };
+        const contentKey = effOpts.content_field ?? 'args';
+        return { [tagField]: wireTag, [contentKey]: val.args.map((a, i) => sub(a, argTs[i]!)) };
       }
       if (val.args.length === 0) return { kind: val.variant };
-      return { kind: val.variant, args: val.args.map((a, i) => canonValueToWire(a, argTs[i]!, opts, area, program)) };
+      return { kind: val.variant, args: val.args.map((a, i) => sub(a, argTs[i]!)) };
     }
     case 'type_param':
       if (val.kind === 'bytes') return new Uint8Array(val.value);
-      if (val.kind === 'int') return toWireInt(val.value, opts);
+      if (val.kind === 'int') return toWireInt(val.value, effOpts);
       if (val.kind === 'string') return val.value;
       if (val.kind === 'bool') return val.value;
       if (val.kind === 'unit') return undefined;
@@ -305,8 +314,10 @@ export function wireToCanonValue(
   area: AreaEnv,
   program: ProgramEnv,
   fromOracle = false,
+  areaMeta?: AppCodecMeta,
 ): CanonValue {
-  const rec = (v: unknown, t: SemType): CanonValue => wireToCanonValue(v, t, opts, area, program, fromOracle);
+  const effOpts = areaMeta !== undefined ? codecForType(type, areaMeta, opts) : opts;
+  const rec = (v: unknown, t: SemType): CanonValue => wireToCanonValue(v, t, opts, area, program, fromOracle, areaMeta);
   const u = unwrapType(type);
   switch (u.kind) {
     case 'unit':
@@ -315,6 +326,17 @@ export function wireToCanonValue(
       return { kind: 'bool', value: Boolean(raw) };
     case 'string':
       return { kind: 'string', value: String(raw) };
+    case 'bytes': {
+      if (raw instanceof Uint8Array) return { kind: 'bytes', value: new Uint8Array(raw) };
+      if (typeof raw === 'string' && effOpts.bytes_encoding === 'hex') {
+        if (!/^(?:[0-9a-fA-F]{2})*$/.test(raw)) throw new Error('Invalid hex Bytes value');
+        return { kind: 'bytes', value: new Uint8Array(Buffer.from(raw, 'hex')) };
+      }
+      if (typeof raw === 'string' && (effOpts.bytes_encoding === 'base64' || effOpts.bytes_encoding === 'base64url')) {
+        return { kind: 'bytes', value: new Uint8Array(Buffer.from(raw, effOpts.bytes_encoding)) };
+      }
+      throw new Error(`Expected Uint8Array for Bytes, got ${typeof raw}`);
+    }
     case 'refined':
       if (u.base === 'int') return { kind: 'int', value: parseBigIntWire(raw, 'refined Int') };
       return { kind: 'string', value: String(raw) };
@@ -325,7 +347,7 @@ export function wireToCanonValue(
     case 'interval':
       return wireToIntervalCanon(raw, u, rec);
     case 'duration':
-      if (typeof raw === 'string' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
+      if (typeof raw === 'string' && (effOpts.temporal === 'iso_string' || effOpts.temporal === 'temporal_api')) {
         return { kind: 'duration', ticks: parseIsoDurationTicks(raw) };
       }
       return { kind: 'duration', ticks: parseBigIntWire(raw, 'Duration') };
@@ -338,7 +360,7 @@ export function wireToCanonValue(
       ) {
         return { kind: 'timestamp', ticks: (raw as { epochNanoseconds: bigint }).epochNanoseconds / 1_000_000n };
       }
-      if (typeof raw === 'string' && (opts.temporal === 'iso_string' || opts.temporal === 'temporal_api')) {
+      if (typeof raw === 'string' && (effOpts.temporal === 'iso_string' || effOpts.temporal === 'temporal_api')) {
         return { kind: 'timestamp', ticks: parseIsoTimestampTicks(raw) };
       }
       return { kind: 'timestamp', ticks: parseBigIntWire(raw, 'Timestamp') };
@@ -349,7 +371,7 @@ export function wireToCanonValue(
     case 'enum':
     case 'lattice':
     case 'subset':
-      return decodeEnumWireToCanon(raw, resolveEnumMeta(u, area, program), opts, fromOracle);
+      return decodeEnumWireToCanon(raw, resolveEnumMeta(u, area, program), effOpts, fromOracle);
     case 'atom':
     case 'entity': {
       const s = String(raw);
@@ -399,7 +421,7 @@ export function wireToCanonValue(
       const fixedWireKeys = new Set<string>();
       for (const [fn] of u.fields) {
         if (rest !== undefined && fn === rest.name) continue;
-        fixedWireKeys.add(resolveWireFieldName(fn, opts));
+        fixedWireKeys.add(resolveWireFieldName(fn, effOpts));
       }
       const fields: { name: string; value: CanonValue }[] = [];
       for (const [fn, ft] of u.fields) {
@@ -407,35 +429,45 @@ export function wireToCanonValue(
           fields.push({ name: fn, value: readRestEntriesFromWire(obj, fixedWireKeys, rest, rec) });
           continue;
         }
-        const wk = resolveWireFieldName(fn, opts);
+        const wk = resolveWireFieldName(fn, effOpts);
         fields.push({ name: fn, value: rec(obj[wk], ft) });
       }
       return { kind: 'record', ...(u.name !== undefined ? { typeName: u.name } : {}), fields };
     }
     case 'union': {
       const variantsList = [...u.variants.entries()];
-      if (opts.union_style === 'untagged_exclusive' || opts.union_style === 'untagged') {
+      if (effOpts.union_style === 'untagged_exclusive' || effOpts.union_style === 'untagged') {
         const subDecode = (v: unknown, t: SemType, o: CodecOptions, a: AreaEnv, p: ProgramEnv) =>
-          wireToCanonValue(v, t, o, a, p, fromOracle);
-        const matched = matchUntaggedVariant(u.name, raw, variantsList, u.namedVariants, opts, area, program, subDecode, resolveEnumMeta);
+          wireToCanonValue(v, t, o, a, p, fromOracle, areaMeta);
+        const matched = matchUntaggedVariant(
+          u.name,
+          raw,
+          variantsList,
+          u.namedVariants,
+          effOpts,
+          area,
+          program,
+          subDecode,
+          resolveEnumMeta,
+        );
         if (matched !== undefined) return matched;
         throw new Error(`Invalid untagged union "${u.name}"`);
       }
       const obj = (raw ?? {}) as Record<string, unknown>;
       for (let idx = 0; idx < variantsList.length; idx++) {
         const [vn, argTs] = variantsList[idx]!;
-        const vCfg = opts.variants?.[vn];
+        const vCfg = effOpts.variants?.[vn];
         const namedFields = u.namedVariants?.get(vn);
         const useNewTag =
-          vCfg !== undefined || namedFields !== undefined || opts.tag_field !== undefined || opts.strip_prefix !== undefined;
-        const tagField = vCfg?.tag_field ?? (useNewTag ? (opts.tag_field ?? 'tag') : 'kind');
-        const wireTag = vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, opts) : vn);
+          vCfg !== undefined || namedFields !== undefined || effOpts.tag_field !== undefined || effOpts.strip_prefix !== undefined;
+        const tagField = vCfg?.tag_field ?? (useNewTag ? (effOpts.tag_field ?? 'tag') : 'kind');
+        const wireTag = vCfg?.tag ?? (useNewTag ? resolveUnionVariantWireTag(vn, effOpts) : vn);
         if (obj[tagField] !== wireTag) continue;
         if (namedFields !== undefined) {
           const args = namedFields.map((nf, i) => {
-            const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, opts);
+            const fname = vCfg?.fields?.[i] ?? resolveWireFieldName(nf.name, effOpts);
             const present = Object.prototype.hasOwnProperty.call(obj, fname);
-            if (!present && nf.defaultValue !== undefined && opts.wire_require_defaults !== true) {
+            if (!present && nf.defaultValue !== undefined && effOpts.wire_require_defaults !== true) {
               return evalDefaultExprToCanon(nf.defaultValue, nf.type, area, program, `${u.name}.${vn}`, nf.name);
             }
             return rec(obj[fname], nf.type);
@@ -443,10 +475,10 @@ export function wireToCanonValue(
           return { kind: 'union', typeName: u.name, variant: vn, ordinal: idx, args };
         }
         if (vCfg !== undefined) {
-          const args = argTs.map((at, i) => rec(obj[vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, opts)], at));
+          const args = argTs.map((at, i) => rec(obj[vCfg.fields?.[i] ?? resolveWireFieldName(`arg${i}`, effOpts)], at));
           return { kind: 'union', typeName: u.name, variant: vn, ordinal: idx, args };
         }
-        const contentKey = opts.content_field ?? 'args';
+        const contentKey = effOpts.content_field ?? 'args';
         const rawArgs = Array.isArray(obj[contentKey]) ? obj[contentKey] : [];
         return { kind: 'union', typeName: u.name, variant: vn, ordinal: idx, args: argTs.map((at, i) => rec(rawArgs[i], at)) };
       }

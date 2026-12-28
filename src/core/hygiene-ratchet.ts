@@ -59,12 +59,13 @@ export const attachCodeHygieneRatchetKey = attachSpecHygieneRatchetKey;
 /** Returns the attached ratchet key for a `W534`–`W537` code-hygiene diagnostic, if any. */
 export const getCodeHygieneRatchetKey = getSpecHygieneRatchetKey;
 
-/** Promotes any warning diagnostic whose code appears in `deny` to `severity: 'error'`. */
+/** Promotes any warning diagnostic matching `deny` (exact code, `"W*"`, or `"*"`) to `severity: 'error'`. */
 export function applyHygieneDenyList(diags: readonly Diagnostic[], deny: readonly string[] | undefined): Diagnostic[] {
   if (deny === undefined || deny.length === 0) return [...diags];
+  const denyAllWarnings = deny.includes('*') || deny.includes('W*');
   const denySet = new Set(deny);
   return diags.map(d => {
-    if (d.severity !== 'warning' || !denySet.has(d.code)) return d;
+    if (d.severity !== 'warning' || (!denyAllWarnings && !denySet.has(d.code))) return d;
     const promoted: Diagnostic = { ...d, severity: 'error' };
     const members = CLONE_MEMBERS.get(d);
     if (members !== undefined) CLONE_MEMBERS.set(promoted, members);

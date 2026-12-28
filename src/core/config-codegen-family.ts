@@ -84,6 +84,9 @@ export interface TsFamilyCodegenConfig {
   readonly runtime_roots: readonly string[];
   readonly areas: Readonly<Record<string, string>>;
   readonly imports: Readonly<Record<string, string>>;
+  readonly auto_areas?: boolean;
+  readonly auto_features?: boolean;
+  readonly auto_imports?: boolean;
   readonly int?: 'bigint' | 'number';
   readonly bigint_types?: readonly string[];
   readonly bigint_areas?: readonly string[];
@@ -168,6 +171,9 @@ const ALLOWED_TS_FAMILY_KEYS = new Set([
   'runtime_roots',
   'areas',
   'imports',
+  'auto_areas',
+  'auto_features',
+  'auto_imports',
   'int',
   'bigint_types',
   'bigint_areas',
@@ -359,6 +365,9 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
   const oneOf = t.one_of !== undefined ? readTomlScalar(t.one_of, `${section}.one_of`, 'boolean', false) : undefined;
   const areas = parseAreasTable(t.areas, `${section}.areas`);
   const imports = parseImportsTable(t.imports, `${section}.imports`);
+  const autoAreas = readOptBool(t, section, 'auto_areas');
+  const autoFeatures = readOptBool(t, section, 'auto_features');
+  const autoImports = readOptBool(t, section, 'auto_imports');
   const enumPrefixes = parseEnumPrefixesTable(t.enum_prefixes, `${section}.enum_prefixes`);
 
   return {
@@ -376,6 +385,9 @@ export function parseTsFamilyCodegenConfig(raw: TomlValue): TsFamilyCodegenConfi
     runtime_roots: runtimeRoots,
     areas,
     imports,
+    ...(autoAreas !== undefined ? { auto_areas: autoAreas } : {}),
+    ...(autoFeatures !== undefined ? { auto_features: autoFeatures } : {}),
+    ...(autoImports !== undefined ? { auto_imports: autoImports } : {}),
     ...(intMode !== undefined ? { int: intMode } : {}),
     bigint_types: bigintTypes,
     bigint_areas: bigintAreas,

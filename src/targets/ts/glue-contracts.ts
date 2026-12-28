@@ -3,6 +3,7 @@
  * for TypeScript Host Glue `E826` structural evidence.
  */
 
+import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
 import type { CanonConfig } from '../../core/config.ts';
 import type { ProgramEnv } from '../../core/env.ts';
 import { isConventionalGeneratedFilePath, matchesFolderPrefix, toPosixPath } from '../../core/paths.ts';
@@ -55,6 +56,7 @@ function collectConfiguredTsSuffixes(config: CanonConfig): readonly string[] {
     '.zod-codec.canon.ts',
     '.zod.canon.ts',
     '.ports.canon.ts',
+    '.externs.canon.ts',
     '.adapter.canon.ts',
     '.canon.ts',
     '.canon.mts',
@@ -74,8 +76,8 @@ function collectConfiguredTsSuffixes(config: CanonConfig): readonly string[] {
   return [...out].sort((a, b) => b.length - a.length);
 }
 
-function matchConfiguredAreaDir(normPath: string, config: CanonConfig): string | null {
-  const areas = config.codegen.ts?.areas;
+function matchConfiguredAreaDir(normPath: string, config: CanonConfig, derivedTsAreas?: Readonly<Record<string, string>>): string | null {
+  const areas = derivedTsAreas ?? config.codegen.ts?.areas;
   if (areas === undefined) return null;
   let bestArea: string | null = null;
   let bestLen = -1;
@@ -112,13 +114,17 @@ export function isGeneratedContractPath(normPath: string, env: ContractResolutio
     if (lower.endsWith(suf)) return true;
   }
   if (/\.(?:[a-z0-9_-]+\.)?canon\.(?:[cm]?ts)$/i.test(lower)) return true;
-  return matchConfiguredAreaDir(clean, env.config) !== null;
+  const derivedAreas =
+    env.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(env.program, env.config.codegen.ts.areas) : undefined;
+  return matchConfiguredAreaDir(clean, env.config, derivedAreas) !== null;
 }
 
 /** Infers the declaring Canon area for a resolved generated contract path. */
 export function inferContractDeclaredArea(normPath: string, env: ContractResolutionEnv): string | null {
   const clean = toPosixPath(normPath).replace(/^(?:\.\/)+/, '');
-  const cfgArea = matchConfiguredAreaDir(clean, env.config);
+  const derivedAreas =
+    env.config.codegen.ts?.auto_areas === true ? deriveAutoCodegenAreas(env.program, env.config.codegen.ts.areas) : undefined;
+  const cfgArea = matchConfiguredAreaDir(clean, env.config, derivedAreas);
   if (cfgArea !== null) return cfgArea;
 
   const segments = clean.split('/').filter(s => s.length > 0);

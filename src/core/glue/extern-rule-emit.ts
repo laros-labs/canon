@@ -85,6 +85,7 @@ interface RuleEmitCtx {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly resolveFieldName?: (name: string) => string;
   readonly unionTagKey?: 'kind' | 'tag';
 }
 
@@ -172,7 +173,8 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
     for (const f of inits) {
       const v = rec(f.value);
       if (v === null) return null;
-      out.push(dialect === 'python' ? `${JSON.stringify(f.name.name)}: ${v}` : `${f.name.name}: ${v}`);
+      const wf = dialect === 'ts' && ctx.resolveFieldName !== undefined ? ctx.resolveFieldName(f.name.name) : f.name.name;
+      out.push(dialect === 'python' ? `${JSON.stringify(f.name.name)}: ${v}` : `${wf}: ${v}`);
     }
     return out;
   };
@@ -322,6 +324,7 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
       ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
       ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
+      ...(ctx.resolveFieldName !== undefined ? { resolveFieldName: ctx.resolveFieldName } : {}),
       ...(ctx.unionTagKey !== undefined ? { unionTagKey: ctx.unionTagKey } : {}),
     });
   }
@@ -337,6 +340,7 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
     ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
     ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
     ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
+    ...(ctx.resolveFieldName !== undefined ? { resolveFieldName: ctx.resolveFieldName } : {}),
     ...(ctx.unionTagKey !== undefined ? { unionTagKey: ctx.unionTagKey } : {}),
   });
 }
@@ -376,10 +380,24 @@ export function emitExternAwareRuleLines(params: {
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly resolveFieldName?: (name: string) => string;
   readonly unionTagKey?: 'kind' | 'tag';
 }): readonly string[] {
-  const { areaName, rules, plans, dialect, typeTable, area, program, resultErrKey, intMode, optionMode, resolveEnumMember, unionTagKey } =
-    params;
+  const {
+    areaName,
+    rules,
+    plans,
+    dialect,
+    typeTable,
+    area,
+    program,
+    resultErrKey,
+    intMode,
+    optionMode,
+    resolveEnumMember,
+    resolveFieldName,
+    unionTagKey,
+  } = params;
   if (rules.length === 0) return [];
   const externNames = new Set(plans.map(p => p.ownerName));
   const helperNames = new Set(rules.map(r => r.name));
@@ -412,6 +430,7 @@ export function emitExternAwareRuleLines(params: {
       ...(intMode !== undefined ? { intMode } : {}),
       ...(optionMode !== undefined ? { optionMode } : {}),
       ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
+      ...(resolveFieldName !== undefined ? { resolveFieldName } : {}),
       ...(unionTagKey !== undefined ? { unionTagKey } : {}),
     };
 

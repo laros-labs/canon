@@ -23,8 +23,10 @@ import {
   type PortProviderSpec,
   type RawPortOpResult,
 } from '../../core/glue/port-test-descriptor.ts';
+import { formatPortInterfaceName } from '../../core/glue/port-codegen-plan.ts';
 import type { PortPlan } from '../../core/glue/port-plan.ts';
 import { emitTsPortsModule } from './codegen/glue-ports.ts';
+import { resolveTsScriptRuntime } from './ts-exec.ts';
 
 export type { PortAreaRunSummary, PortEvidenceKind, PortOpRunReport, PortProviderSpec };
 
@@ -57,8 +59,9 @@ function makeStub(portSpec, targetOp, responder) {
 
 async function runOp(portSpec, op) {
   const failures = [], notes = [], schedulesPassed = [];
-  const guardFn = ports["guard" + portSpec.name + "Port"];
-  const fakeFn = ports["createFake" + portSpec.name + "Port"];
+  const portIface = portSpec.ifaceName;
+  const guardFn = ports["guard" + portIface];
+  const fakeFn = ports["createFake" + portIface];
   const valids = op.validCandidates.map(decodeVal);
   const invalids = op.invalidCandidates.map(decodeVal);
   const okCands = op.okCandidates.map(decodeVal);
@@ -226,15 +229,6 @@ export function runTsPortScenarios(params: {
   if (plans.length === 0) return { reports: [], diagnostics: [], testsRun: 0 };
   const tmpDir = mkdtempSync(join(tmpdir(), 'canon-ts-ports-'));
   try {
-    const portEmitOpts = {
-      area,
-      program,
-      ...(codec !== undefined ? { codec } : {}),
-      ...(enumStripPrefix !== undefined ? { enumStripPrefix } : {}),
-      ...(enumPrefixes !== undefined ? { enumPrefixes } : {}),
-    };
-    writeFileSync(join(tmpDir, 'ports.canon.ts'), emitTsPortsModule(area.areaName, plans, portEmitOpts), 'utf8');
-    writeFileSync(join(tmpDir, 'driver.ts'), TS_PORT_DRIVER_SOURCE, 'utf8');
     const codecMeta = resolveAreaAppCodec(area, codec, 'typescript', program, {
       runtime_roots: [],
       areas: {},
@@ -242,14 +236,39 @@ export function runTsPortScenarios(params: {
       ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
       ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
     });
+    const portEmitOpts = {
+      area,
+      program,
+      codec: codecMeta.areaCodec,
+      ...(enumStripPrefix !== undefined ? { enumStripPrefix } : {}),
+      ...(enumPrefixes !== undefined ? { enumPrefixes } : {}),
+    };
+    writeFileSync(join(tmpDir, 'ports.canon.ts'), emitTsPortsModule(area.areaName, plans, portEmitOpts), 'utf8');
+    writeFileSync(join(tmpDir, 'driver.ts'), TS_PORT_DRIVER_SOURCE, 'utf8');
+    const rt = resolveTsScriptRuntime();
+    if (!rt.ok) {
+      return {
+        reports: [],
+        diagnostics: [
+          makeDiagnostic('E506', area.file, plans[0]!.span, `Port runner unavailable for area "${area.areaName}": ${rt.error}`, {
+            area: area.areaName,
+          }),
+        ],
+        testsRun: 0,
+      };
+    }
     const payload = {
       ports: plans.map(plan => {
         const prov = providers.get(plan.name);
         const provInfo = prov ? { url: pathToFileURL(prov.modulePath).href, exportName: prov.exportName } : null;
-        return { name: plan.name, ops: plan.ops.map(op => buildPortOpDescriptor(op, 'ts', provInfo, codecMeta)) };
+        return {
+          name: plan.name,
+          ifaceName: formatPortInterfaceName(plan.name),
+          ops: plan.ops.map(op => buildPortOpDescriptor(op, 'ts', provInfo, codecMeta)),
+        };
       }),
     };
-    const proc = spawnSync(process.execPath, [join(tmpDir, 'driver.ts'), JSON.stringify(payload)], {
+    const proc = spawnSync(rt.cmd, [join(tmpDir, 'driver.ts'), JSON.stringify(payload)], {
       encoding: 'utf8',
       timeout: 60_000,
       maxBuffer: 16 * 1024 * 1024,

@@ -133,77 +133,46 @@ export function emitRustExternsModule(
     const ps = h.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`).join(', ');
     lines.push(`#[allow(dead_code, unused_parens)]`, `fn ${h.fnName}(${ps}) -> ${rsTypeFor(h.returnType)} { ${h.bodyExpr} }`, '');
   }
-  const collectTypeParamNames = (t: SemType, out: Set<string>, seen = new Set<SemType>()): void => {
+  const collectTypeParams = (t: SemType, out: Set<string>, inMapKey: boolean, seen = new Set<SemType>()): void => {
     if (seen.has(t)) return;
     seen.add(t);
     switch (t.kind) {
       case 'type_param':
-        out.add(t.name);
+        if (inMapKey) out.add(t.name);
+        return;
+      case 'map':
+        if (inMapKey) {
+          collectTypeParams(t.key, out, true, seen);
+          collectTypeParams(t.value, out, true, seen);
+        } else {
+          // Fresh `seen` set so shared SemType nodes visited outside a map key are still traversed as keys.
+          collectTypeParams(t.key, out, true, new Set());
+          collectTypeParams(t.value, out, false, seen);
+        }
         return;
       case 'option':
       case 'list':
       case 'set':
-        collectTypeParamNames(t.elem, out, seen);
-        return;
-      case 'map':
-        collectTypeParamNames(t.key, out, seen);
-        collectTypeParamNames(t.value, out, seen);
+        collectTypeParams(t.elem, out, inMapKey, seen);
         return;
       case 'result':
-        collectTypeParamNames(t.ok, out, seen);
-        collectTypeParamNames(t.err, out, seen);
+        collectTypeParams(t.ok, out, inMapKey, seen);
+        collectTypeParams(t.err, out, inMapKey, seen);
         return;
       case 'tuple':
-        for (const el of t.elems) collectTypeParamNames(el, out, seen);
+        for (const el of t.elems) collectTypeParams(el, out, inMapKey, seen);
         return;
       case 'record':
-        for (const ft of t.fields.values()) collectTypeParamNames(ft, out, seen);
+        for (const ft of t.fields.values()) collectTypeParams(ft, out, inMapKey, seen);
         return;
       case 'union':
-        for (const args of t.variants.values()) for (const a of args) collectTypeParamNames(a, out, seen);
+        for (const args of t.variants.values()) for (const a of args) collectTypeParams(a, out, inMapKey, seen);
         if (t.namedVariants !== undefined) {
-          for (const fs of t.namedVariants.values()) for (const f of fs) collectTypeParamNames(f.type, out, seen);
+          for (const fs of t.namedVariants.values()) for (const f of fs) collectTypeParams(f.type, out, inMapKey, seen);
         }
         return;
       case 'refined_alias':
-        collectTypeParamNames(t.base, out, seen);
-        return;
-      default:
-        return;
-    }
-  };
-  const collectOrdTypeParams = (t: SemType, out: Set<string>, seen = new Set<SemType>()): void => {
-    if (seen.has(t)) return;
-    seen.add(t);
-    switch (t.kind) {
-      case 'map':
-        collectTypeParamNames(t.key, out);
-        collectOrdTypeParams(t.key, out, seen);
-        collectOrdTypeParams(t.value, out, seen);
-        return;
-      case 'option':
-      case 'list':
-      case 'set':
-        collectOrdTypeParams(t.elem, out, seen);
-        return;
-      case 'result':
-        collectOrdTypeParams(t.ok, out, seen);
-        collectOrdTypeParams(t.err, out, seen);
-        return;
-      case 'tuple':
-        for (const el of t.elems) collectOrdTypeParams(el, out, seen);
-        return;
-      case 'record':
-        for (const ft of t.fields.values()) collectOrdTypeParams(ft, out, seen);
-        return;
-      case 'union':
-        for (const args of t.variants.values()) for (const a of args) collectOrdTypeParams(a, out, seen);
-        if (t.namedVariants !== undefined) {
-          for (const fs of t.namedVariants.values()) for (const f of fs) collectOrdTypeParams(f.type, out, seen);
-        }
-        return;
-      case 'refined_alias':
-        collectOrdTypeParams(t.base, out, seen);
+        collectTypeParams(t.base, out, inMapKey, seen);
         return;
       default:
         return;
@@ -212,8 +181,8 @@ export function emitRustExternsModule(
   const rsGenericParams = (plan: ContractSpecPlan, guard: ReturnType<typeof buildExternParamGuardSteps>): string => {
     if (plan.typeParams.length === 0) return '';
     const ordParams = new Set<string>();
-    for (const p of plan.params) collectOrdTypeParams(p.type, ordParams);
-    collectOrdTypeParams(plan.returnType, ordParams);
+    for (const p of plan.params) collectTypeParams(p.type, ordParams, false);
+    collectTypeParams(plan.returnType, ordParams, false);
     const allChecks = [...guard.requiresChecks, ...guard.ensuresChecks].map(c => c.cond).join(' ');
     const needsEq = allChecks.includes('==') || allChecks.includes('!=');
     return `<${plan.typeParams

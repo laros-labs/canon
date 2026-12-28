@@ -112,7 +112,7 @@ function runGeneratedDisclosureHarness(
 import { project_AccountView } from ${JSON.stringify(join(dir, appFileName))};
 import { InMemoryG8GlueStorePort } from ${JSON.stringify(join(dir, storeFileName))};
 import { createGuardedG8GlueExterns } from ${JSON.stringify(join(dir, 'g8_glue.externs.canon.ts'))};
-import { guardNotificationPortPort } from ${JSON.stringify(join(dir, 'g8_glue.ports.canon.ts'))};
+import { guardNotificationPort } from ${JSON.stringify(join(dir, 'g8_glue.ports.canon.ts'))};
 
 const leakProjection = ${JSON.stringify(options.leakProjection === true)};
 const leakError = ${JSON.stringify(options.leakError === true)};
@@ -122,7 +122,7 @@ const externs = createGuardedG8GlueExterns({
 });
 
 const capturedArgs = [];
-const port = guardNotificationPortPort({
+const port = guardNotificationPort({
   async sendNotice(opId, label, tier) {
     capturedArgs.push({ opId, label, tier: tier.toString() });
     if (tier > 5n) return { ok: false, value: "invalid_target" };

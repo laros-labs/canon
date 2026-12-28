@@ -277,8 +277,13 @@ export function buildExampleOfflineExternDispatcher(
 
   return (areaName: string, fnName: string, args: readonly CanonValue[]): CanonValue => {
     const owner = program.areas.get(areaName) ?? area;
-    const plan = ensureAreaExternPlans(owner, program).get(fnName);
+    const callable = owner.callables.get(fnName);
     const qual = `${areaName}::${fnName}`;
+    const isExternFn = callable?.kind === 'binds_fn' && callable.isExternFn === true;
+    if (!isExternFn && !evaledStubs.some(st => st.ownerArea === areaName && st.fnName === fnName)) {
+      throw new EvalAbortError(`Callable "${qual}" is not a pure Canon rule/grid.`);
+    }
+    const plan = ensureAreaExternPlans(owner, program).get(fnName);
     const plainArgs = args.map(canonValueToPlain);
     const stubRecords = evaledStubs.map(st => {
       let ok = true;

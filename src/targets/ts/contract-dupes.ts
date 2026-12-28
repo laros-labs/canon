@@ -1,5 +1,6 @@
 import type { HygieneCloneMode } from '../../core/config.ts';
 import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
+import { deriveAutoCodegenAreas } from '../../core/codegen-auto.ts';
 import { collectBarrelRuleDirs, resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
@@ -97,12 +98,11 @@ function isImportAllowedByBoundaries(
   if (!isBoundaryLegalImport(importerRel, emissionFile, ownedFolders, { ...ctx, files: [] } as unknown as TargetReuseContext)) {
     return false;
   }
-  for (const rule of resolveForbidImportRules(
-    ctx.config.boundaries.forbid_imports,
-    ctx.program,
-    ctx.config,
-    ctx.config.codegen.ts?.areas,
-  )) {
+  const effectiveTsAreas =
+    ctx.config.codegen.ts?.auto_areas === true
+      ? deriveAutoCodegenAreas(ctx.program, ctx.config.codegen.ts.areas)
+      : ctx.config.codegen.ts?.areas;
+  for (const rule of resolveForbidImportRules(ctx.config.boundaries.forbid_imports, ctx.program, ctx.config, effectiveTsAreas)) {
     const inFolders = rule.folders.some(p => matchesOwnedPathPattern(importerRel, p));
     const inExcept = rule.except.some(p => matchesOwnedPathPattern(importerRel, p));
     if (!boundaryRuleApplies(inFolders, inExcept)) continue;
