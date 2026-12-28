@@ -35,6 +35,18 @@ export interface AutoBarrelBoundaryConfig {
   readonly except: readonly string[];
 }
 
+export interface BoundaryGraphRule {
+  readonly root: string;
+  readonly edges: ReadonlyMap<string, readonly string[]>;
+}
+
+export interface GraphViolation {
+  readonly root: string;
+  readonly fromNode: string;
+  readonly toNode: string;
+  readonly allowed: readonly string[];
+}
+
 const ALLOWED_LAYER_KEYS = new Set(['folders', 'except']);
 const ALLOWED_WORKSPACE_PKG_KEYS = new Set(['roots', 'except']);
 const ALLOWED_AUTO_BARREL_KEYS = new Set(['file', 'roots', 'except']);
@@ -341,11 +353,11 @@ export function matchesAutoBarrelRoots(dir: string, roots: readonly string[]): b
 }
 
 /**
- * Derives effective allowed folders for an `enum_branch_allow` rule by combining explicit `folders`
- * with folders resolved from `areas` via `owns code`, `[code_areas]`, and `[codegen.<target>.areas]`.
+ * Resolves area names to normalized folder/file patterns by checking `owns code`,
+ * `[code_areas]`, and `[codegen.<target>.areas]`.
  */
-export function resolveEnumBranchAllowFolders(
-  rule: { readonly folders: readonly string[]; readonly areas?: readonly string[] },
+export function resolveAreaFolders(
+  areaNames: readonly string[] | undefined,
   program: ProgramEnv,
   config: CanonConfig,
   targetAreas?: Readonly<Record<string, string>>,
@@ -355,8 +367,7 @@ export function resolveEnumBranchAllowFolders(
     const norm = normalizeOwnedPattern(raw);
     if (!out.includes(norm)) out.push(norm);
   };
-  for (const f of rule.folders) add(f);
-  for (const areaName of rule.areas ?? []) {
+  for (const areaName of areaNames ?? []) {
     const area = program.areas.get(areaName);
     if (area !== undefined && area.header.clauses.length > 0) {
       for (const clause of area.header.clauses) {
@@ -375,4 +386,122 @@ export function resolveEnumBranchAllowFolders(
     }
   }
   return out;
+}
+
+/**
+ * Parses `[boundaries.graphs."<root>/"]`: each key under `boundaries.graphs` is a root folder
+ * and its value is a table mapping `<subfolder>` -> `string[]` of allowed sibling subfolder names.
+ */
+export function parseGraphsConfig(raw: TomlValue | undefined): readonly BoundaryGraphRule[] {
+  if (raw === undefined) return [];
+  const tbl = asTable(raw, 'boundaries.graphs');
+  const rules: BoundaryGraphRule[] = [];
+  for (const [rawRoot, rawNodes] of Object.entries(tbl)) {
+    const rootPath = `boundaries.graphs.${JSON.stringify(rawRoot)}`;
+    const root = normalizeOwnedPattern(rawRoot);
+    if (root.trim() === '') throw new CanonConfigError(`${rootPath}: root folder must not be empty`);
+    const nodeTbl = asTable(rawNodes, rootPath);
+    const edges = new Map<string, readonly string[]>();
+    for (const [nodeName, rawAllowed] of Object.entries(nodeTbl)) {
+      const cleanNode = toPosixPath(nodeName).replace(/^\/+|\/+$/g, '');
+      if (cleanNode === '') throw new CanonConfigError(`${rootPath}.${nodeName}: subfolder name must not be empty`);
+      const allowed = asStringArray(rawAllowed, `${rootPath}.${nodeName}`, []).map(a => toPosixPath(a).replace(/^\/+|\/+$/g, ''));
+      for (const a of allowed) {
+        if (a === '') throw new CanonConfigError(`${rootPath}.${nodeName}: allowed target must not be empty`);
+      }
+      edges.set(cleanNode, allowed);
+    }
+    rules.push({ root, edges });
+  }
+  return rules;
+}
+
+function findLongestGraphNode(filePath: string, rule: BoundaryGraphRule): string | undefined {
+  let bestNode: string | undefined;
+  let bestLen = -1;
+  const rootPrefix = rule.root.endsWith('/') ? rule.root : `${rule.root}/`;
+  for (const node of rule.edges.keys()) {
+    const fullPrefix = `${rootPrefix}${node}/`;
+    if (matchesFolderPrefix(filePath, fullPrefix) && fullPrefix.length > bestLen) {
+      bestLen = fullPrefix.length;
+      bestNode = node;
+    }
+  }
+  return bestNode;
+}
+
+/**
+ * Evaluates positive DAG `[boundaries.graphs]` rules for an import edge.
+ * Returns a `GraphViolation` when both files live in declared subfolders under the same root
+ * and `fromNode -> toNode` is neither self-import nor explicitly listed in `edges`.
+ */
+export function evaluateGraphViolation(
+  importerPath: string,
+  targetPath: string,
+  graphs: readonly BoundaryGraphRule[],
+): GraphViolation | null {
+  for (const rule of graphs) {
+    const fromNode = findLongestGraphNode(importerPath, rule);
+    if (fromNode === undefined) continue;
+    const toNode = findLongestGraphNode(targetPath, rule);
+    if (toNode === undefined || fromNode === toNode) continue;
+    const allowed = rule.edges.get(fromNode) ?? [];
+    if (!allowed.includes(toNode)) {
+      return { root: rule.root, fromNode, toNode, allowed };
+    }
+  }
+  return null;
+}
+
+/**
+ * Derives effective allowed folders for an `enum_branch_allow` rule by combining explicit `folders`
+ * with folders resolved from `areas` via `owns code`, `[code_areas]`, and `[codegen.<target>.areas]`.
+ */
+export function resolveEnumBranchAllowFolders(
+  rule: { readonly folders: readonly string[]; readonly areas?: readonly string[] },
+  program: ProgramEnv,
+  config: CanonConfig,
+  targetAreas?: Readonly<Record<string, string>>,
+): readonly string[] {
+  const out: string[] = [];
+  const add = (raw: string): void => {
+    const norm = normalizeOwnedPattern(raw);
+    if (!out.includes(norm)) out.push(norm);
+  };
+  for (const f of rule.folders) add(f);
+  for (const f of resolveAreaFolders(rule.areas, program, config, targetAreas)) add(f);
+  return out;
+}
+
+/** Resolves `from_areas` / `to_areas` on `forbid_imports` rules into normalized folder lists. */
+export function resolveForbidImportRules<
+  T extends {
+    readonly folders: readonly string[];
+    readonly targets: readonly string[];
+    readonly from_areas?: readonly string[];
+    readonly to_areas?: readonly string[];
+  },
+>(rules: readonly T[] | undefined, program: ProgramEnv, config: CanonConfig, targetAreas?: Readonly<Record<string, string>>): readonly T[] {
+  if (rules === undefined || rules.length === 0) return [];
+  return rules.map(r => {
+    if ((r.from_areas?.length ?? 0) === 0 && (r.to_areas?.length ?? 0) === 0) return r;
+    const folders = [...new Set([...r.folders, ...resolveAreaFolders(r.from_areas, program, config, targetAreas)])];
+    const targets = [...new Set([...r.targets, ...resolveAreaFolders(r.to_areas, program, config, targetAreas)])];
+    return { ...r, folders, targets };
+  });
+}
+
+/** Resolves `from_areas` on `allow_imports` rules into normalized folder lists. */
+export function resolveAllowImportRules<T extends { readonly folders: readonly string[]; readonly from_areas?: readonly string[] }>(
+  rules: readonly T[] | undefined,
+  program: ProgramEnv,
+  config: CanonConfig,
+  targetAreas?: Readonly<Record<string, string>>,
+): readonly T[] {
+  if (rules === undefined || rules.length === 0) return [];
+  return rules.map(r => {
+    if ((r.from_areas?.length ?? 0) === 0) return r;
+    const folders = [...new Set([...r.folders, ...resolveAreaFolders(r.from_areas, program, config, targetAreas)])];
+    return { ...r, folders };
+  });
 }

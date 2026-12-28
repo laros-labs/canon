@@ -340,4 +340,84 @@ auto_barrel = { file = "index.ts", roots = ["src/outer/"] }
     const res2 = runCheckJson(wsNested);
     expect(res2.diagnostics.filter(d => d.code === 'E517').map(d => d.file)).toEqual(['src/caller/bad.ts']);
   });
+
+  test('enforces positive DAG [boundaries.graphs] and from_areas / to_areas without duplicate folders', () => {
+    const ws = makeWs('graphs-and-areas', {
+      'canon.toml': `[project]
+spec_version = "1.0"
+specs_dir = "specs"
+target = "typescript"
+
+[targets.typescript]
+tsconfig = "tsconfig.json"
+
+[code_areas]
+core_kernel = ["src/core/"]
+store = ["src/store/"]
+packs = ["src/packs/"]
+
+[boundaries]
+forbid_imports = [
+  { from_areas = ["core_kernel", "store"], to_areas = ["packs"] },
+]
+allow_imports = [
+  { from_areas = ["leaf"], local_only = true, allow_packages = ["zod"], allow_dynamic = false },
+]
+
+[boundaries.graphs."packages/metior/src/"]
+protocol = []
+decimal = []
+units = ["decimal"]
+amounts = ["decimal", "units"]
+time = ["decimal"]
+bridge = ["decimal", "units", "amounts", "time"]
+grounding = ["decimal", "units", "time"]
+
+[boundaries.graphs."packages/ui/src/"]
+theme = []
+a11y = ["theme"]
+chrome = ["theme", "a11y"]
+primitives = ["theme", "a11y", "chrome"]
+epistemic = ["theme", "a11y", "chrome"]
+embed = ["theme", "a11y", "chrome", "epistemic"]
+ssr = ["theme"]
+`,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true },
+        include: ['packages/**/*', 'src/**/*'],
+      }),
+      'specs/leaf.canon': `canon 1.0\n\narea leaf\n  owns code "src/leaf/"\n`,
+      'packages/metior/src/decimal/d.ts': `export const d = 1;\n`,
+      'packages/metior/src/decimal/d2.ts': `import { d } from './d.ts';\nexport const d2 = d;\n`,
+      'packages/metior/src/units/u.ts': `import { d } from '../decimal/d.ts';\nexport const u = d;\n`,
+      'packages/metior/src/amounts/a.ts': `export const a = 2;\n`,
+      'packages/metior/src/time/ok.ts': `import { d } from '../decimal/d.ts';\nexport const t = d;\n`,
+      'packages/metior/src/time/bad.ts': `import { u } from '../units/u.ts';\nexport const tb = u;\n`,
+      'packages/metior/src/grounding/ok.ts': `import { t } from '../time/ok.ts';\nexport const g = t;\n`,
+      'packages/metior/src/grounding/bad.ts': `import { a } from '../amounts/a.ts';\nexport const gb = a;\n`,
+      'packages/ui/src/theme/th.ts': `export const th = 1;\n`,
+      'packages/ui/src/a11y/a11y.ts': `export const al = 1;\n`,
+      'packages/ui/src/ssr/ok.ts': `import { th } from '../theme/th.ts';\nexport const s = th;\n`,
+      'packages/ui/src/ssr/bad.ts': `import { al } from '../a11y/a11y.ts';\nexport const sb = al;\n`,
+      'src/packs/p.ts': `export const p = 1;\n`,
+      'src/core/bad.ts': `import { p } from '../packs/p.ts';\nexport const cb = p;\n`,
+      'src/store/bad.ts': `import { p } from '../packs/p.ts';\nexport const sb = p;\n`,
+      'src/leaf/ok.ts': `export const ok = 1;\n`,
+      'src/leaf/bad.ts': `import { p } from '../packs/p.ts';\nexport const lb = p;\n`,
+    });
+
+    const res = runCheckJson(ws);
+    const e522Files = res.diagnostics
+      .filter(d => d.code === 'E522')
+      .map(d => d.file)
+      .sort();
+    expect(e522Files).toEqual([
+      'packages/metior/src/grounding/bad.ts',
+      'packages/metior/src/time/bad.ts',
+      'packages/ui/src/ssr/bad.ts',
+      'src/core/bad.ts',
+      'src/leaf/bad.ts',
+      'src/store/bad.ts',
+    ]);
+  });
 });

@@ -120,7 +120,7 @@ describe('Host Glue Slice A: ownership index and E825 overlaps', () => {
           'canon 1.0',
           'area billing',
           '  owns code "src/billing/"',
-          '  owns glue "src/billing/store/" implements store',
+          '  owns glue "src/billing/" implements store',
           '  owns glue "src/shared/io/" implements store, port(io.Save)',
           '  owns glue "src/shared/io/sub/" implements surface',
         ].join('\n'),
@@ -1006,11 +1006,31 @@ server = ["shells/server/"]
     ]);
     expect(checkGlueOwnershipDiagnostics(buildGlueOwnershipIndex(dup.program)).some(d => d.code === 'E825')).toBe(true);
 
-    // Nested owns glue vs owns code (even strict child) still emits E825.
+    // Cross-area nested owns glue vs owns code still emits E825.
     const glueNested = parseAndCheck([
       { path: 'p_code.canon', content: 'canon 1.0\narea p_code\n  owns code "src/core/"\n' },
       { path: 'c_glue.canon', content: 'canon 1.0\narea c_glue\n  owns glue "src/core/store/" implements store\n' },
     ]);
     expect(glueNested.diagnostics.some(d => d.code === 'E825')).toBe(true);
+
+    // Same-area strict-child owns glue carved out of parent owns code is allowed,
+    // and matchGlueOwnershipForPath drops the parent code entry (so owns(metior) never admits glue).
+    const sameAreaCarve = parseAndCheck([
+      {
+        path: 'metior.canon',
+        content:
+          'canon 1.0\narea metior\n  owns code "packages/metior/src/"\n  owns glue "packages/metior/src/decimal/" implements externs\n',
+      },
+    ]);
+    expect(sameAreaCarve.diagnostics.filter(d => d.code === 'E825')).toEqual([]);
+    const metiorIdx = buildGlueOwnershipIndex(sameAreaCarve.program);
+    const glueMatch = matchGlueOwnershipForPath(metiorIdx, 'packages/metior/src/decimal/round.ts');
+    expect(glueMatch.isGlue).toBe(true);
+    expect(glueMatch.isCode).toBe(false);
+    expect(glueMatch.codeEntries).toEqual([]);
+    const codeMatch = matchGlueOwnershipForPath(metiorIdx, 'packages/metior/src/units/convert.ts');
+    expect(codeMatch.isGlue).toBe(false);
+    expect(codeMatch.isCode).toBe(true);
+    expect(codeMatch.codeEntries.map(e => e.area)).toEqual(['metior']);
   });
 });

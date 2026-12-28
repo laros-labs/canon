@@ -1,6 +1,7 @@
 import { posix as pathPosix } from 'node:path';
 import type { HygieneCloneMode } from '../../core/config.ts';
 import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
+import { resolveForbidImportRules } from '../../core/config-boundaries-ergonomics.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachContractRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
@@ -97,7 +98,12 @@ function isImportAllowedByBoundaries(
   if (!isBoundaryLegalImport(importerRel, emissionFile, ownedFolders, { ...ctx, files: [] } as unknown as TargetReuseContext)) {
     return false;
   }
-  for (const rule of ctx.config.boundaries.forbid_imports ?? []) {
+  for (const rule of resolveForbidImportRules(
+    ctx.config.boundaries.forbid_imports,
+    ctx.program,
+    ctx.config,
+    ctx.config.codegen.ts?.areas,
+  )) {
     const inFolders = rule.folders.some(p => matchesOwnedPathPattern(importerRel, p));
     const inExcept = rule.except.some(p => matchesOwnedPathPattern(importerRel, p));
     if (!boundaryRuleApplies(inFolders, inExcept)) continue;

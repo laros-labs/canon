@@ -1,9 +1,12 @@
 import { posix } from 'node:path';
 import ts from 'typescript';
 import {
+  evaluateGraphViolation,
   evaluateLayerViolation,
   evaluateWorkspacePackageViolation,
   parseWorkspacePackagesFromFiles,
+  resolveAllowImportRules,
+  resolveForbidImportRules,
 } from '../../core/config-boundaries-ergonomics.ts';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import type { Diagnostic, Span } from '../../core/diagnostics.ts';
@@ -54,11 +57,14 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
     require_owned = [],
     require_extensions = [],
     test_location_strict = false,
-    forbid_imports = [],
-    allow_imports = [],
+    forbid_imports: rawForbidImports = [],
+    allow_imports: rawAllowImports = [],
     layers = [],
+    graphs = [],
     workspace_packages,
   } = ctx.config.boundaries;
+  const forbid_imports = resolveForbidImportRules(rawForbidImports, ctx.program, ctx.config, ctx.config.codegen.ts?.areas);
+  const allow_imports = resolveAllowImportRules(rawAllowImports, ctx.program, ctx.config, ctx.config.codegen.ts?.areas);
   if (
     require_owned.length === 0 &&
     require_extensions.length === 0 &&
@@ -66,6 +72,7 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
     forbid_imports.length === 0 &&
     allow_imports.length === 0 &&
     layers.length === 0 &&
+    graphs.length === 0 &&
     workspace_packages === undefined
   ) {
     return;
@@ -125,6 +132,7 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
       activeForbidRules.length === 0 &&
       activeAllowRules.length === 0 &&
       layers.length === 0 &&
+      graphs.length === 0 &&
       workspacePkgs.length === 0
     ) {
       continue;
@@ -186,10 +194,29 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen
         }
       }
 
-      if (activeForbidRules.length > 0 || activeAllowRules.length > 0 || layers.length > 0 || workspacePkgs.length > 0) {
+      if (
+        activeForbidRules.length > 0 ||
+        activeAllowRules.length > 0 ||
+        layers.length > 0 ||
+        graphs.length > 0 ||
+        workspacePkgs.length > 0
+      ) {
         const resolvedRel = ws.resolveModule(normPath, cleanSpec);
         const fallbackRel = resolvedRel === null && isRelative ? toPosixPath(posix.join(posix.dirname(normPath), cleanSpec)) : null;
         const targetPath = resolvedRel ?? fallbackRel;
+        if (graphs.length > 0 && targetPath !== null) {
+          const gViolation = evaluateGraphViolation(normPath, targetPath, graphs);
+          if (gViolation !== null) {
+            addDiagWithDedup(
+              seen,
+              diags,
+              'E522',
+              normPath,
+              span,
+              `Graph boundary violation under "${gViolation.root}": "${gViolation.fromNode}" cannot import "${gViolation.toNode}" (allowed: [${gViolation.allowed.join(', ')}]).`,
+            );
+          }
+        }
         if (layers.length > 0 && targetPath !== null) {
           const violation = evaluateLayerViolation(normPath, targetPath, layers);
           if (violation !== null) {

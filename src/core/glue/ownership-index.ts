@@ -299,11 +299,21 @@ export function buildGlueOwnershipIndex(
   return { entries, codeByArea, glueByArea, aliases, ...(resolveRealPath !== undefined ? { resolveRealPath } : {}) };
 }
 
-function isStrictCodePrefixCarveOut(a: GlueOwnershipEntry, b: GlueOwnershipEntry): boolean {
-  if (a.isGlue || b.isGlue || a.isGlob || b.isGlob) return false;
-  if (a.isAbsolute !== b.isAbsolute) return false;
+function isStrictPrefixCarveOut(a: GlueOwnershipEntry, b: GlueOwnershipEntry): boolean {
+  if (a.isGlob || b.isGlob || a.isAbsolute !== b.isAbsolute) return false;
   if (a.segments.length === 0 || b.segments.length === 0) return false;
-  return a.segments.length !== b.segments.length && pathsOverlap(a.segments, b.segments);
+  if (!pathsOverlap(a.segments, b.segments)) return false;
+  // Strict ancestor/child nesting between non-glue owns code / [code_areas] entries.
+  if (!a.isGlue && !b.isGlue) {
+    return a.segments.length !== b.segments.length;
+  }
+  // Same-area strict-child owns glue carved out of parent owns code (e.g. packages/metior/src/decimal/ inside packages/metior/src/).
+  if (a.area === b.area && a.isGlue !== b.isGlue) {
+    const glueEntry = a.isGlue ? a : b;
+    const codeEntry = a.isGlue ? b : a;
+    return glueEntry.segments.length > codeEntry.segments.length;
+  }
+  return false;
 }
 
 /** Checks ownership path safety (`E825`), role validity (`E826`), and disjointness (`E825`). */
@@ -339,7 +349,7 @@ export function checkGlueOwnershipDiagnostics(index: GlueOwnershipIndex): readon
       const b = index.entries[j]!;
       const overlap = ownershipPatternsOverlap(a, b);
       if (!overlap) continue;
-      if (isStrictCodePrefixCarveOut(a, b)) continue;
+      if (isStrictPrefixCarveOut(a, b)) continue;
       const sameArea = a.area === b.area;
       const verdict = classifyOwnershipOverlap(sameArea, a.isGlue, b.isGlue, overlap);
       if (verdict === 'ownership_reject_e825') {
@@ -408,6 +418,12 @@ export function matchGlueOwnershipForPath(index: GlueOwnershipIndex, filePath: s
       const spec = ce.isGlob ? ce.rawPath.replace(/[*?[\]]/g, '').length : ce.segments.length * 1000 + ce.rawPath.length;
       return spec === bestSpecificity;
     });
+  }
+
+  if (glueEntries.length > 0 && resolvedCodeEntries.length > 0) {
+    // Drop same-area parent code entries when a strict-child owns glue entry claims this path,
+    // preserving the invariant that owns(area) never admits carved-out glue files.
+    resolvedCodeEntries = resolvedCodeEntries.filter(ce => !glueEntries.some(ge => isStrictPrefixCarveOut(ce, ge)));
   }
 
   const owningArea = glueEntries[0]?.area ?? resolvedCodeEntries[0]?.area;
