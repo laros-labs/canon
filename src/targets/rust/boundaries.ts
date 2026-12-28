@@ -1,6 +1,8 @@
 import { hasConfiguredBoundaries } from '../../core/config-boundaries.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { buildGlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
+import { collectActiveForbidPackages, evaluateTargetGlueBoundaries, type TargetGlueFileImports } from '../../core/glue/role-checks.ts';
 import { normalizeOwnedPattern, ownedPathSpecificity, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import {
@@ -239,10 +241,11 @@ export function analyzeRustBoundaries(ctx: TargetAnalysisContext): readonly Diag
   const fileSet = new Set(parsed.map(f => f.path));
   const cargoManifests = loadCargoManifests(ctx.files);
   const { sortedAreas, importsByArea } = buildAreaOwnership(ctx);
+  const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config);
 
   const diags: Diagnostic[] = [];
   diags.push(...checkRustBinds(ctx, parsed));
-  if (!ctx.skipImportBoundaries && (hasConfiguredBoundaries(ctx.config.boundaries) || sortedAreas.length > 0)) {
+  if (!ctx.skipImportBoundaries && (hasConfiguredBoundaries(ctx.config.boundaries) || sortedAreas.length > 0 || glueIndex.entries.some(e => e.isGlue))) {
     diags.push(...checkCrossAreaAndSiblings(ctx, parsed, fileSet, sortedAreas, importsByArea));
     diags.push(...checkOnlyInCrates(ctx, parsed, cargoManifests));
     diags.push(...checkBannedCalls(ctx, parsed));
@@ -250,7 +253,37 @@ export function analyzeRustBoundaries(ctx: TargetAnalysisContext): readonly Diag
     diags.push(...checkRustCycles(ctx, parsed, fileSet));
     diags.push(...checkRustBarrels(ctx, parsed, fileSet));
     diags.push(...checkRustUnusedPub(ctx, parsed, sortedAreas));
-    diags.push(...checkRustExtendedBoundaries(ctx, parsed, sortedAreas));
+    diags.push(...checkRustExtendedBoundaries(ctx, parsed, sortedAreas, glueIndex));
+    const rsFiles: TargetGlueFileImports[] = [];
+    const rsPaths: string[] = [];
+    for (const file of parsed) {
+      if (isGeneratedRustPath(file.path)) continue;
+      rsPaths.push(file.path);
+      const bannedPackages = collectActiveForbidPackages(ctx.config.boundaries.forbid_imports, file.path);
+      const imports: { specifier: string; span: { start: { line: number; col: number; offset: number }; end: { line: number; col: number; offset: number } } }[] = [];
+      for (const { item, inCfgTest } of collectRustItemsRecursive(file.ast.items)) {
+        if (inCfgTest || item.kind !== 'use') continue;
+        for (const u of flattenUseTree(item.tree, item.leadingColon)) {
+          if (resolveRustUseTarget(file.path, u, fileSet) !== null) continue;
+          imports.push({
+            specifier: u.fullPath.replace(/^::/, '').split('::')[0] ?? u.fullPath,
+            span: {
+              start: { line: u.span.line, col: u.span.col, offset: u.span.start },
+              end: { line: u.span.endLine, col: u.span.endCol, offset: u.span.end },
+            },
+          });
+        }
+      }
+      rsFiles.push({ filePath: file.path, imports, bannedPackages });
+    }
+    diags.push(
+      ...evaluateTargetGlueBoundaries({
+        glueRoles: ctx.config.boundaries.glue_roles,
+        glueIndex,
+        files: rsFiles,
+        allTargetFilePaths: rsPaths,
+      }),
+    );
   }
   return diags;
 }

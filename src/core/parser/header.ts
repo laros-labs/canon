@@ -1,4 +1,4 @@
-import type { AreaClause, AreaHeader, CodecOpts, Endpoint, FieldInit, IdentNode, SpecFile, UseDecl } from '../ast.ts';
+import type { AreaClause, AreaHeader, CodecOpts, Endpoint, FieldInit, GlueRoleAst, GlueRoleAstKind, IdentNode, SpecFile, UseDecl } from '../ast.ts';
 import { makeSpan, type Position } from '../diagnostics.ts';
 import { parseFieldInit } from './expr.ts';
 import type { ParserCursor } from './state.ts';
@@ -16,7 +16,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   const start = p.peek().span.start;
   if (!p.atKw('canon')) {
     const tok = p.peek();
-    p.errorAt('E103', tok.span, `Expected version header "canon 0.10", "canon 0.9", or "canon 0.8", got ${p.describeToken(tok)}.`);
+    p.errorAt('E103', tok.span, `Expected version header "canon 1.0", "canon 0.10", "canon 0.9", or "canon 0.8", got ${p.describeToken(tok)}.`);
     if (tok.kind === 'ident' && tok.text === 'spec' && p.peek(1).kind === 'int') {
       p.advance();
     } else {
@@ -30,7 +30,7 @@ export function parseVersionHeader(p: ParserCursor): SpecFile['version'] | null 
   const minor = p.expectInt();
   const span = makeSpan(start, minor.span.end);
   if (!supportedHeader('canon', major.raw, minor.raw)) {
-    p.errorAt('E103', span, `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 0.10, 0.9, or 0.8 (or legacy 0.5–0.7).`);
+    p.errorAt('E103', span, `Unsupported spec version ${major.raw}.${minor.raw}; expected canon 1.0, 0.10, 0.9, or 0.8 (or legacy 0.5–0.7).`);
   }
   return { major: major.value, minor: minor.value, span };
 }
@@ -102,6 +102,19 @@ function parseAreaClause(p: ParserCursor): AreaClause {
     return errorClause(`Expected "${kw1}" or "${kw2}" after "${headKw}"`, fallback);
   };
   if (p.matchKw('owns')) {
+    const next = p.peek();
+    if (next.kind === 'ident' && next.text === 'glue') {
+      p.advance();
+      const paths = parseStringList(p);
+      const implTok = p.peek();
+      if (implTok.kind === 'ident' && implTok.text === 'implements') {
+        p.advance();
+      } else {
+        p.errorAt('E101', implTok.span, `Expected "implements" after "owns glue" paths, got ${p.describeToken(implTok)}.`);
+      }
+      const roles = parseGlueRoleList(p);
+      return { kind: 'owns_glue', paths, roles, span: makeSpan(start, p.prev().span.end) };
+    }
     return parseTwoFormClause(
       'owns',
       'code',
@@ -168,6 +181,61 @@ function parseAreaClause(p: ParserCursor): AreaClause {
     endpoint: { module: { value: '', span: tok.span }, exportName: { name: '', span: tok.span }, span: tok.span },
     span: makeSpan(start, tok.span.end),
   };
+}
+
+const CONTEXTUAL_GLUE_ROLES = new Set<GlueRoleAstKind>(['store', 'externs', 'ffi', 'surface', 'port', 'component']);
+
+function parseGlueRoleTarget(p: ParserCursor): string {
+  const segs: string[] = [];
+  const seps: string[] = [];
+  segs.push(p.expectContextualIdent('none', 'Glue role target').name);
+  while (p.atPunct('.') || p.atPunct('::')) {
+    const sep = p.advance().text;
+    seps.push(sep);
+    segs.push(p.expectContextualIdent('none', 'Glue role target segment').name);
+  }
+  let out = segs[0] ?? '';
+  for (let i = 0; i < seps.length; i++) {
+    out += `${seps[i]}${segs[i + 1] ?? ''}`;
+  }
+  return out;
+}
+
+function parseGlueRole(p: ParserCursor): GlueRoleAst {
+  const tok = p.peek();
+  if (tok.kind === 'ident' && CONTEXTUAL_GLUE_ROLES.has(tok.text as GlueRoleAstKind)) {
+    const roleKind = tok.text as GlueRoleAstKind;
+    p.advance();
+    if (roleKind === 'port' || roleKind === 'component') {
+      p.expectPunct('(');
+      const target = parseGlueRoleTarget(p);
+      const close = p.expectPunct(')');
+      if (target.trim().length === 0) {
+        p.errorAt('E101', makeSpan(tok.span.start, close.span.end), `Glue role "${roleKind}" requires a non-empty qualified target.`);
+      }
+      return { kind: roleKind, target, span: makeSpan(tok.span.start, close.span.end) };
+    }
+    if (p.atPunct('(')) {
+      p.errorAt('E101', p.peek().span, `Glue role "${roleKind}" does not accept a target argument.`);
+    }
+    return { kind: roleKind, span: tok.span };
+  }
+  p.errorAt(
+    'E101',
+    tok.span,
+    `Expected glue role (store, externs, ffi, surface, port(Name), or component(Name)), got ${p.describeToken(tok)}.`,
+  );
+  if (!p.atEof()) p.advance();
+  return { kind: 'store', span: tok.span };
+}
+
+function parseGlueRoleList(p: ParserCursor): readonly GlueRoleAst[] {
+  const roles: GlueRoleAst[] = [];
+  roles.push(parseGlueRole(p));
+  while (p.matchPunct(',')) {
+    roles.push(parseGlueRole(p));
+  }
+  return roles;
 }
 
 function parseEndpoint(p: ParserCursor): Endpoint {

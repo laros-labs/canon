@@ -218,6 +218,9 @@ export function serializeSpecBoundarySurface(program: ProgramEnv, config: CanonC
     for (const c of area.header.clauses) {
       if (c.kind === 'owns_code' || c.kind === 'guarded') {
         parts.push(`${c.kind}:${c.paths.map(p => p.value).join(',')}`);
+      } else if (c.kind === 'owns_glue') {
+        const roles = c.roles.map(r => (r.target !== undefined ? `${r.kind}(${r.target})` : r.kind)).join(',');
+        parts.push(`owns_glue:${c.paths.map(p => p.value).join(',')}:implements:${roles}`);
       } else if (c.kind === 'owns_enum') {
         parts.push(`owns_enum:${c.enums.map(e => e.name).join(',')}`);
       } else if (c.kind === 'imports_only' || c.kind === 'imports_code' || c.kind === 'reads') {

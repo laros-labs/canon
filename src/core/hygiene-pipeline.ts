@@ -24,6 +24,8 @@ import {
   shouldUseProgressiveBands,
 } from './config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
+import { buildGlueOwnershipIndex, matchGlueOwnershipForPath } from './glue/ownership-index.ts';
+import { estimateGlueBranchDepth, evaluateGlueBudgetDiagnostic } from './glue/role-checks.ts';
 import { collectBoundAdapterCandidatePaths, countLines } from './hygiene-canon.ts';
 import { matchesGlobPattern, toPosixPath } from './paths.ts';
 import type { TargetAnalysisContext } from './target.ts';
@@ -53,6 +55,7 @@ export interface TargetHygieneExtractor<
   isExempt(normPath: string, content: string, ctx: TargetAnalysisContext, genDirs: readonly string[]): boolean;
   isCodeFile(normPath: string): boolean;
   isTestFile?(normPath: string, testPatterns: readonly string[]): boolean;
+  measureBranchDepth?(file: TParsed): number;
   parseFiles?(files: readonly TargetHygieneFileView[], ctx: TargetAnalysisContext): readonly TParsed[];
   extract(files: readonly TParsed[], floorMinNodes: number, ctx: TargetAnalysisContext): TargetHygieneExtractResult<TSkel>;
   analyzeTail?(
@@ -112,6 +115,29 @@ export function runTargetHygienePipeline(
     baseFiles.push({ path: file.path, normPath, content: file.content, lines: countLines(file.content) });
   }
   const parsedFiles = extractor.parseFiles !== undefined ? extractor.parseFiles(baseFiles, ctx) : baseFiles;
+
+  const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config);
+  if (glueIndex.entries.some(e => e.isGlue)) {
+    for (const file of parsedFiles) {
+      if (!extractor.isCodeFile(file.normPath)) continue;
+      if (isTest(file.normPath, test_patterns)) continue;
+      const match = matchGlueOwnershipForPath(glueIndex, file.normPath);
+      if (!match.isGlue) continue;
+      const depth =
+        extractor.measureBranchDepth !== undefined
+          ? extractor.measureBranchDepth(file)
+          : estimateGlueBranchDepth(file.content, file.normPath);
+      const budgetDiag = evaluateGlueBudgetDiagnostic({
+        filePath: file.path,
+        lines: file.lines,
+        branchDepth: depth,
+        contentLength: file.content.length,
+        hygiene: ctx.config.hygiene,
+        ...(match.owningArea !== undefined ? { area: match.owningArea } : {}),
+      });
+      if (budgetDiag !== null) diags.push(budgetDiag);
+    }
+  }
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
     const overItems: Array<{ readonly file: string; readonly contentLength: number; readonly lines: number; readonly limit: number; readonly label: string }> = [];

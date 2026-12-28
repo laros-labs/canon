@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import ts from 'typescript';
 import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import type { Diagnostic, Span } from '../../core/diagnostics.ts';
+import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
 import {
@@ -32,6 +33,7 @@ export interface ExtendedBoundaryInput {
   readonly ctx: TargetAnalysisContext;
   readonly ws: TsTargetWorkspace;
   readonly ownedFolders: OwnedFoldersInfo;
+  readonly glueIndex?: GlueOwnershipIndex;
   readonly seen: Set<string>;
   readonly diags: Diagnostic[];
 }
@@ -40,7 +42,7 @@ export interface ExtendedBoundaryInput {
  * Checks extended `[boundaries]` rules: `require_owned` (`E519`), `require_extensions` (`E520`),
  * `test_location_strict` (`E521`), and `forbid_imports` (`E522`).
  */
-export function checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags }: ExtendedBoundaryInput): void {
+export function checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen, diags }: ExtendedBoundaryInput): void {
   const {
     require_owned = [],
     require_extensions = [],
@@ -68,7 +70,9 @@ export function checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags }: 
     if (require_owned.length > 0) {
       const inGoverned = matchesAny(normPath, require_owned, false);
       const isTestOrGen = inTestPatterns || isGeneratedHygieneExempt(normPath, sf.text, ctx.config, codegenDirs, lockMap);
-      const hasOwner = findOwningArea(normPath, ownedFolders.entries) !== undefined;
+      const hasOwner =
+        findOwningArea(normPath, ownedFolders.entries) !== undefined ||
+        (glueIndex !== undefined && isPathOwnedOrGlue(glueIndex, normPath));
       if (requireOwnedVerdict(inGoverned, isTestOrGen, hasOwner)) {
         addDiagWithDedup(
           seen,

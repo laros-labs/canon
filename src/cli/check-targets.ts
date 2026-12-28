@@ -23,6 +23,7 @@ export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
       a.header.clauses.some(
         c =>
           c.kind === 'owns_code' ||
+          c.kind === 'owns_glue' ||
           c.kind === 'owns_enum' ||
           c.kind === 'binds_schema' ||
           c.kind === 'binds_fn' ||
@@ -45,6 +46,8 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     max_code_lines,
     max_test_lines,
     max_adapter_lines,
+    max_glue_lines,
+    max_glue_branch_depth,
     min_clone_nodes,
     clone_mode,
     pipeline_clones,
@@ -68,6 +71,8 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     max_code_lines !== undefined ||
     max_test_lines !== undefined ||
     max_adapter_lines !== undefined ||
+    max_glue_lines !== undefined ||
+    max_glue_branch_depth !== undefined ||
     explicitActiveClones ||
     code_strictness === 'warn' ||
     code_strictness === 'strict' ||

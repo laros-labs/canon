@@ -13,7 +13,8 @@ import {
   type TaskHookContext,
 } from '../core/index.ts';
 import { canonicalDiskPath, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
-import { discoverCanonFiles, readGitCanonSpecs, resolveCliWorkspaceConfig, resolveGitTopLevel } from './workspace.ts';
+import { makeRealPathResolver } from './task-git.ts';
+import { discoverCanonFiles, readGitCanonConfig, readGitCanonSpecs, resolveCliWorkspaceConfig, resolveGitTopLevel } from './workspace.ts';
 
 function loadActiveTaskHookContext(
   workspaceRoot: string,
@@ -30,8 +31,15 @@ function loadActiveTaskHookContext(
   const headPaths = discoverCanonFiles(workspaceRoot, config.project.specs_dir);
   const headSpecFiles: SourceFileInput[] = headPaths.map(p => ({ path: p, content: readFileSync(resolve(workspaceRoot, p), 'utf8') }));
   let baseSpecFiles: readonly SourceFileInput[] = [];
+  let baseConfig: CanonConfig | undefined;
   if (parsed.ast !== null && resolveGitTopLevel(workspaceRoot) !== null) {
-    const baseRes = readGitCanonSpecs(workspaceRoot, parsed.ast.base, config.project.specs_dir);
+    const baseCfgRes = readGitCanonConfig(workspaceRoot, parsed.ast.base, config);
+    if (!baseCfgRes.ok) {
+      return { ok: false, error: `failed to read baseline manifest at "${parsed.ast.base}": ${baseCfgRes.error}` };
+    }
+    baseConfig = baseCfgRes.missing === true ? { ...baseCfgRes.config, code_areas: {} } : baseCfgRes.config;
+    const baseSpecsDir = baseConfig.project.specs_dir;
+    const baseRes = readGitCanonSpecs(workspaceRoot, parsed.ast.base, baseSpecsDir);
     if (!baseRes.ok) {
       return { ok: false, error: `failed to read baseline specs at "${parsed.ast.base}": ${baseRes.error}` };
     }
@@ -40,7 +48,16 @@ function loadActiveTaskHookContext(
 
   return {
     ok: true,
-    context: { taskFile: taskRel, contract: parsed.ast, parseDiagnostics: parsed.diagnostics, config, baseSpecFiles, headSpecFiles },
+    context: {
+      taskFile: taskRel,
+      contract: parsed.ast,
+      parseDiagnostics: parsed.diagnostics,
+      config,
+      ...(baseConfig !== undefined ? { baseConfig } : {}),
+      resolveRealPath: makeRealPathResolver(workspaceRoot),
+      baseSpecFiles,
+      headSpecFiles,
+    },
   };
 }
 

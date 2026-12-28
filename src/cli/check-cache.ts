@@ -273,6 +273,9 @@ export function computeTargetHygieneCacheKey(
     JSON.stringify(config.hygiene.clone_steps ?? null),
     JSON.stringify(config.hygiene.pipeline_clones ?? null),
     JSON.stringify(config.boundaries),
+    JSON.stringify(config.boundaries.glue_roles ?? {}),
+    String(config.hygiene.max_glue_lines ?? ''),
+    String(config.hygiene.max_glue_branch_depth ?? ''),
     JSON.stringify(config.code_areas),
     config.project.gen_dir,
     JSON.stringify(config.codegen),
@@ -280,24 +283,38 @@ export function computeTargetHygieneCacheKey(
     lockText,
     ...adapters,
   ];
+  const pushHeaderClauseKeys = (prefix: string, a: ProgramEnv['areaOrder'][number], includeSchemaOpts: boolean): void => {
+    for (const c of a.header.clauses) {
+      if (c.kind === 'binds_schema') {
+        const optSuffix = includeSchemaOpts ? `:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}` : '';
+        parts.push(
+          `${prefix}_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}${optSuffix}`,
+        );
+      } else if (c.kind === 'binds_fn' || c.kind === 'binds_adapter') {
+        parts.push(`${prefix}_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
+      } else if (c.kind === 'owns_code') {
+        parts.push(`${prefix}_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
+      } else if (c.kind === 'owns_glue') {
+        const roles = c.roles.map(r => (r.target !== undefined ? `${r.kind}(${r.target})` : r.kind)).join(',');
+        parts.push(`${prefix}_owns_glue:${a.areaName}:${c.paths.map(p => p.value).join(',')}:implements:${roles}`);
+      } else if (includeSchemaOpts && (c.kind === 'imports_code' || c.kind === 'imports_only')) {
+        parts.push(`${prefix}_${c.kind}:${a.areaName}:${c.areas.map(x => x.name).join(',')}`);
+      }
+    }
+  };
+  for (const a of program.areaOrder) {
+    for (const c of a.header.clauses) {
+      if (c.kind !== 'owns_glue') continue;
+      const roles = c.roles.map(r => (r.target !== undefined ? `${r.kind}(${r.target})` : r.kind)).join(',');
+      parts.push(`glue_budget_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}:implements:${roles}`);
+    }
+  }
   if (!isPython && !isRust && config.codegen.ts !== undefined) {
     parts.push(JSON.stringify(config.codec));
     for (const a of program.areaOrder) {
       const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find(c => c.kind === 'codec')));
       parts.push(`ts_codec:${a.areaName}:${JSON.stringify(areaCodec)}`);
-      for (const c of a.header.clauses) {
-        if (c.kind === 'binds_schema') {
-          parts.push(
-            `ts_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}:${JSON.stringify(parseAstCodecOpts(extractRawCodecOpts(c)))}`,
-          );
-        } else if (c.kind === 'binds_fn' || c.kind === 'binds_adapter') {
-          parts.push(`ts_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
-        } else if (c.kind === 'owns_code') {
-          parts.push(`ts_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
-        } else if (c.kind === 'imports_code' || c.kind === 'imports_only') {
-          parts.push(`ts_${c.kind}:${a.areaName}:${c.areas.map(x => x.name).join(',')}`);
-        }
-      }
+      pushHeaderClauseKeys('ts', a, true);
       for (const d of a.spec.decls) {
         parts.push(`ts_decl:${a.areaName}:${'isPub' in d && d.isPub === true ? 'pub' : 'priv'}:${formatDeclWithoutComments(d)}`);
       }
@@ -323,17 +340,7 @@ export function computeTargetHygieneCacheKey(
     for (const a of program.areaOrder) {
       let areaHasPub = false;
       if (codeHygieneOn) {
-        for (const c of a.header.clauses) {
-          if (c.kind === 'binds_schema') {
-            parts.push(
-              `hyg_schema:${a.areaName}:${c.target.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`,
-            );
-          } else if (c.kind === 'binds_fn' || c.kind === 'binds_adapter') {
-            parts.push(`hyg_${c.kind}:${a.areaName}:${c.name.name}:${c.forTarget?.name ?? '*'}:${c.endpoint.module.value}::${c.endpoint.exportName.name}`);
-          } else if (c.kind === 'owns_code') {
-            parts.push(`hyg_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}`);
-          }
-        }
+        pushHeaderClauseKeys('hyg', a, false);
       }
       for (const d of a.spec.decls) {
         if ('isPub' in d && d.isPub === true) {

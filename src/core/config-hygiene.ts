@@ -4,6 +4,8 @@
 
 import { resolveDefaultCloneFloor, resolveDefaultNearClonePct } from './canon_core.rules.canon.ts';
 export { resolveDefaultCloneFloor, resolveDefaultNearClonePct };
+import { resolveDefaultMaxGlueBranchDepth, resolveDefaultMaxGlueLines } from './glue/canon_glue_ownership.rules.canon.ts';
+export { resolveDefaultMaxGlueBranchDepth, resolveDefaultMaxGlueLines };
 import type { CloneScanMode } from './canon_core.types.canon.ts';
 import { resolveHygienePresetModes, resolveSpecHygieneMode } from './canon_guardrails.rules.canon.ts';
 import { DEFAULT_CLONE_STEPS } from './clone-groups.ts';
@@ -39,6 +41,8 @@ export interface HygieneConfig {
   readonly max_test_lines?: number;
   readonly max_spec_lines?: number;
   readonly max_adapter_lines?: number;
+  readonly max_glue_lines?: number;
+  readonly max_glue_branch_depth?: number;
   readonly test_patterns: readonly string[];
   readonly scan_secrets: boolean;
   readonly secrets?: HygieneSecretsConfig;
@@ -101,6 +105,8 @@ const ALLOWED_HYGIENE_KEYS = new Set([
   'max_test_lines',
   'max_spec_lines',
   'max_adapter_lines',
+  'max_glue_lines',
+  'max_glue_branch_depth',
   'test_patterns',
   'scan_secrets',
   'secrets',
@@ -408,6 +414,14 @@ function parseHygieneSecretsConfig(rawVal: TomlValue | undefined): HygieneSecret
   return { ignore_paths: ignorePaths, enabled_rules: enabledRules, disabled_rules: disabledRules, allowlist_fingerprints: allowlist };
 }
 
+/** Resolves effective `max_glue_lines` (default 250) and `max_glue_branch_depth` (default 5). */
+export function resolveEffectiveGlueBudgets(hygiene: HygieneConfig): { readonly maxLines: number; readonly maxBranchDepth: number } {
+  return {
+    maxLines: resolveDefaultMaxGlueLines(hygiene.max_glue_lines ?? null),
+    maxBranchDepth: resolveDefaultMaxGlueBranchDepth(hygiene.max_glue_branch_depth ?? null),
+  };
+}
+
 /** Parses and validates the `[hygiene]` section of `canon.toml`. */
 export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneConfig {
   const hygT = asTable(rawHygiene, 'hygiene');
@@ -416,6 +430,8 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
   const maxTestLines = readTomlScalar(hygT.max_test_lines, 'hygiene.max_test_lines', 'opt_pos_int');
   const maxSpecLines = readTomlScalar(hygT.max_spec_lines, 'hygiene.max_spec_lines', 'opt_pos_int');
   const maxAdapterLines = readTomlScalar(hygT.max_adapter_lines, 'hygiene.max_adapter_lines', 'opt_pos_int');
+  const maxGlueLines = readTomlScalar(hygT.max_glue_lines, 'hygiene.max_glue_lines', 'opt_pos_int');
+  const maxGlueBranchDepth = readTomlScalar(hygT.max_glue_branch_depth, 'hygiene.max_glue_branch_depth', 'opt_pos_int');
   const rawCloneMode = readOptionalCloneScanMode(hygT.clone_mode);
   const cloneSteps = readCloneSteps(hygT.clone_steps);
   const rawMinCloneNodes = readTomlScalar(hygT.min_clone_nodes, 'hygiene.min_clone_nodes', 'seed_int');
@@ -488,6 +504,8 @@ export function parseHygieneConfig(rawHygiene: TomlValue | undefined): HygieneCo
     ...(maxTestLines !== undefined ? { max_test_lines: maxTestLines } : {}),
     ...(maxSpecLines !== undefined ? { max_spec_lines: maxSpecLines } : {}),
     ...(maxAdapterLines !== undefined ? { max_adapter_lines: maxAdapterLines } : {}),
+    ...(maxGlueLines !== undefined ? { max_glue_lines: maxGlueLines } : {}),
+    ...(maxGlueBranchDepth !== undefined ? { max_glue_branch_depth: maxGlueBranchDepth } : {}),
     test_patterns: asStringArray(hygT.test_patterns, 'hygiene.test_patterns', DEFAULT_HYGIENE_CONFIG.test_patterns),
     scan_secrets: scanSecrets,
     ...(secrets !== undefined ? { secrets } : {}),

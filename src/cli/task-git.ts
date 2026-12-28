@@ -31,9 +31,42 @@ export interface TaskGitSnapshot {
   readonly baseSha: string;
   readonly shortSha: string;
   readonly changedPaths: readonly string[];
+  readonly baseConfig: CanonConfig;
+  readonly resolveRealPath?: (rawPath: string) => string;
   readonly baseSpecs: readonly SourceFileInput[];
   readonly headSpecs: readonly SourceFileInput[];
   readonly changedTargetFiles: readonly ChangedSourceFile[];
+}
+
+export function makeRealPathResolver(workspaceRoot: string): (rawPath: string) => string {
+  let realWs = resolve(workspaceRoot);
+  try {
+    realWs = realpathSync(realWs);
+  } catch {
+    // keep resolved workspaceRoot
+  }
+  const rootPosix = toPosixPath(realWs).replace(/\/+$/, '');
+  return (rawPath: string): string => {
+    const posix = toPosixPath(rawPath);
+    const abs = resolve(realWs, posix);
+    // Walk up to the nearest existing ancestor so nonexistent files under symlinked dirs resolve physically.
+    let probe = abs;
+    while (!existsSync(probe)) {
+      const parent = dirname(probe);
+      if (parent === probe) return posix;
+      probe = parent;
+    }
+    try {
+      const resolvedBase = realpathSync(probe);
+      const relTail = relative(probe, abs);
+      const full = relTail.length > 0 ? join(resolvedBase, relTail) : resolvedBase;
+      const fullPosix = toPosixPath(full);
+      if (fullPosix === rootPosix) return '.';
+      return fullPosix.startsWith(`${rootPosix}/`) ? fullPosix.slice(rootPosix.length + 1) : fullPosix;
+    } catch {
+      return posix;
+    }
+  };
 }
 
 function repoRelToWorkspaceRel(workspaceRoot: string, repoRoot: string, repoRel: string): string {
@@ -97,7 +130,12 @@ export function collectTaskGitSnapshot(
   }
 
   const baseCfgRes = readGitCanonConfig(workspaceRoot, baseSha, config);
-  const baseSpecsDir = baseCfgRes.ok ? baseCfgRes.config.project.specs_dir : config.project.specs_dir;
+  if (!baseCfgRes.ok) {
+    return { ok: false, error: `Failed to read baseline manifest at "${baseSha}": ${baseCfgRes.error}` };
+  }
+  const baseConfig: CanonConfig =
+    baseCfgRes.missing === true ? { ...baseCfgRes.config, code_areas: {} } : baseCfgRes.config;
+  const baseSpecsDir = baseConfig.project.specs_dir;
   const baseSpecsRes = readGitCanonSpecs(workspaceRoot, baseSha, baseSpecsDir);
   if (!baseSpecsRes.ok) {
     return { ok: false, error: `Failed to read baseline specs at "${baseSha}": ${baseSpecsRes.error}` };
@@ -123,7 +161,17 @@ export function collectTaskGitSnapshot(
 
   return {
     ok: true,
-    snapshot: { repoRoot, baseSha, shortSha, changedPaths: [...relSet].sort(), baseSpecs, headSpecs, changedTargetFiles },
+    snapshot: {
+      repoRoot,
+      baseSha,
+      shortSha,
+      changedPaths: [...relSet].sort(),
+      baseConfig,
+      resolveRealPath: makeRealPathResolver(workspaceRoot),
+      baseSpecs,
+      headSpecs,
+      changedTargetFiles,
+    },
   };
 }
 

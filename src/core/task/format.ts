@@ -17,7 +17,19 @@ function formatAllowSpecItem(item: AllowSpecItem): string {
 }
 
 function formatAllowCodeItem(item: AllowCodeItem): string {
-  return item.kind === 'owns' ? `owns(${item.area})` : escapeString(item.pattern);
+  switch (item.kind) {
+    case 'owns':
+      return `owns(${item.area})`;
+    case 'owns_glue': {
+      if (item.role === undefined) return `owns_glue(${item.area})`;
+      const roleStr = item.role.target !== undefined ? `${item.role.kind}(${item.role.target})` : item.role.kind;
+      return `owns_glue(${item.area}, ${roleStr})`;
+    }
+    case 'owns_all':
+      return `owns_all(${item.area})`;
+    case 'pattern':
+      return escapeString(item.pattern);
+  }
 }
 
 function formatReproEntry(entry: ReproEntry): string {

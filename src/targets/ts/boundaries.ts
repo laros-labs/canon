@@ -5,6 +5,12 @@ import { checkBannedCalls } from './banned-calls.ts';
 import { checkBindsFnsAndAdapters } from './binds-fn-check.ts';
 import { checkExtendedBoundaries } from './boundary-rules.ts';
 import { checkOwnedEnumBranching } from './enum-check.ts';
+import {
+  buildGlueOwnershipIndex,
+  checkTsGluePackageBoundaries,
+  checkTsGlueRoleEvidence,
+  makeWorkspaceRealPathResolver,
+} from './glue-checks.ts';
 import { buildOwnedFolders, checkImportBoundaries } from './import-boundaries.ts';
 import { checkImportCyclesAndBarrels } from './import-cycles.ts';
 import { checkBindsSchemas } from './schema-check.ts';
@@ -20,10 +26,17 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
   const diags: Diagnostic[] = [];
   const seen = new Set<string>();
   const ownedFolders = buildOwnedFolders(ctx);
+  const glueIndex = buildGlueOwnershipIndex(ctx.program, ctx.config, {
+    resolveRealPath: makeWorkspaceRealPathResolver(ctx.workspaceRoot),
+  });
 
   if (ctx.skipImportBoundaries !== true) {
     checkImportBoundaries(ctx, ws, ownedFolders, seen, diags);
-    checkExtendedBoundaries({ ctx, ws, ownedFolders, seen, diags });
+    checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen, diags });
+    checkTsGluePackageBoundaries(ctx, ws, glueIndex, seen, diags);
+    if (glueIndex.entries.some(e => e.isGlue)) {
+      checkTsGlueRoleEvidence(ctx, ws, glueIndex, seen, diags);
+    }
     diags.push(...checkImportCyclesAndBarrels(ctx, ws));
     checkBannedCalls(ctx, ws, seen, diags);
     if (ctx.program.areaOrder.some(a => !isExternalArea(a) && a.ownsEnums.size > 0)) {

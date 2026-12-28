@@ -96,7 +96,7 @@ export function collectTaskOwnedCodePrefixes(contract: TaskContractFile, headPro
   const targetAreas = new Set<string>();
   for (const s of contract.scope.allowSpec) targetAreas.add(s.area);
   for (const a of contract.scope.allowCode) {
-    if (a.kind === 'owns') targetAreas.add(a.area);
+    if (a.kind === 'owns' || a.kind === 'owns_glue' || a.kind === 'owns_all') targetAreas.add(a.area);
   }
   for (const a of contract.verify.areas ?? []) targetAreas.add(a);
 
@@ -105,7 +105,7 @@ export function collectTaskOwnedCodePrefixes(contract: TaskContractFile, headPro
     for (const area of headProgram.areaOrder) {
       if (areaFilter !== null && !areaFilter.has(area.areaName)) continue;
       for (const c of area.header.clauses) {
-        if (c.kind === 'owns_code') {
+        if (c.kind === 'owns_code' || c.kind === 'owns_glue') {
           for (const p of c.paths) prefixes.add(p.value);
         }
       }

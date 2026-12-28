@@ -274,7 +274,18 @@ export async function executeTaskVerify(
   diags.push(...resolveTaskContract(contract, headChecked.program, baseChecked.program, config, taskRelPath));
 
   // 2. Code scope (E704) & spec scope / anti-weakening / completeness (E704-E706)
-  diags.push(...verifyTaskCodeScope(contract, git.changedPaths, headChecked.program, config, taskRelPath));
+  diags.push(
+    ...verifyTaskCodeScope(
+      contract,
+      git.changedPaths,
+      headChecked.program,
+      config,
+      taskRelPath,
+      baseChecked.program,
+      git.baseConfig,
+      git.resolveRealPath,
+    ),
+  );
   const specDiffRes = verifyTaskSpecDiff(contract, baseChecked.program, headChecked.program, config, {
     checkCompleteness: true,
     taskFile: taskRelPath,

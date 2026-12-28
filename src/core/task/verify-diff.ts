@@ -4,6 +4,14 @@ import { diffPrograms, type CanonDiffReport, type ChangedSymbolDiff } from '../d
 import { declKeyAndMeta, findCrossAreaIdenticalMoves } from '../diff/normalize.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { formatAreaHeaderWithoutComments } from '../formatter.ts';
+import {
+  buildGlueOwnershipIndex,
+  evaluateGlueTaskSelectorForPath,
+  glueRoleKey,
+  matchGlueOwnershipForPath,
+  toGlueRole,
+  type GlueRole,
+} from '../glue/ownership-index.ts';
 import { matchesOwnedPathPattern, toPosixPath } from '../paths.ts';
 import { getEffectiveAllowSpec } from './resolve.ts';
 import type { AllowSpecItem, TaskContractFile } from './types.ts';
@@ -269,29 +277,86 @@ export function verifyTaskSpecDiff(
   return { diff, diagnostics: diags };
 }
 
-/** Expands `scope.allow_code` (`owns(area)` and glob/prefix patterns) into concrete matchers. */
+/** Expands `scope.allow_code` (`owns(area)`, `owns_glue(area[, role])`, `owns_all(area)`, and globs) against locked baseline ownership. */
 export function expandAllowCodeMatchers(
   contract: TaskContractFile,
   headProgram: ProgramEnv,
   config?: CanonConfig,
+  baseProgram?: ProgramEnv,
+  baseConfig?: CanonConfig,
+  resolveRealPath?: (rawPath: string) => string,
 ): readonly ((filePath: string) => boolean)[] {
+  const lockedBase = baseProgram ?? headProgram;
+  // Fail closed: when baseProgram is supplied without baseConfig, never inherit HEAD [code_areas].
+  const lockedBaseConfig =
+    baseConfig !== undefined ? baseConfig : baseProgram !== undefined && config !== undefined ? { ...config, code_areas: {} } : config;
+  const glueOpts = resolveRealPath !== undefined ? { resolveRealPath } : undefined;
+  const baseIndex = buildGlueOwnershipIndex(lockedBase, lockedBaseConfig, glueOpts);
+  const headIndex = buildGlueOwnershipIndex(headProgram, config, glueOpts);
   const matchers: ((filePath: string) => boolean)[] = [];
-  for (const item of contract.scope.allowCode) {
-    if (item.kind === 'owns') {
-      const area = headProgram.areas.get(item.area);
-      const prefixes: string[] = [];
-      if (area !== undefined) {
-        for (const c of area.header.clauses) {
-          if (c.kind === 'owns_code') {
-            for (const p of c.paths) prefixes.push(p.value);
-          }
+
+  const collectAuthorizedRoles = (area: string, filePath: string): readonly GlueRole[] => {
+    const baseMatch = matchGlueOwnershipForPath(baseIndex, filePath);
+    const areaBaseRoles = baseMatch.glueEntries.filter(e => e.area === area).flatMap(e => e.roles);
+    const out: GlueRole[] = [];
+    const seen = new Set<string>();
+    const addRole = (r: GlueRole): void => {
+      const k = glueRoleKey(r);
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(r);
+      }
+    };
+    for (const item of contract.scope.allowCode) {
+      if (item.kind === 'owns_all' && item.area === area) {
+        for (const r of areaBaseRoles) addRole(r);
+      } else if (item.kind === 'owns_glue' && item.area === area) {
+        if (item.role === undefined) {
+          for (const r of areaBaseRoles) addRole(r);
+        } else {
+          addRole(toGlueRole(item.role));
         }
       }
-      const cfgPaths = config?.code_areas[item.area];
-      if (cfgPaths !== undefined) prefixes.push(...cfgPaths);
-      for (const prefix of prefixes) {
-        matchers.push(fp => matchesOwnedPathPattern(fp, prefix));
-      }
+    }
+    return out;
+  };
+
+  for (const item of contract.scope.allowCode) {
+    if (item.kind === 'owns') {
+      matchers.push(fp =>
+        evaluateGlueTaskSelectorForPath({
+          selector: 'sel_owns_code',
+          area: item.area,
+          baseIndex,
+          headIndex,
+          authorizedRolesForPath: [],
+          filePath: fp,
+        }),
+      );
+    } else if (item.kind === 'owns_glue') {
+      const roleFilter = item.role !== undefined ? toGlueRole(item.role) : undefined;
+      matchers.push(fp =>
+        evaluateGlueTaskSelectorForPath({
+          selector: roleFilter !== undefined ? 'sel_owns_glue_role' : 'sel_owns_glue_any',
+          area: item.area,
+          ...(roleFilter !== undefined ? { roleFilter } : {}),
+          baseIndex,
+          headIndex,
+          authorizedRolesForPath: collectAuthorizedRoles(item.area, fp),
+          filePath: fp,
+        }),
+      );
+    } else if (item.kind === 'owns_all') {
+      matchers.push(fp =>
+        evaluateGlueTaskSelectorForPath({
+          selector: 'sel_owns_all',
+          area: item.area,
+          baseIndex,
+          headIndex,
+          authorizedRolesForPath: collectAuthorizedRoles(item.area, fp),
+          filePath: fp,
+        }),
+      );
     } else {
       const pat = item.pattern;
       matchers.push(fp => matchesOwnedPathPattern(fp, pat));
@@ -301,7 +366,7 @@ export function expandAllowCodeMatchers(
 }
 
 /**
- * Verifies changed non-spec file paths against expanded `scope.allow_code` (`E704`).
+ * Verifies changed non-spec file paths against expanded `scope.allow_code` (`E704`) using locked baseline ownership.
  */
 export function verifyTaskCodeScope(
   contract: TaskContractFile,
@@ -309,8 +374,11 @@ export function verifyTaskCodeScope(
   headProgram: ProgramEnv,
   config?: CanonConfig,
   taskFile = '.canon/task.canon',
+  baseProgram?: ProgramEnv,
+  baseConfig?: CanonConfig,
+  resolveRealPath?: (rawPath: string) => string,
 ): readonly Diagnostic[] {
-  const matchers = expandAllowCodeMatchers(contract, headProgram, config);
+  const matchers = expandAllowCodeMatchers(contract, headProgram, config, baseProgram, baseConfig, resolveRealPath);
   const specsPrefix = toPosixPath(config?.project.specs_dir ?? 'specs').replace(/\/+$/, '');
   const taskPosix = toPosixPath(taskFile);
   const zeroSpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });

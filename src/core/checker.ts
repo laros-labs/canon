@@ -27,6 +27,7 @@ import { checkSweepDecl } from './checker/sweeps.ts';
 import { checkDecisions, type CollectedMatch } from './decision.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
+import { buildGlueOwnershipIndex, checkGlueOwnershipDiagnostics } from './glue/ownership-index.ts';
 import { resolveProgram } from './resolver.ts';
 import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from './runtime.ts';
 
@@ -108,6 +109,13 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
   const tDecisionsStart = collectTimings ? Date.now() : 0;
   const alloyMsByArea = new Map<string, number>();
   if (options?.skipStaticChecks !== true) {
+    const glueCfg =
+      options?.codeAreas !== undefined ? ({ code_areas: options.codeAreas } as Parameters<typeof buildGlueOwnershipIndex>[1]) : undefined;
+    const glueOpts = options?.resolveRealPath !== undefined ? { resolveRealPath: options.resolveRealPath } : undefined;
+    const glueIndex = buildGlueOwnershipIndex(program, glueCfg, glueOpts);
+    if (glueIndex.entries.some(e => e.isGlue) || Object.keys(options?.codeAreas ?? {}).length > 0) {
+      diags.push(...checkGlueOwnershipDiagnostics(glueIndex));
+    }
     const decisionDiags = checkDecisions(program, diags, collectedMatches);
     diags.push(...decisionDiags);
     for (const area of program.areaOrder) {

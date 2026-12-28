@@ -14,6 +14,7 @@ import { analyzeTsCodeIslands } from './code-hygiene-islands.ts';
 import { analyzeTsPolicyShadows } from './code-hygiene-policy.ts';
 import { analyzeTsTestHygiene } from './code-hygiene-tests.ts';
 import { analyzeTsContractDuplicates } from './contract-dupes.ts';
+import { measureTsBranchDepth } from './glue-checks.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
 import { createTsSourceCache, type TsSourceCache } from './ts-source-cache.ts';
@@ -51,6 +52,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<s
     minSizeRatio: 0.7,
     isExempt: (normPath, content, c, genDirs) => isGeneratedHygieneExempt(normPath, content, c.config, genDirs, lockMap),
     isCodeFile: normPath => TS_FILE_RE.test(normPath),
+    measureBranchDepth: file => (file.sf !== null ? measureTsBranchDepth(file.sf) : 0),
     parseFiles: files =>
       files.map(file => ({
         ...file,

@@ -180,6 +180,9 @@ export async function runTask(args: readonly string[]): Promise<number> {
       session.headChecked.program,
       session.config,
       session.taskRelPath,
+      session.baseChecked.program,
+      session.git.baseConfig,
+      session.git.resolveRealPath,
     );
     const specRes = verifyTaskSpecDiff(session.contract, session.baseChecked.program, session.headChecked.program, session.config, {
       checkCompleteness: true,
@@ -233,6 +236,8 @@ export async function runTask(args: readonly string[]): Promise<number> {
     const brief = buildTaskReuseBrief(session.contract, session.headChecked.program, targetReuse?.suggestions ?? [], {
       all: loaded.all,
       baseProgram: session.baseChecked.program,
+      config: session.config,
+      baseConfig: session.git.baseConfig,
     });
     if (json) console.log(JSON.stringify(brief, null, 2));
     else console.log(brief.text);

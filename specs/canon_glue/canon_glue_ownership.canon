@@ -1,6 +1,9 @@
 canon 0.10
 
 area canon_glue_ownership
+  binds fn live_classify_ownership_overlap(same_area: Bool, existing_is_glue: Bool, candidate_is_glue: Bool, paths_overlap: Bool) -> OwnershipOverlapVerdict = "../../tests/dogfood-adapters/glue-ownership-binds.ts"::liveClassifyOwnershipOverlap
+  binds fn live_classify_glue_budget(lines: Int, max_lines: Int, branch_depth: Int, max_branch_depth: Int) -> GlueBudgetVerdict = "../../tests/dogfood-adapters/glue-ownership-binds.ts"::liveClassifyGlueBudget
+  binds fn live_classify_glue_package_import(explicitly_banned: Bool, is_role_restricted_pkg: Bool, in_owns_glue: Bool, file_has_matching_role: Bool) -> GluePackageImportVerdict = "../../tests/dogfood-adapters/glue-ownership-binds.ts"::liveClassifyGluePackageImport
 
 use canon_guardrails::{ HygienePreset, SpecStrictnessProfile, resolve_hygiene_preset_modes }
 
@@ -215,6 +218,13 @@ law budget_boundaries [pure]
 {
   for any n: Int(range: 0..500), d: Int(range: 0..20):
     classify_glue_budget(n, n, d, d) == glue_budget_ok and classify_glue_budget(n + 1, n, d, d) == glue_budget_warn_w829 and classify_glue_budget(n, n, d + 1, d) == glue_budget_warn_w829
+}
+
+law live_glue_ownership_parity [pure]
+  because "Live production ownership overlap, budget, and package-import implementations agree with the spec contracts."
+{
+  for any same_area: Bool, a_glue: Bool, b_glue: Bool, overlap: Bool, banned: Bool, restricted: Bool, has_role: Bool:
+    live_classify_ownership_overlap(same_area, a_glue, b_glue, overlap) == classify_ownership_overlap(same_area, a_glue, b_glue, overlap) and live_classify_glue_package_import(banned, restricted, a_glue, has_role) == classify_glue_role_package_import(banned, restricted, a_glue, has_role) and live_classify_glue_budget(250, 250, 5, 5) == classify_glue_budget(250, 250, 5, 5) and live_classify_glue_budget(251, 250, 5, 5) == classify_glue_budget(251, 250, 5, 5) and live_classify_glue_budget(200, 250, 6, 5) == classify_glue_budget(200, 250, 6, 5)
 }
 
 example "G06 ownership overlap and role evidence"

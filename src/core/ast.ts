@@ -47,8 +47,22 @@ export interface AreaHeader {
   readonly span: Span;
 }
 
+export type GlueRoleAstKind = 'store' | 'externs' | 'ffi' | 'surface' | 'port' | 'component';
+
+export interface GlueRoleAst {
+  readonly kind: GlueRoleAstKind;
+  readonly target?: string;
+  readonly span: Span;
+}
+
 export type AreaClause =
   | { readonly kind: 'owns_code'; readonly paths: readonly StringNode[]; readonly span: Span }
+  | {
+      readonly kind: 'owns_glue';
+      readonly paths: readonly StringNode[];
+      readonly roles: readonly GlueRoleAst[];
+      readonly span: Span;
+    }
   | { readonly kind: 'owns_enum'; readonly enums: readonly IdentNode[]; readonly span: Span }
   | { readonly kind: 'guarded'; readonly paths: readonly StringNode[]; readonly span: Span }
   | { readonly kind: 'imports_only'; readonly areas: readonly IdentNode[]; readonly span: Span }

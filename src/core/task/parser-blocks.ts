@@ -1,3 +1,4 @@
+import type { GlueRoleAst, GlueRoleAstKind } from '../ast.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic, type Span } from '../diagnostics.ts';
 import type { Token } from '../tokens.ts';
 import {
@@ -178,6 +179,35 @@ function parseAllowSpecItem(c: TaskCursor): AllowSpecItem | null {
   return { kind: 'add_kind', declKind, area: areaTok.text, span: makeSpan(plus.span.start, areaTok.span.end) };
 }
 
+const TASK_GLUE_ROLES = new Set<GlueRoleAstKind>(['store', 'externs', 'ffi', 'surface', 'port', 'component']);
+
+function parseTaskGlueRole(c: TaskCursor): GlueRoleAst | null {
+  const roleTok = c.expectWord('glue role');
+  if (roleTok === null) return null;
+  if (!TASK_GLUE_ROLES.has(roleTok.text as GlueRoleAstKind)) {
+    c.err(roleTok.span, `Invalid glue role "${roleTok.text}" in owns_glue(...); expected store, externs, ffi, surface, port(Name), or component(Name).`);
+    return null;
+  }
+  const roleKind = roleTok.text as GlueRoleAstKind;
+  if (roleKind === 'port' || roleKind === 'component') {
+    if (c.expectText('(') === null) return null;
+    const parts: string[] = [];
+    const first = c.expectWord('role target');
+    if (first === null) return null;
+    parts.push(first.text);
+    while (c.peek().text === '.' || c.peek().text === '::') {
+      const sep = c.advance().text;
+      const seg = c.expectWord('role target segment');
+      if (seg === null) return null;
+      parts.push(`${sep}${seg.text}`);
+    }
+    const closeRole = c.expectText(')');
+    if (closeRole === null) return null;
+    return { kind: roleKind, target: parts.join(''), span: makeSpan(roleTok.span.start, closeRole.span.end) };
+  }
+  return { kind: roleKind, span: roleTok.span };
+}
+
 function parseAllowCodeItem(c: TaskCursor): AllowCodeItem | null {
   const t = c.peek();
   if (t.kind === 'string') {
@@ -189,15 +219,35 @@ function parseAllowCodeItem(c: TaskCursor): AllowCodeItem | null {
     }
     return { kind: 'pattern', pattern: pat, span: t.span };
   }
-  if (t.text === 'owns') {
+  if (t.text === 'owns' || t.text === 'owns_all') {
+    const sel = t.text;
     c.advance();
     if (c.expectText('(') === null) return null;
     const areaTok = c.expectWord('area name');
     const close = c.expectText(')');
     if (areaTok === null || close === null) return null;
-    return { kind: 'owns', area: areaTok.text, span: makeSpan(t.span.start, close.span.end) };
+    return { kind: sel, area: areaTok.text, span: makeSpan(t.span.start, close.span.end) };
   }
-  c.err(t.span, `Expected owns(<area>) or path glob string in allow_code, got "${t.text || '<eof>'}".`);
+  if (t.text === 'owns_glue') {
+    c.advance();
+    if (c.expectText('(') === null) return null;
+    const areaTok = c.expectWord('area name');
+    let role: GlueRoleAst | undefined;
+    if (c.matchText(',') !== null) {
+      const parsed = parseTaskGlueRole(c);
+      if (parsed === null) return null;
+      role = parsed;
+    }
+    const close = c.expectText(')');
+    if (areaTok === null || close === null) return null;
+    return {
+      kind: 'owns_glue',
+      area: areaTok.text,
+      ...(role !== undefined ? { role } : {}),
+      span: makeSpan(t.span.start, close.span.end),
+    };
+  }
+  c.err(t.span, `Expected owns(<area>), owns_glue(<area>[, <role>]), owns_all(<area>), or path glob string in allow_code, got "${t.text || '<eof>'}".`);
   c.advance();
   return null;
 }
