@@ -4,10 +4,12 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
+import type { AppCodecMeta } from '../app-codec.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { makeDiagnostic } from '../diagnostics.ts';
 import type { AreaEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
+import { applyExternCodecPlanToValue, planExternCodecNode } from './extern-codec-plan.ts';
 import { sampleSingleSemType } from './extern-probes.ts';
 import { unwrapRefinedAlias } from './extern-types.ts';
 import { resolveIdempotencyKeyPlan, toCamelPortName } from './port-codegen-plan.ts';
@@ -42,21 +44,22 @@ export interface PortAreaRunSummary {
 
 export type RawPortOpResult = PortOpRunReport & { readonly failures: readonly { readonly code: 'E506' | 'E822'; readonly msg: string }[] };
 
-export function encodePortSampleVal(v: unknown, dialect: 'ts' | 'python'): unknown {
-  if (typeof v === 'bigint') return dialect === 'ts' ? { __canonTag: 'bigint', v: v.toString() } : Number(v);
+export function encodePortSampleVal(v: unknown, dialect: 'ts' | 'python', intMode: 'bigint' | 'number' = 'bigint'): unknown {
+  if (typeof v === 'bigint')
+    return dialect === 'ts' ? (intMode === 'number' ? Number(v) : { __canonTag: 'bigint', v: v.toString() }) : Number(v);
   if (v instanceof Uint8Array) return { __canonTag: 'bytes', v: Array.from(v) };
   if (v instanceof Map) {
     return {
       __canonTag: 'map',
-      v: [...v.entries()].map(([k, val]) => [encodePortSampleVal(k, dialect), encodePortSampleVal(val, dialect)]),
+      v: [...v.entries()].map(([k, val]) => [encodePortSampleVal(k, dialect, intMode), encodePortSampleVal(val, dialect, intMode)]),
     };
   }
-  if (v instanceof Set) return { __canonTag: 'set', v: [...v].map(x => encodePortSampleVal(x, dialect)) };
-  if (Array.isArray(v)) return v.map(x => encodePortSampleVal(x, dialect));
+  if (v instanceof Set) return { __canonTag: 'set', v: [...v].map(x => encodePortSampleVal(x, dialect, intMode)) };
+  if (Array.isArray(v)) return v.map(x => encodePortSampleVal(x, dialect, intMode));
   if (v === undefined && dialect === 'ts') return { __canonTag: 'undef' };
   if (v !== null && typeof v === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = encodePortSampleVal(val, dialect);
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = encodePortSampleVal(val, dialect, intMode);
     return out;
   }
   return v;
@@ -108,21 +111,30 @@ export function buildPortOpDescriptor(
   op: PortOpPlan,
   dialect: 'ts' | 'python',
   provider: Record<string, unknown> | null,
+  codecMeta?: AppCodecMeta,
 ): Record<string, unknown> {
   const paramTypes = op.contract.params.map(p => p.type);
-  const enc = (v: unknown): unknown => encodePortSampleVal(v, dialect);
-  const validCandidates = [0, 1, 2, 3].map(idx => paramTypes.map(pt => enc(sampleSingleSemType(pt, idx))));
+  const intMode = dialect === 'ts' ? (codecMeta?.areaCodec.int === 'number' ? 'number' : 'bigint') : 'bigint';
+  const enc = (v: unknown): unknown => encodePortSampleVal(v, dialect, intMode);
+  const adapt = (v: unknown, t: SemType): unknown =>
+    codecMeta !== undefined ? applyExternCodecPlanToValue(v, planExternCodecNode(t, codecMeta), 'to_extern', 'standalone_glue') : v;
+  const validCandidates = [0, 1, 2, 3].map(idx => paramTypes.map(pt => enc(adapt(sampleSingleSemType(pt, idx), pt))));
   const invalidCandidates: unknown[][] = [];
   for (let i = 0; i < paramTypes.length; i++) {
     const inv = sampleInvalidPortValue(paramTypes[i]!, dialect);
-    if (inv.found) invalidCandidates.push(paramTypes.map((pt, j) => enc(j === i ? inv.value : sampleSingleSemType(pt, 0))));
+    if (inv.found) {
+      invalidCandidates.push(paramTypes.map((pt, j) => enc(adapt(j === i ? inv.value : sampleSingleSemType(pt, 0), pt))));
+    }
   }
   const retU = unwrapRefinedAlias(op.contract.returnType);
   const isResult = retU.kind === 'result';
   const okCandidates = isResult
-    ? [0, 1, 2, 3].map(idx => enc({ ok: true, value: sampleSingleSemType(retU.ok, idx) }))
-    : [0, 1, 2, 3].map(idx => enc(sampleSingleSemType(op.contract.returnType, idx)));
-  const errCandidates = isResult ? [0, 1, 2, 3].map(idx => enc({ ok: false, error: sampleSingleSemType(retU.err, idx) })) : [];
+    ? [0, 1, 2, 3].map(idx => enc({ ok: true, value: adapt(sampleSingleSemType(retU.ok, idx), retU.ok) }))
+    : [0, 1, 2, 3].map(idx => enc(adapt(sampleSingleSemType(op.contract.returnType, idx), op.contract.returnType)));
+  const errKey = dialect === 'ts' ? 'value' : 'error';
+  const errCandidates = isResult
+    ? [0, 1, 2, 3].map(idx => enc({ ok: false, [errKey]: adapt(sampleSingleSemType(retU.err, idx), retU.err) }))
+    : [];
   const keyPlan = resolveIdempotencyKeyPlan(op);
   return {
     portName: op.portName,

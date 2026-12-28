@@ -1,11 +1,6 @@
 /**
- * Pure contract predicate emitter shared across TypeScript, Python, and Rust `extern fn`
- * (and Slice C `port` `op`) runtime guards (`E506`).
- *
- * Handles exact `Decimal` arithmetic/comparisons, type-aware `Set` equality,
- * `self` inside `where` predicates, recursive refinement guards, and pure
- * in-scope user-defined helper rule calls.
- *
+ * Pure contract predicate emitter shared across TS, Python, and Rust `extern fn` / `port` `op`
+ * runtime guards (`E506`): Decimal/Set ops, `self` predicates, recursive refinements, helpers.
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
@@ -16,7 +11,7 @@ import { pyDeepCopyBytesExpr, rsDeepCopyBytesExpr, tsDeepCopyBytesExpr } from '.
 import { emitContractMatchExpr } from './contract-match-emit.ts';
 import { emitRecursiveRefinementChecks, type RefinementCheck } from './contract-refinement-emit.ts';
 import type { ContractSpecPlan } from './contracts.ts';
-import { inferSimpleExprType, isDecimalSemType, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
+import { inferSimpleExprType, isDecimalSemType, resolveContractCtorLiteral, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
 
 export type ContractTargetDialect = 'ts' | 'python' | 'rust';
 
@@ -30,8 +25,10 @@ export interface PureHelperDef {
 export interface ContractModeOptions {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
-  readonly optionMode?: 'null' | 'undefined';
+  readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly unionTagKey?: 'kind' | 'tag';
 }
 
 export interface ContractPredicateOptions extends ContractModeOptions {
@@ -150,7 +147,7 @@ export function emitContractPredicateExpr(
     case 'bool':
       return dialect === 'python' ? (expr.value ? 'True' : 'False') : String(expr.value);
     case 'none':
-      return dialect === 'ts' ? (options?.optionMode === 'undefined' ? 'undefined' : 'null') : 'None';
+      return dialect === 'ts' ? (options?.optionMode === 'undefined' || options?.optionMode === 'omit' ? 'undefined' : 'null') : 'None';
     case 'int':
       return dialect === 'ts' && options?.intMode !== 'number' ? `${expr.value}n` : expr.value;
     case 'string':
@@ -173,11 +170,8 @@ export function emitContractPredicateExpr(
       const boundExpr = options?.boundExprs?.get(nm);
       if (boundExpr !== undefined) return boundExpr;
       if (resultVar !== undefined && (nm === binderName || nm === 'result')) return resultVar;
-      const enumCtor = area !== undefined && !typeEnv?.has(nm) ? area.constructors.get(nm)?.find(c => c.kind === 'enum_member') : undefined;
-      if (enumCtor !== undefined) {
-        return JSON.stringify(options?.resolveEnumMember ? options.resolveEnumMember(enumCtor.enumName, nm) : nm);
-      }
-      return nm;
+      const ctorLit = resolveContractCtorLiteral(nm, dialect, area, typeEnv, options?.resolveEnumMember, options?.unionTagKey);
+      return ctorLit ?? nm;
     }
     case 'match':
       return emitContractMatchExpr({
@@ -523,13 +517,15 @@ export function buildExternParamGuardSteps(
 
   const steps: ExternParamGuardStep[] = [];
   const callArgs: string[] = [];
+  const copyBytes = context?.bytesEncoding === undefined || context.bytesEncoding === 'raw';
   for (const p of plan.params) {
-    const callArg = p.needsBytesCopy ? `_snap_${p.name}` : p.name;
+    const needCopy = copyBytes && p.needsBytesCopy;
+    const callArg = needCopy ? `_snap_${p.name}` : p.name;
     callArgs.push(callArg);
     steps.push({
       paramName: p.name,
       callArg,
-      ...(p.needsBytesCopy ? { snapshotExpr: deepCopy(p.type, p.name) } : {}),
+      ...(needCopy ? { snapshotExpr: deepCopy(p.type, p.name) } : {}),
       checks: emitRefinementGuardChecks(p.type, callArg, dialect, `${plan.qualifiedName}.${p.name}`, {
         ...(area !== undefined ? { area } : {}),
         ...(program !== undefined ? { program } : {}),
@@ -595,6 +591,6 @@ export function buildExternParamGuardSteps(
     helperDefs: [...usedHelpers.values()],
     usesDecimal: flags.usesDecimal,
     usesTypedEq: flags.usesTypedEq,
-    ...(plan.returnNeedsBytesCopy ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') } : {}),
+    ...(copyBytes && plan.returnNeedsBytesCopy ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') } : {}),
   };
 }

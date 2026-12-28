@@ -10,6 +10,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveAreaAppCodec } from '../../core/app-codec.ts';
+import type { CodecOptions } from '../../core/config-codec.ts';
 import { makeDiagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import {
@@ -216,18 +218,35 @@ export function runTsPortScenarios(params: {
   readonly program: ProgramEnv;
   readonly plans: readonly PortPlan[];
   readonly providers: ReadonlyMap<string, PortProviderSpec>;
+  readonly codec?: CodecOptions;
+  readonly enumStripPrefix?: boolean;
+  readonly enumPrefixes?: Readonly<Record<string, string>>;
 }): PortAreaRunSummary {
-  const { area, program, plans, providers } = params;
+  const { area, program, plans, providers, codec, enumStripPrefix, enumPrefixes } = params;
   if (plans.length === 0) return { reports: [], diagnostics: [], testsRun: 0 };
   const tmpDir = mkdtempSync(join(tmpdir(), 'canon-ts-ports-'));
   try {
-    writeFileSync(join(tmpDir, 'ports.canon.ts'), emitTsPortsModule(area.areaName, plans, { area, program }), 'utf8');
+    const portEmitOpts = {
+      area,
+      program,
+      ...(codec !== undefined ? { codec } : {}),
+      ...(enumStripPrefix !== undefined ? { enumStripPrefix } : {}),
+      ...(enumPrefixes !== undefined ? { enumPrefixes } : {}),
+    };
+    writeFileSync(join(tmpDir, 'ports.canon.ts'), emitTsPortsModule(area.areaName, plans, portEmitOpts), 'utf8');
     writeFileSync(join(tmpDir, 'driver.ts'), TS_PORT_DRIVER_SOURCE, 'utf8');
+    const codecMeta = resolveAreaAppCodec(area, codec, 'typescript', program, {
+      runtime_roots: [],
+      areas: {},
+      imports: {},
+      ...(enumStripPrefix !== undefined ? { enum_strip_prefix: enumStripPrefix } : {}),
+      ...(enumPrefixes !== undefined ? { enum_prefixes: enumPrefixes } : {}),
+    });
     const payload = {
       ports: plans.map(plan => {
         const prov = providers.get(plan.name);
         const provInfo = prov ? { url: pathToFileURL(prov.modulePath).href, exportName: prov.exportName } : null;
-        return { name: plan.name, ops: plan.ops.map(op => buildPortOpDescriptor(op, 'ts', provInfo)) };
+        return { name: plan.name, ops: plan.ops.map(op => buildPortOpDescriptor(op, 'ts', provInfo, codecMeta)) };
       }),
     };
     const proc = spawnSync(process.execPath, [join(tmpDir, 'driver.ts'), JSON.stringify(payload)], {

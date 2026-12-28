@@ -64,37 +64,32 @@ export interface ContractSpecPlan {
   readonly span: Span;
 }
 
-/** Returns true when `semType` contains a `Bytes` scalar requiring defensive copy/freeze (`G02`). */
-export function typeContainsBytes(semType: SemType, seen: Set<SemType> = new Set()): boolean {
+function typeContainsMatch(semType: SemType, pred: (t: SemType) => boolean, seen: Set<SemType> = new Set()): boolean {
   if (seen.has(semType)) return false;
   seen.add(semType);
+  if (pred(semType)) return true;
   switch (semType.kind) {
-    case 'bytes':
-    case 'type_param':
-      return true;
     case 'option':
     case 'list':
     case 'set':
-      return typeContainsBytes(semType.elem, seen);
+      return typeContainsMatch(semType.elem, pred, seen);
     case 'map':
-      return typeContainsBytes(semType.key, seen) || typeContainsBytes(semType.value, seen);
+      return typeContainsMatch(semType.key, pred, seen) || typeContainsMatch(semType.value, pred, seen);
     case 'result':
-      return typeContainsBytes(semType.ok, seen) || typeContainsBytes(semType.err, seen);
+      return typeContainsMatch(semType.ok, pred, seen) || typeContainsMatch(semType.err, pred, seen);
     case 'tuple':
-      return semType.elems.some(el => typeContainsBytes(el, seen));
+      return semType.elems.some(el => typeContainsMatch(el, pred, seen));
     case 'record':
-      return [...semType.fields.values()].some(ft => typeContainsBytes(ft, seen));
-    case 'refined':
-      return false;
+      return [...semType.fields.values()].some(ft => typeContainsMatch(ft, pred, seen));
     case 'refined_alias':
-      return typeContainsBytes(semType.base, seen);
+      return typeContainsMatch(semType.base, pred, seen);
     case 'union': {
       for (const args of semType.variants.values()) {
-        if (args.some(a => typeContainsBytes(a, seen))) return true;
+        if (args.some(a => typeContainsMatch(a, pred, seen))) return true;
       }
       if (semType.namedVariants !== undefined) {
         for (const fields of semType.namedVariants.values()) {
-          if (fields.some(f => typeContainsBytes(f.type, seen))) return true;
+          if (fields.some(f => typeContainsMatch(f.type, pred, seen))) return true;
         }
       }
       return false;
@@ -102,6 +97,16 @@ export function typeContainsBytes(semType: SemType, seen: Set<SemType> = new Set
     default:
       return false;
   }
+}
+
+/** Returns true when `semType` contains a `Bytes` scalar requiring defensive copy/freeze (`G02`). */
+export function typeContainsBytes(semType: SemType, seen: Set<SemType> = new Set()): boolean {
+  return typeContainsMatch(semType, t => t.kind === 'bytes' || t.kind === 'type_param', seen);
+}
+
+/** Returns true when `semType` contains a `Result<T, E>` anywhere in its structural tree. */
+export function typeContainsResult(semType: SemType, seen: Set<SemType> = new Set()): boolean {
+  return typeContainsMatch(semType, t => t.kind === 'result', seen);
 }
 
 /** Returns true when `semType` is a typed `Result<T, E>` (shared helper for Slice C `E823`). */
@@ -386,6 +391,8 @@ export interface ExternTypeTable {
   readonly record?: (name: string | undefined, fields: readonly { readonly name: string; readonly type: string }[]) => string;
   readonly union?: (name: string) => string;
   readonly enum?: (name: string) => string;
+  readonly lattice?: (name: string) => string;
+  readonly refinedAlias?: (name: string) => string;
 }
 
 /** Shared target-type formatter reused by TS, Python, and Rust extern emitters. */
@@ -429,10 +436,12 @@ export function formatExternTargetType(t: SemType, table: ExternTypeTable): stri
     case 'enum':
     case 'subset':
       return table.enum !== undefined ? table.enum(t.name) : table.fallback;
+    case 'lattice':
+      return table.lattice !== undefined ? table.lattice(t.name) : table.enum !== undefined ? table.enum(t.name) : table.fallback;
     case 'refined':
       return t.base === 'string' ? table.string : table.int;
     case 'refined_alias':
-      return formatExternTargetType(t.base, table);
+      return table.refinedAlias !== undefined ? table.refinedAlias(t.name) : formatExternTargetType(t.base, table);
     case 'type_param':
       return t.name;
     default:

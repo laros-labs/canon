@@ -28,7 +28,7 @@ export interface RefinementEmitContext {
   readonly unsupported: string[];
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
-  readonly optionMode?: 'null' | 'undefined';
+  readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
 }
 
 function andAll(conds: readonly string[], dialect: RefinementDialect): string {
@@ -189,10 +189,13 @@ export function emitRecursiveRefinementChecks(
       inner.map(c => c.cond),
       dialect,
     );
-    const absent = ctx.optionMode === 'undefined' ? 'undefined' : 'null';
+    const optNullCheck =
+      ctx.optionMode === 'nullish'
+        ? `${valueExpr} === null || ${valueExpr} === undefined`
+        : `${valueExpr} === ${ctx.optionMode === 'undefined' || ctx.optionMode === 'omit' ? 'undefined' : 'null'}`;
     const cond =
       dialect === 'ts'
-        ? `(${valueExpr} === ${absent} || ${joined})`
+        ? `(${optNullCheck} || ${joined})`
         : dialect === 'python'
           ? `(${valueExpr} is None or ${joined})`
           : `${valueExpr}.as_ref().map_or(true, |${ob}| ${joined})`;

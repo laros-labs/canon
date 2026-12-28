@@ -88,7 +88,8 @@ pub rule double_scale(amount: Int, scale: NonTrivialScale) -> Result<ScaledValue
     expect(extFile.content).toContain('"bad_input"');
     expect(extFile.content).toContain('"overflow"');
     expect(extFile.content).not.toContain('readonly error:');
-    expect(extFile.content).toContain('readonly ok: false; readonly value: ScaleError');
+    expect(extFile.content).toContain('import type { CanonResult } from "./_runtime.canon.ts";');
+    expect(extFile.content).toContain('CanonResult<ScaledValue, ScaleError>');
     expect(extFile.content).toContain('amount: number');
     expect(extFile.content).toContain('(string | undefined)');
     expect(extFile.content).not.toMatch(/export interface ScaledValue\b/);
@@ -252,6 +253,9 @@ spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "typescript"
+
+[codec]
+int = "bigint"
 `,
         },
         { path: 'src/calc.ts', content: `export function hostDouble(x: bigint): bigint { return x * 2n; }\n` },

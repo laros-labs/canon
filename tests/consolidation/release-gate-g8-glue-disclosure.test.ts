@@ -125,7 +125,7 @@ const capturedArgs = [];
 const port = guardNotificationPortPort({
   async sendNotice(opId, label, tier) {
     capturedArgs.push({ opId, label, tier: tier.toString() });
-    if (tier > 5n) return { ok: false, error: "invalid_target" };
+    if (tier > 5n) return { ok: false, value: "invalid_target" };
     return { ok: true, value: "queued:" + opId };
   },
 });
@@ -163,7 +163,7 @@ const runWorld = async (w) => {
   const argOk = capturedArgs[capturedArgs.length - 1];
   const resErr = await port.sendNotice("op-2", summary, 9n);
   const argErr = capturedArgs[capturedArgs.length - 1];
-  const surfacedErr = leakError ? "Provider failed for token=" + w.internal_audit_token : (resErr.ok ? "" : resErr.error);
+  const surfacedErr = leakError ? "Provider failed for token=" + w.internal_audit_token : (resErr.ok ? "" : resErr.value);
   return {
     storedRowPresent: stored.id === w.id,
     ghostErased: !("internal_audit_token" in stored),
