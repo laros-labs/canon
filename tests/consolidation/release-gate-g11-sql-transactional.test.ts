@@ -1060,4 +1060,42 @@ describe('Release Gate #11 Â· SQL Store Driver & Transactional Equivalence (G09â
       db.close();
     }
   });
+
+  test('Public @laros/canon/targets/ts exports work directly with bun:sqlite Database', async () => {
+    const { Database } = await import('bun:sqlite');
+    const pub = await import('../../src/targets/ts/index.ts');
+    const program = compileClaimsProgram();
+    const area = program.areas.get('claims')!;
+    const plan = pub.sqlStorePlanFromAreaEnv(area);
+    const bunDb = new Database(':memory:');
+    try {
+      const adapter = pub.createSqliteAdapter(bunDb);
+      pub.initializeSqlSchema(adapter, plan);
+
+      // bun:sqlite returns null on stmt.get() miss; adapter must normalize to undefined (missing_row).
+      expect(
+        adapter.prepare('SELECT field_name FROM __canon_state WHERE area = ? AND field_name = ?').get('claims', 'missing'),
+      ).toBeUndefined();
+
+      const port = pub.createSqlStorePort(adapter, plan);
+      expect(port.getByKey('Claim', { t: 'string', v: 'nope' })).toBeUndefined();
+
+      const res = port.runDecision(
+        { operationId: 'bun-sqlite-op-1', operation: 'approve_claim', isMutating: true, args: [{ t: 'string', v: 'c1' }] },
+        env => ({
+          kind: 'done',
+          outcome: { status: 'ok', value: { t: 'string', v: 'approved' } },
+          batch: {
+            schemaDigest: env.schemaDigest,
+            attemptId: env.attemptId,
+            ops: [{ op: 'set_state', area: 'claims', field: 'processed_count', value: { t: 'int', v: '42' } }],
+          },
+        }),
+      );
+      expect(res.status).toBe('ok');
+      expect(port.getState('processed_count')).toEqual({ t: 'int', v: '42' });
+    } finally {
+      bunDb.close();
+    }
+  });
 });

@@ -1,6 +1,6 @@
 /**
- * Portable SQL schema planner, parameterized read resolver, mutation applier,
- * and built-in `node:sqlite` (`DatabaseSync`) adapter for Canon store drivers.
+ * Portable SQL schema planner, parameterized read resolver, and mutation applier
+ * for Canon store drivers.
  *
  * Never accepts raw SQL text from `SnapshotEnvelope` or `ReadTicket`:
  * every query and mutation is generated from validated `SqlStorePlan` descriptors
@@ -8,7 +8,6 @@
  * Zero `Bun.*` globals.
  */
 
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { AreaEnv } from '../../core/env.ts';
 import { READ_TICKET_KIND_MEMBERS } from '../../core/glue/canon_glue_store_driver.types.canon.ts';
 import {
@@ -183,46 +182,7 @@ export function sqlStorePlanFromAreaEnv(area: AreaEnv): SqlStorePlan {
   return { areaName: area.areaName, schemaDigest, stateFields, entities, entitiesByName: new Map(entities.map(e => [e.name, e] as const)) };
 }
 
-/** Wraps a `node:sqlite` `DatabaseSync` instance into a portable `SqlAdapter`. */
-export function createSqliteAdapter(db: DatabaseSync): SqlAdapter {
-  return {
-    exec: sql => {
-      db.exec(sql);
-    },
-    prepare: sql => {
-      const stmt = db.prepare(sql);
-      return {
-        get: (...params) => stmt.get(...(params as SQLInputValue[])) as Record<string, unknown> | undefined,
-        all: (...params) => stmt.all(...(params as SQLInputValue[])) as readonly Record<string, unknown>[],
-        run: (...params) => stmt.run(...(params as SQLInputValue[])),
-      };
-    },
-    beginImmediate: () => {
-      db.exec('BEGIN IMMEDIATE');
-    },
-    commit: () => {
-      db.exec('COMMIT');
-    },
-    rollback: () => {
-      db.exec('ROLLBACK');
-    },
-    savepoint: name => {
-      db.exec(`SAVEPOINT ${sanitizeIdent(name)}`);
-    },
-    releaseSavepoint: name => {
-      db.exec(`RELEASE SAVEPOINT ${sanitizeIdent(name)}`);
-    },
-    rollbackToSavepoint: name => {
-      db.exec(`ROLLBACK TO SAVEPOINT ${sanitizeIdent(name)}`);
-    },
-    isSerializationConflict: err => {
-      if (err instanceof SqlConflictError) return true;
-      const msg = err instanceof Error ? err.message : String(err);
-      return /SQLITE_BUSY|SQLITE_LOCKED|database is locked|serialization|conflict/i.test(msg);
-    },
-    isCommitUncertain: err => err instanceof SqlUncertainCommitError,
-  };
-}
+export { createSqliteAdapter, type SqliteDatabaseLike, type SqliteStatementLike } from './sql-sqlite-adapter.ts';
 
 /** Emits portable SQL DDL statements for state, entity tables, secondary indexes, and operation receipts. */
 export function generateSqlSchemaDdl(plan: SqlStorePlan): readonly string[] {

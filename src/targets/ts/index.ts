@@ -46,3 +46,26 @@ export { exampleUsesBoundSchema, validateExampleBoundSchemas } from './schema-re
 export { runAdapterModelTests } from './test-runner.ts';
 export { runTwinAdapterTests } from './twin-runner.ts';
 export type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
+export { createSqliteAdapter, type SqliteDatabaseLike, type SqliteStatementLike } from './sql-sqlite-adapter.ts';
+export {
+  generateSqlSchemaDdl,
+  initializeSqlSchema,
+  SqlConflictError,
+  sqlStorePlanFromAreaEnv,
+  sqlStorePlanFromStoreAreaPlan,
+  SqlUncertainCommitError,
+  type OperationReceipt,
+  type SqlAdapter,
+  type SqlEntityPlan,
+  type SqlParam,
+  type SqlStatement,
+  type SqlStorePlan,
+} from './sql-store-schema.ts';
+export {
+  createSqlStorePort,
+  executeSqlDecisionTurnLoop,
+  type DriverDecisionRequest,
+  type DriverExecutionResult,
+  type DriverLoopOptions,
+  type SqlStorePort,
+} from './sql-store-driver.ts';
