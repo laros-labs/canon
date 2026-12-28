@@ -286,7 +286,7 @@ function emitTsFamilyFeatures(
           const portPlans = [...ensureAreaPortPlans(area, program).values()];
           if (portPlans.length === 0) continue;
           const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
-          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.ports.canon.ts` : `${area.areaName}.ports.canon.ts`, content: emitTsPortsModule(area.areaName, portPlans) });
+          pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}.ports.canon.ts` : `${area.areaName}.ports.canon.ts`, content: emitTsPortsModule(area.areaName, portPlans, { area, program }) });
         }
         break;
       }

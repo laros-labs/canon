@@ -873,4 +873,185 @@ fn main() {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('gpt-6.1-sol final sign-off (#37): union payload E506, 30-digit Py Decimal, repeated Set alias eq, helper requires on port, write(payload, key), lost_ack domain err, Rust record-set canonical frame', async () => {
+    const { tsEqShapeLiteral } = await import('../src/core/glue/extern-types.ts');
+    const { emitTsPortsModule } = await import('../src/targets/ts/codegen/glue-ports.ts');
+    const { emitPythonPortsModule } = await import('../src/targets/python/codegen/glue-ports.ts');
+    const { emitRustPortsModule } = await import('../src/targets/rust/codegen/glue-ports.ts');
+    const { emitPythonExternsModule } = await import('../src/targets/python/codegen/glue-externs.ts');
+    const { buildAreaExternPlans } = await import('../src/core/checker/extern-check.ts');
+    const { ensureAreaPortPlans } = await import('../src/core/checker/port-check.ts');
+
+    // #3 Repeated Set<Int> alias fields BOTH receive "set" descriptors
+    const tagSet: import('../src/core/types.ts').SemType = { kind: 'set', elem: { kind: 'int' } };
+    const twoSetRec: import('../src/core/types.ts').SemType = {
+      kind: 'record',
+      name: 'TwoSets',
+      fields: new Map([
+        ['a', tagSet],
+        ['b', tagSet],
+      ]),
+    };
+    const shape = tsEqShapeLiteral(twoSetRec);
+    expect(shape).toContain('"a": "set"');
+    expect(shape).toContain('"b": "set"');
+
+    // #7 Ambiguous @idempotent Bytes-only op warns W830
+    const ambRes = parseAndCheck([{
+      path: 'amb.canon',
+      content: 'canon 1.0\narea amb\nport P because "Ambiguous key." {\n  @idempotent\n  op put(a: Bytes, b: Bytes) -> Result<Int, String>\n    because "No unambiguous key."\n}\n',
+    }]);
+    expect(ambRes.diagnostics.some(d => d.code === 'W830' && d.message.includes('idempotency key'))).toBe(true);
+
+    // #1, #2, #6, #7, #8, #9 combined spec
+    const spec = [
+      'canon 1.0',
+      'area s37',
+      'pub type Frame = empty | raw(Int(range: 1..3))',
+      'pub record TaggedReq {',
+      '  op_key: String',
+      '  tags: Set<Int>',
+      '}',
+      'pub rule positive(n: Int) -> Bool',
+      '  because "Pure helper usable inside port requires."',
+      '  = n > 0',
+      'pub extern fn big_dec(a: Decimal(32, 1), b: Decimal(32, 1)) -> Decimal(33, 1)',
+      '  ensures r => r == a + b',
+      '  because "30-digit Decimal arithmetic."',
+      'pub port BlobSvc because "Final sign-off port." {',
+      '  @read_only',
+      '  op fetch(n: Int) -> Result<Frame, String>',
+      '    requires positive(n)',
+      '    because "Checks pure helper requires and union payload refinement."',
+      '  @idempotent',
+      '  op write(payload: Bytes, key: String) -> Result<Int, String>',
+      '    because "Explicit key param after Bytes payload."',
+      '  @idempotent',
+      '  op write_tagged(req: TaggedReq) -> Result<Int, String>',
+      '    because "Set field inside record for canonical frame."',
+      '}',
+    ].join('\n');
+    const checked = parseAndCheck([{ path: 's37.canon', content: spec }]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    const area = checked.program.areas.get('s37')!;
+    const portPlans = [...ensureAreaPortPlans(area, checked.program).values()];
+    const extPlans = [...buildAreaExternPlans(area, checked.program, []).values()];
+
+    const tsPorts = emitTsPortsModule('s37', portPlans, { area, program: checked.program });
+    const pyPorts = emitPythonPortsModule('s37', portPlans, { area, program: checked.program });
+    const rsPorts = emitRustPortsModule('s37', portPlans, { area, program: checked.program });
+    const pyExt = emitPythonExternsModule('s37', extPlans, [], { area, program: checked.program });
+
+    const dir = mkdtempSync(join(tmpdir(), 'canon-glue-c-s37-'));
+    try {
+      // TS runtime: union payload Raw(0) -> E506, requires positive(-1) -> E506, write(payload, key) IDEM_CONFLICT, lost_ack on domain err does NOT commit
+      const tsPath = join(dir, 's37.ports.ts');
+      writeFileSync(tsPath, tsPorts);
+      const tsMod = await import(tsPath);
+      const g = tsMod.guardBlobSvcPort({
+        fetch: async (n: bigint) => ({ ok: true as const, value: n === 1n ? { tag: 'raw' as const, value: 0n } : { tag: 'raw' as const, value: 2n } }),
+        write: async () => ({ ok: true as const, value: 1n }),
+        writeTagged: async () => ({ ok: true as const, value: 1n }),
+      });
+      await expect(g.fetch(-1n)).rejects.toMatchObject({ code: 'E506' }); // #6 helper requires
+      await expect(g.fetch(1n)).rejects.toMatchObject({ code: 'E506' }); // #1 union Raw(0)
+      expect(await g.fetch(2n)).toEqual({ ok: true, value: { tag: 'raw', value: 2n } });
+
+      const fkWrite = tsMod.createFakeBlobSvcPort({
+        handler: {
+          fetch: async () => ({ ok: true as const, value: { tag: 'empty' as const } }),
+          write: async () => ({ ok: true as const, value: 1n }),
+          writeTagged: async () => ({ ok: true as const, value: 1n }),
+        },
+      });
+      await fkWrite.port.write(new Uint8Array([1]), 'k1');
+      await expect(fkWrite.port.write(new Uint8Array([2]), 'k1')).rejects.toMatchObject({ code: 'IDEM_CONFLICT' }); // #7 keys on `key`, not `payload`!
+
+      const fkLostErr = tsMod.createFakeBlobSvcPort({
+        schedule: ['fake_step_lost_ack_after_commit'],
+        handler: {
+          fetch: async () => ({ ok: true as const, value: { tag: 'empty' as const } }),
+          write: async () => ({ ok: false as const, error: 'rejected' }),
+          writeTagged: async () => ({ ok: true as const, value: 1n }),
+        },
+      });
+      const le = await fkLostErr.port.write(new Uint8Array([1]), 'k2');
+      expect(le.ok).toBe(false);
+      expect(fkLostErr.commits).toBe(0); // #8 domain err on lost_ack_after_commit NEVER commits!
+
+      // Python runtime: #1 Raw(0) -> E506, #2 30-digit Decimal exact, #6 positive(-1) -> E506, #8 lost_ack domain err
+      const pyBin = process.env.CANON_PYTHON;
+      if (pyBin) {
+        const pyPortPath = join(dir, 's37_ports.py');
+        const pyExtPath = join(dir, 's37_ext.py');
+        writeFileSync(pyPortPath, pyPorts);
+        writeFileSync(pyExtPath, pyExt);
+        const pyTest = [
+          'import asyncio, importlib.util',
+          'from decimal import Decimal',
+          `s1 = importlib.util.spec_from_file_location("p37", ${JSON.stringify(pyPortPath)})`,
+          'mp = importlib.util.module_from_spec(s1); s1.loader.exec_module(mp)',
+          `s2 = importlib.util.spec_from_file_location("e37", ${JSON.stringify(pyExtPath)})`,
+          'me = importlib.util.module_from_spec(s2); s2.loader.exec_module(me)',
+          'class ExtImpl:',
+          '    def big_dec(self, a, b): return Decimal("1000000000000000000000000000001.0")',
+          'ge = me.create_guarded_s37_externs(ExtImpl())',
+          'assert ge.big_dec(Decimal("1000000000000000000000000000000.0"), Decimal("1.0")) == Decimal("1000000000000000000000000000001.0")',
+          'class PImpl:',
+          '    async def fetch(self, n): return {"ok": True, "value": {"tag": "raw", "value": 0 if n == 1 else 2}}',
+          '    async def write(self, payload, key): return {"ok": False, "error": "nope"}',
+          '    async def write_tagged(self, req): return {"ok": True, "value": 1}',
+          'async def main():',
+          '    g = mp.guard_blob_svc_port(PImpl())',
+          '    for bad in (-1, 1):',
+          '        try:',
+          '            await g.fetch(bad); raise AssertionError("expected E506")',
+          '        except mp.CanonPortError as e: assert e.code == "E506"',
+          '    fk = mp.FakeBlobSvcPort(PImpl(), ["fake_step_lost_ack_after_commit"])',
+          '    r = await fk.write(b"\\x01", "k2")',
+          '    assert r["ok"] is False and fk.commits == 0',
+          'asyncio.run(main())',
+        ].join('\n');
+        const pyRes = spawnSync(pyBin, ['-c', pyTest], { encoding: 'utf8' });
+        expect(pyRes.stderr || '').toBe('');
+        expect(pyRes.status).toBe(0);
+      }
+
+      // Rust runtime: #1 Raw(0) -> E506, #6 positive(-1) -> E506, #7 write(payload, key), #8 lost_ack domain err, #9 reordered set inside record
+      const rsPath = join(dir, 's37_ports.rs');
+      const rsBin = join(dir, 's37_test');
+      writeFileSync(
+        rsPath,
+        [
+          rsPorts,
+          'struct Impl;',
+          'impl BlobSvcPort for Impl {',
+          '    fn fetch(&mut self, n: i64) -> Result<Frame, String> { Ok(if n == 1 { Frame::Raw(0) } else { Frame::Raw(2) }) }',
+          '    fn write(&mut self, _payload: Vec<u8>, _key: String) -> Result<i64, String> { Err("nope".into()) }',
+          '    fn write_tagged(&mut self, _req: TaggedReq) -> Result<i64, String> { Ok(1) }',
+          '}',
+          'fn main() {',
+          '    let mut g = GuardedBlobSvcPort::new(Impl);',
+          '    assert_eq!(g.fetch(-1).unwrap_err().code, "E506");',
+          '    assert_eq!(g.fetch(1).unwrap_err().code, "E506");',
+          '    assert_eq!(g.fetch(2).unwrap().unwrap(), Frame::Raw(2));',
+          '    let mut fk = FakeBlobSvcPort::new(Impl, vec![FakeScheduleStepKind::LostAckAfterCommit]);',
+          '    assert!(fk.write(vec![1], "k2".into()).unwrap().is_err());',
+          '    assert_eq!(fk.commits, 0);',
+          '    let mut ft = FakeBlobSvcPort::new(Impl, vec![]);',
+          '    assert_eq!(ft.write_tagged(TaggedReq { op_key: "t1".into(), tags: vec![2, 1] }).unwrap().unwrap(), 1);',
+          '    assert_eq!(ft.write_tagged(TaggedReq { op_key: "t1".into(), tags: vec![1, 2] }).unwrap().unwrap(), 1);',
+          '    assert_eq!(ft.commits, 1);',
+          '}',
+        ].join('\n'),
+      );
+      const rsC = spawnSync('rustc', ['--edition', '2024', rsPath, '-o', rsBin], { encoding: 'utf8' });
+      expect(rsC.stderr || '').toBe('');
+      expect(rsC.status).toBe(0);
+      expect(spawnSync(rsBin, [], { encoding: 'utf8' }).status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

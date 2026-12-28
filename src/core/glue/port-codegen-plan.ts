@@ -18,6 +18,8 @@ export const EXPLICIT_IDEM_KEY_NAMES: readonly string[] = Object.freeze([
   'idempotency_key',
   'operation_id',
   'op_key',
+  'key',
+  'request_id',
 ]);
 
 /** Single shared Core transition policy consumed by TS, Python, and Rust fake port emitters. */
@@ -36,36 +38,36 @@ export interface IdempotencyKeyPlan {
   readonly fieldName?: string;
 }
 
-function isScalarKeyType(t: SemType): boolean {
+function isSafeIdemKeyScalarType(t: SemType): boolean {
   const u = unwrapRefinedAlias(t);
-  return u.kind === 'string' || u.kind === 'int' || u.kind === 'bytes' || (u.kind === 'refined' && (u.base === 'string' || u.base === 'int'));
+  return u.kind === 'string' || u.kind === 'int' || (u.kind === 'refined' && (u.base === 'string' || u.base === 'int'));
 }
 
 /**
  * Resolves the explicit idempotency key for a `port` `op` instead of blindly assuming `arg[0]`.
- * Priority: explicit param name -> explicit field in a record param -> first scalar param -> none.
+ * Priority: explicit key param name (skipping `Bytes`/collections) -> explicit field in a record param ->
+ * single unambiguous `String`/`Int` param -> none (never guesses `Bytes` payload!).
  */
 export function resolveIdempotencyKeyPlan(op: PortOpPlan): IdempotencyKeyPlan {
   const explicitSet = new Set(EXPLICIT_IDEM_KEY_NAMES);
   for (const p of op.contract.params) {
-    if (explicitSet.has(p.name.toLowerCase())) {
+    if (explicitSet.has(p.name.toLowerCase()) && isSafeIdemKeyScalarType(p.type)) {
       return { mode: 'param', paramName: p.name };
     }
   }
   for (const p of op.contract.params) {
     const u = unwrapRefinedAlias(p.type);
     if (u.kind === 'record') {
-      for (const fName of u.fields.keys()) {
-        if (explicitSet.has(fName.toLowerCase())) {
+      for (const [fName, fType] of u.fields.entries()) {
+        if (explicitSet.has(fName.toLowerCase()) && isSafeIdemKeyScalarType(fType)) {
           return { mode: 'record_field', paramName: p.name, fieldName: fName };
         }
       }
     }
   }
-  for (const p of op.contract.params) {
-    if (isScalarKeyType(p.type)) {
-      return { mode: 'first_scalar', paramName: p.name };
-    }
+  const safeScalars = op.contract.params.filter(p => isSafeIdemKeyScalarType(p.type));
+  if (safeScalars.length === 1) {
+    return { mode: 'first_scalar', paramName: safeScalars[0]!.name };
   }
   return { mode: 'none' };
 }
@@ -113,6 +115,7 @@ export function buildRenderedPortOps(
   plan: PortPlan,
   dialect: ContractTargetDialect,
   typeTable: ExternTypeTable,
+  context?: { readonly area?: import('../env.ts').AreaEnv; readonly program?: import('../env.ts').ProgramEnv },
 ): readonly RenderedPortOp[] {
   return plan.ops.map((op: PortOpPlan) => ({
     portName: plan.name,
@@ -128,8 +131,41 @@ export function buildRenderedPortOps(
     })),
     returnType: formatExternTargetType(op.contract.returnType, typeTable),
     returnSemType: op.contract.returnType,
-    guards: buildExternParamGuardSteps(op.contract, dialect),
+    guards: buildExternParamGuardSteps(op.contract, dialect, context),
   }));
+}
+
+/** Builds rendered ops across `plans`, checks `unsupportedPredicates` (`E824`), and collects pure helpers/flags. */
+export function collectRenderedPortPlans(
+  plans: readonly PortPlan[],
+  dialect: ContractTargetDialect,
+  typeTable: ExternTypeTable,
+  targetLabel: string,
+  context?: { readonly area?: import('../env.ts').AreaEnv; readonly program?: import('../env.ts').ProgramEnv },
+): {
+  readonly renderedByPlan: readonly { readonly plan: PortPlan; readonly ops: readonly RenderedPortOp[] }[];
+  readonly helpers: readonly import('./contract-expr-emit.ts').PureHelperDef[];
+  readonly usesDecimal: boolean;
+  readonly usesTypedEq: boolean;
+} {
+  const renderedByPlan = plans.map(plan => ({
+    plan,
+    ops: buildRenderedPortOps(plan, dialect, typeTable, context),
+  }));
+  const helpers = new Map<string, import('./contract-expr-emit.ts').PureHelperDef>();
+  let usesDecimal = false;
+  let usesTypedEq = false;
+  for (const { ops } of renderedByPlan) {
+    for (const op of ops) {
+      if (op.guards.unsupportedPredicates.length > 0) {
+        throw new Error(`E824: Cannot lower port contract guard(s) for ${targetLabel}: ${op.guards.unsupportedPredicates.join(', ')}`);
+      }
+      if (op.guards.usesDecimal) usesDecimal = true;
+      if (op.guards.usesTypedEq) usesTypedEq = true;
+      for (const h of op.guards.helperDefs) helpers.set(h.fnName, h);
+    }
+  }
+  return { renderedByPlan, helpers: [...helpers.values()], usesDecimal, usesTypedEq };
 }
 
 export function formatIdempotencyKeyExpr(

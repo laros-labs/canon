@@ -7,13 +7,15 @@
  * - Domain errors (`Err(_)`) NEVER increment `commits` and are NOT cached in receipts.
  */
 
+import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { buildRsDecimalHelpers, unwrapRefinedAlias } from '../../../core/glue/extern-types.ts';
+import { formatExternTargetType, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import {
-  buildRenderedPortOps,
   collectPortNamedTypeDefs,
+  collectRenderedPortPlans,
   FAKE_TRANSITION_POLICY,
   formatIdempotencyKeyExpr,
 } from '../../../core/glue/port-codegen-plan.ts';
-import type { ExternTypeTable } from '../../../core/glue/contracts.ts';
 import type { PortPlan } from '../../../core/glue/port-plan.ts';
 import type { SemType } from '../../../core/types.ts';
 import { emitRsNamedTypeDefs } from './glue-externs.ts';
@@ -37,18 +39,51 @@ const RS_PORT_TYPES: ExternTypeTable = {
   enum: n => n,
 };
 
-function rsCanonicalPart(expr: string, semType: SemType): string {
-  if (semType.kind === 'set') {
-    return `{ let mut _s: Vec<String> = (${expr}).iter().map(|_x| format!("{:?}", _x)).collect(); _s.sort(); format!("S:[{}]", _s.join(",")) }`;
+function rsCanonicalPart(expr: string, semType: SemType, depth = 0): string {
+  const u = unwrapRefinedAlias(semType);
+  if (u.kind === 'set') {
+    const v = `_s${depth}`;
+    const el = `_x${depth}`;
+    return `{ let mut ${v}: Vec<String> = (${expr}).iter().map(|${el}| ${rsCanonicalPart(el, u.elem, depth + 1)}).collect(); ${v}.sort(); format!("S:[{}]", ${v}.join(",")) }`;
   }
-  if (semType.kind === 'map') {
-    return `{ let mut _m: Vec<String> = (${expr}).iter().map(|(_k, _v)| format!("{:?}=>{:?}", _k, _v)).collect(); _m.sort(); format!("M:{{{}}}", _m.join(",")) }`;
+  if (u.kind === 'list') {
+    const v = `_l${depth}`;
+    const el = `_x${depth}`;
+    return `{ let ${v}: Vec<String> = (${expr}).iter().map(|${el}| ${rsCanonicalPart(el, u.elem, depth + 1)}).collect(); format!("L:[{}]", ${v}.join(",")) }`;
+  }
+  if (u.kind === 'map') {
+    const v = `_m${depth}`;
+    const k = `_k${depth}`;
+    const val = `_v${depth}`;
+    return `{ let mut ${v}: Vec<String> = (${expr}).iter().map(|(${k}, ${val})| format!("{}=>{}", ${rsCanonicalPart(k, u.key, depth + 1)}, ${rsCanonicalPart(val, u.value, depth + 1)})).collect(); ${v}.sort(); format!("M:{{{}}}", ${v}.join(",")) }`;
+  }
+  if (u.kind === 'record') {
+    const sortedFields = [...u.fields.entries()].sort(([a], [b]) => a.localeCompare(b));
+    if (sortedFields.length === 0) return '"R:{}".to_string()';
+    const parts = sortedFields.map(
+      ([fn, ft]) => `format!(${JSON.stringify(`${fn}:{}`)}, ${rsCanonicalPart(`&(${expr}).${fn}`, ft, depth + 1)})`,
+    );
+    return `format!("R:{{{}}}", vec![${parts.join(', ')}].join(","))`;
+  }
+  if (u.kind === 'option') {
+    const o = `_o${depth}`;
+    return `(match ${expr} { Some(${o}) => format!("Some({})", ${rsCanonicalPart(o, u.elem, depth + 1)}), None => "None".to_string() })`;
+  }
+  if (u.kind === 'tuple') {
+    const parts = u.elems.map((et, i) => rsCanonicalPart(`&(${expr}).${i}`, et, depth + 1));
+    return `format!("T:({})", vec![${parts.join(', ')}].join(","))`;
   }
   return `format!("{:?}", ${expr})`;
 }
 
 /** Emits a runtime-independent std-only Rust ports module for `areaName`. */
-export function emitRustPortsModule(areaName: string, plans: readonly PortPlan[]): string {
+export function emitRustPortsModule(
+  areaName: string,
+  plans: readonly PortPlan[],
+  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
+): string {
+  const { renderedByPlan, helpers, usesDecimal: needsDecimal } = collectRenderedPortPlans(plans, 'rust', RS_PORT_TYPES, 'Rust', options);
+  const rsTypeFor = (t: SemType): string => formatExternTargetType(t, RS_PORT_TYPES);
   const commitOnDomainErr = FAKE_TRANSITION_POLICY.commitOnDomainErr ? 'true' : 'false';
   const cacheOnDomainErr = FAKE_TRANSITION_POLICY.cacheOnDomainErr ? 'true' : 'false';
   const lines: string[] = [
@@ -67,11 +102,16 @@ export function emitRustPortsModule(areaName: string, plans: readonly PortPlan[]
     'pub fn exit_active_tx_scope() { CANON_PORT_TX_DEPTH.with(|d| if d.get() > 0 { d.set(d.get() - 1); }); }',
     'pub fn is_active_tx_scope() -> bool { CANON_PORT_TX_DEPTH.with(|d| d.get() > 0) }',
     '',
+    ...(needsDecimal ? [...buildRsDecimalHelpers(), ''] : []),
     ...emitRsNamedTypeDefs(collectPortNamedTypeDefs(plans)),
+    ...helpers.flatMap(h => [
+      '#[allow(dead_code, unused_parens)]',
+      `fn ${h.fnName}(${h.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`).join(', ')}) -> ${rsTypeFor(h.returnType)} { ${h.bodyExpr} }`,
+      '',
+    ]),
   ];
 
-  for (const plan of plans) {
-    const ops = buildRenderedPortOps(plan, 'rust', RS_PORT_TYPES);
+  for (const { plan, ops } of renderedByPlan) {
     const tr = `${plan.name}Port`;
     lines.push(`pub trait ${tr} {`);
     for (const op of ops) {
@@ -80,15 +120,16 @@ export function emitRustPortsModule(areaName: string, plans: readonly PortPlan[]
     }
     lines.push('}', '');
 
-    lines.push(`pub struct Guarded${tr}<T: ${tr}> { raw: T }`);
+    lines.push(`pub struct Guarded${tr}<T: ${tr}> { raw: T, tx_check: Option<fn() -> bool> }`);
     lines.push('#[allow(unused_parens)]');
     lines.push(`impl<T: ${tr}> Guarded${tr}<T> {`);
-    lines.push('    pub fn new(raw: T) -> Self { Self { raw } }');
+    lines.push('    pub fn new(raw: T) -> Self { Self { raw, tx_check: None } }');
+    lines.push('    pub fn with_tx_check(raw: T, tx_check: fn() -> bool) -> Self { Self { raw, tx_check: Some(tx_check) } }');
     for (const op of ops) {
       const ps = ['&mut self', ...op.params.map(p => `${p.name}: ${p.type}`)].join(', ');
       lines.push(`    pub fn ${op.opName}(${ps}) -> Result<${op.returnType}, CanonPortError> {`);
       const errLit = (code: string, m: string) => `return Err(CanonPortError { code: ${JSON.stringify(code)}, message: ${JSON.stringify(m)}.to_string() });`;
-      lines.push(`        if is_active_tx_scope() { ${errLit('E822', `E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)} }`);
+      lines.push(`        if is_active_tx_scope() || self.tx_check.is_some_and(|f| f()) { ${errLit('E822', `E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)} }`);
       for (const s of op.guards.steps) {
         if (s.snapshotExpr !== undefined) lines.push(`        let ${s.callArg} = ${s.snapshotExpr};`);
         for (const chk of s.checks) lines.push(`        if !(${chk.cond}) { ${errLit('E506', chk.msg)} }`);
@@ -157,7 +198,7 @@ export function emitRustPortsModule(areaName: string, plans: readonly PortPlan[]
       } else {
         lines.push('        let _is_dom_err = false;');
       }
-      lines.push(`        let _should_commit = !_is_dom_err || ${commitOnDomainErr} || step == FakeScheduleStepKind::LostAckAfterCommit;`);
+      lines.push(`        let _should_commit = !_is_dom_err || ${commitOnDomainErr};`);
       lines.push(`        let _should_cache = !_is_dom_err || ${cacheOnDomainErr};`);
       if (op.isIdempotent) {
         lines.push(`        if _should_cache { self.receipts_${op.opName}.insert(_key, (_frame.clone(), _res.clone())); }`);
@@ -168,7 +209,7 @@ export function emitRustPortsModule(areaName: string, plans: readonly PortPlan[]
       lines.push(`        self.log.push((${JSON.stringify(op.opName)}, step, _should_commit));`);
       lines.push(`        if step == FakeScheduleStepKind::DuplicateDelivery { self.log.push((${JSON.stringify(op.opName)}, step, false)); }`);
       lines.push('        if step == FakeScheduleStepKind::ReorderedCompletion { self.completions.insert(0, _rkey); } else { self.completions.push(_rkey); }');
-      lines.push('        if step == FakeScheduleStepKind::LostAckAfterCommit {');
+      lines.push('        if !_is_dom_err && step == FakeScheduleStepKind::LostAckAfterCommit {');
       lines.push(`            return Err(CanonPortError { code: "TRANSPORT", message: "Lost acknowledgement after commit on ${op.opName}".to_string() });`);
       lines.push('        }');
       lines.push('        Ok(_res)');

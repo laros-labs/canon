@@ -217,43 +217,47 @@ export function typeNeedsTypedEq(t: SemType | undefined, seen = new Set<SemType>
 }
 
 /** Emits a compact JS descriptor literal for `_canonEqTyped(a, b, desc)` (null when plain `_canonEq` suffices). */
-export function tsEqShapeLiteral(t: SemType | undefined, seen = new Set<SemType>()): string | null {
-  if (t === undefined || !typeNeedsTypedEq(t) || seen.has(t)) return null;
-  seen.add(t);
-  const u = unwrapRefinedAlias(t);
-  switch (u.kind) {
-    case 'set': {
-      const inner = tsEqShapeLiteral(u.elem, seen);
-      return inner !== null ? `{ k: "set", e: ${inner} }` : '"set"';
+export function tsEqShapeLiteral(t: SemType | undefined, visiting = new Set<SemType>()): string | null {
+  if (t === undefined || !typeNeedsTypedEq(t) || visiting.has(t)) return null;
+  visiting.add(t);
+  try {
+    const u = unwrapRefinedAlias(t);
+    switch (u.kind) {
+      case 'set': {
+        const inner = tsEqShapeLiteral(u.elem, visiting);
+        return inner !== null ? `{ k: "set", e: ${inner} }` : '"set"';
+      }
+      case 'decimal':
+        return '"dec"';
+      case 'option': {
+        const inner = tsEqShapeLiteral(u.elem, visiting);
+        return inner !== null ? `{ k: "opt", e: ${inner} }` : null;
+      }
+      case 'list': {
+        const inner = tsEqShapeLiteral(u.elem, visiting);
+        return inner !== null ? `{ k: "list", e: ${inner} }` : null;
+      }
+      case 'map': {
+        const ks = tsEqShapeLiteral(u.key, visiting);
+        const vs = tsEqShapeLiteral(u.value, visiting);
+        return `{ k: "map", ek: ${ks ?? 'null'}, ev: ${vs ?? 'null'} }`;
+      }
+      case 'result': {
+        const okS = tsEqShapeLiteral(u.ok, visiting);
+        const errS = tsEqShapeLiteral(u.err, visiting);
+        return `{ k: "res", ok: ${okS ?? 'null'}, err: ${errS ?? 'null'} }`;
+      }
+      case 'tuple':
+        return `{ k: "tup", es: [${u.elems.map(el => tsEqShapeLiteral(el, visiting) ?? 'null').join(', ')}] }`;
+      case 'record': {
+        const entries = [...u.fields.entries()].map(([k, v]) => `${JSON.stringify(k)}: ${tsEqShapeLiteral(v, visiting) ?? 'null'}`);
+        return `{ k: "rec", fs: { ${entries.join(', ')} } }`;
+      }
+      default:
+        return null;
     }
-    case 'decimal':
-      return '"dec"';
-    case 'option': {
-      const inner = tsEqShapeLiteral(u.elem, seen);
-      return inner !== null ? `{ k: "opt", e: ${inner} }` : null;
-    }
-    case 'list': {
-      const inner = tsEqShapeLiteral(u.elem, seen);
-      return inner !== null ? `{ k: "list", e: ${inner} }` : null;
-    }
-    case 'map': {
-      const ks = tsEqShapeLiteral(u.key, seen);
-      const vs = tsEqShapeLiteral(u.value, seen);
-      return `{ k: "map", ek: ${ks ?? 'null'}, ev: ${vs ?? 'null'} }`;
-    }
-    case 'result': {
-      const okS = tsEqShapeLiteral(u.ok, seen);
-      const errS = tsEqShapeLiteral(u.err, seen);
-      return `{ k: "res", ok: ${okS ?? 'null'}, err: ${errS ?? 'null'} }`;
-    }
-    case 'tuple':
-      return `{ k: "tup", es: [${u.elems.map(el => tsEqShapeLiteral(el, seen) ?? 'null').join(', ')}] }`;
-    case 'record': {
-      const entries = [...u.fields.entries()].map(([k, v]) => `${JSON.stringify(k)}: ${tsEqShapeLiteral(v, seen) ?? 'null'}`);
-      return `{ k: "rec", fs: { ${entries.join(', ')} } }`;
-    }
-    default:
-      return null;
+  } finally {
+    visiting.delete(t);
   }
 }
 
@@ -312,6 +316,29 @@ export function buildTsDecimalAndSetHelpers(): readonly string[] {
     '  }',
     '  return _canonEq(a, b);',
     '}',
+  ];
+}
+
+/** Shared helper returning the compact Python 80-digit `Decimal` arithmetic runtime block. */
+export function buildPyDecimalHelpers(): readonly string[] {
+  return [
+    'from decimal import localcontext as _canon_localcontext',
+    'def _canon_dec_add(a: Decimal, b: Decimal) -> Decimal:',
+    '    with _canon_localcontext() as _c:',
+    '        _c.prec = 80',
+    '        return a + b',
+    'def _canon_dec_sub(a: Decimal, b: Decimal) -> Decimal:',
+    '    with _canon_localcontext() as _c:',
+    '        _c.prec = 80',
+    '        return a - b',
+    'def _canon_dec_mul(a: Decimal, b: Decimal) -> Decimal:',
+    '    with _canon_localcontext() as _c:',
+    '        _c.prec = 80',
+    '        return a * b',
+    'def _canon_dec_div(a: Decimal, b: Decimal) -> Decimal:',
+    '    with _canon_localcontext() as _c:',
+    '        _c.prec = 80',
+    '        return a / b',
   ];
 }
 

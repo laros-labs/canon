@@ -244,7 +244,7 @@ function emitPythonFamilyFeatures(
       case 'port': {
         emitPyCompanion(featureProgram.areaOrder, opts, defaultDir, files, '_ports_canon.py', area => {
           const portPlans = [...ensureAreaPortPlans(area, program).values()];
-          return portPlans.length === 0 ? null : emitPythonPortsModule(area.areaName, portPlans);
+          return portPlans.length === 0 ? null : emitPythonPortsModule(area.areaName, portPlans, { area, program });
         });
         break;
       }

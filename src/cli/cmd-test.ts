@@ -37,6 +37,7 @@ import { loadAndSelectTestSpecs } from './test-selection.ts';
 import {
   collectWitnessFiles,
   extractValidatedRecordedFixtures,
+  runRecordedResponseReplayExamples,
   validateLoadedWitnesses,
   validateWitnessExternProvenanceEntries,
   type WitnessExternEntry,
@@ -379,6 +380,9 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
                 );
               }
             }
+          }
+          if (witnessAreaDiags.length === 0) {
+            runRecordedResponseReplayExamples(checkRes.program, localActiveAreaNames, fixtureMap, replayWitnessDir, witnessAreaDiags);
           }
         }
       }

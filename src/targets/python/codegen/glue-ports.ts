@@ -7,15 +7,18 @@
  * - Domain errors (`ok: False`) NEVER increment `commits` and are NOT cached in receipts.
  */
 
+import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { buildPyDecimalHelpers } from '../../../core/glue/extern-types.ts';
+import { formatExternTargetType, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import {
-  buildRenderedPortOps,
   collectPortNamedTypeDefs,
+  collectRenderedPortPlans,
   FAKE_TRANSITION_POLICY,
   toSnakePortName,
   type RenderedPortOp,
 } from '../../../core/glue/port-codegen-plan.ts';
 import type { PortPlan } from '../../../core/glue/port-plan.ts';
-import type { ExternTypeTable } from '../../../core/glue/contracts.ts';
+import type { SemType } from '../../../core/types.ts';
 import { emitPyGuardStepLines } from './glue-externs.ts';
 
 const PY_PORT_TYPES: ExternTypeTable = {
@@ -68,7 +71,13 @@ function pyKeyExpr(op: RenderedPortOp): string {
 }
 
 /** Emits a standalone, host-import-free Python 3.12+ ports module for `areaName`. */
-export function emitPythonPortsModule(areaName: string, plans: readonly PortPlan[]): string {
+export function emitPythonPortsModule(
+  areaName: string,
+  plans: readonly PortPlan[],
+  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
+): string {
+  const { renderedByPlan, helpers, usesDecimal: needsDecimal } = collectRenderedPortPlans(plans, 'python', PY_PORT_TYPES, 'Python', options);
+  const pyTypeFor = (t: SemType): string => formatExternTargetType(t, PY_PORT_TYPES);
   const commitOnDomainErr = FAKE_TRANSITION_POLICY.commitOnDomainErr ? 'True' : 'False';
   const cacheOnDomainErr = FAKE_TRANSITION_POLICY.cacheOnDomainErr ? 'True' : 'False';
   const lines: string[] = [
@@ -142,11 +151,16 @@ export function emitPythonPortsModule(areaName: string, plans: readonly PortPlan
     '        return "{" + ",".join(sorted(f"{_canon_frame_key(k)}=>{_canon_frame_key(val)}" for k, val in v.items())) + "}"',
     '    return json.dumps(v)',
     '',
+    ...(needsDecimal ? [...buildPyDecimalHelpers(), ''] : []),
     ...emitPyPortNamedTypes(plans),
+    ...helpers.flatMap(h => [
+      `def ${h.fnName}(${h.params.map(p => `${p.name}: ${pyTypeFor(p.type)}`).join(', ')}) -> ${pyTypeFor(h.returnType)}:`,
+      `    return ${h.bodyExpr}`,
+      '',
+    ]),
   ];
 
-  for (const plan of plans) {
-    const ops = buildRenderedPortOps(plan, 'python', PY_PORT_TYPES);
+  for (const { plan, ops } of renderedByPlan) {
     const cls = `${plan.name}Port`;
     const snake = toSnakePortName(plan.name);
     lines.push(`class ${cls}(Protocol):`);
@@ -204,7 +218,7 @@ export function emitPythonPortsModule(areaName: string, plans: readonly PortPlan
     lines.push('                self.log.append({"op": op_name, "step": step, "frame": frame, "committed": False})');
     lines.push('                raise CanonPortError("IDEM_CONFLICT", f"Concurrent payload mismatch for key {r_key}")');
     lines.push('            self.log.append({"op": op_name, "step": step, "frame": frame, "committed": False})');
-    lines.push('            fl_res, _ = await fl_task');
+    lines.push('            fl_res, _, _ = await fl_task');
     lines.push('            return _deep_copy_bytes(fl_res)');
     lines.push('        if step == "fake_step_domain_err":');
     lines.push('            self.log.append({"op": op_name, "step": step, "frame": frame, "committed": False})');
@@ -213,21 +227,21 @@ export function emitPythonPortsModule(areaName: string, plans: readonly PortPlan
     lines.push('                raise CanonPortError("E506", f"fake_step_domain_err must not return ok on {op_name}")');
     lines.push('            self.completions.append(r_key)');
     lines.push('            return _deep_copy_bytes(er)');
-    lines.push('        async def _exec() -> tuple[Any, bool]:');
+    lines.push('        async def _exec() -> tuple[Any, bool, bool]:');
     lines.push('            res = await invoke()');
     lines.push('            is_dom_err = isinstance(res, dict) and res.get("ok") is False');
-    lines.push(`            should_commit = (not is_dom_err) or ${commitOnDomainErr} or step == "fake_step_lost_ack_after_commit"`);
+    lines.push(`            should_commit = (not is_dom_err) or ${commitOnDomainErr}`);
     lines.push(`            should_cache = is_idem and ((not is_dom_err) or ${cacheOnDomainErr})`);
     lines.push('            if should_commit:');
     lines.push('                self.commits += 1');
     lines.push('            if should_cache:');
     lines.push('                self._receipts[r_key] = (frame, _deep_copy_bytes(res))');
-    lines.push('            return _deep_copy_bytes(res), should_commit');
+    lines.push('            return _deep_copy_bytes(res), should_commit, is_dom_err');
     lines.push('        task = asyncio.create_task(_exec())');
     lines.push('        if is_idem:');
     lines.push('            self._in_flight[r_key] = (frame, task)');
     lines.push('        try:');
-    lines.push('            res, committed = await task');
+    lines.push('            res, committed, is_dom_err = await task');
     lines.push('            self.log.append({"op": op_name, "step": step, "frame": frame, "committed": committed})');
     lines.push('            if step == "fake_step_duplicate_delivery":');
     lines.push('                self.log.append({"op": op_name, "step": step, "frame": frame, "committed": False})');
@@ -235,7 +249,7 @@ export function emitPythonPortsModule(areaName: string, plans: readonly PortPlan
     lines.push('                self.completions.insert(0, r_key)');
     lines.push('            else:');
     lines.push('                self.completions.append(r_key)');
-    lines.push('            if step == "fake_step_lost_ack_after_commit":');
+    lines.push('            if (not is_dom_err) and step == "fake_step_lost_ack_after_commit":');
     lines.push('                raise CanonPortError("TRANSPORT", f"Lost acknowledgement after commit on {op_name}")');
     lines.push('            return _deep_copy_bytes(res)');
     lines.push('        finally:');

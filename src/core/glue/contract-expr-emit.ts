@@ -55,7 +55,10 @@ function emitDecimalBinary(
 ): string | null {
   if (flags !== undefined) flags.usesDecimal = true;
   if (dialect === 'python') {
-    if (op === 'div') return `(${l} / ${r})`;
+    if (op === '+' || op === '-' || op === '*' || op === 'div') {
+      const fn = op === '+' ? '_canon_dec_add' : op === '-' ? '_canon_dec_sub' : op === '*' ? '_canon_dec_mul' : '_canon_dec_div';
+      return `${fn}(${l}, ${r})`;
+    }
     return `(${l} ${op} ${r})`;
   }
   if (dialect === 'ts') {

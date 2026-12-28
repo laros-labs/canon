@@ -303,7 +303,7 @@ export function compileRustFamily(
       if (portPlans.length === 0) continue;
       const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
       const stem = rsAreaFileStem(area.areaName);
-      pushUnique({ path: joinDir(dir, `${stem}.ports.canon.rs`), content: emitRustPortsModule(area.areaName, portPlans) });
+      pushUnique({ path: joinDir(dir, `${stem}.ports.canon.rs`), content: emitRustPortsModule(area.areaName, portPlans, { area, program }) });
     }
   }
 

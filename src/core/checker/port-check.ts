@@ -13,6 +13,7 @@ import type { Decl, PortDecl } from '../ast.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, resolveTypeExpr, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { buildContractSpecPlan, isResultSemType, type DependencyPath } from '../glue/contracts.ts';
+import { resolveIdempotencyKeyPlan } from '../glue/port-codegen-plan.ts';
 import {
   classifyPortMetadataReview,
   classifyPortOpSignature,
@@ -234,15 +235,18 @@ export function checkAreaPorts(area: AreaEnv, program: ProgramEnv, diags: Diagno
 
       const ambiguousRetry = op.isReadOnly && op.isIdempotent;
       const canSynth = returnsResult && canFakeSynthesizeType(op.contract.returnType);
-      if (classifyPortMetadataReview(ambiguousRetry, canSynth, false) === 'port_meta_warn_w830') {
+      const missingIdemKey = op.isIdempotent && resolveIdempotencyKeyPlan(op).mode === 'none';
+      if (missingIdemKey || classifyPortMetadataReview(ambiguousRetry, canSynth, false) === 'port_meta_warn_w830') {
         addDiag(
           diags,
           'W830',
           plan.file,
           op.span,
-          ambiguousRetry
-            ? `Port operation "${plan.name}.${op.opName}" declares both @read_only and @idempotent (review retry semantics).`
-            : `Port operation "${plan.name}.${op.opName}" return type cannot be synthesized cleanly by generated fake without an explicit handler.`,
+          missingIdemKey
+            ? `Port operation "${plan.name}.${op.opName}" is @idempotent but has no unambiguous idempotency key parameter or record field (add idempotency_key/operation_id/op_key/key/request_id).`
+            : ambiguousRetry
+              ? `Port operation "${plan.name}.${op.opName}" declares both @read_only and @idempotent (review retry semantics).`
+              : `Port operation "${plan.name}.${op.opName}" return type cannot be synthesized cleanly by generated fake without an explicit handler.`,
           { area: area.areaName },
         );
       }
