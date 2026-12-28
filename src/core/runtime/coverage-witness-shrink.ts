@@ -4,6 +4,7 @@
  * Pure module (zero `node:` / `bun:` / `typescript` imports).
  */
 
+import { parseExternProvenance } from '../glue/extern-plan.ts';
 import type { IrLaw } from '../ir/types.ts';
 import type { StateOrigin } from '../law-obligations.ts';
 import type { CoverageWitnessFile } from './coverage-witness.ts';
@@ -52,6 +53,8 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
     fail('field "minimalityVerified" must be a boolean.');
   const missingStepIndex = optNonNegInt('missingStepIndex');
   const guardStepIndex = optNonNegInt('guardStepIndex');
+  const externProvenance =
+    obj['externProvenance'] !== undefined ? parseExternProvenance(obj['externProvenance'], `${path}#externProvenance`) : undefined;
   const trace = obj['trace'] !== undefined ? parseCanonicalTraceJson(JSON.stringify(obj['trace']), `${path}#trace`) : undefined;
   if (trace !== undefined && guardStepIndex !== undefined && guardStepIndex >= trace.steps.length) {
     fail(`field "guardStepIndex" (${guardStepIndex}) out of bounds for trace of length ${trace.steps.length}.`);
@@ -68,6 +71,7 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
     mode: mode as IrLaw['mode'],
     ...(obj['adapter'] !== undefined ? { adapter: obj['adapter'] as string } : {}),
     stateOrigin: stateOrigin as StateOrigin,
+    ...(externProvenance !== undefined ? { externProvenance } : {}),
     guardFingerprint: reqStr('guardFingerprint'),
     seed: seed as number,
     ...(obj['pureArgs'] !== undefined ? { pureArgs: obj['pureArgs'] as readonly unknown[] } : {}),

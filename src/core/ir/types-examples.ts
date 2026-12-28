@@ -22,6 +22,16 @@ export type IrGiven =
       readonly type: SemType;
       readonly needsRefinement: boolean;
       readonly span: Span;
+    }
+  | {
+      readonly kind: 'given_fn';
+      readonly target: string;
+      readonly targetArea: string;
+      readonly fnName: string;
+      readonly typeArgs: readonly string[];
+      readonly args: readonly IrExpr[];
+      readonly value: IrExpr;
+      readonly span: Span;
     };
 
 export type IrExampleStmt =

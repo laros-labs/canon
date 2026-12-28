@@ -34,6 +34,7 @@ export function applyExampleGivens(
   let hasCustomSetup = false;
 
   for (const g of ex.givens) {
+    if (g.kind === 'given_fn') continue;
     const hooks = makeStateReaderHooks(state, area, undefined, callExt);
     if (g.kind === 'typed') {
       const u = unwrapType(g.type);

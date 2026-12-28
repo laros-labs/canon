@@ -1,6 +1,9 @@
 canon 0.10
 
 area canon_glue_externs
+  binds fn live_classify_extern_call_site(site: ExternCallSite, has_contract_cycle: Bool) -> ExternSiteVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyExternCallSite
+  binds fn live_classify_extern_replay(mode: ExternReplayMode, exact_target_profile_matches: Bool, semantic_profile_compatible: Bool, has_validated_fixture: Bool) -> ExternReplayVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyExternReplay
+  binds fn live_classify_offline_extern_stub(has_contradictory_duplicate: Bool, has_matching_stub: Bool, stub_satisfies_contract: Bool) -> OfflineExternStubVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyOfflineExternStub
 
 pub enum ExternCallSite = site_const_init | site_rule_or_grid | site_check_or_effect | site_query_or_action | site_view_or_invariant | site_extern_contract
 
@@ -122,6 +125,27 @@ law domain_err_preserved_iff_ensures_holds [pure]
 {
   for any in_ok: Bool, req_ok: Bool, out_ok: Bool, ens_ok: Bool:
     (classify_extern_runtime_guard(in_ok, req_ok, out_ok, true, ens_ok) == guard_pass_domain_err) == (in_ok and req_ok and out_ok and ens_ok)
+}
+
+law live_extern_site_parity [pure]
+  because "Live production extern call-site classification agrees with classify_extern_call_site."
+{
+  for any site: ExternCallSite, has_cycle: Bool:
+    live_classify_extern_call_site(site, has_cycle) == classify_extern_call_site(site, has_cycle)
+}
+
+law live_extern_replay_parity [pure]
+  because "Live production extern replay classification agrees with classify_extern_replay."
+{
+  for any mode: ExternReplayMode, exact_ok: Bool, sem_ok: Bool, has_fix: Bool:
+    (exact_ok implies sem_ok) implies live_classify_extern_replay(mode, exact_ok, sem_ok, has_fix) == classify_extern_replay(mode, exact_ok, sem_ok, has_fix)
+}
+
+law live_extern_stub_parity [pure]
+  because "Live production offline stub resolution agrees with classify_offline_extern_stub."
+{
+  for any contra: Bool, matched: Bool, sat: Bool:
+    (contra implies matched) implies live_classify_offline_extern_stub(contra, matched, sat) == classify_offline_extern_stub(contra, matched, sat)
 }
 
 example "G01 extern call sites, contract scope, and offline stubs"

@@ -63,10 +63,10 @@ function checkCallableInvocation(
     for (const a of args) ops.synthExpr(a, ctx);
     return { kind: 'error' };
   }
-  if (entry.kind === 'binds_fn' && entry.area !== ctx.area.areaName) {
+  if (entry.kind === 'binds_fn' && entry.area !== ctx.area.areaName && entry.isExternFn !== true) {
     diag(ctx, 'E220', span, `Cannot call external binding "${entry.area}::${entry.name}" across area boundary.`);
   }
-  if (entry.kind === 'binds_fn' && entry.external) {
+  if (entry.kind === 'binds_fn' && entry.external && entry.isExternFn !== true) {
     const allowedExternal = ctx.mode === 'sweep' || ctx.mode === 'law_pure' || ctx.mode === 'example';
     if (!allowedExternal) {
       diag(
@@ -117,7 +117,7 @@ function checkCallableInvocation(
     return { kind: 'error' };
   }
 
-  if (entry.kind === 'rule' && entry.typeParams !== undefined && entry.typeParams.length > 0) {
+  if ((entry.kind === 'rule' || (entry.kind === 'binds_fn' && entry.isExternFn === true)) && entry.typeParams !== undefined && entry.typeParams.length > 0) {
     const argTypes: SemType[] = [];
     for (let i = 0; i < args.length; i++) {
       const pType = entry.params[i]!.type;

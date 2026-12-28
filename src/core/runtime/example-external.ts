@@ -98,7 +98,7 @@ export function exampleUsesBoundSchema(
   targetFilter?: string,
 ): boolean {
   for (const g of irEx.givens) {
-    if (g.kind !== 'create' && collectBoundSchemaTargets(g.type, program, fallbackProgram, targetFilter).length > 0) return true;
+    if (g.kind !== 'create' && g.kind !== 'given_fn' && collectBoundSchemaTargets(g.type, program, fallbackProgram, targetFilter).length > 0) return true;
   }
   for (const st of irEx.stmts) {
     if (st.kind === 'let' && collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram, targetFilter).length > 0) {
@@ -373,6 +373,8 @@ export function irExprUsesExternalBindsFn(
     (node, owner) =>
       node.kind === 'call' &&
       node.target.kind === 'binds_fn' &&
+      program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name)?.kind === 'binds_fn' &&
+      (program.areas.get(node.target.area ?? owner.areaName)?.callables.get(node.target.name) as { readonly isExternFn?: boolean }).isExternFn !== true &&
       (targetKeys === undefined || targetKeys.has(`${node.target.area ?? owner.areaName}::${node.target.name}`)),
     visited,
   );
@@ -389,6 +391,7 @@ export function exprUsesExternalBindsFn(expr: Expr, area: AreaEnv, program: Prog
 export function exampleUsesExternalBindsFn(ex: IrExample, irArea: IrArea, program: ProgramEnv, targetKeys?: ReadonlySet<string>): boolean {
   const uses = (e: IrExpr): boolean => irExprUsesExternalBindsFn(e, irArea, program, new Set(), targetKeys);
   for (const g of ex.givens) {
+    if (g.kind === 'given_fn') continue;
     if ((g.kind === 'assigned' || g.kind === 'state') && uses(g.value)) return true;
     if ((g.kind === 'create' || g.kind === 'typed') && g.fields?.some(f => uses(f.value))) return true;
   }

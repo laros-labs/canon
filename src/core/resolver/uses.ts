@@ -131,7 +131,7 @@ export function resolveUses(area: AreaEnv, program: ProgramEnv, diags: Diagnosti
             `Cannot import ${callEntry.kind} "${sym.name}" from area "${targetAreaName}" without "reads ${targetAreaName}".`,
             { area: area.areaName },
           );
-        } else if (callEntry.kind === 'binds_fn') {
+        } else if (callEntry.kind === 'binds_fn' && callEntry.isExternFn !== true) {
           addDiag(
             diags,
             'E220',

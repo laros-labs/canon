@@ -104,6 +104,12 @@ export function formatSweepDecl(d: SweepDecl, cc: CommentCursor): string {
 }
 
 function formatGivenStmt(g: GivenStmt, cc: CommentCursor): string {
+  if (g.kind === 'given_fn') {
+    const qn = g.target.segments.map(s => s.name).join('::');
+    const ta = g.typeArgs !== undefined && g.typeArgs.length > 0 ? `<${g.typeArgs.map(t => formatTypeExpr(t, '  ', cc)).join(', ')}>` : '';
+    const args = g.args.map(a => formatExpr(a, '  ', cc)).join(', ');
+    return `  given fn ${qn}${ta}(${args}) = ${formatExpr(g.value, '  ', cc)}`;
+  }
   if (g.kind === 'state') {
     const prefix = g.area !== undefined ? `${g.area.name}::state` : 'state';
     return `  given ${prefix}.${g.field.name} = ${formatExpr(g.value, '  ', cc)}`;

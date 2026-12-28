@@ -152,6 +152,20 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
   for (const decl of area.spec.decls) {
     if (decl.kind === 'RecordDecl') {
       resolveRecordDeclWithMixins(area, program, decl, mixinState, diags);
+    } else if (decl.kind === 'ExternFnDecl') {
+      const entry = area.callables.get(decl.name.name);
+      if (entry !== undefined && entry.kind === 'binds_fn' && entry.isExternFn === true) {
+        const prevTypeParams = area.activeTypeParams;
+        if (entry.typeParams !== undefined && entry.typeParams.length > 0) {
+          area.activeTypeParams = new Set(entry.typeParams);
+        }
+        try {
+          entry.params = resolveParams(area, program, decl.params, diags);
+          entry.returnType = resolveTypeExpr(area, program, decl.returnType, diags);
+        } finally {
+          area.activeTypeParams = prevTypeParams;
+        }
+      }
     }
   }
   // Pass 2: resolve all mixins now that record fields are populated (detects record<->mixin cycles and E333 collisions).

@@ -1,6 +1,7 @@
 import type { ExampleDecl, ExampleRunStmt, FieldInit, GivenStmt, IdentNode, StepBind, TypeExpr } from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
 import { parseCreateExpr } from './decls-actions.ts';
+import { parseGivenFnStmt } from './decls-extern.ts';
 import { parseArgList, parseExpr, parseFieldInitList } from './expr.ts';
 import type { ParserCursor } from './state.ts';
 import { parseTypeExpr, parseTypeRef } from './types.ts';
@@ -22,7 +23,9 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
       if (seenRunStmt) {
         p.errorAt('E101', p.prev().span, 'All "given" statements must appear before "let", "step", and "expect" statements.');
       }
-      if (p.atKw('state') && p.atPunct('.', 1)) {
+      if (p.atKw('fn')) {
+        givens.push(parseGivenFnStmt(p, gStart));
+      } else if (p.atKw('state') && p.atPunct('.', 1)) {
         p.expectKw('state');
         p.expectPunct('.');
         const field = p.expectContextualIdent('snake', 'State field');

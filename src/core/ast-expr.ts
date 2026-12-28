@@ -218,7 +218,15 @@ export type GivenStmt =
       readonly span: Span;
     }
   | { readonly kind: 'assigned'; readonly name: IdentNode; readonly value: CreateExpr | Expr; readonly span: Span }
-  | { readonly kind: 'state'; readonly area?: IdentNode; readonly field: IdentNode; readonly value: Expr; readonly span: Span };
+  | { readonly kind: 'state'; readonly area?: IdentNode; readonly field: IdentNode; readonly value: Expr; readonly span: Span }
+  | {
+      readonly kind: 'given_fn';
+      readonly target: QualifiedName;
+      readonly typeArgs?: readonly TypeExpr[];
+      readonly args: readonly Expr[];
+      readonly value: Expr;
+      readonly span: Span;
+    };
 
 export type ExampleRunStmt =
   | { readonly kind: 'let'; readonly name: IdentNode; readonly type?: TypeExpr; readonly value: Expr; readonly span: Span }

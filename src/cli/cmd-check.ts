@@ -1,3 +1,4 @@
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   analyzeCanonSpecHygiene,
@@ -23,6 +24,9 @@ import {
   subcommandUsage,
 } from './args.ts';
 import { loadCheckCache, saveCheckCache } from './check-cache.ts';
+import { collectSpecExternConsumers } from '../core/checker/extern-check.ts';
+import { buildGlueOwnershipIndex } from '../core/glue/ownership-index.ts';
+import { checkUnusedPublicExternDecls } from '../core/glue/extern-plan.ts';
 import {
   hasTargetBindingsOrOwnership,
   loadTargetPlugin,
@@ -240,6 +244,110 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     resolveRealPath,
     ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
   });
+
+  const glueIdxForW831 = buildGlueOwnershipIndex(staticRes.program, cfgRes.config, { resolveRealPath });
+  const hasAnyExternFn = staticRes.program.areaOrder.some(a => a.spec.decls.some(d => d.kind === 'ExternFnDecl'));
+  if (hasAnyExternFn) {
+    const specConsumers = collectSpecExternConsumers(staticRes.program);
+    const glueConsumers = new Set<string>();
+    const packageConsumers = new Set<string>();
+    const skipDirs = new Set(['node_modules', '.git', 'dist', 'target', '__pycache__', '.venv']);
+    const scanDirs: Array<{ readonly dir: string; readonly isGlue: boolean }> = [];
+    for (const e of glueIdxForW831.entries) {
+      if (e.isGlue) scanDirs.push({ dir: resolve(workspaceRoot, e.normalizedPath), isGlue: true });
+    }
+    if (depRes?.ok) {
+      const seenPkgRoots = new Set<string>();
+      for (const meta of depRes.originByFile.values()) {
+        if (meta.canonicalPackageId !== undefined && !seenPkgRoots.has(meta.canonicalPackageId)) {
+          seenPkgRoots.add(meta.canonicalPackageId);
+          scanDirs.push({ dir: meta.canonicalPackageId, isGlue: false });
+        }
+      }
+      for (const f of depRes.files) {
+        if (!f.file.endsWith('.canon')) scanDirs.push({ dir: f.file, isGlue: false });
+      }
+    }
+    const scanFileText = (fp: string, text: string, isGlue: boolean): void => {
+      if (fp.endsWith('.canon')) return;
+      for (const a of staticRes.program.areaOrder) {
+        for (const d of a.spec.decls) {
+          if (d.kind !== 'ExternFnDecl') continue;
+          const camel = d.name.name.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
+          if (text.includes(d.name.name) || text.includes(camel)) {
+            if (isGlue || glueIdxForW831.entries.some(e => e.isGlue && fp.startsWith(e.normalizedPath))) {
+              glueConsumers.add(`${a.areaName}::${d.name.name}`);
+            } else {
+              packageConsumers.add(`${a.areaName}::${d.name.name}`);
+            }
+          }
+        }
+      }
+    };
+    const visitedDirs = new Set<string>();
+    const walkScan = (p: string, isGlue: boolean, rootReal: string): void => {
+      if (!existsSync(p)) return;
+      let lst;
+      try {
+        lst = lstatSync(p);
+      } catch {
+        return;
+      }
+      let real: string;
+      try {
+        real = realpathSync(p);
+      } catch {
+        return;
+      }
+      if (lst.isSymbolicLink() && !real.startsWith(rootReal)) return;
+      let st;
+      try {
+        st = statSync(real);
+      } catch {
+        return;
+      }
+      if (st.isFile()) {
+        try {
+          scanFileText(p, readFileSync(real, 'utf8'), isGlue);
+        } catch {
+          // ignore unreadable binary
+        }
+        return;
+      }
+      if (!st.isDirectory()) return;
+      if (visitedDirs.has(real)) return;
+      visitedDirs.add(real);
+      let entries;
+      try {
+        entries = readdirSync(real, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (skipDirs.has(entry.name)) continue;
+        walkScan(resolve(real, entry.name), isGlue, rootReal);
+      }
+    };
+    for (const [fp, text] of contents) scanFileText(fp, text, false);
+    for (const s of scanDirs) {
+      let rootReal = s.dir;
+      try {
+        rootReal = realpathSync(s.dir);
+      } catch {
+        continue;
+      }
+      walkScan(s.dir, s.isGlue, rootReal);
+    }
+    allDiags.push(
+      ...checkUnusedPublicExternDecls({
+        program: staticRes.program,
+        glueIndex: glueIdxForW831,
+        specConsumers,
+        packageConsumers,
+        glueConsumers,
+      }),
+    );
+  }
 
   const tParallelStart = profile ? Date.now() : 0;
   let runtimeWallMs = 0;
