@@ -133,21 +133,30 @@ export function emitRustExternsModule(
     const ps = h.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`).join(', ');
     lines.push(`#[allow(dead_code, unused_parens)]`, `fn ${h.fnName}(${ps}) -> ${rsTypeFor(h.returnType)} { ${h.bodyExpr} }`, '');
   }
+  const rsGenericParams = (plan: ContractSpecPlan, guard: ReturnType<typeof buildExternParamGuardSteps>): string => {
+    if (plan.typeParams.length === 0) return '';
+    const allChecks = [...guard.requiresChecks, ...guard.ensuresChecks].map(c => c.cond).join(' ');
+    const needsEq = allChecks.includes('==') || allChecks.includes('!=');
+    const bounds = needsEq ? 'Clone + PartialEq' : 'Clone';
+    return `<${plan.typeParams.map(tp => `${tp}: ${bounds}`).join(', ')}>`;
+  };
   lines.push(`pub trait ${tr} {`);
-  for (const plan of plans) {
+  for (const { plan, guard } of guardPlans) {
+    const tp = rsGenericParams(plan, guard);
     const params = ['&self', ...plan.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`)].join(', ');
-    lines.push(`    fn ${plan.ownerName}(${params}) -> ${rsTypeFor(plan.returnType)};`);
+    lines.push(`    fn ${plan.ownerName}${tp}(${params}) -> ${rsTypeFor(plan.returnType)};`);
   }
   lines.push('}', '');
-  lines.push(`pub struct Guarded${tr}<T: ${tr}> {`);
-  lines.push('    raw: T,');
+  lines.push(`pub struct Guarded${tr}<_Impl: ${tr}> {`);
+  lines.push('    raw: _Impl,');
   lines.push('}', '');
-  lines.push(`#[allow(unused_parens)]`, `impl<T: ${tr}> Guarded${tr}<T> {`);
-  lines.push('    pub fn new(raw: T) -> Self { Self { raw } }');
+  lines.push(`#[allow(unused_parens)]`, `impl<_Impl: ${tr}> Guarded${tr}<_Impl> {`);
+  lines.push('    pub fn new(raw: _Impl) -> Self { Self { raw } }');
   for (const { plan, guard: g } of guardPlans) {
+    const tp = rsGenericParams(plan, g);
     const params = ['&self', ...plan.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`)].join(', ');
     const ret = rsTypeFor(plan.returnType);
-    lines.push(`    pub fn ${plan.ownerName}(${params}) -> Result<${ret}, CanonExternContractError> {`);
+    lines.push(`    pub fn ${plan.ownerName}${tp}(${params}) -> Result<${ret}, CanonExternContractError> {`);
     const rsErr = (m: string) => `return Err(CanonExternContractError { code: "E506", message: ${JSON.stringify(m)}.to_string() });`;
     for (const s of g.steps) {
       if (s.snapshotExpr !== undefined) lines.push(`        let ${s.callArg} = ${s.snapshotExpr};`);

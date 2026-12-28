@@ -70,6 +70,7 @@ export function typeContainsBytes(semType: SemType, seen: Set<SemType> = new Set
   seen.add(semType);
   switch (semType.kind) {
     case 'bytes':
+    case 'type_param':
       return true;
     case 'option':
     case 'list':
@@ -429,6 +430,8 @@ export function formatExternTargetType(t: SemType, table: ExternTypeTable): stri
       return t.base === 'string' ? table.string : table.int;
     case 'refined_alias':
       return formatExternTargetType(t.base, table);
+    case 'type_param':
+      return t.name;
     default:
       return table.fallback;
   }

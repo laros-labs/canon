@@ -150,8 +150,9 @@ export function emitPythonExternsModule(
     lines.push('    pass', '');
   } else {
     for (const plan of plans) {
+      const tp = plan.typeParams.length > 0 ? `[${plan.typeParams.join(', ')}]` : '';
       const params = ['self', ...plan.params.map(p => `${p.name}: ${pyTypeFor(p.type)}`)].join(', ');
-      lines.push(`    def ${plan.ownerName}(${params}) -> ${pyTypeFor(plan.returnType)}: ...`);
+      lines.push(`    def ${plan.ownerName}${tp}(${params}) -> ${pyTypeFor(plan.returnType)}: ...`);
     }
     lines.push('');
   }
@@ -161,8 +162,9 @@ export function emitPythonExternsModule(
   lines.push('        self._raw = raw');
   lines.push('');
   for (const { plan, guard: g } of guardPlans) {
+    const tp = plan.typeParams.length > 0 ? `[${plan.typeParams.join(', ')}]` : '';
     const params = ['self', ...plan.params.map(p => `${p.name}: ${pyTypeFor(p.type)}`)].join(', ');
-    lines.push(`    def ${plan.ownerName}(${params}) -> ${pyTypeFor(plan.returnType)}:`);
+    lines.push(`    def ${plan.ownerName}${tp}(${params}) -> ${pyTypeFor(plan.returnType)}:`);
     emitPyGuardStepLines(lines, g, msg => `raise CanonExternContractError(${JSON.stringify(msg)})`);
     lines.push(`        _res = self._raw.${plan.ownerName}(${g.callArgs.join(', ')})`);
     if (plan.returnType.kind === 'result') {

@@ -284,7 +284,7 @@ function formatDecimalSample(mantissa: bigint, scale: number): string {
   return `${neg ? '-' : ''}${intPart}.${fracPart}`;
 }
 
-function sampleSingleSemType(t: SemType, variantIdx: number): unknown {
+export function sampleSingleSemType(t: SemType, variantIdx: number): unknown {
   const u = unwrapRefinedAlias(t);
   switch (u.kind) {
     case 'bool':
@@ -359,6 +359,10 @@ function sampleSingleSemType(t: SemType, variantIdx: number): unknown {
       return new Map([[sampleSingleSemType(u.key, variantIdx), sampleSingleSemType(u.value, variantIdx)]]);
     case 'unit':
       return undefined;
+    case 'type_param': {
+      const samples: readonly unknown[] = ['a', 1n, new Uint8Array([1, 2, 3, 4]), 'b', 2n, new Uint8Array([5, 6, 7, 8])];
+      return samples[variantIdx % samples.length]!;
+    }
     default:
       return null;
   }

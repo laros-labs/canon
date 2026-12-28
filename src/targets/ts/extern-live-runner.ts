@@ -284,14 +284,27 @@ export function runLiveExternProbes(params: {
     }
     if (contractFailed) continue;
 
-    // 2. Repeated-call determinism & Bytes aliasing probe.
+    // 2. Repeated-call determinism & Bytes aliasing probe (also probe first Bytes-bearing sample for generic type_param).
     if (validSamples.length > 0) {
-      addTestRun();
-      const rep = runRepeatedCallProbe(plan.qualifiedName, validSamples[0]!.wire, rawInvoke);
-      if (!rep.ok) {
-        emitE506(rep.message!);
-        continue;
+      const hasBytesVal = (v: unknown): boolean =>
+        v instanceof Uint8Array ||
+        (Array.isArray(v) && v.some(hasBytesVal)) ||
+        (v instanceof Map && [...v.entries()].some(([k, val]) => hasBytesVal(k) || hasBytesVal(val))) ||
+        (v !== null && typeof v === 'object' && Object.values(v as Record<string, unknown>).some(hasBytesVal));
+      const repTargets = [validSamples[0]!];
+      const bytesSample = validSamples.slice(1).find(s => s.wire.some(hasBytesVal));
+      if (bytesSample !== undefined) repTargets.push(bytesSample);
+      let repFailed = false;
+      for (const rt of repTargets) {
+        addTestRun();
+        const rep = runRepeatedCallProbe(plan.qualifiedName, rt.wire, rawInvoke);
+        if (!rep.ok) {
+          emitE506(rep.message!);
+          repFailed = true;
+          break;
+        }
       }
+      if (repFailed) continue;
     }
 
     // 3. Reordered-call purity probe across 2 distinct sampled inputs `[x, y]`.

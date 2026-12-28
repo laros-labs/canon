@@ -280,6 +280,13 @@ export function canonValueToWire(val: CanonValue, type: SemType, opts: CodecOpti
       if (val.args.length === 0) return { kind: val.variant };
       return { kind: val.variant, args: val.args.map((a, i) => canonValueToWire(a, argTs[i]!, opts, area, program)) };
     }
+    case 'type_param':
+      if (val.kind === 'bytes') return new Uint8Array(val.value);
+      if (val.kind === 'int') return toWireInt(val.value, opts);
+      if (val.kind === 'string') return val.value;
+      if (val.kind === 'bool') return val.value;
+      if (val.kind === 'unit') return undefined;
+      return undefined;
     default:
       return undefined;
   }
@@ -455,6 +462,13 @@ export function wireToCanonValue(
         args: argTs.map((at, i) => rec(rawArgs[i], at)),
       };
     }
+    case 'type_param':
+      if (raw instanceof Uint8Array) return { kind: 'bytes', value: new Uint8Array(raw) };
+      if (typeof raw === 'bigint') return { kind: 'int', value: raw };
+      if (typeof raw === 'number' && Number.isSafeInteger(raw)) return { kind: 'int', value: BigInt(raw) };
+      if (typeof raw === 'string') return { kind: 'string', value: raw };
+      if (typeof raw === 'boolean') return { kind: 'bool', value: raw };
+      return { kind: 'unit' };
     default:
       return { kind: 'unit' };
   }

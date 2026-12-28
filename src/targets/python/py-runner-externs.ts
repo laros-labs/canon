@@ -139,6 +139,8 @@ def _ext_sample_one(st, idx):
         if len(args) == 1:
             return {"tag": v["name"], "value": _ext_sample_one(args[0], idx)}
         return {"tag": v["name"], "values": [_ext_sample_one(a, idx) for a in args]}
+    if k == "type_param":
+        return ["a", 1, bytes([1, 2, 3, 4]), "b"][idx % 4]
     return None
 
 def _ext_matches_type(val, st):
@@ -302,19 +304,34 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
         if failed:
             continue
         if samples:
-            ran += 1
-            try:
-                c1 = _ext_clone(samples[0])
-                o1 = fn(*c1)
-                k1 = _ext_key(o1)
-                _ext_mutate_bytes(c1)
-                o2 = fn(*_ext_clone(samples[0]))
-                k2 = _ext_key(o2)
-                if k1 != k2:
-                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Non-deterministic or aliasing extern fn '{qual}' diverged across repeated identical calls ({k1} != {k2}).", area))
-                    continue
-            except Exception as exc:
-                diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Repeated-call purity probe failed for extern fn '{qual}': {exc}", area))
+            def _ext_has_bytes(v):
+                if isinstance(v, (bytes, bytearray, memoryview)): return True
+                if isinstance(v, (list, tuple, set, frozenset)): return any(_ext_has_bytes(x) for x in v)
+                if isinstance(v, dict): return any(_ext_has_bytes(k) or _ext_has_bytes(val) for k, val in v.items())
+                return False
+            rep_targets = [samples[0]]
+            bytes_s = next((s for s in samples[1:] if any(_ext_has_bytes(x) for x in s)), None)
+            if bytes_s is not None:
+                rep_targets.append(bytes_s)
+            rep_failed = False
+            for rt_s in rep_targets:
+                ran += 1
+                try:
+                    c1 = _ext_clone(rt_s)
+                    o1 = fn(*c1)
+                    k1 = _ext_key(o1)
+                    _ext_mutate_bytes(c1)
+                    o2 = fn(*_ext_clone(rt_s))
+                    k2 = _ext_key(o2)
+                    if k1 != k2:
+                        diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Non-deterministic or aliasing extern fn '{qual}' diverged across repeated identical calls ({k1} != {k2}).", area))
+                        rep_failed = True
+                        break
+                except Exception as exc:
+                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Repeated-call purity probe failed for extern fn '{qual}': {exc}", area))
+                    rep_failed = True
+                    break
+            if rep_failed:
                 continue
         if len(samples) >= 2:
             x, y = samples[0], samples[1]
