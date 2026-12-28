@@ -27,8 +27,16 @@ import {
 } from '../../core/glue/role-checks.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
 import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
+import { loadWorkspaceGeneratedLockMap } from '../shared-lock.ts';
 import { boundaryRuleApplies } from './canon_typescript.rules.canon.ts';
-import { exactGlueTargetSymbolMatches, glueTargetTailName, summarizeGlueSourceFile } from './glue-symbols.ts';
+import {
+  analyzeFileGlueEvidence,
+  exactGlueTargetSymbolMatches,
+  glueTargetTailName,
+  summarizeGlueSourceFile,
+  type ContractResolutionEnv,
+  type FileGlueEvidence,
+} from './glue-symbols.ts';
 import { collectModuleSpecifiers } from './import-boundaries.ts';
 import { addDiagWithDedup, spanFromTsNode, type TsTargetWorkspace } from './ts-program.ts';
 
@@ -208,21 +216,15 @@ export function checkTsGluePackageBoundaries(
 function classifyRoleInFiles(
   ctx: TargetAnalysisContext,
   ws: TsTargetWorkspace,
+  contractEnv: ContractResolutionEnv,
   entry: GlueOwnershipEntry,
   role: GlueRole,
   entryFiles: readonly string[],
 ): { readonly resolved: GlueRole; readonly symbol: ExportEvidence; readonly evidence: GlueEvidenceKind; readonly detail?: string } {
   const queue = [...entryFiles];
   const seenFiles = new Set<string>();
-  const allValueImports = new Set<string>();
-  const allTypeImports = new Set<string>();
-  const allRuntimeRefs = new Set<string>();
-  const allExportedSigTypes = new Set<string>();
-  const allExports = new Set<string>();
   const summaryByFile = new Map<string, ReturnType<typeof summarizeGlueSourceFile>>();
-  const allExportedCallables = new Set<string>();
-  const pendingReexports: Array<{ readonly exportedName: string; readonly origName: string }> = [];
-  let anyExportedImpl = false;
+  const evidenceByFile: FileGlueEvidence[] = [];
 
   while (queue.length > 0) {
     const fp = queue.shift()!;
@@ -230,25 +232,14 @@ function classifyRoleInFiles(
     seenFiles.add(fp);
     const sf = ws.sourceFiles.get(fp);
     if (sf === undefined) continue;
-    const sum = summarizeGlueSourceFile(sf);
-    summaryByFile.set(fp, sum);
-    for (const v of sum.valueImports) allValueImports.add(v);
-    for (const t of sum.typeImports) allTypeImports.add(t);
-    for (const r of sum.runtimeRefs) allRuntimeRefs.add(r);
-    for (const tr of sum.exportedSigTypeRefs) allExportedSigTypes.add(tr);
-    for (const e of sum.exportedNames) allExports.add(e);
-    for (const fn of sum.exportedCallableNames) allExportedCallables.add(fn);
-    for (const [exp, orig] of sum.reexportedNames) pendingReexports.push({ exportedName: exp, origName: orig });
-    if (sum.hasExportedFactoryOrImpl) anyExportedImpl = true;
+    summaryByFile.set(fp, summarizeGlueSourceFile(sf));
+    evidenceByFile.push(analyzeFileGlueEvidence(fp, sf, contractEnv));
     for (const stmt of sf.statements) {
       if (ts.isExportDeclaration(stmt) && !stmt.isTypeOnly && stmt.moduleSpecifier !== undefined && ts.isStringLiteral(stmt.moduleSpecifier)) {
         const res = ws.resolveModule(fp, stmt.moduleSpecifier.text);
         if (res !== null && !seenFiles.has(res)) queue.push(res);
       }
     }
-  }
-  for (const r of pendingReexports) {
-    if (allExportedCallables.has(r.origName)) allExportedCallables.add(r.exportedName);
   }
 
   const fileExportsCallable = (filePath: string, exportName: string, visited = new Set<string>()): boolean => {
@@ -278,6 +269,33 @@ function classifyRoleInFiles(
     return false;
   };
 
+  const hasExportedGeneratedUsage = (
+    matchSym: (symbolName: string, declaredArea: string | null) => boolean,
+    runtimeOnly: boolean,
+  ): boolean =>
+    evidenceByFile.some(ev =>
+      ev.exportedUsages.some(u => {
+        if (!u.binding.isGeneratedContract) return false;
+        if (runtimeOnly && (u.binding.isTypeOnly || !u.usedInRuntime)) return false;
+        if (!runtimeOnly && !u.usedInRuntime && !u.usedInType) return false;
+        return matchSym(u.symbolName, u.binding.declaredArea);
+      }),
+    );
+
+  const hasGeneratedBinding = (matchSym: (symbolName: string, declaredArea: string | null) => boolean): boolean =>
+    evidenceByFile.some(ev =>
+      ev.bindings.some(b => {
+        if (!b.isGeneratedContract) return false;
+        if (b.isNamespace) {
+          return [...ev.anyRuntimeUsage, ...ev.anyTypeUsage].some(sym => matchSym(sym, b.declaredArea));
+        }
+        return matchSym(b.importedName, b.declaredArea);
+      }),
+    );
+
+  const hasNonGeneratedMatchingBinding = (matchSym: (symbolName: string, declaredArea: string | null) => boolean): boolean =>
+    evidenceByFile.some(ev => ev.bindings.some(b => !b.isGeneratedContract && !b.isNamespace && matchSym(b.importedName, b.declaredArea)));
+
   const hasPropsOnly = (name: string): boolean => /Props$/i.test(name);
   const emptyResolved: GlueRole = { kind: role.kind, target: null };
   const expected = requiredExport(role.kind);
@@ -289,24 +307,24 @@ function classifyRoleInFiles(
   > = {
     store_factory: () => {
       const storeSym = (s: string): boolean => /Store(?:Port|Contract|Factory)?$/i.test(s) || /^create.*Store/i.test(s);
-      const runtimeMatch = [...allValueImports].some(s => storeSym(s) && allRuntimeRefs.has(s));
-      const sigTypeMatch = [...allTypeImports].some(s => storeSym(s) && allExportedSigTypes.has(s));
-      if ((runtimeMatch || sigTypeMatch) && anyExportedImpl) {
+      if (hasExportedGeneratedUsage(storeSym, false)) {
         return { resolved: role, symbol: 'store_factory', evidence: 'ev_resolved_contract_and_export' };
       }
-      if ([...allTypeImports, ...allValueImports].some(storeSym)) {
+      if (hasGeneratedBinding(storeSym)) {
         return {
           resolved: emptyResolved,
           symbol: 'store_factory',
           evidence: 'ev_unused_type_import',
-          detail: 'store contract imported without runtime usage or exported factory typing',
+          detail: 'generated store contract imported without an exported factory/implementation referencing it',
         };
       }
       return {
         resolved: emptyResolved,
         symbol: 'store_factory',
         evidence: 'ev_none',
-        detail: 'no generated store contract reference and factory export',
+        detail: hasNonGeneratedMatchingBinding(storeSym)
+          ? 'store contract must be imported from a resolved generated contract file'
+          : 'no generated store contract reference and factory export',
       };
     },
     bound_export: () => {
@@ -342,75 +360,80 @@ function classifyRoleInFiles(
       };
     },
     provider_export: () => {
-      const matchesTarget = (s: string): boolean => exactGlueTargetSymbolMatches(s, role.target, 'port');
-      const runtimeMatch = [...allValueImports].some(s => matchesTarget(s) && allRuntimeRefs.has(s));
-      const sigTypeMatch = [...allTypeImports].some(s => matchesTarget(s) && allExportedSigTypes.has(s));
-      if ((runtimeMatch || sigTypeMatch) && anyExportedImpl) {
+      const matchesTarget = (s: string, declaredArea: string | null): boolean =>
+        exactGlueTargetSymbolMatches(s, role.target, 'port', declaredArea);
+      if (hasExportedGeneratedUsage(matchesTarget, false)) {
         return { resolved: { kind: 'role_port', target: role.target }, symbol: 'provider_export', evidence: 'ev_resolved_contract_and_export' };
       }
-      if ([...allTypeImports, ...allValueImports].some(matchesTarget)) {
+      if (hasGeneratedBinding(matchesTarget)) {
         return {
           resolved: { kind: 'role_port', target: null },
           symbol: 'provider_export',
           evidence: 'ev_unused_type_import',
-          detail: `port(${role.target}) imported without runtime usage or exported provider typing`,
+          detail: `port(${role.target}) imported without an exported provider referencing it`,
         };
       }
       return {
         resolved: { kind: 'role_port', target: null },
         symbol: 'provider_export',
         evidence: 'ev_none',
-        detail: `no provider export referencing port "${role.target}"`,
+        detail: `no generated provider export referencing port "${role.target}"`,
       };
     },
     route_contract: () => {
       const schemaSym = (s: string): boolean => /(?:WireSchema|Schema|Codec|Contract)$/i.test(s);
-      const runtimeUsed = [...allValueImports].some(s => schemaSym(s) && allRuntimeRefs.has(s));
-      if (runtimeUsed) return { resolved: role, symbol: 'route_contract', evidence: 'ev_resolved_contract_and_export' };
-      if ([...allTypeImports].some(schemaSym)) {
+      if (hasExportedGeneratedUsage(schemaSym, true)) {
+        return { resolved: role, symbol: 'route_contract', evidence: 'ev_resolved_contract_and_export' };
+      }
+      if (hasGeneratedBinding(schemaSym)) {
         return {
           resolved: emptyResolved,
           symbol: 'route_contract',
           evidence: 'ev_unused_type_import',
-          detail: 'schema imported as type-only, not validated at runtime',
+          detail: 'generated schema imported without an exported runtime validator/handler consuming it',
         };
       }
       return {
         resolved: emptyResolved,
         symbol: 'route_contract',
         evidence: 'ev_none',
-        detail: 'no generated wire schema or app contract consumed in runtime position',
+        detail: hasNonGeneratedMatchingBinding(schemaSym)
+          ? 'route schema must be imported from a resolved generated contract file'
+          : 'no generated wire schema or app contract consumed in runtime position',
       };
     },
     bridge_codec: () => {
       const ffiSym = (s: string): boolean => /(?:Codec|Envelope|Bridge|decode|encode)/i.test(s);
-      const hasContract = [...allValueImports].some(s => ffiSym(s) && allRuntimeRefs.has(s));
-      if (hasContract && anyExportedImpl) {
+      if (hasExportedGeneratedUsage(ffiSym, true)) {
         return { resolved: role, symbol: 'bridge_codec', evidence: 'ev_resolved_contract_and_export' };
       }
-      if ([...allTypeImports].some(ffiSym) && !hasContract) {
+      if (hasGeneratedBinding(ffiSym)) {
         return {
           resolved: emptyResolved,
           symbol: 'bridge_codec',
           evidence: 'ev_unused_type_import',
-          detail: 'envelope codec only imported as type',
+          detail: 'generated envelope codec imported without an exported runtime bridge consumer',
         };
       }
       return {
         resolved: emptyResolved,
         symbol: 'bridge_codec',
         evidence: 'ev_none',
-        detail: 'no generated envelope codec reference and bridge export',
+        detail: hasNonGeneratedMatchingBinding(ffiSym)
+          ? 'envelope codec must be imported from a resolved generated contract file'
+          : 'no generated envelope codec reference and bridge export',
       };
     },
     typed_driver: () => {
       const tgt = glueTargetTailName(role.target);
-      const driverOrMachine = (s: string): boolean =>
+      const driverOrMachine = (s: string, declaredArea: string | null): boolean =>
         !hasPropsOnly(s) &&
-        (tgt.length > 0 ? exactGlueTargetSymbolMatches(s, role.target, 'component') : /(?:Machine|Driver|create.*Controller)/i.test(s));
+        (tgt.length > 0
+          ? exactGlueTargetSymbolMatches(s, role.target, 'component', declaredArea)
+          : /(?:Machine|Driver|create.*Controller)/i.test(s));
       const propsOnly =
-        [...allTypeImports, ...allValueImports].some(s => hasPropsOnly(s) && (tgt.length === 0 || s === `${tgt}Props`)) &&
-        ![...allValueImports, ...allTypeImports].some(driverOrMachine);
+        hasGeneratedBinding(s => hasPropsOnly(s) && (tgt.length === 0 || s === `${tgt}Props`)) &&
+        !hasGeneratedBinding(driverOrMachine);
       if (propsOnly) {
         return {
           resolved: { kind: 'role_component', target: null },
@@ -419,27 +442,26 @@ function classifyRoleInFiles(
           detail: `only props type imported for component(${role.target})`,
         };
       }
-      const hasRuntimeDriver = [...allValueImports].some(s => driverOrMachine(s) && allRuntimeRefs.has(s));
-      if (hasRuntimeDriver) {
+      if (hasExportedGeneratedUsage(driverOrMachine, true)) {
         return {
           resolved: { kind: 'role_component', target: role.target },
           symbol: 'typed_driver',
           evidence: 'ev_resolved_contract_and_export',
         };
       }
-      if ([...allTypeImports].some(driverOrMachine)) {
+      if (hasGeneratedBinding(driverOrMachine)) {
         return {
           resolved: { kind: 'role_component', target: null },
           symbol: 'typed_driver',
           evidence: 'ev_unused_type_import',
-          detail: `unused type-only import for component(${role.target})`,
+          detail: `generated driver/machine for component(${role.target}) not referenced by an exported runtime symbol`,
         };
       }
       return {
         resolved: { kind: 'role_component', target: null },
         symbol: 'typed_driver',
         evidence: 'ev_none',
-        detail: `no machine/driver reference for component(${role.target})`,
+        detail: `no generated machine/driver reference for component(${role.target})`,
       };
     },
   };
@@ -456,6 +478,12 @@ export function checkTsGlueRoleEvidence(
 ): void {
   const testPatterns = ctx.config.hygiene.test_patterns;
   const allNonTestTs = [...ws.sourceFiles.keys()].filter(fp => !isTestFile(fp, testPatterns));
+  const contractEnv: ContractResolutionEnv = {
+    config: ctx.config,
+    program: ctx.program,
+    lockMap: loadWorkspaceGeneratedLockMap(ctx.workspaceRoot),
+    resolveModule: (importerRel, specifier) => ws.resolveModule(importerRel, specifier),
+  };
 
   for (const entry of glueIndex.entries) {
     if (!entry.isGlue) continue;
@@ -478,7 +506,7 @@ export function checkTsGlueRoleEvidence(
         }
         continue;
       }
-      const obs = classifyRoleInFiles(ctx, ws, entry, role, entryFiles);
+      const obs = classifyRoleInFiles(ctx, ws, contractEnv, entry, role, entryFiles);
       const res = evaluateGlueRoleEvidence({
         entry,
         declared: role,

@@ -177,7 +177,7 @@ store = { allow_packages = ["pg"] }
       },
       {
         path: 'src/store/index.ts',
-        content: `import pg from 'pg';\nimport type { OrderStorePort } from '../gen/orders.ts';\nexport function createOrderStore(): OrderStorePort { return pg as unknown as OrderStorePort; }\n`,
+        content: `import pg from 'pg';\nimport type { OrderStorePort } from '../gen/orders.store.canon.ts';\nexport function createOrderStore(): OrderStorePort { return pg as unknown as OrderStorePort; }\n`,
       },
       {
         path: 'src/store/banned.ts',
@@ -185,7 +185,7 @@ store = { allow_packages = ["pg"] }
       },
       {
         path: 'src/surface/route.ts',
-        content: `import pg from 'pg';\nimport { CreateOrderWireSchema } from '../gen/orders.ts';\nexport const handle = (x: unknown) => CreateOrderWireSchema.safeParse(x ?? pg);\n`,
+        content: `import pg from 'pg';\nimport { CreateOrderWireSchema } from '../gen/orders.zod.canon.ts';\nexport const handle = (x: unknown) => CreateOrderWireSchema.safeParse(x ?? pg);\n`,
       },
     ];
     const diags = analyzeTsBoundaries({
@@ -230,9 +230,9 @@ store = { allow_packages = ["pg"] }
       { path: 'src/type_only/route.ts', content: 'import type { RouteWireSchema } from "./gen.ts";\nexport type R = RouteWireSchema;\n' },
       { path: 'src/props_only/editor.ts', content: 'import type { EditorProps } from "./gen.ts";\nexport function render(p: EditorProps) { return p; }\n' },
       { path: 'src/wrong_port/p.ts', content: 'import { PortBContract } from "./gen.ts";\nexport const makeB = () => PortBContract;\n' },
-      { path: 'src/ok_port/p.ts', content: 'import { PortAContract } from "./gen.ts";\nexport const makeA = () => PortAContract;\n' },
-      { path: 'src/ok_component/ed.ts', content: 'import { createEditorDriver } from "./gen.ts";\nexport const mount = () => createEditorDriver();\n' },
-      { path: 'src/ok_ffi/bridge.ts', content: 'import { decodeEnvelopeCodec } from "./gen.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
+      { path: 'src/ok_port/p.ts', content: 'import { PortAContract } from "./app.ports.canon.ts";\nexport const makeA = () => PortAContract;\n' },
+      { path: 'src/ok_component/ed.ts', content: 'import { createEditorDriver } from "./editor.canon.ts";\nexport const mount = () => createEditorDriver();\n' },
+      { path: 'src/ok_ffi/bridge.ts', content: 'import { decodeEnvelopeCodec } from "./bridge.canon.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
       { path: 'src/ok_externs/index.ts', content: 'export { calcTax } from "./impl.ts";\n' },
       { path: 'src/ok_externs/impl.ts', content: 'export function calcTax(n: number) { return n; }\n' },
     ];
@@ -751,5 +751,113 @@ store = { allow_packages = ["pg"] }
     // 3. Python `); import \\\n pg` joins backslash continuation cleanly
     const pyCont = 'from hono import (\n  App,\n); import \\\n  pg\n';
     expect(parsePythonImportedPackages(pyCont).map(r => r.specifier)).toEqual(['hono', 'pg']);
+  });
+
+  test('round-6 E826 generated-contract resolution, exported-usage binding, and qualified area matching', () => {
+    const spec: SourceFileInput = {
+      path: 'specs/roles.canon',
+      content: [
+        'canon 1.0',
+        'area roles',
+        '  owns glue "src/fake_store/" implements store',
+        '  owns glue "src/unused_store_export/" implements store',
+        '  owns glue "src/bare_alias_store/" implements store',
+        '  owns glue "src/local_helper_store/" implements store',
+        '  owns glue "src/ok_store_fn/" implements store',
+        '  owns glue "src/ok_store_arrow/" implements store',
+        '  owns glue "src/ok_store_class/" implements store',
+        '  owns glue "src/fake_surface/" implements surface',
+        '  owns glue "src/unused_surface/" implements surface',
+        '  owns glue "src/ok_surface/" implements surface',
+        '  owns glue "src/fake_ffi/" implements ffi',
+        '  owns glue "src/ok_ffi/" implements ffi',
+        '  owns glue "src/wrong_qual_port/" implements port(storage::BlobStore)',
+        '  owns glue "src/wrong_qual_sym/" implements port(storage::BlobStore)',
+        '  owns glue "src/ok_qual_port/" implements port(storage::BlobStore)',
+        '  owns glue "src/ok_area_cfg_port/" implements port(storage::BlobStore)',
+        '  owns glue "src/ok_lock_store/" implements store',
+      ].join('\n'),
+    };
+    const { program } = parseAndCheck([spec]);
+    const ws = makeTempDir('canon-glue-e826-res-');
+    try {
+      mkdirSync(join(ws, 'src', 'locked'), { recursive: true });
+      writeFileSync(
+        join(ws, 'canon.lock.json'),
+        JSON.stringify({
+          version: 1,
+          targets: {
+            typescript: {
+              'src/locked/custom_store_contract.ts': 'deadbeef',
+            },
+          },
+        }),
+      );
+      const config = parseCanonConfig(`
+[project]
+spec_version = "1.0"
+[codegen.ts.areas]
+storage = "src/custom_gen/storage"
+`);
+      const files: SourceFileInput[] = [
+        // Store: unrelated FakeStore + bare export must fail
+        { path: 'src/fake_store/fake.ts', content: 'export const FakeStore = {};\n' },
+        { path: 'src/fake_store/s.ts', content: 'import { FakeStore } from "./fake.ts";\nexport const unrelated = FakeStore;\n' },
+        // Store: generated import + unrelated dummy export must fail
+        { path: 'src/unused_store_export/s.ts', content: 'import { RolesStorePort } from "../gen/roles.store.canon.ts";\nconst _ref = RolesStorePort;\nexport const dummy = () => 1;\n' },
+        // Store: generated import + bare alias export must fail
+        { path: 'src/bare_alias_store/s.ts', content: 'import { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport const unrelated = RolesStorePort;\n' },
+        // Store: generated import used only by non-exported helper must fail
+        { path: 'src/local_helper_store/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nfunction hidden(): RolesStorePort { return {} as RolesStorePort; }\nexport const unrelated = () => 42;\n' },
+        // Store: exported factory returning/implementing generated StorePort passes
+        { path: 'src/ok_store_fn/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport function createRolesStore(): RolesStorePort { return {} as RolesStorePort; }\n' },
+        { path: 'src/ok_store_arrow/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport const createRolesStore = (): RolesStorePort => ({} as RolesStorePort);\n' },
+        { path: 'src/ok_store_class/s.ts', content: 'import type { RolesStorePort } from "../gen/roles.store.canon.ts";\nexport class PgRolesStore implements RolesStorePort {}\n' },
+        // Surface: unrelated import bluff fails; generated runtime consumer passes
+        { path: 'src/fake_surface/fake.ts', content: 'export const OrderWireSchema = { safeParse: (x: unknown) => x };\n' },
+        { path: 'src/fake_surface/r.ts', content: 'import { OrderWireSchema } from "./fake.ts";\nexport const handle = (x: unknown) => OrderWireSchema.safeParse(x);\n' },
+        { path: 'src/unused_surface/r.ts', content: 'import { OrderWireSchema } from "../gen/roles.zod.canon.ts";\nexport const dummy = () => "ok";\n' },
+        { path: 'src/ok_surface/r.ts', content: 'import { OrderWireSchema } from "../gen/roles.zod.canon.ts";\nexport const handle = (x: unknown) => OrderWireSchema.safeParse(x);\n' },
+        // FFI: unrelated import bluff fails; generated envelope codec consumer passes
+        { path: 'src/fake_ffi/fake.ts', content: 'export const decodeEnvelopeCodec = (b: Uint8Array) => b;\n' },
+        { path: 'src/fake_ffi/b.ts', content: 'import { decodeEnvelopeCodec } from "./fake.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
+        { path: 'src/ok_ffi/b.ts', content: 'import { decodeEnvelopeCodec } from "../gen/roles.gen.ts";\nexport const call = (b: Uint8Array) => decodeEnvelopeCodec(b);\n' },
+        // Qualified port(storage::BlobStore): rejects other::BlobStore's BlobStorePort and qualified sym from wrong area
+        { path: 'src/wrong_qual_port/p.ts', content: 'import type { BlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
+        { path: 'src/wrong_qual_sym/p.ts', content: 'import type { StorageBlobStorePort } from "../gen/other.ports.canon.ts";\nexport function make(): StorageBlobStorePort { return {} as StorageBlobStorePort; }\n' },
+        // Qualified port(storage::BlobStore): accepts storage's generated contract via suffix or [codegen.ts.areas]
+        { path: 'src/ok_qual_port/p.ts', content: 'import type { BlobStorePort } from "../gen/storage.ports.canon.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
+        { path: 'src/ok_area_cfg_port/p.ts', content: 'import type { BlobStorePort } from "../custom_gen/storage/ports.ts";\nexport function make(): BlobStorePort { return {} as BlobStorePort; }\n' },
+        // Store: canon.lock.json authorizes non-suffix emitted path
+        { path: 'src/ok_lock_store/s.ts', content: 'import type { LockedStorePort } from "../locked/custom_store_contract.ts";\nexport function createLockedStore(): LockedStorePort { return {} as LockedStorePort; }\n' },
+      ];
+      const diags = analyzeTsBoundaries({ program, config, workspaceRoot: ws, files });
+      const e826 = diags.filter(d => d.code === 'E826');
+      const hasE826 = (path: string) => e826.some(d => d.message.includes(path));
+
+      expect(hasE826('src/fake_store/')).toBe(true);
+      expect(hasE826('src/unused_store_export/')).toBe(true);
+      expect(hasE826('src/bare_alias_store/')).toBe(true);
+      expect(hasE826('src/local_helper_store/')).toBe(true);
+      expect(hasE826('src/ok_store_fn/')).toBe(false);
+      expect(hasE826('src/ok_store_arrow/')).toBe(false);
+      expect(hasE826('src/ok_store_class/')).toBe(false);
+
+      expect(hasE826('src/fake_surface/')).toBe(true);
+      expect(hasE826('src/unused_surface/')).toBe(true);
+      expect(hasE826('src/ok_surface/')).toBe(false);
+
+      expect(hasE826('src/fake_ffi/')).toBe(true);
+      expect(hasE826('src/ok_ffi/')).toBe(false);
+
+      expect(hasE826('src/wrong_qual_port/')).toBe(true);
+      expect(hasE826('src/wrong_qual_sym/')).toBe(true);
+      expect(hasE826('src/ok_qual_port/')).toBe(false);
+      expect(hasE826('src/ok_area_cfg_port/')).toBe(false);
+
+      expect(hasE826('src/ok_lock_store/')).toBe(false);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
   });
 });
