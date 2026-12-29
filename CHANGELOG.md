@@ -4,6 +4,20 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-29
+
+### Added
+
+- **Host Glue Waves 1–4 & Unified `[codec]`**: Unified `*.types.canon.ts`, `*.ports.canon.ts`, and `*.externs.canon.ts` codegen with `[codec]` casing/encoding settings, centralized naming and codec helpers, `deny = ["W*"]`, role-aware `W829`, auto codegen maps, `@canon-allow` pragmas, custom elements, and positive boundary DAGs (`from_areas`/`to_areas`, same-area `owns glue` carve-outs).
+- **`async extern fn` (Spec-First, Core + 3 Targets)**: Added contextual `[pub] async extern fn` with strict effect coloring (`E231` in `const`, `E824` direct/transitive/cross-area in `rule`/`grid`/`view`/`invariant`/extern contracts; allowed in `action`/`query`/`check`/`effect`/`example`), async live probes in TypeScript (with sync-returning-thenable `E506`) and Python (`_ext_maybe_await` with coroutine close and active-loop safety), TypeScript `Promise<T>` + `async`/`await` wrappers, Python `async def` + `await` wrappers, and Rust Edition 2024 RPITIT (`impl core::future::Future + Send`) with zero-unsafe `std`-only `canon_block_on`.
+- **Coverage, Coverage-Guided Trace Fuzzing & Mutation Testing**: Added native `--coverage` with LCOV export (resolving `[code_areas]`/`[codegen.ts.areas]`, excluding pure re-export barrels, and listing 0%-hit functions), `--fuzz` V8 coverage-guided trace fuzzing (with example-prefix seeding and capped mid-trace probing), and `--mutation` isolated AST mutation testing (auto-scaled timeout from baseline runtime, file-first mutant stratification).
+- **Adapter & Spec-Modeling Hygiene**: Added `W420`–`W422` thin-adapter lints (incl. adapter-imported helper line caps under `W514`), `W539`/`W540` spec-modeling hygiene checks, recursive `Option`/`Result` destructuring in `example` (`step`/`let`), pairwise + guard-driven novelty exploration for forward reachability (`W412`), and expanded `E824` `ensures` lowering (`starts_with`, `ends_with`, `contains`, `is_some`, `is_none`, `unwrap_or`, `in`/`not in`, `ok`/`err`/`some` constructors) across TypeScript, Python, and Rust.
+
+### Fixed
+
+- Fixed parameter shadowing in generated glue wrappers: renamed outer wrapper locals in TypeScript `createGuarded*`, `guard*`, and `createFake*` (`_canonRaw`, `_canonWrapped`, `_canonOpts`, `_canonTxCheck`, `_canonOptions`, `_canonRunStep`) and Rust `Fake*Port` (`_canon_step`, `_prev_frame`, `_cached`), and conditionally imported `BTreeMap` in Rust ports only when `@idempotent` ops are present.
+- Fixed `W515` near-clone false positives in `extern-probes.ts`, `W536` false positives on `implements` classes, `W421` dynamic property comparisons, `IDEM_CONFLICT` when `idempotency_key` is field 0, duplicate `_O_<View>` emissions in modular TS codegen, missing `pub const` / non-`pub` enum imports and unused helpers in `*.externs.canon.ts` / `*.ports.canon.ts` / `*.zod.canon.ts`, `Bytes` wire-type mismatches in `*.ports.canon.ts`, AOT port runner subprocess spawning, and `Option<Enum>` codec handling in `binds fn`.
+
 ## [0.9.1] - 2026-12-27
 
 ### Added

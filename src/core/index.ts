@@ -1,4 +1,4 @@
-export const VERSION = '0.10.1-next2';
+export const VERSION = '0.10.1';
 
 export { codecForTypeEntry } from './app-codec.ts';
 export {
@@ -25,6 +25,9 @@ export * from './codegen-auto.ts';
 export * from './config.ts';
 export * from './config-codec.ts';
 export * from './config-codegen.ts';
+export * from './coverage-summary.ts';
+export * from './fuzz-corpus.ts';
+export * from './mutation-plan.ts';
 export * from './decision.ts';
 export * from './diagnostics.ts';
 export * from './diff.ts';
@@ -42,6 +45,7 @@ export * from './code-hygiene/code-ast.ts';
 export * from './code-hygiene/code-egraph.ts';
 export * from './code-hygiene/code-twins-and-tests.ts';
 export * from './code-hygiene/code-pragmas.ts';
+export * from './code-hygiene/adapter-lints.ts';
 export {
   effectiveCodeHygieneMode,
   effectiveSpecHygieneMode,
@@ -60,6 +64,7 @@ export * from './paths.ts';
 export * from './pub-reach.ts';
 export * from './resolver.ts';
 export * from './runtime.ts';
+export * from './sourcemap.ts';
 export * from './span-files.ts';
 export * from './string-formats.ts';
 export * from './target.ts';
