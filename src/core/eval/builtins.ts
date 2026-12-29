@@ -73,6 +73,14 @@ export function evalIrBuiltin(
       const r = ev(args[0]!);
       return { kind: 'bool', value: r.kind === 'result' ? !r.ok : false };
     }
+    case 'is_some': {
+      const o = ev(args[0]!);
+      return { kind: 'bool', value: o.kind === 'option' && o.value !== null };
+    }
+    case 'is_none': {
+      const o = ev(args[0]!);
+      return { kind: 'bool', value: o.kind === 'option' && o.value === null };
+    }
     case 'bottom':
     case 'top': {
       const arg = args[0]!;

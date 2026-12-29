@@ -1,0 +1,68 @@
+canon 1.0
+
+fragment area canon_cli_workspace
+
+pub grid single_file_loads_transitive_deps(has_config_file: Bool, used_explicit_files: Bool, has_use_or_reads: Bool) -> Bool
+  because "When canon.toml exists, single-file check and test invocations load transitive use and reads dependencies from specs_dir."
+{
+  | has_config_file | used_explicit_files | has_use_or_reads | => loads |
+  | true            | true                | true             | => true  |
+  | false           | _                   | _                | => false |
+  | true            | false               | _                | => false |
+  | true            | true                | false            | => false |
+}
+
+pub enum MemberFilterVerdict = member_included | member_excluded | member_unmatched
+
+pub enum WorkspaceValidationVerdict = ws_valid | ws_reject_empty_members | ws_reject_traversal | ws_reject_absolute_path | ws_reject_nested_workspace
+
+pub grid validate_workspace_config(has_members: Bool, has_traversal: Bool, has_absolute_path: Bool, member_has_nested_workspace: Bool) -> WorkspaceValidationVerdict
+  because "Workspace manifests require non-empty relative member paths with no parent traversal or absolute paths, and forbid nested [workspace] tables."
+{
+  | has_members | has_traversal | has_absolute_path | member_has_nested_workspace | => verdict                    |
+  | false       | _             | _                 | _                           | => ws_reject_empty_members    |
+  | true        | true          | _                 | _                           | => ws_reject_traversal        |
+  | true        | false         | true              | _                           | => ws_reject_absolute_path    |
+  | true        | false         | false             | true                        | => ws_reject_nested_workspace |
+  | true        | false         | false             | false                       | => ws_valid                   |
+}
+
+pub rule workspace_member_included(matched_members: Bool, matched_exclude: Bool) -> MemberFilterVerdict
+  because "Workspace exclude patterns mark unmatched members member_unmatched, excluded members member_excluded, and retained members member_included."
+  = if not matched_members then member_unmatched else if matched_exclude then member_excluded else member_included
+
+pub enum ExtendsSource = ext_absent | ext_false | ext_workspace_root | ext_relative_path
+
+pub enum MemberExtendsVerdict = ext_inherit | ext_opt_out | ext_reject_missing_target | ext_reject_cycle
+
+pub grid resolve_member_extends(source: ExtendsSource, target_exists: Bool, has_cycle: Bool) -> MemberExtendsVerdict
+  because "Absent or false extends opt out; workspace-root ('//') or relative-path extends rejects missing targets or cycles and inherits otherwise."
+{
+  | source                                | target_exists | has_cycle | => verdict                   |
+  | ext_absent, ext_false                 | _             | _         | => ext_opt_out               |
+  | ext_workspace_root, ext_relative_path | false         | _         | => ext_reject_missing_target |
+  | ext_workspace_root, ext_relative_path | true          | true      | => ext_reject_cycle          |
+  | ext_workspace_root, ext_relative_path | true          | false     | => ext_inherit               |
+}
+
+pub enum MemberSelectVerdict = select_ok | select_all | select_reject_no_match
+
+pub grid select_workspace_members(has_filter: Bool, matches_rel_posix_path: Bool, matches_basename: Bool) -> MemberSelectVerdict
+  because "CLI -p/--member selects all members when omitted, matching members by relative POSIX path or basename, and rejects zero-match filters."
+{
+  | has_filter | matches_rel_posix_path | matches_basename | => verdict                |
+  | false      | _                      | _                | => select_all             |
+  | true       | true                   | _                | => select_ok              |
+  | true       | false                  | true             | => select_ok              |
+  | true       | false                  | false            | => select_reject_no_match |
+}
+
+pub grid multi_member_exit_code(selection_valid: Bool, all_members_passed: Bool, has_usage_error: Bool) -> Int
+  because "Multi-member runs exit 2 on invalid selection or usage error, 1 if any member fails, and 0 iff all selected members succeed."
+{
+  | selection_valid | all_members_passed | has_usage_error | => code |
+  | false           | _                  | _               | => 2    |
+  | true            | _                  | true            | => 2    |
+  | true            | false              | false           | => 1    |
+  | true            | true               | false           | => 0    |
+}

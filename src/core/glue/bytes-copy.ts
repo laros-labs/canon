@@ -5,34 +5,54 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import { typeContainsBytes } from './contracts.ts';
+import { typeContainsBytes, typeContainsRawBytesOrTypeParam } from './contracts.ts';
 import type { SemType } from '../types.ts';
 
+export interface TsDeepCopyBytesOptions {
+  readonly resultErrKey?: 'value' | 'error';
+  readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly resolveBytesEncoding?: (t: SemType) => 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly resolveFieldName?: (canonField: string, ownerType?: SemType) => string;
+}
+
 /** Generates a deep immutable-snapshot expression for `valueExpr` in TypeScript. */
-export function tsDeepCopyBytesExpr(t: SemType, valueExpr: string, resultErrKey: 'value' | 'error' = 'error'): string {
+export function tsDeepCopyBytesExpr(
+  t: SemType,
+  valueExpr: string,
+  resultErrKeyOrOpts: 'value' | 'error' | TsDeepCopyBytesOptions = 'error',
+): string {
+  const opts: TsDeepCopyBytesOptions = typeof resultErrKeyOrOpts === 'string' ? { resultErrKey: resultErrKeyOrOpts } : resultErrKeyOrOpts;
+  const encFor = (st: SemType): 'raw' | 'hex' | 'base64' | 'base64url' =>
+    opts.resolveBytesEncoding !== undefined ? opts.resolveBytesEncoding(st) : (opts.bytesEncoding ?? 'base64');
+  const isRawBytes = (st: SemType): boolean => encFor(st) === 'raw';
+  if (!typeContainsRawBytesOrTypeParam(t, isRawBytes)) return valueExpr;
   if (!typeContainsBytes(t)) return valueExpr;
+  const resultErrKey = opts.resultErrKey ?? 'error';
+  const fieldName = (k: string, owner?: SemType): string => (opts.resolveFieldName !== undefined ? opts.resolveFieldName(k, owner) : k);
   switch (t.kind) {
     case 'bytes':
-      return `new Uint8Array(${valueExpr})`;
+      return isRawBytes(t) ? `new Uint8Array(${valueExpr})` : valueExpr;
     case 'option':
-      return `(${valueExpr} === null || ${valueExpr} === undefined ? ${valueExpr} : ${tsDeepCopyBytesExpr(t.elem, valueExpr, resultErrKey)})`;
+      return `(${valueExpr} === null || ${valueExpr} === undefined ? ${valueExpr} : ${tsDeepCopyBytesExpr(t.elem, valueExpr, opts)})`;
     case 'list':
     case 'set':
-      return `(${valueExpr}).map((_b) => ${tsDeepCopyBytesExpr(t.elem, '_b', resultErrKey)})`;
+      return `(${valueExpr}).map((_b) => ${tsDeepCopyBytesExpr(t.elem, '_b', opts)})`;
     case 'map':
-      return `new Map([...(${valueExpr}).entries()].map(([_k, _v]) => [${tsDeepCopyBytesExpr(t.key, '_k', resultErrKey)}, ${tsDeepCopyBytesExpr(t.value, '_v', resultErrKey)}]))`;
+      return `new Map([...(${valueExpr}).entries()].map(([_k, _v]) => [${tsDeepCopyBytesExpr(t.key, '_k', opts)}, ${tsDeepCopyBytesExpr(t.value, '_v', opts)}]))`;
     case 'tuple':
-      return `[${t.elems.map((el, i) => tsDeepCopyBytesExpr(el, `(${valueExpr})[${i}]`, resultErrKey)).join(', ')}] as const`;
+      return `[${t.elems.map((el, i) => tsDeepCopyBytesExpr(el, `(${valueExpr})[${i}]`, opts)).join(', ')}] as const`;
     case 'result':
-      return `((_r) => (_r.ok ? { ok: true as const, value: ${tsDeepCopyBytesExpr(t.ok, '_r.value', resultErrKey)} } : { ok: false as const, ${resultErrKey}: ${tsDeepCopyBytesExpr(t.err, `_r.${resultErrKey}`, resultErrKey)} }))(${valueExpr})`;
+      return `((_r) => (_r.ok ? { ok: true as const, value: ${tsDeepCopyBytesExpr(t.ok, '_r.value', opts)} } : { ok: false as const, ${resultErrKey}: ${tsDeepCopyBytesExpr(t.err, `_r.${resultErrKey}`, opts)} }))(${valueExpr})`;
     case 'record': {
-      const entries = [...t.fields.entries()].map(
-        ([k, ft]) => `${JSON.stringify(k)}: ${tsDeepCopyBytesExpr(ft, `(${valueExpr})[${JSON.stringify(k)}]`, resultErrKey)}`,
-      );
+      const entries = [...t.fields.entries()].map(([k, ft]) => {
+        const wf = fieldName(k, t);
+        return `${JSON.stringify(wf)}: ${tsDeepCopyBytesExpr(ft, `(${valueExpr})[${JSON.stringify(wf)}]`, opts)}`;
+      });
       return `{ ${entries.join(', ')} }`;
     }
     case 'refined_alias':
-      return tsDeepCopyBytesExpr(t.base, valueExpr, resultErrKey);
+      if (t.base.kind === 'bytes') return isRawBytes(t) ? `new Uint8Array(${valueExpr})` : valueExpr;
+      return tsDeepCopyBytesExpr(t.base, valueExpr, opts);
     case 'union': {
       // Tagged/named union variants fall back to deep recursive clone over variant payloads & named fields.
       const arms: string[] = [];
@@ -44,7 +64,10 @@ export function tsDeepCopyBytesExpr(t: SemType, valueExpr: string, resultErrKey:
         for (const [vName, fields] of t.namedVariants.entries()) {
           if (!fields.some(f => typeContainsBytes(f.type))) continue;
           const copied = fields
-            .map(f => `${JSON.stringify(f.name)}: ${tsDeepCopyBytesExpr(f.type, `_u[${JSON.stringify(f.name)}]`, resultErrKey)}`)
+            .map(f => {
+              const wf = fieldName(f.name, t);
+              return `${JSON.stringify(wf)}: ${tsDeepCopyBytesExpr(f.type, `_u[${JSON.stringify(wf)}]`, opts)}`;
+            })
             .join(', ');
           arms.push(`(_u.tag === ${JSON.stringify(vName)} || _u.kind === ${JSON.stringify(vName)}) ? { ..._u, ${copied} }`);
         }

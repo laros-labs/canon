@@ -20,7 +20,7 @@ export function checkStdBuiltin(
   const requireArity = (n: number): boolean => requireBuiltinArity(name, args, n, span, ctx, ops);
   const checkLinearOrdType = (t: SemType, u: SemType, altMsg: string, allowNever: boolean): SemType => {
     if (u.kind === 'lattice' && u.isPartial) {
-      const suggest = name === 'min' || name === 'min_of' ? (name === 'min' ? 'meet' : 'meet_of') : (name === 'max' ? 'join' : 'join_of');
+      const suggest = name === 'min' || name === 'min_of' ? (name === 'min' ? 'meet' : 'meet_of') : name === 'max' ? 'join' : 'join_of';
       diag(ctx, 'E226', span, `"${name}" cannot be used on partial-order lattice "${u.name}"; use "${suggest}" instead.`);
       return { kind: 'error' };
     }
@@ -66,6 +66,15 @@ export function checkStdBuiltin(
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));
       if (t.kind !== 'error' && t.kind !== 'result' && t.kind !== 'any_result') {
         diag(ctx, 'E205', args[0]!.span, `"${name}" expects a Result value, got ${formatSemType(t)}.`);
+      }
+      return { kind: 'bool' };
+    }
+    case 'is_some':
+    case 'is_none': {
+      if (!requireArity(1)) return { kind: 'bool' };
+      const t = unwrapType(ops.synthExpr(args[0]!, ctx));
+      if (t.kind !== 'error' && t.kind !== 'option') {
+        diag(ctx, 'E205', args[0]!.span, `"${name}" expects an Option value, got ${formatSemType(t)}.`);
       }
       return { kind: 'bool' };
     }
@@ -148,7 +157,13 @@ export function checkStdBuiltin(
     case 'len': {
       if (!requireArity(1)) return { kind: 'int' };
       const t = unwrapType(ops.synthExpr(args[0]!, ctx));
-      if (t.kind !== 'error' && t.kind !== 'string' && !(t.kind === 'refined' && t.base === 'string') && t.kind !== 'list' && t.kind !== 'bytes') {
+      if (
+        t.kind !== 'error' &&
+        t.kind !== 'string' &&
+        !(t.kind === 'refined' && t.base === 'string') &&
+        t.kind !== 'list' &&
+        t.kind !== 'bytes'
+      ) {
         diag(ctx, 'E205', args[0]!.span, `"len" expects String, Bytes, or List, got ${formatSemType(t)}.`);
       }
       return { kind: 'int' };

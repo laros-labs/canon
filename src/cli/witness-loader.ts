@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeDiagnostic, makeSpan, parseCanonicalTraceJson, type Diagnostic, type WitnessFileInput } from '../core/index.ts';
-import { evaluateExternReplay, parseExternProvenance, type ExternProvenance, type ExternReplayMode } from '../core/glue/extern-plan.ts';
+import {
+  computeExternProvenance,
+  evaluateExternReplay,
+  parseExternProvenance,
+  type ExternProvenance,
+  type ExternReplayMode,
+} from '../core/glue/extern-plan.ts';
 
 const ZERO_SPAN = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
 
@@ -258,4 +264,99 @@ export function validateLoadedWitnesses(
   }
 
   return diags;
+}
+
+/** Validates loaded witnesses, extern provenance, and recorded-response fixtures for `canon test --replay-witnesses`. */
+export function validateReplayWitnessDir(params: {
+  readonly replayWitnessDir: string;
+  readonly witnesses: readonly WitnessFileInput[];
+  readonly witnessExternEntries: readonly WitnessExternEntry[];
+  readonly replayMode: ExternReplayMode;
+  readonly knownAreas: ReadonlySet<string>;
+  readonly activeAreaNames: ReadonlySet<string>;
+  readonly localActiveAreaNames: ReadonlySet<string>;
+  readonly reachableByOwnerArea: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly program: ProgramEnv;
+  readonly targetId: string;
+  readonly specVersion: string;
+  readonly codecTag?: string;
+  readonly explicitProviderId?: string;
+}): { readonly diagnostics: readonly Diagnostic[]; readonly simulated: boolean } {
+  const {
+    replayWitnessDir,
+    witnesses,
+    witnessExternEntries,
+    replayMode,
+    knownAreas,
+    activeAreaNames,
+    localActiveAreaNames,
+    reachableByOwnerArea,
+    program,
+    targetId,
+    specVersion,
+    codecTag,
+    explicitProviderId,
+  } = params;
+  const diags = validateLoadedWitnesses(witnesses, knownAreas, activeAreaNames, replayWitnessDir);
+  let simulated = false;
+  if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && witnessExternEntries.length < witnesses.length) {
+    diags.push(
+      makeDiagnostic(
+        'E506',
+        replayWitnessDir,
+        ZERO_SPAN,
+        'Recorded-response replay requires externProvenance and validated fixture entries on every witness when extern fn(s) are reachable.',
+      ),
+    );
+  }
+  if (witnessExternEntries.length > 0) {
+    const currentProvenance = computeExternProvenance({
+      program,
+      activeAreas: localActiveAreaNames,
+      targetId,
+      specVersion,
+      ...(codecTag !== undefined ? { codecTag } : {}),
+      ...(explicitProviderId !== undefined ? { explicitProviderId } : {}),
+    });
+    const provRes = validateWitnessExternProvenanceEntries(witnessExternEntries, { mode: replayMode, currentProvenance });
+    diags.push(...provRes.diags);
+    if (provRes.simulated) simulated = true;
+    if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && provRes.diags.length === 0) {
+      const fixtureMap = extractValidatedRecordedFixtures(witnessExternEntries);
+      if (fixtureMap.size === 0) {
+        diags.push(
+          makeDiagnostic(
+            'E506',
+            replayWitnessDir,
+            ZERO_SPAN,
+            'Recorded-response replay extracted zero validated fixture entries (failing closed).',
+          ),
+        );
+      } else {
+        for (const [ownerArea, fnNames] of reachableByOwnerArea) {
+          for (const fnName of fnNames) {
+            const qual = `${ownerArea}::${fnName}`;
+            const matched = [...fixtureMap.keys()].some(
+              k => k === qual || k === fnName || k.startsWith(`${qual}(`) || k.startsWith(`${fnName}(`),
+            );
+            if (!matched) {
+              diags.push(
+                makeDiagnostic(
+                  'E506',
+                  replayWitnessDir,
+                  ZERO_SPAN,
+                  `Recorded-response replay missing validated fixture entry for reachable extern fn "${qual}" (failing closed).`,
+                  { area: ownerArea },
+                ),
+              );
+            }
+          }
+        }
+        if (diags.length === 0) {
+          runRecordedResponseReplayExamples(program, localActiveAreaNames, fixtureMap, replayWitnessDir, diags);
+        }
+      }
+    }
+  }
+  return { diagnostics: diags, simulated };
 }

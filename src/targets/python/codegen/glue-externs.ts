@@ -7,6 +7,8 @@
  */
 
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import type { CodecOptions } from '../../../core/config-codec.ts';
+import { createGlueCodecContext } from '../../../core/glue/glue-codec-context.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
@@ -84,10 +86,30 @@ export function emitPythonExternsModule(
   areaName: string,
   plans: readonly ContractSpecPlan[],
   externRules: readonly ExternDependentRule[] = [],
-  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
+  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv; readonly codec?: CodecOptions },
 ): string {
   const cls = `${toPascal(areaName)}Externs`;
-  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'python', options) }));
+  const codecCtx =
+    options?.area !== undefined && options?.codec !== undefined
+      ? createGlueCodecContext({ area: options.area, codec: options.codec })
+      : undefined;
+  const guardOpts = {
+    resultErrKey: 'error' as const,
+    ...(options?.area !== undefined ? { area: options.area } : {}),
+    ...(options?.program !== undefined ? { program: options.program } : {}),
+    ...(codecCtx !== undefined
+      ? {
+          intMode: codecCtx.intMode,
+          optionMode: codecCtx.optionMode,
+          bytesEncoding: 'raw' as const,
+          unionTagKey: codecCtx.unionTagKey,
+          resultErrKey: codecCtx.resultErrKey,
+          resolveFieldName: codecCtx.resolveFieldName,
+          ...(codecCtx.resolveEnumMember !== undefined ? { resolveEnumMember: codecCtx.resolveEnumMember } : {}),
+        }
+      : {}),
+  };
+  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'python', guardOpts) }));
   const helpers = new Map<string, PureHelperDef>();
   let needsDecimal = false;
   for (const { guard } of guardPlans) {
@@ -147,7 +169,8 @@ export function emitPythonExternsModule(
     for (const plan of plans) {
       const tp = plan.typeParams.length > 0 ? `[${plan.typeParams.join(', ')}]` : '';
       const params = ['self', ...plan.params.map(p => `${p.name}: ${pyTypeFor(p.type)}`)].join(', ');
-      lines.push(`    def ${plan.ownerName}${tp}(${params}) -> ${pyTypeFor(plan.returnType)}: ...`);
+      const asyncPrefix = plan.isAsync ? 'async ' : '';
+      lines.push(`    ${asyncPrefix}def ${plan.ownerName}${tp}(${params}) -> ${pyTypeFor(plan.returnType)}: ...`);
     }
     lines.push('');
   }
@@ -159,9 +182,11 @@ export function emitPythonExternsModule(
   for (const { plan, guard: g } of guardPlans) {
     const tp = plan.typeParams.length > 0 ? `[${plan.typeParams.join(', ')}]` : '';
     const params = ['self', ...plan.params.map(p => `${p.name}: ${pyTypeFor(p.type)}`)].join(', ');
-    lines.push(`    def ${plan.ownerName}${tp}(${params}) -> ${pyTypeFor(plan.returnType)}:`);
+    const asyncPrefix = plan.isAsync ? 'async ' : '';
+    const awaitPrefix = plan.isAsync ? 'await ' : '';
+    lines.push(`    ${asyncPrefix}def ${plan.ownerName}${tp}(${params}) -> ${pyTypeFor(plan.returnType)}:`);
     emitPyGuardStepLines(lines, g, msg => `raise CanonExternContractError(${JSON.stringify(msg)})`);
-    lines.push(`        _res = self._raw.${plan.ownerName}(${g.callArgs.join(', ')})`);
+    lines.push(`        _res = ${awaitPrefix}self._raw.${plan.ownerName}(${g.callArgs.join(', ')})`);
     if (plan.returnType.kind === 'result') {
       lines.push('        if not isinstance(_res, dict) or not isinstance(_res.get("ok"), bool):');
       lines.push(

@@ -8,6 +8,7 @@ import { validateImportedRuntimeStates } from '../runtime/imported-seed.ts';
 import { initExampleRuntimeEnv, seedExampleEntityGiven } from '../runtime/example-external.ts';
 import { evalIrCreateExpr, validatePostState } from '../runtime/state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../runtime/step.ts';
+import { matchAndBindIrStepPat } from '../runtime/step-bind.ts';
 import { makeStateReaderHooks, type RuntimeState } from '../runtime/types.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../runtime/witness-replay.ts';
 import { unwrapType, type SemType } from '../types.ts';
@@ -234,7 +235,13 @@ export function buildCanonicalTraceFromExample(
     const hooks = makeStateReaderHooks(curState, area);
     if (stmt.kind === 'let') {
       try {
-        env.set(stmt.name, evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks, stmt.declaredType));
+        const val = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks, stmt.declaredType);
+        if (stmt.bind !== undefined) {
+          const bindRes = matchAndBindIrStepPat(stmt.bind, val, env, `let in example "${ex.name}"`);
+          if (!bindRes.ok) return { ok: false, message: bindRes.message };
+        } else {
+          env.set(stmt.name, val);
+        }
       } catch (err) {
         if (options?.draft === true && isUnresolvedHoleAbort(err)) break;
         return { ok: false, message: formatTraceError(err) };
@@ -272,14 +279,8 @@ export function buildCanonicalTraceFromExample(
           ? res.value
           : res.error;
       if (stmt.bind !== undefined) {
-        if (stmt.bind.kind === 'plain') env.set(stmt.bind.name, outcomeVal);
-        else if (stmt.bind.kind === 'ok') {
-          if (res.status === 'refused') return { ok: false, message: `Step "${callEntry.name}" refused.` };
-          env.set(stmt.bind.name, res.value);
-        } else {
-          if (res.status === 'ok') return { ok: false, message: `Step "${callEntry.name}" unexpectedly succeeded.` };
-          env.set(stmt.bind.name, res.error);
-        }
+        const bindRes = matchAndBindIrStepPat(stmt.bind, outcomeVal, env, `step "${callEntry.name}"`);
+        if (!bindRes.ok) return { ok: false, message: bindRes.message };
       }
 
       const argsObj: Record<string, unknown> = {};

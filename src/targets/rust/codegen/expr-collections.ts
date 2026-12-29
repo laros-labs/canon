@@ -176,6 +176,10 @@ export function emitRustExtendedBuiltin(
   switch (name) {
     case 'unwrap_or':
       return `(${a(0)}).unwrap_or_else(|| ${a(1)})`;
+    case 'is_some':
+      return `(${a(0)}).is_some()`;
+    case 'is_none':
+      return `(${a(0)}).is_none()`;
     case 'first':
       return `(${a(0)}).first().cloned()`;
     case 'last':

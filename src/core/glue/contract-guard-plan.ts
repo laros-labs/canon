@@ -15,7 +15,8 @@ import {
   type PureHelperDef,
 } from './contract-expr-emit.ts';
 import { emitRecursiveRefinementChecks, type RefinementCheck } from './contract-refinement-emit.ts';
-import type { ContractSpecPlan } from './contracts.ts';
+import { resolveContractBytesEncoding } from './contract-builtin-emit.ts';
+import { typeContainsRawBytesOrTypeParam, type ContractSpecPlan } from './contracts.ts';
 
 /** Emits recursive target refinement guard checks (including `where` predicates & container payloads). */
 export function emitRefinementGuardChecks(
@@ -39,6 +40,7 @@ export function emitRefinementGuardChecks(
     ...(options?.resolveEnumMember !== undefined ? { resolveEnumMember: options.resolveEnumMember } : {}),
     ...(options?.resolveFieldName !== undefined ? { resolveFieldName: options.resolveFieldName } : {}),
     ...(options?.bytesEncoding !== undefined ? { bytesEncoding: options.bytesEncoding } : {}),
+    ...(options?.resolveBytesEncoding !== undefined ? { resolveBytesEncoding: options.resolveBytesEncoding } : {}),
     ...(options?.unionTagKey !== undefined ? { unionTagKey: options.unionTagKey } : {}),
   };
   return emitRecursiveRefinementChecks(t, valueExpr, dialect, label, {
@@ -91,9 +93,16 @@ export function buildExternParamGuardSteps(
   readonly returnSnapshotExpr?: string;
 } {
   const errKey = context?.resultErrKey ?? 'error';
+  const isRawBytes = (t: SemType): boolean => resolveContractBytesEncoding(t, dialect, context) === 'raw';
   const deepCopy =
     dialect === 'ts'
-      ? (t: SemType, v: string) => tsDeepCopyBytesExpr(t, v, errKey)
+      ? (t: SemType, v: string) =>
+          tsDeepCopyBytesExpr(t, v, {
+            resultErrKey: errKey,
+            ...(context?.bytesEncoding !== undefined ? { bytesEncoding: context.bytesEncoding } : {}),
+            ...(context?.resolveBytesEncoding !== undefined ? { resolveBytesEncoding: context.resolveBytesEncoding } : {}),
+            ...(context?.resolveFieldName !== undefined ? { resolveFieldName: context.resolveFieldName } : {}),
+          })
       : dialect === 'python'
         ? pyDeepCopyBytesExpr
         : rsDeepCopyBytesExpr;
@@ -109,6 +118,7 @@ export function buildExternParamGuardSteps(
     ...(context?.resolveEnumMember !== undefined ? { resolveEnumMember: context.resolveEnumMember } : {}),
     ...(context?.resolveFieldName !== undefined ? { resolveFieldName: context.resolveFieldName } : {}),
     ...(context?.bytesEncoding !== undefined ? { bytesEncoding: context.bytesEncoding } : {}),
+    ...(context?.resolveBytesEncoding !== undefined ? { resolveBytesEncoding: context.resolveBytesEncoding } : {}),
     ...(context?.unionTagKey !== undefined ? { unionTagKey: context.unionTagKey } : {}),
   };
 
@@ -117,9 +127,8 @@ export function buildExternParamGuardSteps(
 
   const steps: ExternParamGuardStep[] = [];
   const callArgs: string[] = [];
-  const copyBytes = context?.bytesEncoding === undefined || context.bytesEncoding === 'raw';
   for (const p of plan.params) {
-    const needCopy = copyBytes && p.needsBytesCopy;
+    const needCopy = p.needsBytesCopy && (dialect !== 'ts' || typeContainsRawBytesOrTypeParam(p.type, isRawBytes));
     const callArg = needCopy ? `_snap_${p.name}` : p.name;
     callArgs.push(callArg);
     steps.push({
@@ -191,6 +200,8 @@ export function buildExternParamGuardSteps(
     helperDefs: [...usedHelpers.values()],
     usesDecimal: flags.usesDecimal,
     usesTypedEq: flags.usesTypedEq,
-    ...(copyBytes && plan.returnNeedsBytesCopy ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') } : {}),
+    ...(plan.returnNeedsBytesCopy && (dialect !== 'ts' || typeContainsRawBytesOrTypeParam(plan.returnType, isRawBytes))
+      ? { returnSnapshotExpr: deepCopy(plan.returnType, '_res') }
+      : {}),
   };
 }

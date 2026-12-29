@@ -5,7 +5,16 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import { TS_FEATURE_NAMES, type TsFamilyCodegenConfig, type TsFeatureName } from './config-codegen-family.ts';
+import { autoAreaDirEligible, autoFeatureIncludeAdapter, autoFeatureIncludePort } from './canon_core.rules.canon.ts';
+import {
+  PY_FEATURE_NAMES,
+  RUST_FEATURE_NAMES,
+  TS_FEATURE_NAMES,
+  type PythonFamilyCodegenConfig,
+  type RustFamilyCodegenConfig,
+  type TsFamilyCodegenConfig,
+  type TsFeatureName,
+} from './config-codegen-family.ts';
 import { isExternalArea, type ProgramEnv } from './env.ts';
 import { toPosixPath } from './paths.ts';
 import { clauseMatchesTarget } from './target.ts';
@@ -31,16 +40,19 @@ export function deriveAutoCodegenAreas(
 ): Readonly<Record<string, string>> {
   const out: Record<string, string> = { ...(explicitAreas ?? {}) };
   for (const area of program.areaOrder) {
-    if (isExternalArea(area) || Object.hasOwn(out, area.areaName)) continue;
+    const isExt = isExternalArea(area);
+    const hasOverride = Object.hasOwn(out, area.areaName);
     const dirs = new Set<string>();
-    for (const c of area.header.clauses) {
-      if (c.kind !== 'owns_code') continue;
-      for (const p of c.paths) {
-        const norm = normalizeAutoDir(p.value);
-        if (norm !== null) dirs.add(norm);
+    if (!isExt && !hasOverride) {
+      for (const c of area.header.clauses) {
+        if (c.kind !== 'owns_code') continue;
+        for (const p of c.paths) {
+          const norm = normalizeAutoDir(p.value);
+          if (norm !== null) dirs.add(norm);
+        }
       }
     }
-    if (dirs.size === 1) {
+    if (autoAreaDirEligible(isExt, hasOverride, dirs.size === 1)) {
       out[area.areaName] = [...dirs][0]!;
     }
   }
@@ -64,15 +76,14 @@ export function deriveAutoCodegenAreaFeatures<F extends string>(
   const defaultIncludesAdapter = defaultFeatures.includes('adapter' as F);
   for (const area of program.areaOrder) {
     if (isExternalArea(area) || out.has(area.areaName)) continue;
-    const hasPort =
-      area.spec.decls.some(d => d.kind === 'PortDecl') ||
-      area.header.clauses.some(c => c.kind === 'owns_glue' && c.roles.some(r => r.kind === 'port'));
+    const hasPortDecl = area.spec.decls.some(d => d.kind === 'PortDecl');
+    const hasPortGlue = area.header.clauses.some(c => c.kind === 'owns_glue' && c.roles.some(r => r.kind === 'port'));
     const hasBoundAdapter = area.header.clauses.some(c => c.kind === 'binds_adapter' && clauseMatchesTarget(c.forTarget?.name, targetId));
     const hasStatefulActions = area.spec.decls.some(d => d.kind === 'ActionDecl');
     const set = new Set<F>(defaultFeatures);
-    if (hasPort) set.add('port' as F);
+    if (autoFeatureIncludePort(hasPortDecl, hasPortGlue)) set.add('port' as F);
     else set.delete('port' as F);
-    if (hasBoundAdapter || (defaultIncludesAdapter && hasStatefulActions)) set.add('adapter' as F);
+    if (autoFeatureIncludeAdapter(hasBoundAdapter, defaultIncludesAdapter, hasStatefulActions)) set.add('adapter' as F);
     else set.delete('adapter' as F);
     const ordered = canonicalOrder.filter(f => set.has(f));
     out.set(area.areaName, ordered.length > 0 ? ordered : defaultFeatures);
@@ -204,4 +215,41 @@ export function resolveEffectiveTsCodegenConfig(
     ...(imports !== undefined ? { imports } : {}),
     ...(areaFeatures !== undefined ? { area_features: areaFeatures } : {}),
   };
+}
+
+function resolveEffectiveFamilyCodegenConfig<
+  F extends string,
+  C extends {
+    readonly features?: readonly F[];
+    readonly area_features?: Readonly<Record<string, readonly F[]>>;
+    readonly areas: Readonly<Record<string, string>>;
+    readonly auto_areas?: boolean;
+    readonly auto_features?: boolean;
+  },
+>(cfg: C | undefined, program: ProgramEnv, canonicalOrder: readonly F[], targetId: string, defaultFeature: F): C | undefined {
+  if (cfg === undefined || (cfg.auto_areas !== true && cfg.auto_features !== true)) return cfg;
+  const areas = cfg.auto_areas === true ? deriveAutoCodegenAreas(program, cfg.areas) : cfg.areas;
+  let areaFeatures = cfg.area_features;
+  if (cfg.auto_features === true) {
+    const defaultFeatures = (cfg.features ?? [defaultFeature]) as readonly F[];
+    const explicitMap = new Map<string, readonly F[]>(Object.entries(cfg.area_features ?? {}));
+    areaFeatures = Object.fromEntries(deriveAutoCodegenAreaFeatures(program, defaultFeatures, explicitMap, canonicalOrder, targetId));
+  }
+  return { ...cfg, areas, ...(areaFeatures !== undefined ? { area_features: areaFeatures } : {}) };
+}
+
+/** Resolves effective `[codegen.python]` config with `auto_areas` and `auto_features`. */
+export function resolveEffectivePythonCodegenConfig(
+  pyCfg: PythonFamilyCodegenConfig | undefined,
+  program: ProgramEnv,
+): PythonFamilyCodegenConfig | undefined {
+  return resolveEffectiveFamilyCodegenConfig(pyCfg, program, PY_FEATURE_NAMES, 'python', 'oracle');
+}
+
+/** Resolves effective `[codegen.rust]` config with `auto_areas` and `auto_features`. */
+export function resolveEffectiveRustCodegenConfig(
+  rsCfg: RustFamilyCodegenConfig | undefined,
+  program: ProgramEnv,
+): RustFamilyCodegenConfig | undefined {
+  return resolveEffectiveFamilyCodegenConfig(rsCfg, program, RUST_FEATURE_NAMES, 'rust', 'app');
 }

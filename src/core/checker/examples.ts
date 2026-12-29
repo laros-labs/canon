@@ -90,26 +90,57 @@ export function checkExampleDecl(
     }
   }
 
+  const bindErrorLeaves = (pat: import('../ast.ts').StepBind, label: string): void => {
+    if (pat.kind === 'plain') bindLocal(ctx, pat.name, { kind: 'error' }, label);
+    else if (pat.kind !== 'none') bindErrorLeaves(pat.inner, label);
+  };
+  const bindStepPat = (pat: import('../ast.ts').StepBind, actualType: SemType, label: string): void => {
+    if (pat.kind === 'plain') {
+      bindLocal(ctx, pat.name, actualType, label);
+      return;
+    }
+    const u = unwrapType(actualType);
+    const isResultPat = pat.kind === 'ok' || pat.kind === 'err';
+    const expectedKind = isResultPat ? 'result' : 'option';
+    const expectedLabel = isResultPat ? 'Result' : 'Option';
+    const patSyntax = pat.kind === 'none' ? 'none' : `${pat.kind}(...)`;
+    const innerType: SemType | undefined =
+      u.kind === expectedKind
+        ? u.kind === 'result'
+          ? pat.kind === 'ok'
+            ? u.ok
+            : u.err
+          : u.kind === 'option' && pat.kind === 'some'
+            ? u.elem
+            : undefined
+        : u.kind === 'error'
+          ? { kind: 'error' }
+          : (diag(ctx, 'E205', pat.span, `Cannot destructure "${patSyntax}" from non-${expectedLabel} type ${formatSemType(actualType)}.`),
+            { kind: 'error' });
+    if (pat.kind !== 'none') bindStepPat(pat.inner, innerType ?? { kind: 'error' }, `${label} ${pat.kind}`);
+  };
+
   let hasExpect = false;
   for (const s of decl.stmts) {
     if (s.kind === 'let') {
-      bindLocal(ctx, s.name, checkTypedOrInferredLetValue(s.name.name, s.type, s.value, ctx), 'Local binding');
+      if (s.bind !== undefined) {
+        const valT = synthExpr(s.value, ctx);
+        bindStepPat(s.bind, valT, 'Let binding');
+      } else {
+        bindLocal(ctx, s.name, checkTypedOrInferredLetValue(s.name.name, s.type, s.value, ctx), 'Local binding');
+      }
     } else if (s.kind === 'step') {
       const actEntry = area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
       if (actEntry === undefined) {
         diag(ctx, 'E201', s.action.span, `Unknown action or query "${s.action.name}" in example step.`);
         for (const a of s.args) synthExpr(a, ctx);
-        if (s.bind !== undefined) {
-          bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step binding');
-        }
+        if (s.bind !== undefined) bindErrorLeaves(s.bind, 'Step binding');
         continue;
       }
       if (actEntry.kind !== 'action' && actEntry.kind !== 'query') {
         diag(ctx, 'E205', s.action.span, `"step" in example must invoke an action or query, got ${actEntry.kind} "${actEntry.name}".`);
         for (const a of s.args) synthExpr(a, ctx);
-        if (s.bind !== undefined) {
-          bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step binding');
-        }
+        if (s.bind !== undefined) bindErrorLeaves(s.bind, 'Step binding');
         continue;
       }
       if (s.args.length !== actEntry.params.length) {
@@ -131,23 +162,7 @@ export function checkExampleDecl(
       if (s.bind !== undefined) {
         const hasErr = actEntry.errorType.kind !== 'never';
         const fullResult: SemType = hasErr ? { kind: 'result', ok: actEntry.returnType, err: actEntry.errorType } : actEntry.returnType;
-        if (s.bind.kind === 'plain') {
-          bindLocal(ctx, s.bind.name, fullResult, 'Step binding');
-        } else if (s.bind.kind === 'ok') {
-          if (fullResult.kind === 'result') {
-            bindLocal(ctx, s.bind.name, fullResult.ok, 'Step ok binding');
-          } else {
-            diag(ctx, 'E205', s.bind.name.span, `Cannot destructure "ok(...)" from non-Result return type ${formatSemType(fullResult)}.`);
-            bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step ok binding');
-          }
-        } else {
-          if (fullResult.kind === 'result') {
-            bindLocal(ctx, s.bind.name, fullResult.err, 'Step err binding');
-          } else {
-            diag(ctx, 'E205', s.bind.name.span, `Cannot destructure "err(...)" from non-Result return type ${formatSemType(fullResult)}.`);
-            bindLocal(ctx, s.bind.name, { kind: 'error' }, 'Step err binding');
-          }
-        }
+        bindStepPat(s.bind, fullResult, 'Step binding');
       }
     } else if (s.kind === 'expect') {
       hasExpect = true;

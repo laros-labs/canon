@@ -62,7 +62,10 @@ pub enum UnitError = unknown_unit | incompatible_dimension
 
 pub extern fn convert_mass(value: Decimal(18, 6), from_unit: UnitCode, to_unit: UnitCode) -> Result<Decimal(18, 6), UnitError>
   requires len(trim(from_unit)) > 0 and len(trim(to_unit)) > 0
-  ensures res => is_ok(res) or is_err(res)
+  ensures res => match res {
+    | ok(let out) => (from_unit == to_unit) implies (out == value)
+    | err(_) => true
+  }
   because "Host supplies the versioned unit conversion catalog." ["HG-01"]
 ```
 
@@ -97,7 +100,10 @@ pub record ObjectMeta {
 pub port ObjectStorage because "The host owns external storage calls and retries outside transactions." ["HG-02"] {
   @idempotent
   op put_object(operation_id: String(len: 1..128), key: String(len: 1..512), payload: Bytes(len: 0..10485760)) -> Result<ObjectMeta, StorageError>
-    ensures res => is_ok(res) or is_err(res)
+    ensures res => match res {
+      | ok(let meta) => meta.key == key and meta.byte_length == byte_len(payload)
+      | err(_) => true
+    }
     because "Repeating the same logical write must not create a second effect." ["HG-03"]
   @read_only
   op get_object(key: String(len: 1..512)) -> Result<Bytes(len: 0..10485760), StorageError>

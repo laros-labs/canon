@@ -147,7 +147,10 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
   if (tok.kind === 'ident' && tok.text === 'view') {
     return parseViewDecl(p);
   }
-  if (tok.kind === 'ident' && tok.text === 'extern' && p.atKw('fn', 1)) {
+  if (
+    (tok.kind === 'ident' && tok.text === 'extern' && p.atKw('fn', 1)) ||
+    (tok.kind === 'ident' && tok.text === 'async' && p.peek(1).kind === 'ident' && p.peek(1).text === 'extern' && p.atKw('fn', 2))
+  ) {
     return parseExternFnDecl(p);
   }
   if (tok.kind === 'ident' && tok.text === 'port') {

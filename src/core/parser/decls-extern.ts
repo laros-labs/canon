@@ -49,9 +49,16 @@ export function parseContractClauses(p: ParserCursor): readonly ContractClause[]
   return clauses;
 }
 
-/** Parses `[pub] extern fn <snake_ident>[<TypeParams>](<ParamList>) -> <Type> Contract Rationale`. */
+/** Parses `[pub] [async] extern fn <snake_ident>[<TypeParams>](<ParamList>) -> <Type> Contract Rationale`. */
 export function parseExternFnDecl(p: ParserCursor): ExternFnDecl {
-  const startTok = p.advance(); // contextual 'extern'
+  let isAsync = false;
+  let startTok = p.peek();
+  if (atCtxWord(p, 'async')) {
+    isAsync = true;
+    startTok = p.advance(); // contextual 'async'
+  }
+  const externTok = p.advance(); // contextual 'extern'
+  if (!isAsync) startTok = externTok;
   p.expectKw('fn');
   const name = p.expectIdent('snake', 'Extern function name');
   const typeParams = parseOptionalTypeParams(p);
@@ -64,6 +71,7 @@ export function parseExternFnDecl(p: ParserCursor): ExternFnDecl {
   const becauseRes = p.expectBecause();
   return {
     kind: 'ExternFnDecl',
+    ...(isAsync ? { isAsync: true } : {}),
     name,
     ...(typeParams !== undefined ? { typeParams } : {}),
     params,

@@ -8,7 +8,7 @@ pub enum SpecStrictnessProfile = strictness_standard | strictness_warn | strictn
 
 pub enum SpecHygieneMode = hygiene_off | hygiene_warn | hygiene_error
 
-pub enum SpecHygieneCheckKind = chk_law_recitation | chk_spec_islands | chk_domain_opacity | chk_unfactored_laws | chk_example_bloat | chk_witness_redundancy
+pub enum SpecHygieneCheckKind = chk_law_recitation | chk_spec_islands | chk_domain_opacity | chk_unfactored_laws | chk_example_bloat | chk_witness_redundancy | chk_spec_modeling
 
 pub grid resolve_spec_hygiene_mode(profile: SpecStrictnessProfile, has_override: Bool, override_mode: SpecHygieneMode, in_deny_list: Bool) -> SpecHygieneMode
   because "Explicit check overrides take precedence over strictness profiles; deny-list membership promotes warn to error while leaving off disabled."

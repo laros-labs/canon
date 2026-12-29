@@ -83,7 +83,6 @@ area canon_core
   binds fn live_reserved_config_key_verdict(key: ReservedConfigKey, explicitly_authored: Bool) -> ReservedConfigKeyVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveReservedConfigKeyVerdict
   binds fn live_resolve_default_clone_floor(explicit_min_nodes: Int?) -> Int = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveDefaultCloneFloor
   binds fn live_resolve_default_near_clone_pct(explicit_near_pct: Int?) -> Int = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveDefaultNearClonePct
-  binds fn live_classify_pipeline_clone(func_already_matched: Bool, is_subblock_match: Bool, upstream_lcs: Int, upstream_distinct: Int, upstream_containment_pct: Int, is_sibling_hooks: Bool, hooks_over_budget: Bool) -> PipelineCloneVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyPipelineClone
 
 enum CheckOutcome = clean | warnings_only | errors_present
 

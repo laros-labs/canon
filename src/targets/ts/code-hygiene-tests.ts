@@ -7,6 +7,7 @@
 
 import ts from 'typescript';
 import { recordCodeHygieneDiag } from '../../core/code-hygiene/code-hygiene-pipeline.ts';
+import { hasValidCanonAllowPragma } from '../../core/code-hygiene/code-pragmas.ts';
 import type { CodeTestBlock } from '../../core/code-hygiene/code-ast.ts';
 import { analyzeCodeTestBlocks, isStrongRecitationLawBody } from '../../core/code-hygiene/code-twins-and-tests.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
@@ -131,11 +132,9 @@ function isSimpleLiteralArg(expr: ts.Expression): boolean {
 
 const EXPECT_CHAIN_MODS = new Set(['not', 'resolves', 'rejects', 'to', 'be', 'have', 'been']);
 
-function parseExpectChain(call: ts.CallExpression): {
-  readonly expectCall: ts.CallExpression;
-  readonly matcher: string;
-  readonly unwrapped: boolean;
-} | null {
+function parseExpectChain(
+  call: ts.CallExpression,
+): { readonly expectCall: ts.CallExpression; readonly matcher: string; readonly unwrapped: boolean } | null {
   if (!ts.isPropertyAccessExpression(call.expression)) return null;
   const matcher = call.expression.name.text;
   let cur: ts.Expression = call.expression.expression;
@@ -161,9 +160,18 @@ function buildLiteralErasedSkeleton(body: ts.ConciseBody): { readonly key: strin
   const tokens: string[] = [];
   const walk = (n: ts.Node): void => {
     if (ts.isTypeNode(n)) return;
-    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) { tokens.push('STR'); return; }
-    if (ts.isNumericLiteral(n)) { tokens.push('NUM'); return; }
-    if (n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword) { tokens.push('BOOL'); return; }
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+      tokens.push('STR');
+      return;
+    }
+    if (ts.isNumericLiteral(n)) {
+      tokens.push('NUM');
+      return;
+    }
+    if (n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword) {
+      tokens.push('BOOL');
+      return;
+    }
     if (ts.isCallExpression(n)) {
       if (ts.isIdentifier(n.expression)) {
         tokens.push(`CALL:${n.expression.text}`);
@@ -177,7 +185,10 @@ function buildLiteralErasedSkeleton(body: ts.ConciseBody): { readonly key: strin
         return;
       }
     }
-    if (ts.isIdentifier(n)) { tokens.push('ID'); return; }
+    if (ts.isIdentifier(n)) {
+      tokens.push('ID');
+      return;
+    }
     tokens.push(ts.SyntaxKind[n.kind] ?? String(n.kind));
     ts.forEachChild(n, walk);
   };
@@ -185,10 +196,11 @@ function buildLiteralErasedSkeleton(body: ts.ConciseBody): { readonly key: strin
   return { key: tokens.join(','), count: tokens.length };
 }
 
-function collectSutTargets(sf: ts.SourceFile, normPath: string, testPatterns: readonly string[]): {
-  readonly sutModules: ReadonlySet<string>;
-  readonly sutIdentifiers: ReadonlySet<string>;
-} {
+function collectSutTargets(
+  sf: ts.SourceFile,
+  normPath: string,
+  testPatterns: readonly string[],
+): { readonly sutModules: ReadonlySet<string>; readonly sutIdentifiers: ReadonlySet<string> } {
   const sutModules = new Set<string>();
   const sutIdentifiers = new Set<string>();
   const dir = normPath.includes('/') ? normPath.slice(0, normPath.lastIndexOf('/')) : '';
@@ -211,7 +223,8 @@ function collectSutTargets(sf: ts.SourceFile, normPath: string, testPatterns: re
 }
 
 const MAX_RECITATION_STATEMENTS = 15;
-const NON_PURE_TEST_CALL_RE = /(?:^|\.)(?:readFile|writeFile|mkdtemp|rmSync|mkdirSync|existsSync|readdir|spawn|exec|fetch|random|runCanon|runCli)/;
+const NON_PURE_TEST_CALL_RE =
+  /(?:^|\.)(?:readFile|writeFile|mkdtemp|rmSync|mkdirSync|existsSync|readdir|spawn|exec|fetch|random|runCanon|runCli)/;
 
 function collectLocalFnHelpers(sf: ts.SourceFile): Map<string, ts.ConciseBody> {
   const map = new Map<string, ts.ConciseBody>();
@@ -287,7 +300,10 @@ export function analyzeTsTestHygiene(
     return entry;
   };
 
-  const collectImportedHelpersFor = (fromPath: string, fromSf: ts.SourceFile): Map<string, { readonly normPath: string; readonly exportName: string }> => {
+  const collectImportedHelpersFor = (
+    fromPath: string,
+    fromSf: ts.SourceFile,
+  ): Map<string, { readonly normPath: string; readonly exportName: string }> => {
     const map = new Map<string, { readonly normPath: string; readonly exportName: string }>();
     const dir = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : '';
     for (const stmt of fromSf.statements) {
@@ -362,7 +378,10 @@ export function analyzeTsTestHygiene(
         if (TEST_CALL_RE.test(callee)) {
           const nameArg = n.arguments[0]!;
           const fnArg = n.arguments[1]!;
-          if ((ts.isStringLiteral(nameArg) || ts.isNoSubstitutionTemplateLiteral(nameArg)) && (ts.isArrowFunction(fnArg) || ts.isFunctionExpression(fnArg))) {
+          if (
+            (ts.isStringLiteral(nameArg) || ts.isNoSubstitutionTemplateLiteral(nameArg)) &&
+            (ts.isArrowFunction(fnArg) || ts.isFunctionExpression(fnArg))
+          ) {
             let assertionCount = 0;
             let nonTrivialCount = 0;
             let testMocksSut = fileHasSutMock;
@@ -423,7 +442,12 @@ export function analyzeTsTestHygiene(
                       hasAssertionConstRecitation = true;
                     }
                   }
-                } else if (exprText.startsWith('assert.') || exprText === 'assertEquals' || exprText === 'assertStrictEquals' || exprText === 'assert') {
+                } else if (
+                  exprText.startsWith('assert.') ||
+                  exprText === 'assertEquals' ||
+                  exprText === 'assertStrictEquals' ||
+                  exprText === 'assert'
+                ) {
                   assertionCount++;
                   nonTrivialCount++;
                 } else if (depth < 2 && ts.isIdentifier(cur.expression)) {
@@ -466,7 +490,8 @@ export function analyzeTsTestHygiene(
               assertionCount,
               onlyTrivialAssertions: assertionCount > 0 && nonTrivialCount === 0,
               mocksSubjectUnderTest: testMocksSut,
-              recitesExhaustiveBoundFn: hasAssertionConstRecitation || (eligibleRecitation && calledBoundFns.size > 0 && allBoundCallsConst),
+              recitesExhaustiveBoundFn:
+                hasAssertionConstRecitation || (eligibleRecitation && calledBoundFns.size > 0 && allBoundCallsConst),
               calledBoundFns: [...calledBoundFns],
               normalizedSkeletonKey: skel.key,
               nodeCount: skel.count,
@@ -492,10 +517,12 @@ function emitTestHygieneDiagnostics(
   boundExhaustiveFns: ReadonlySet<string>,
   diags: Diagnostic[],
 ): void {
+  const fileContent = ctx.files.find(f => toPosixPath(f.path) === normPath)?.content;
   const results = analyzeCodeTestBlocks(blocks, boundExhaustiveFns);
   const seenUnrolled = new Set<string>();
   for (const r of results) {
     if (r.verdict === 'test_hygiene_ok') continue;
+    if (fileContent !== undefined && hasValidCanonAllowPragma(fileContent, r.test.line, 'W537')) continue;
     if (r.verdict === 'test_unrolled_clone_group_w537' && r.unrolledGroupMembers !== undefined) {
       const csv = r.unrolledGroupMembers.join(',');
       if (seenUnrolled.has(csv)) continue;
@@ -524,7 +551,10 @@ function emitTestHygieneDiagnostics(
           filePath,
           makeSpan({ line: r.test.line, col: 1, offset: 0 }, { line: r.test.endLine, col: 1, offset: 0 }),
           `Test "${r.test.name}" ${reason}.`,
-          { severity, hint: 'Assert real behavioral postconditions against live unmocked code or rely on canon test for exhaustive bound rules.' },
+          {
+            severity,
+            hint: 'Assert real behavioral postconditions against live unmocked code or rely on canon test for exhaustive bound rules.',
+          },
         ),
       );
     }

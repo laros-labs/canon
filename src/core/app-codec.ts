@@ -170,6 +170,11 @@ export function codecForType(t: SemType, meta: AppCodecMeta, fallback: CodecOpti
     if (parent !== undefined) return parent;
     return codecForTypeEntry(t.area, t.name, meta, fallback);
   }
+  if (t.kind === 'refined_alias') {
+    const direct = meta.byTypeName.get(`${t.area}::${t.name}`);
+    if (direct !== undefined) return direct;
+    return codecForType(t.base, meta, codecForTypeEntry(t.area, t.name, meta, fallback));
+  }
   if ('area' in t && typeof t.area === 'string' && 'name' in t && typeof t.name === 'string') {
     return codecForTypeEntry(t.area, t.name, meta, fallback);
   }

@@ -36,7 +36,7 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
       return `const ${decl.name.name}: ${formatTypeExpr(decl.type)}${decl.because !== undefined ? ` because ${JSON.stringify(decl.because.value)}` : ''} = ${formatExpr(decl.value)}`;
     case 'ExternFnDecl': {
       const tp = decl.typeParams !== undefined && decl.typeParams.length > 0 ? `<${decl.typeParams.map(t => t.name).join(', ')}>` : '';
-      const head = `extern fn ${decl.name.name}${tp}(${formatParams(decl.params)}) -> ${formatTypeExpr(decl.returnType)}`;
+      const head = `${decl.isAsync ? 'async ' : ''}extern fn ${decl.name.name}${tp}(${formatParams(decl.params)}) -> ${formatTypeExpr(decl.returnType)}`;
       const contractLines = formatContractClauses(decl.contracts, '  ', cc);
       const decSuffix =
         decl.decisions !== undefined && decl.decisions.length > 0

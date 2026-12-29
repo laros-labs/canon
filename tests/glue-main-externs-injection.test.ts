@@ -62,7 +62,13 @@ pub extern fn calc_tax(amount: Int) -> Int
   ensures result >= 0
   because "Host supplies deterministic tax calculation."
 
+pub type RawBytes = Bytes codec with { bytes_encoding: "raw" }
+
 pub extern fn echo_bytes(payload: Bytes) -> Bytes
+  ensures byte_len(result) == byte_len(payload)
+  because "Host transforms or echoes wire base64 bytes."
+
+pub extern fn echo_raw_bytes(payload: RawBytes) -> RawBytes
   ensures byte_len(result) == byte_len(payload)
   because "Host transforms or echoes raw bytes."
 
@@ -214,7 +220,10 @@ const billingRaw = {
   calcTax(amount: bigint): bigint {
     return taxMode === 'neg' ? -5n : amount / 10n;
   },
-  echoBytes(payload: Uint8Array): Uint8Array {
+  echoBytes(payload: string): string {
+    return payload;
+  },
+  echoRawBytes(payload: Uint8Array): Uint8Array {
     heldBytes = payload;
     return payload;
   },
@@ -247,7 +256,7 @@ const b64Out = roundtrip_bytes(b64In, billingRaw);
 assert(b64Out === b64In, 'roundtrip_bytes wire base64');
 import { createGuardedBillingExterns } from './billing.externs.canon.ts';
 const guardedB = createGuardedBillingExterns(billingRaw);
-const outBuf = guardedB.echoBytes(inputBuf);
+const outBuf = guardedB.echoRawBytes(inputBuf);
 inputBuf[0] = 99;
 assert(outBuf[0] === 1 && heldBytes !== null && heldBytes[0] === 1, 'input bytes defensively copied');
 outBuf[1] = 88;
@@ -352,6 +361,9 @@ class BillingImpl:
     def calc_tax(self, amount: int) -> int:
         return -5 if self.neg else amount // 10
     def echo_bytes(self, payload: bytes) -> bytes:
+        assert isinstance(payload, bytes)
+        return bytes(payload)
+    def echo_raw_bytes(self, payload: bytes) -> bytes:
         assert isinstance(payload, bytes)
         return bytes(payload)
     def scale_dec(self, v: Decimal, factor: Decimal) -> Decimal:

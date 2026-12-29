@@ -7,13 +7,8 @@
  * Pure module (zero `node:` / `bun:` / `typescript` imports).
  */
 
-import { classifyPipelineClone } from './canon_core.rules.canon.ts';
-import {
-  isCloneEntryAllowed,
-  scanClonesProgressive,
-  selectProgressiveBand,
-  type CloneCandidateSkeleton,
-} from './clone-groups.ts';
+import { classifyPipelineClone } from './canon_guardrails.rules.canon.ts';
+import { isCloneEntryAllowed, scanClonesProgressive, selectProgressiveBand, type CloneCandidateSkeleton } from './clone-groups.ts';
 import { shouldUseProgressiveBands, type HygieneConfig } from './config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
 import { attachCloneMembers } from './hygiene-ratchet.ts';
@@ -130,9 +125,7 @@ export interface EmitCloneScanOptions<T extends CloneCandidateSkeleton> {
 }
 
 /** Shared W515 diagnostic emitter for function-level and sub-block clone scans. */
-export function emitCloneScanDiagnostics<T extends CloneCandidateSkeleton>(
-  options: EmitCloneScanOptions<T>,
-): Diagnostic[] {
+export function emitCloneScanDiagnostics<T extends CloneCandidateSkeleton>(options: EmitCloneScanOptions<T>): Diagnostic[] {
   const { result, exactLabel, nearLabel, severity } = options;
   const prefix = options.tierPrefix ?? '';
   const tierNote =
@@ -182,11 +175,7 @@ export function emitCloneScanDiagnostics<T extends CloneCandidateSkeleton>(
   return out;
 }
 
-function isSubBlockPairAllowed(
-  a: SubBlockCloneSkeleton,
-  b: SubBlockCloneSkeleton,
-  allowSet: ReadonlySet<string> | undefined,
-): boolean {
+function isSubBlockPairAllowed(a: SubBlockCloneSkeleton, b: SubBlockCloneSkeleton, allowSet: ReadonlySet<string> | undefined): boolean {
   if (allowSet === undefined || allowSet.size === 0) return false;
   return (
     isCloneEntryAllowed(a, b, allowSet) ||
@@ -228,10 +217,8 @@ function isStrictSubBlockPairMatch(
   const sameOrient = enclosesBlock(pA, cA) && enclosesBlock(pB, cB);
   const swapOrient = enclosesBlock(pA, cB) && enclosesBlock(pB, cA);
   if (!sameOrient && !swapOrient) return false;
-  const strictSame =
-    sameOrient && (pA.line < cA.line || pA.endLine > cA.endLine || pB.line < cB.line || pB.endLine > cB.endLine);
-  const strictSwap =
-    swapOrient && (pA.line < cB.line || pA.endLine > cB.endLine || pB.line < cA.line || pB.endLine > cA.endLine);
+  const strictSame = sameOrient && (pA.line < cA.line || pA.endLine > cA.endLine || pB.line < cB.line || pB.endLine > cB.endLine);
+  const strictSwap = swapOrient && (pA.line < cB.line || pA.endLine > cB.endLine || pB.line < cA.line || pB.endLine > cA.endLine);
   return strictSame || strictSwap;
 }
 
@@ -281,11 +268,7 @@ function detectSubBlockClones(options: PipelineCloneOptions): Diagnostic[] {
   });
 }
 
-function clusterSequenceCandidates(
-  items: readonly SequenceCandidate[],
-  tierNote: string,
-  severity: 'warning' | 'error',
-): Diagnostic[] {
+function clusterSequenceCandidates(items: readonly SequenceCandidate[], tierNote: string, severity: 'warning' | 'error'): Diagnostic[] {
   const byKind = new Map<SequenceCandidate['kind'], SequenceCandidate[]>();
   for (const c of items) {
     const arr = byKind.get(c.kind) ?? [];
@@ -421,7 +404,12 @@ function detectSequenceAndSiblingClones(options: PipelineCloneOptions): Diagnost
       const distinctShared = countDistinctShared(a.upstreamCalls, b.upstreamCalls);
       const containmentPct = Math.floor((lcsLen * 100) / minLen);
       const effLcs = minLen >= 6 ? lcsLen : Math.min(lcsLen, 5);
-      const verdict = classifyPipelineClone(false, false, effLcs, distinctShared, containmentPct, isSiblingHooks, hooksOverBudget);
+      const verdict = classifyPipelineClone(
+        isSiblingHooks && hooksOverBudget ? 'clone_sibling_over_budget' : 'clone_general',
+        effLcs,
+        distinctShared,
+        containmentPct,
+      );
       if (verdict === 'pipeline_upstream_seq_w515' || verdict === 'pipeline_sibling_hook_w515') {
         candidates.push({ kind: verdict, a, b, lcsLen, distinctShared, containmentPct });
       }

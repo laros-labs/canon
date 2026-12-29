@@ -6,6 +6,7 @@
  * bytes are byte-identical regardless of companion features or their ordering.
  */
 
+import { resolveEffectiveRustCodegenConfig } from '../../core/codegen-auto.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import { normalizeFamilyAreaFeatures } from '../../core/config-codegen-family.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
@@ -129,7 +130,29 @@ export function compileRustFamily(
   program: ProgramEnv,
   options?: RustFamilyCompileOptions | Readonly<Record<string, unknown>>,
 ): readonly EmittedFile[] {
-  const resolved = resolveOptions(options);
+  const rawResolved = resolveOptions(options);
+  const effCfg = resolveEffectiveRustCodegenConfig(
+    {
+      areas: rawResolved.codegen.areas ?? {},
+      ...(rawResolved.codegen.features !== undefined ? { features: rawResolved.codegen.features } : {}),
+      ...(rawResolved.codegen.area_features !== undefined ? { area_features: rawResolved.codegen.area_features } : {}),
+      ...(rawResolved.codegen.auto_areas !== undefined ? { auto_areas: rawResolved.codegen.auto_areas } : {}),
+      ...(rawResolved.codegen.auto_features !== undefined ? { auto_features: rawResolved.codegen.auto_features } : {}),
+    },
+    program,
+  );
+  const resolved =
+    effCfg !== undefined && (rawResolved.codegen.auto_areas === true || rawResolved.codegen.auto_features === true)
+      ? {
+          ...rawResolved,
+          codegen: {
+            ...rawResolved.codegen,
+            areas: effCfg.areas,
+            ...(effCfg.area_features !== undefined ? { area_features: effCfg.area_features } : {}),
+          },
+          areaFeatures: effCfg.area_features !== undefined ? normalizeRustAreaFeatures(effCfg.area_features) : rawResolved.areaFeatures,
+        }
+      : rawResolved;
   const files: EmittedFile[] = [];
   const emittedPaths = new Set<string>();
   const pushUnique = (file: EmittedFile): void => {

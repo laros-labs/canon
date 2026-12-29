@@ -11,7 +11,7 @@ import type { ProgramEnv } from '../core/env.ts';
 import { canonicalTargetId } from '../core/target.ts';
 import { resolvePythonTargetConfig } from '../targets/python/py-exec.ts';
 import { runPythonPortScenarios } from '../targets/python/py-port-test-runner.ts';
-import { runTsPortScenarios, type PortOpRunReport, type PortProviderSpec } from '../targets/ts/port-test-runner.ts';
+import type { PortOpRunReport, PortProviderSpec } from '../targets/ts/port-test-runner.ts';
 
 export type { PortOpRunReport, PortProviderSpec };
 
@@ -44,14 +44,14 @@ export function parsePortProviderFlags(
 }
 
 /** Runs port scenario verification across all active areas declaring `port`s on TS/Python targets. */
-export function runCliPortScenarios(params: {
+export async function runCliPortScenarios(params: {
   readonly program: ProgramEnv;
   readonly activeAreaNames: ReadonlySet<string>;
   readonly activeTargets: readonly string[];
   readonly config: CanonConfig;
   readonly workspaceRoot: string;
   readonly providers: ReadonlyMap<string, PortProviderSpec>;
-}): { readonly reports: readonly PortOpRunReport[]; readonly diagnostics: readonly Diagnostic[]; readonly testsRun: number } {
+}): Promise<{ readonly reports: readonly PortOpRunReport[]; readonly diagnostics: readonly Diagnostic[]; readonly testsRun: number }> {
   const { program, activeAreaNames, activeTargets, config, workspaceRoot, providers } = params;
   const reports: PortOpRunReport[] = [];
   const diagnostics: Diagnostic[] = [];
@@ -76,6 +76,7 @@ export function runCliPortScenarios(params: {
     if (plans.length === 0) continue;
 
     if (hasTs) {
+      const { runTsPortScenarios } = await import('../targets/ts/port-test-runner.ts');
       const res = runTsPortScenarios({
         area,
         program,

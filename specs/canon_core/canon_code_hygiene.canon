@@ -113,3 +113,118 @@ law live_classify_test_hygiene_matches [pure]
   for any z: Bool, m: Bool, r: Bool, u: Bool:
     live_classify_test_hygiene(z, m, r, u) == classify_test_hygiene(z, m, r, u)
 }
+
+pub enum HygieneDenyEntryKind = deny_exact_match | deny_wildcard_w | deny_wildcard_all | deny_no_match
+
+pub grid classify_hygiene_deny_match(is_warning: Bool, entry_kind: HygieneDenyEntryKind) -> Bool
+  because "hygiene.deny promotes warnings matching an exact code, W*, or * wildcard; non-warnings and unmatched entries are never promoted."
+{
+  | is_warning | entry_kind                                           | => denied |
+  | false      | _                                                    | => false  |
+  | true       | deny_no_match                                        | => false  |
+  | true       | deny_exact_match, deny_wildcard_w, deny_wildcard_all | => true   |
+}
+
+pub enum CanonAllowVerdict = allow_valid | allow_missing_reason | allow_not_matched
+
+pub grid classify_canon_allow_pragma(code_matched: Bool, alnum_reason_ge_3: Bool) -> CanonAllowVerdict
+  because "@canon-allow suppresses a finding only when the diagnostic code matches and the trailing reason has at least 3 alphanumeric characters."
+{
+  | code_matched | alnum_reason_ge_3 | => verdict              |
+  | false        | _                 | => allow_not_matched    |
+  | true         | false             | => allow_missing_reason |
+  | true         | true              | => allow_valid          |
+}
+
+pub rule record_twin_exempt_by_heritage(shares_heritage_base: Bool) -> Bool
+  because "A class or struct explicitly extending or implementing the compared type name is not a structural shadow twin (W536)."
+  = shares_heritage_base
+
+pub enum AdapterConstParamVerdict = adapter_const_param_ok | adapter_const_param_w421
+
+pub grid classify_adapter_constant_param(calls_ge_2: Bool, all_literals: Bool, single_distinct_literal: Bool) -> AdapterConstParamVerdict
+  because "W421 flags adapter helper boolean or union parameters receiving the exact same constant literal across all call sites when called at least twice."
+{
+  | calls_ge_2 | all_literals | single_distinct_literal | => verdict                  |
+  | true       | true         | true                    | => adapter_const_param_w421 |
+  | false      | _            | _                       | => adapter_const_param_ok   |
+  | true       | false        | _                       | => adapter_const_param_ok   |
+  | true       | true         | false                   | => adapter_const_param_ok   |
+}
+
+pub enum AdapterHookComplexityVerdict = adapter_hook_ok | adapter_hook_bloated_w422
+
+pub rule classify_adapter_hook_complexity(cyclomatic: Int, max_cyclomatic: Int, branch_depth: Int, max_branch_depth: Int) -> AdapterHookComplexityVerdict
+  because "W422 flags adapter action hooks whose cyclomatic complexity or branch depth exceeds the configured thin-adapter ceiling."
+  = if (cyclomatic > max_cyclomatic) or (branch_depth > max_branch_depth) then adapter_hook_bloated_w422 else adapter_hook_ok
+
+pub enum CoverageFloorVerdict = cov_floor_ok | cov_floor_missing_area | cov_floor_line_regression | cov_floor_branch_regression | cov_floor_both_regression
+
+pub rule evaluate_coverage_floor_verdict(has_actual: Bool, line_tenths: Int, floor_line_tenths: Int, branch_tenths: Int, floor_branch_tenths: Int) -> CoverageFloorVerdict
+  because "Coverage floor ratchets fail missing areas, line regressions, branch regressions, or both (measured in integer tenths of a percent)."
+  = if not has_actual then cov_floor_missing_area else if (line_tenths < floor_line_tenths) and (branch_tenths < floor_branch_tenths) then cov_floor_both_regression else if line_tenths < floor_line_tenths then cov_floor_line_regression else if branch_tenths < floor_branch_tenths then cov_floor_branch_regression else cov_floor_ok
+
+law hygiene_deny_only_promotes_warnings [pure]
+  because "Non-warning diagnostics are never promoted by hygiene.deny regardless of wildcard matching."
+{
+  for any k: HygieneDenyEntryKind:
+    not classify_hygiene_deny_match(false, k)
+}
+
+law canon_allow_requires_reason [pure]
+  because "A matching @canon-allow pragma without a 3-alphanumeric-character reason never returns allow_valid."
+{
+  classify_canon_allow_pragma(true, false) == allow_missing_reason and classify_canon_allow_pragma(true, true) == allow_valid and classify_canon_allow_pragma(false, true) == allow_not_matched
+}
+
+law adapter_lints_and_coverage_floor_live_parity [pure]
+  because "Live deny-list, pragma parser, heritage exemption, W421, W422, and coverage floor evaluators agree with the canon_guardrails spec contracts."
+{
+  for any is_warn: Bool, k: HygieneDenyEntryKind, cm: Bool, rs: Bool, c2: Bool, al: Bool, sd: Bool:
+    live_classify_hygiene_deny_match(is_warn, k) == classify_hygiene_deny_match(is_warn, k) and live_classify_canon_allow_pragma(cm, rs) == classify_canon_allow_pragma(cm, rs) and live_classify_adapter_constant_param(c2, al, sd) == classify_adapter_constant_param(c2, al, sd)
+}
+
+law adapter_hook_complexity_live_parity [pure]
+  because "Live W422 hook complexity evaluator matches classify_adapter_hook_complexity across boundary values."
+{
+  live_classify_adapter_hook_complexity(10, 10, 4, 4) == adapter_hook_ok and live_classify_adapter_hook_complexity(11, 10, 4, 4) == adapter_hook_bloated_w422 and live_classify_adapter_hook_complexity(10, 10, 5, 4) == adapter_hook_bloated_w422
+}
+
+law coverage_floor_verdict_live_parity [pure]
+  because "Live evaluateCoverageFloorRatchet matches evaluate_coverage_floor_verdict across missing, passing, line-regressed, branch-regressed, and double-regressed cases."
+{
+  live_evaluate_coverage_floor_verdict(false, 0, 500, 0, 500) == cov_floor_missing_area and live_evaluate_coverage_floor_verdict(true, 500, 500, 500, 500) == cov_floor_ok and live_evaluate_coverage_floor_verdict(true, 499, 500, 500, 500) == cov_floor_line_regression and live_evaluate_coverage_floor_verdict(true, 500, 500, 499, 500) == cov_floor_branch_regression and live_evaluate_coverage_floor_verdict(true, 499, 500, 499, 500) == cov_floor_both_regression
+}
+
+pub enum PipelineCloneOrigin = clone_already_matched | clone_subblock_match | clone_sibling_over_budget | clone_general
+
+pub enum PipelineCloneVerdict = pipeline_clone_none | pipeline_subblock_w515 | pipeline_upstream_seq_w515 | pipeline_sibling_hook_w515
+
+pub rule classify_pipeline_clone(origin: PipelineCloneOrigin, upstream_lcs: Int, upstream_distinct: Int, upstream_containment_pct: Int) -> PipelineCloneVerdict
+  because "Pipeline clone detection suppresses pairs already matched at function level, flags sub-block matches first, then shared-upstream call sequences (LCS >= 6, distinct >= 4, containment >= 80%), then oversized sibling adapter hooks (LCS >= 4, distinct >= 3, containment >= 75%)."
+  = if origin == clone_already_matched then pipeline_clone_none else if origin == clone_subblock_match then pipeline_subblock_w515 else if upstream_lcs >= 6 and upstream_distinct >= 4 and upstream_containment_pct >= 80 then pipeline_upstream_seq_w515 else if origin == clone_sibling_over_budget and upstream_lcs >= 4 and upstream_distinct >= 3 and upstream_containment_pct >= 75 then pipeline_sibling_hook_w515 else pipeline_clone_none
+
+law live_classify_pipeline_clone_matches [pure]
+  because "Live pipeline clone classifier matches classify_pipeline_clone across precedence, threshold, and hook-budget states."
+{
+  for any origin: PipelineCloneOrigin, lcs: Int(min: 0, max: 8), dist: Int(min: 0, max: 6), min_len: Int(min: 4, max: 10):
+    (dist <= lcs and lcs <= min_len and (lcs == 0 or dist >= 1) and (min_len >= 6 or origin == clone_sibling_over_budget)) implies live_classify_pipeline_clone(origin, lcs, dist, (lcs * 100) div min_len) == classify_pipeline_clone(origin, lcs, dist, (lcs * 100) div min_len)
+}
+
+example "pipeline_clone_verdicts"
+  because "Spot-checks precedence and threshold boundaries of classify_pipeline_clone."
+{
+  expect classify_pipeline_clone(clone_already_matched, 10, 8, 95) == pipeline_clone_none
+  expect classify_pipeline_clone(clone_subblock_match, 1, 1, 10) == pipeline_subblock_w515
+  expect classify_pipeline_clone(clone_general, 6, 4, 80) == pipeline_upstream_seq_w515
+  expect classify_pipeline_clone(clone_sibling_over_budget, 4, 3, 75) == pipeline_sibling_hook_w515
+  expect classify_pipeline_clone(clone_general, 4, 3, 75) == pipeline_clone_none
+  expect classify_pipeline_clone(clone_general, 5, 3, 79) == pipeline_clone_none
+}
+
+example "heritage twin exemption matches spec rule"
+  because "Verify record_twin_exempt_by_heritage returns true iff types share an explicit extends/implements base."
+{
+  expect record_twin_exempt_by_heritage(true)
+  expect not record_twin_exempt_by_heritage(false)
+}

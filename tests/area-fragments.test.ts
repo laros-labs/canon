@@ -67,6 +67,12 @@ query active_claims() -> Int
   return len([c for c in instances(Claim) where not c.binned])
 }
 
+query total_written() -> Int
+  because "Count all written claims."
+{
+  return state.claims_written
+}
+
 action write(key: String) -> Claim
   because "Create a new live claim."
 {
@@ -172,7 +178,8 @@ const LIVE_DATA_ADAPTER_TS = `export const liveDataAdapter = {
     }
     throw new Error('Unknown action: ' + call.action);
   },
-  async query(drv: { claims: Map<string, { key: string; binned: boolean }> }, call: { query: string }) {
+  async query(drv: { claims: Map<string, { key: string; binned: boolean }>; claims_written: number }, call: { query: string }) {
+    if (call.query === 'total_written') return { query: call.query, result: drv.claims_written };
     let count = 0;
     for (const c of drv.claims.values()) {
       if (!c.binned) count += 1;
@@ -215,6 +222,12 @@ query active_claims() -> Int
   because "Count non-binned claims."
 {
   return len([c for c in instances(Claim) where not c.binned])
+}
+
+query total_written() -> Int
+  because "Count all written claims."
+{
+  return state.claims_written
 }
 `,
   'specs/data/claims.canon': `canon 1.0

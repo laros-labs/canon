@@ -33,6 +33,8 @@ export interface RustFamilyCodegenConfig {
   readonly runtime_roots?: readonly string[];
   readonly areas?: Readonly<Record<string, string>>;
   readonly area_features?: Readonly<Record<string, readonly RustFeature[]>>;
+  readonly auto_areas?: boolean;
+  readonly auto_features?: boolean;
   readonly file_suffix?: string;
   readonly serde_file_suffix?: string;
   readonly store_file_suffix?: string;

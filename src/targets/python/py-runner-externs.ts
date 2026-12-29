@@ -4,9 +4,33 @@
  */
 
 export const PY_RUNNER_EXTERNS_SCRIPT = String.raw`
+import asyncio as _ext_asyncio
 import copy as _ext_copy
 import decimal as _ext_decimal
+import inspect as _ext_inspect
 import json as _ext_json
+
+def _ext_maybe_await(v, is_async, qual):
+    if _ext_inspect.isawaitable(v):
+        if not is_async:
+            if _ext_inspect.iscoroutine(v):
+                v.close()
+            raise RuntimeError(f"E506: Sync extern fn '{qual}' returned an awaitable/coroutine.")
+        try:
+            _ext_asyncio.get_running_loop()
+            running = True
+        except RuntimeError:
+            running = False
+        if running:
+            import concurrent.futures as _ext_cf
+            with _ext_cf.ThreadPoolExecutor(max_workers=1) as _ext_pool:
+                return _ext_pool.submit(_ext_asyncio.run, v).result()
+        return _ext_asyncio.run(v)
+    return v
+
+def _ext_err_msg(prefix, exc):
+    s = str(exc)
+    return s if s.startswith("E506:") else f"E506: {prefix}: {exc}"
 
 def _ext_clone(v, hashable=False):
     if isinstance(v, (bytes, bytearray, memoryview)):
@@ -241,6 +265,7 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
         rt = spec.get("returnType")
         pnames = spec.get("paramNames") or [f"arg{i}" for i in range(len(pts))]
         is_res = bool(spec.get("isResultReturn")) or (isinstance(rt, dict) and rt.get("kind") == "result")
+        is_async = bool(spec.get("isAsync"))
         base_ns = _ext_build_eval_ns(spec)
         req_checks = spec.get("requiresChecks") or []
         ens_checks = spec.get("ensuresChecks") or []
@@ -266,9 +291,9 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
         for s in samples:
             ran += 1
             try:
-                out = fn(*s)
+                out = _ext_maybe_await(fn(*s), is_async, qual)
             except Exception as exc:
-                diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Live extern fn '{qual}' threw: {exc}", area))
+                diags.append(_diag("E506", spec.get("specFile") or sf, span, _ext_err_msg(f"Live extern fn '{qual}' threw", exc), area))
                 failed = True
                 break
             if not _ext_matches_type(out, rt):
@@ -292,13 +317,13 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
             try:
                 v_args = [_eval_ir(a, {}, om.create_initial_state(), om, bfns) for a in (vec.get("args") or [])]
                 v_exp = _eval_ir(vec["value"], {}, om.create_initial_state(), om, bfns)
-                v_act = fn(*v_args)
+                v_act = _ext_maybe_await(fn(*v_args), is_async, qual)
                 if _ext_key(v_act) != _ext_key(v_exp):
                     diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Extern fn '{qual}' disagreed with known answer vector (expected {_ext_key(v_exp)}, got {_ext_key(v_act)}).", area))
                     failed = True
                     break
             except Exception as exc:
-                diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Known answer vector check failed for extern fn '{qual}': {exc}", area))
+                diags.append(_diag("E506", spec.get("specFile") or sf, span, _ext_err_msg(f"Known answer vector check failed for extern fn '{qual}'", exc), area))
                 failed = True
                 break
         if failed:
@@ -318,17 +343,17 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
                 ran += 1
                 try:
                     c1 = _ext_clone(rt_s)
-                    o1 = fn(*c1)
+                    o1 = _ext_maybe_await(fn(*c1), is_async, qual)
                     k1 = _ext_key(o1)
                     _ext_mutate_bytes(c1)
-                    o2 = fn(*_ext_clone(rt_s))
+                    o2 = _ext_maybe_await(fn(*_ext_clone(rt_s)), is_async, qual)
                     k2 = _ext_key(o2)
                     if k1 != k2:
                         diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Non-deterministic or aliasing extern fn '{qual}' diverged across repeated identical calls ({k1} != {k2}).", area))
                         rep_failed = True
                         break
                 except Exception as exc:
-                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Repeated-call purity probe failed for extern fn '{qual}': {exc}", area))
+                    diags.append(_diag("E506", spec.get("specFile") or sf, span, _ext_err_msg(f"Repeated-call purity probe failed for extern fn '{qual}'", exc), area))
                     rep_failed = True
                     break
             if rep_failed:
@@ -338,13 +363,13 @@ def _run_live_extern_probes(payload, om, bfns, sf, area, diags):
             if _ext_key(x) != _ext_key(y):
                 ran += 1
                 try:
-                    ax1, ay1, ax2 = _ext_key(fn(*_ext_clone(x))), _ext_key(fn(*_ext_clone(y))), _ext_key(fn(*_ext_clone(x)))
-                    by1, bx1, by2 = _ext_key(fn(*_ext_clone(y))), _ext_key(fn(*_ext_clone(x))), _ext_key(fn(*_ext_clone(y)))
+                    ax1, ay1, ax2 = _ext_key(_ext_maybe_await(fn(*_ext_clone(x)), is_async, qual)), _ext_key(_ext_maybe_await(fn(*_ext_clone(y)), is_async, qual)), _ext_key(_ext_maybe_await(fn(*_ext_clone(x)), is_async, qual))
+                    by1, bx1, by2 = _ext_key(_ext_maybe_await(fn(*_ext_clone(y)), is_async, qual)), _ext_key(_ext_maybe_await(fn(*_ext_clone(x)), is_async, qual)), _ext_key(_ext_maybe_await(fn(*_ext_clone(y)), is_async, qual))
                     if ax1 != ax2 or ax1 != bx1 or ay1 != by1 or ay1 != by2:
                         diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Extern fn '{qual}' output depended on call order across distinct inputs.", area))
                         continue
                 except Exception as exc:
-                    diags.append(_diag("E506", spec.get("specFile") or sf, span, f"E506: Reordered-call purity probe failed for extern fn '{qual}': {exc}", area))
+                    diags.append(_diag("E506", spec.get("specFile") or sf, span, _ext_err_msg(f"Reordered-call purity probe failed for extern fn '{qual}'", exc), area))
                     continue
         if is_res and spec.get("hasPositiveExpectation") and observed:
             if (not any(_ext_is_ok(o) for o in observed)) and all(_ext_is_err(o) for o in observed):

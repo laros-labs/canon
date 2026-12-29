@@ -118,7 +118,9 @@ export function buildPortOpDescriptor(
   const intMode = dialect === 'ts' ? (codecMeta?.areaCodec.int === 'number' ? 'number' : 'bigint') : 'bigint';
   const enc = (v: unknown): unknown => encodePortSampleVal(v, dialect, intMode);
   const adapt = (v: unknown, t: SemType): unknown =>
-    codecMeta !== undefined ? applyExternCodecPlanToValue(v, planExternCodecNode(t, codecMeta), 'to_extern', 'standalone_glue') : v;
+    dialect === 'ts' || codecMeta !== undefined
+      ? applyExternCodecPlanToValue(v, planExternCodecNode(t, codecMeta), 'to_extern', 'standalone_glue')
+      : v;
   const validCandidates = [0, 1, 2, 3].map(idx => paramTypes.map(pt => enc(adapt(sampleSingleSemType(pt, idx), pt))));
   const invalidCandidates: unknown[][] = [];
   for (let i = 0; i < paramTypes.length; i++) {

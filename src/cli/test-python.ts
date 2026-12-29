@@ -5,6 +5,7 @@ import {
   clauseMatchesTarget,
   type CanonConfig,
   type Diagnostic,
+  type DirectLineCoverageFile,
   type ObligationOutcome,
   type ProgramEnv,
   type WitnessFileInput,
@@ -24,6 +25,8 @@ export interface PythonAreasTestParams {
   readonly witnessCacheDir?: string;
   readonly disableWitnessCache?: boolean;
   readonly coverageEnabled?: boolean;
+  readonly collectCodeCoverage?: boolean;
+  readonly onDirectCodeCoverage?: (files: readonly DirectLineCoverageFile[]) => void;
   readonly progress?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
   readonly allDiags: Diagnostic[];
@@ -52,6 +55,8 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
     witnessCacheDir,
     disableWitnessCache,
     coverageEnabled,
+    collectCodeCoverage,
+    onDirectCodeCoverage,
     progress,
     witnesses,
     allDiags,
@@ -98,10 +103,14 @@ export async function executePythonAreasTestRun(params: PythonAreasTestParams): 
       ...(draft ? { draft: true } : {}),
       ...(concurrency ? { concurrency: true } : {}),
       ...(progress ? { progress: true } : {}),
+      ...(collectCodeCoverage ? { collectCodeCoverage: true } : {}),
       ...(witnesses !== undefined ? { witnesses } : {}),
     });
     if (res.resolvedW411Examples.length > 0 && onResolvedW411 !== undefined) {
       onResolvedW411(area.areaName, res.resolvedW411Examples);
+    }
+    if (res.codeCoverageFiles !== undefined && res.codeCoverageFiles.length > 0 && onDirectCodeCoverage !== undefined) {
+      onDirectCodeCoverage(res.codeCoverageFiles);
     }
     if (coverageEnabled && onObligationOutcomes !== undefined) {
       const { buildPythonAreaCoverageReport } = await import('../targets/python/py-witness-out.ts');

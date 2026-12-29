@@ -295,11 +295,11 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
       }),
     ).toBe('guard_pass_domain_err');
 
-    const tsCode = emitTsExternsModule('codec', plans);
+    const tsCode = emitTsExternsModule('codec', plans, undefined, { codec: { bytes_encoding: 'raw' } });
     const pyCode = emitPythonExternsModule('codec', plans);
     const rsCode = emitRustExternsModule('codec', plans);
     expect(tsCode).toContain('export interface CodecExterns');
-    expect(tsCode).toContain('_deepCopyBytes');
+    expect(tsCode).toContain('new Uint8Array(frame)');
     expect(pyCode).toContain('class CodecExterns(Protocol):');
     expect(pyCode).toContain('bytes');
     expect(rsCode).toContain('pub trait CodecExterns');
@@ -467,6 +467,8 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
           'specs_dir = "specs"',
           'gen_dir = "gen"',
           'targets = ["typescript", "python", "rust"]',
+          '[codec]',
+          'bytes_encoding = "raw"',
           '[codegen.ts]',
           'features = ["app"]',
           'out_dir = "gen/ts"',
@@ -1035,7 +1037,13 @@ if (out.byteLength !== 3 || out[1] !== 2) throw new Error('bytes eq failed');`,
       const eqRes = parseAndCheck([
         {
           path: 'eq.canon',
-          content: ['canon 1.0', 'area eq', 'pub extern fn id_int(n: Int) -> Int', '  because "Emit _canonEq helper."'].join('\n'),
+          content: [
+            'canon 1.0',
+            'area eq',
+            'pub extern fn id_int(xs: Set<Int>) -> Set<Int>',
+            '  ensures result == xs',
+            '  because "Emit _canonEq helper."',
+          ].join('\n'),
         },
       ]);
       const eqTs = emitTsExternsModule('eq', [...buildAreaExternPlans(eqRes.program.areas.get('eq')!, eqRes.program, []).values()]);

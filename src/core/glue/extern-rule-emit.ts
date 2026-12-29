@@ -75,6 +75,8 @@ interface RuleEmitCtx {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
+  readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly resolveBytesEncoding?: (t: SemType) => 'raw' | 'hex' | 'base64' | 'base64url';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
   readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly unionTagKey?: 'kind' | 'tag';
@@ -319,6 +321,8 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
       ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
       ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
       ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
+      ...(ctx.bytesEncoding !== undefined ? { bytesEncoding: ctx.bytesEncoding } : {}),
+      ...(ctx.resolveBytesEncoding !== undefined ? { resolveBytesEncoding: ctx.resolveBytesEncoding } : {}),
       ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
       ...(ctx.resolveFieldName !== undefined ? { resolveFieldName: ctx.resolveFieldName } : {}),
       ...(ctx.unionTagKey !== undefined ? { unionTagKey: ctx.unionTagKey } : {}),
@@ -335,6 +339,8 @@ function emitExternAwareExprWithCtx(expr: Expr, ctx: RuleEmitCtx): string | null
     ...(ctx.resultErrKey !== undefined ? { resultErrKey: ctx.resultErrKey } : {}),
     ...(ctx.intMode !== undefined ? { intMode: ctx.intMode } : {}),
     ...(ctx.optionMode !== undefined ? { optionMode: ctx.optionMode } : {}),
+    ...(ctx.bytesEncoding !== undefined ? { bytesEncoding: ctx.bytesEncoding } : {}),
+    ...(ctx.resolveBytesEncoding !== undefined ? { resolveBytesEncoding: ctx.resolveBytesEncoding } : {}),
     ...(ctx.resolveEnumMember !== undefined ? { resolveEnumMember: ctx.resolveEnumMember } : {}),
     ...(ctx.resolveFieldName !== undefined ? { resolveFieldName: ctx.resolveFieldName } : {}),
     ...(ctx.unionTagKey !== undefined ? { unionTagKey: ctx.unionTagKey } : {}),
@@ -375,6 +381,8 @@ export function emitExternAwareRuleLines(params: {
   readonly resultErrKey?: 'value' | 'error';
   readonly intMode?: 'bigint' | 'number';
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
+  readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly resolveBytesEncoding?: (t: SemType) => 'raw' | 'hex' | 'base64' | 'base64url';
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
   readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly unionTagKey?: 'kind' | 'tag';
@@ -390,6 +398,8 @@ export function emitExternAwareRuleLines(params: {
     resultErrKey,
     intMode,
     optionMode,
+    bytesEncoding,
+    resolveBytesEncoding,
     resolveEnumMember,
     resolveFieldName,
     unionTagKey,
@@ -400,7 +410,22 @@ export function emitExternAwareRuleLines(params: {
   const iface = `${toPascal(areaName)}Externs`;
   const lines: string[] = [];
 
+  const asyncQualified = new Set(plans.filter(p => p.isAsync === true).map(p => p.qualifiedName));
+  if (program !== undefined) {
+    for (const [otherName, otherArea] of program.areas) {
+      for (const d of otherArea.spec.decls) {
+        if (d.kind === 'ExternFnDecl' && d.isAsync === true) {
+          asyncQualified.add(`${otherName}::${d.name.name}`);
+        }
+      }
+    }
+  }
   for (const r of rules) {
+    for (const req of r.requiredExterns) {
+      if (asyncQualified.has(req)) {
+        throw new Error(`E824: Cannot lower async extern "${req}" into synchronous rule "${areaName}::${r.name}".`);
+      }
+    }
     const crossExterns = new Map<string, { readonly area: string; readonly name: string }>();
     const crossAreas = new Set<string>();
     for (const req of r.requiredExterns) {
@@ -425,6 +450,8 @@ export function emitExternAwareRuleLines(params: {
       ...(resultErrKey !== undefined ? { resultErrKey } : {}),
       ...(intMode !== undefined ? { intMode } : {}),
       ...(optionMode !== undefined ? { optionMode } : {}),
+      ...(bytesEncoding !== undefined ? { bytesEncoding } : {}),
+      ...(resolveBytesEncoding !== undefined ? { resolveBytesEncoding } : {}),
       ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
       ...(resolveFieldName !== undefined ? { resolveFieldName } : {}),
       ...(unionTagKey !== undefined ? { unionTagKey } : {}),

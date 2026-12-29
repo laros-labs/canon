@@ -25,6 +25,13 @@ export interface TsSubprocessRunParams {
   readonly witnessCacheDir?: string;
   readonly disableWitnessCache?: boolean;
   readonly collectCoverage?: boolean;
+  readonly collectV8Coverage?: boolean;
+  readonly v8CoverageOutPath?: string;
+  readonly nodeV8CoverageDir?: string;
+  readonly coverageGuided?: boolean;
+  readonly fuzzCorpusMax?: number;
+  readonly failFast?: boolean;
+  readonly timeoutMs?: number;
   readonly witnesses: readonly WitnessFileInput[];
 }
 
@@ -162,6 +169,11 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
       ...(params.witnessCacheDir !== undefined ? { witnessCacheDir: params.witnessCacheDir } : {}),
       ...(params.disableWitnessCache ? { disableWitnessCache: true } : {}),
       ...(params.collectCoverage ? { collectCoverage: true } : {}),
+      ...(params.collectV8Coverage ? { collectV8Coverage: true } : {}),
+      ...(params.v8CoverageOutPath !== undefined ? { v8CoverageOutPath: params.v8CoverageOutPath } : {}),
+      ...(params.coverageGuided ? { coverageGuided: true } : {}),
+      ...(params.fuzzCorpusMax !== undefined ? { fuzzCorpusMax: params.fuzzCorpusMax } : {}),
+      ...(params.failFast ? { failFast: true } : {}),
       witnesses: params.witnesses,
       resultPath,
     };
@@ -172,15 +184,37 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
         ? ['--experimental-strip-types', scriptPath, payloadPath]
         : [scriptPath, payloadPath];
 
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, CANON_TS_WORKER_ACTIVE: '1' };
+    if (params.nodeV8CoverageDir !== undefined) {
+      childEnv.NODE_V8_COVERAGE = params.nodeV8CoverageDir;
+    }
+    if (params.collectV8Coverage) {
+      childEnv.CANON_COLLECT_V8_SOURCEMAPS = '1';
+    }
+
     const proc = spawnSync(rt.cmd, spawnArgs, {
       cwd: params.workspaceRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, CANON_TS_WORKER_ACTIVE: '1' },
+      env: childEnv,
       maxBuffer: 32 * 1024 * 1024,
+      ...(params.timeoutMs !== undefined ? { timeout: params.timeoutMs } : {}),
     });
     if (params.progress === true && proc.stderr && proc.stderr.length > 0) {
       process.stderr.write(proc.stderr);
+    }
+
+    const procErrCode = (proc.error as NodeJS.ErrnoException | undefined)?.code;
+    if (procErrCode === 'ETIMEDOUT' || (params.timeoutMs !== undefined && proc.signal === 'SIGTERM' && !existsSync(resultPath))) {
+      return {
+        diagnostics: [] as Diagnostic[],
+        testsRun: 0,
+        crashes: [`TS worker (${rt.kind}) timed out after ${params.timeoutMs}ms`],
+        resolvedW411ByArea: {},
+        concurrencyTrials: 0,
+        runtime: rt.kind,
+        timedOut: true,
+      };
     }
 
     if (existsSync(resultPath)) {

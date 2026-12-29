@@ -46,6 +46,20 @@ export function compilePyBuiltin(
       return `(lambda _r: _r.ok is True if isinstance(_r, CanonResult) else True)(${compileExpr(args[0]!, ctx)})`;
     case 'is_err':
       return `(lambda _r: _r.ok is not True if isinstance(_r, CanonResult) else False)(${compileExpr(args[0]!, ctx)})`;
+    case 'is_some': {
+      const a0 = args[0]!;
+      const at = unwrapType(a0.type);
+      const boxed = at.kind === 'option' && needsBoxedOption(at.elem);
+      const code = compileExpr(a0, ctx);
+      return boxed ? `isinstance(${code}, CanonSome)` : `(${code} is not None)`;
+    }
+    case 'is_none': {
+      const a0 = args[0]!;
+      const at = unwrapType(a0.type);
+      const boxed = at.kind === 'option' && needsBoxedOption(at.elem);
+      const code = compileExpr(a0, ctx);
+      return boxed ? `isinstance(${code}, CanonNone)` : `(${code} is None)`;
+    }
     case 'unwrap_or': {
       const ot = unwrapType(args[0]!.type);
       const elemT =

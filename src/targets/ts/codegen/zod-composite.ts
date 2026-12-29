@@ -157,11 +157,12 @@ function emitZodUnionExpr(
     branches.push(`${objectBuilderForExtraKeys(vOpts)}({ ${props.join(', ')} })`);
   }
 
+  const arity = branches.length <= 0 ? 'union_branches_zero' : branches.length === 1 ? 'union_branches_one' : 'union_branches_many';
   const combinator: ZodUnionCombinator = zodUnionCombinator(
     isUntaggedExclusive,
     state.oneOf === true,
     tagFields.size === 1 && allStringTags,
-    branches.length,
+    arity,
   );
   if (!ZOD_UNION_COMBINATOR_MEMBERS.includes(combinator)) {
     throw new Error(`Unexpected ZodUnionCombinator: ${String(combinator)}`);

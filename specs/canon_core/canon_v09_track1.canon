@@ -197,9 +197,15 @@ pub rule wire_scalars_overlap(a: WireScalarKind, b: WireScalarKind) -> WireShape
   because "Two scalar wire shapes in an untagged exclusive union overlap (E312) iff their resolved effective wire domains coincide."
   = if wire_scalar_domain(a) == wire_scalar_domain(b) then wso_overlap_e312 else wso_disjoint
 
-pub rule nested_override_effective_is_string(owner_is_str: Bool, has_variant_override: Bool, variant_is_str: Bool) -> Bool
+pub grid nested_override_effective_is_string(owner_is_str: Bool, has_variant_override: Bool, variant_is_str: Bool) -> Bool
   because "Variant-level or field-level codec overrides take precedence over owner-level settings for untagged disjointness."
-  = if has_variant_override then variant_is_str else owner_is_str
+{
+  | owner_is_str | has_variant_override | variant_is_str | => is_str |
+  | _            | true                 | true           | => true   |
+  | _            | true                 | false          | => false  |
+  | true         | false                | _              | => true   |
+  | false        | false                | _              | => false  |
+}
 
 pub enum PositionalPayloadMode = pos_payload_args | pos_payload_named
 

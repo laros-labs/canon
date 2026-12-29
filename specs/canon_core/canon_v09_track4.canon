@@ -12,9 +12,15 @@ enum FingerprintMutationKind = comment_whitespace_only | direct_guard_change | t
 
 enum DirectedSearchKind = email_format_guard | reverse_alpha_eq_alias
 
-pub rule obligation_counts_as_covered(guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> Bool
+pub grid obligation_counts_as_covered(guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> Bool
   because "A conditional law obligation counts as covered only when the guard was hit, the consequence held, and stripping the guard step prevents the hit."
-  = guard_hit and consequence_ok and not stripped_still_hits
+{
+  | guard_hit | consequence_ok | stripped_still_hits | => covered |
+  | true      | true           | false               | => true    |
+  | false     | _              | _                   | => false   |
+  | true      | false          | _                   | => false   |
+  | true      | true           | true                | => false   |
+}
 
 pub grid obligation_status_from_run(supported: Bool, has_adapter_cap: Bool, run_failed: Bool, guard_hit: Bool, consequence_ok: Bool, stripped_still_hits: Bool) -> ObligationStatus
   because "Classifies a law obligation run into one of the five explicit Track 4 statuses without conflating budget exhaustion or missing capabilities with coverage or impossibility."

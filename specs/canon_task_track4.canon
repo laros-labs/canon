@@ -54,15 +54,29 @@ example "task track4 witness validity and repro exclusivity"
 
 pub enum ReproGuardOutcome = repro_guard_verified_red_to_green | repro_guard_lost | repro_guard_base_not_red | repro_guard_head_still_red | repro_guard_invalid_witness
 
-pub rule evaluate_guard_repro_verdict(witness_valid: Bool, base_guard_hit: Bool, base_failed: Bool, head_guard_hit: Bool, head_passed: Bool) -> ReproGuardOutcome
+pub grid evaluate_guard_repro_verdict(witness_valid: Bool, base_guard_hit: Bool, base_failed: Bool, head_guard_hit: Bool, head_passed: Bool) -> ReproGuardOutcome
   because "F03 (G6): A valid bugfix witness must fail on base with its guard true and pass on HEAD with its guard still true; losing the guard reports repro_guard_lost and never red-to-green."
-  = if not witness_valid then repro_guard_invalid_witness else if not base_failed or not base_guard_hit then repro_guard_base_not_red else if not head_passed then repro_guard_head_still_red else if not head_guard_hit then repro_guard_lost else repro_guard_verified_red_to_green
+{
+  | witness_valid | base_guard_hit | base_failed | head_guard_hit | head_passed | => outcome                           |
+  | false         | _              | _           | _              | _           | => repro_guard_invalid_witness       |
+  | true          | false          | _           | _              | _           | => repro_guard_base_not_red          |
+  | true          | true           | false       | _              | _           | => repro_guard_base_not_red          |
+  | true          | true           | true        | _              | false       | => repro_guard_head_still_red        |
+  | true          | true           | true        | false          | true        | => repro_guard_lost                  |
+  | true          | true           | true        | true           | true        | => repro_guard_verified_red_to_green |
+}
 
 pub enum TaskReproDomainStatus = task_repro_domain_ok | task_repro_reject_e703
 
-pub rule task_repro_witness_domain_status(fingerprint_matches: Bool, args_in_domain: Bool, handles_live: Bool, target_matches: Bool) -> TaskReproDomainStatus
+pub grid task_repro_witness_domain_status(fingerprint_matches: Bool, args_in_domain: Bool, handles_live: Bool, target_matches: Bool) -> TaskReproDomainStatus
   because "F18 (G6): Task repro validation rejects out-of-domain, non-live-handle, or wrong-target witness values with E703 regardless of whether the cached fingerprint matches."
-  = if args_in_domain and handles_live and target_matches then task_repro_domain_ok else task_repro_reject_e703
+{
+  | fingerprint_matches | args_in_domain | handles_live | target_matches | => status                 |
+  | _                   | true           | true         | true           | => task_repro_domain_ok   |
+  | _                   | false          | _            | _              | => task_repro_reject_e703 |
+  | _                   | true           | false        | _              | => task_repro_reject_e703 |
+  | _                   | true           | true         | false          | => task_repro_reject_e703 |
+}
 
 law f03_guard_lost_never_red_to_green [pure]
   because "F03 (G6): Red-to-green verification requires a valid witness failing under the guard on base and passing under the same guard on HEAD; dropping guard eligibility always reports repro_guard_lost."

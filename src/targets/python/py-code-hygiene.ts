@@ -10,7 +10,7 @@
 
 import type { CodeExportSymbol, CodeRecordKind, CodeRecordShape, CodeTestBlock } from '../../core/code-hygiene/code-ast.ts';
 import { buildSpecPolicyEgraphIndex, matchCodeFnAgainstSpecPolicies } from '../../core/code-hygiene/code-egraph.ts';
-import { collectAllowedW536Keys } from '../../core/code-hygiene/code-pragmas.ts';
+import { collectAllowedW536Keys, hasValidCanonAllowPragma } from '../../core/code-hygiene/code-pragmas.ts';
 import {
   formatPolicyShadowMessage,
   resolveCodeHygieneModes,
@@ -33,6 +33,7 @@ import {
   resolveImportCandidates,
   type PyCodeHygieneOut,
 } from './py-code-hygiene-helpers.ts';
+import { analyzePythonAdapterLints } from './py-code-hygiene-adapter-lints.ts';
 import { resolvePythonTargetConfig, runPythonJson } from './py-exec.ts';
 
 /** Runs Python Semantic Code Hygiene Pillars 1, 2, 3, and 6 (`W534`–`W537`). */
@@ -71,8 +72,9 @@ export function analyzePythonCodeHygiene(
   if (!extracted.ok) return [];
 
   const isOwned = (fp: string) => ownedPatterns.some(pat => matchesOwnedPathPattern(fp, pat));
+  const pyContentByNorm = new Map(pyFiles.map(f => [toPosixPath(f.path), f.content] as const));
 
-  return runCodeHygienePipeline(hy, {
+  const pipelineDiags = runCodeHygienePipeline(hy, {
     runPolicy: (sevPolicy, diags) => {
       const index = buildSpecPolicyEgraphIndex(ctx.program, ctx.config);
       if (index.entries.length === 0) return;
@@ -93,6 +95,8 @@ export function analyzePythonCodeHygiene(
           index,
         );
         if (match.verdict !== 'policy_shadow_ok') {
+          const src = pyContentByNorm.get(toPosixPath(fn.file));
+          if (src !== undefined && hasValidCanonAllowPragma(src, fn.line, 'W534')) continue;
           emitHygieneDiag(
             diags,
             hy,
@@ -123,8 +127,11 @@ export function analyzePythonCodeHygiene(
         hint: string,
       ) => {
         const v = evaluateAdapterHonesty(flag);
-        if (v !== 'adapter_honesty_ok')
+        if (v !== 'adapter_honesty_ok') {
+          const src = pyContentByNorm.get(toPosixPath(file));
+          if (src !== undefined && hasValidCanonAllowPragma(src, line, 'W535')) return;
           emitHygieneDiag(diags, hy, 'W535', sevHonesty, file, sym, line, col, line, `${msg} (${v}).`, suffix, hint);
+        }
       };
       const adFlag = {
         inAdapterOrBindsFile: true,
@@ -417,6 +424,8 @@ export function analyzePythonCodeHygiene(
       for (const res of results) {
         if (res.verdict === 'test_hygiene_ok') continue;
         const t = res.test;
+        const src = pyContentByNorm.get(toPosixPath(t.file));
+        if (src !== undefined && hasValidCanonAllowPragma(src, t.line, 'W537')) continue;
         if (res.verdict === 'test_unrolled_clone_group_w537' && res.unrolledGroupMembers !== undefined) {
           const csv = res.unrolledGroupMembers.join(',');
           if (seenUnrolled.has(`${t.file}|${csv}`)) continue;
@@ -454,4 +463,7 @@ export function analyzePythonCodeHygiene(
       }
     },
   });
+  const out = [...pipelineDiags];
+  analyzePythonAdapterLints(ctx, pyFiles, out);
+  return out;
 }

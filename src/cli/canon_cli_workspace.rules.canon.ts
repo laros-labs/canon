@@ -8,10 +8,18 @@ export function configSectionInherits(section: ConfigSectionKey): boolean {
 }
 export function multiMemberExitCode(selection_valid: boolean, all_members_passed: boolean, has_usage_error: boolean): number { return _toSafeNum(fn_multi_member_exit_code(selection_valid, all_members_passed, has_usage_error)); }
 export function resolveMemberExtends(source: ExtendsSource, target_exists: boolean, has_cycle: boolean): MemberExtendsVerdict {
-  return (source as string) === "ext_absent" as const || (source as string) === "ext_false" as const ? "ext_opt_out" as const : !target_exists ? "ext_reject_missing_target" as const : has_cycle ? "ext_reject_cycle" as const : "ext_inherit" as const;
+  switch (source) {
+    case "ext_absent": case "ext_false": return "ext_opt_out";
+    case "ext_workspace_root":
+    case "ext_relative_path": {
+      if (target_exists) { return has_cycle ? "ext_reject_cycle" : "ext_inherit"; }
+      return "ext_reject_missing_target";
+    }
+  }
 }
 export function selectWorkspaceMembers(has_filter: boolean, matches_rel_posix_path: boolean, matches_basename: boolean): MemberSelectVerdict {
-  return !has_filter ? "select_all" as const : matches_rel_posix_path || matches_basename ? "select_ok" as const : "select_reject_no_match" as const;
+  if (has_filter) { return matches_rel_posix_path || matches_basename ? "select_ok" : "select_reject_no_match"; }
+  return "select_all";
 }
 export function shouldTestArea(in_requested_files: boolean, has_area_filter: boolean, matches_area_filter: boolean, has_adapter_filter: boolean, run_all_flag: boolean, area_declares_adapter: boolean): boolean {
   if (in_requested_files) { return has_area_filter ? matches_area_filter && (!has_adapter_filter || run_all_flag || area_declares_adapter) : !has_adapter_filter || run_all_flag || area_declares_adapter; }
@@ -28,13 +36,22 @@ export function testExitCode(usage_valid: boolean, runtime_crashed: boolean, has
   return "test_usage_2";
 }
 export function validateWorkspaceConfig(has_members: boolean, has_traversal: boolean, has_absolute_path: boolean, member_has_nested_workspace: boolean): WorkspaceValidationVerdict {
-  return !has_members ? "ws_reject_empty_members" as const : has_traversal ? "ws_reject_traversal" as const : has_absolute_path ? "ws_reject_absolute_path" as const : member_has_nested_workspace ? "ws_reject_nested_workspace" as const : "ws_valid" as const;
+  if (has_members) {
+    if (has_traversal) { return "ws_reject_traversal"; }
+    if (has_absolute_path) { return "ws_reject_absolute_path"; }
+    return member_has_nested_workspace ? "ws_reject_nested_workspace" : "ws_valid";
+  }
+  return "ws_reject_empty_members";
 }
 export function workspaceMemberIncluded(matched_members: boolean, matched_exclude: boolean): MemberFilterVerdict {
   return !matched_members ? "member_unmatched" as const : matched_exclude ? "member_excluded" as const : "member_included" as const;
 }
 
 function fn_multi_member_exit_code(v_selection_valid: boolean, v_all_members_passed: boolean, v_has_usage_error: boolean): bigint {
-  return !v_selection_valid || v_has_usage_error ? 2n : !v_all_members_passed ? 1n : 0n;
+  if (v_selection_valid) {
+    if (v_has_usage_error) { return 2n; }
+    return v_all_members_passed ? 0n : 1n;
+  }
+  return 2n;
 }
 

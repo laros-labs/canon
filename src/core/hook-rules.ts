@@ -315,7 +315,7 @@ export function findBashProtectedWriteTarget(command: string, checkers: Protecte
     if (inlineHit !== null) return inlineHit;
 
     if (['canon', 'bun', 'node', 'npx', 'bunx', 'pnpm', 'npm'].includes(verb)) {
-      if (args.includes('--ratchet-update')) {
+      if (args.includes('--ratchet-update') || args.includes('--coverage-ratchet-update')) {
         const rfIdx = args.findIndex(a => a === '--ratchet-file' || a.startsWith('--ratchet-file='));
         const rfTarget =
           rfIdx >= 0

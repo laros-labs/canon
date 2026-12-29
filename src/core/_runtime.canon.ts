@@ -201,6 +201,11 @@ export function mapGet<K, V>(m: readonly (readonly [K, V])[], k: K): V | null {
   return hit !== undefined ? hit[1] : null;
 }
 
+export function divInt(a: bigint, b: bigint): bigint {
+  if (b === 0n) throw new Error('Integer division by zero');
+  return a / b;
+}
+
 export function list_map<T, U>(xs: readonly T[], fn: (x: T) => U): readonly U[] { return xs.map(fn); }
 
 export function list_filter<T>(xs: readonly T[], pred: (x: T) => boolean): readonly T[] { return xs.filter(pred); }

@@ -15,7 +15,7 @@ import { DEFAULT_BOUNDARIES_CONFIG, parseBoundariesConfig, type BoundariesConfig
 import { DEFAULT_HYGIENE_CONFIG, parseHygieneConfig, type HygieneConfig } from './config-hygiene.ts';
 import { parseMemberExtends, parseWorkspaceConfig, type MemberExtendsValue, type WorkspaceConfig } from './config-workspace.ts';
 import { asStringArray, asTable, assertKnownKeys, readTomlScalar } from './config-sections.ts';
-import { CanonConfigError, parseTomlDocument, type TomlValue } from './toml.ts';
+import { CanonConfigError, parseTomlDocument, TomlFloatValue, type TomlValue } from './toml.ts';
 
 export { CanonConfigError } from './toml.ts';
 export * from './config-boundaries.ts';
@@ -55,6 +55,11 @@ export interface VerificationConfig {
   readonly fc_seed?: number;
   readonly fc_max_steps: number;
   readonly max_parallel_slots: number;
+  readonly coverage_guided?: boolean;
+  readonly fuzz_corpus_max?: number;
+  readonly mutation_min_score?: number;
+  readonly mutation_max_mutants?: number;
+  readonly mutation_timeout_ms?: number;
   readonly areas: Readonly<Record<string, AreaVerificationConfig>>;
   readonly adapters: Readonly<Record<string, AdapterVerificationConfig>>;
 }
@@ -163,6 +168,11 @@ const ALLOWED_VERIFICATION_KEYS = new Set([
   'fc_seed',
   'fc_max_steps',
   'max_parallel_slots',
+  'coverage_guided',
+  'fuzz_corpus_max',
+  'mutation_min_score',
+  'mutation_max_mutants',
+  'mutation_timeout_ms',
   'areas',
   'adapters',
 ]);
@@ -264,6 +274,18 @@ export function parseCanonConfig(source: string): CanonConfig {
       ...(concurrencyTrials !== undefined ? { concurrency_trials: concurrencyTrials } : {}),
     };
   }
+  const coverageGuided = readTomlScalar(verT.coverage_guided, 'verification.coverage_guided', 'boolean', false);
+  const fuzzCorpusMax = readTomlScalar(verT.fuzz_corpus_max, 'verification.fuzz_corpus_max', 'opt_pos_int');
+  const rawMutationMin = verT.mutation_min_score instanceof TomlFloatValue ? verT.mutation_min_score.value : verT.mutation_min_score;
+  let mutationMinScore: number | undefined;
+  if (rawMutationMin !== undefined) {
+    if (typeof rawMutationMin !== 'number' || !Number.isFinite(rawMutationMin) || rawMutationMin < 0 || rawMutationMin > 100) {
+      throw new CanonConfigError('Expected "verification.mutation_min_score" to be a number between 0 and 100.');
+    }
+    mutationMinScore = rawMutationMin;
+  }
+  const mutationMaxMutants = readTomlScalar(verT.mutation_max_mutants, 'verification.mutation_max_mutants', 'opt_pos_int');
+  const mutationTimeoutMs = readTomlScalar(verT.mutation_timeout_ms, 'verification.mutation_timeout_ms', 'opt_pos_int');
   const verification: VerificationConfig = {
     default_bound: readTomlScalar(
       verT.default_bound,
@@ -295,6 +317,11 @@ export function parseCanonConfig(source: string): CanonConfig {
       'pos_int',
       DEFAULT_CANON_CONFIG.verification.max_parallel_slots,
     ),
+    ...(coverageGuided ? { coverage_guided: true } : {}),
+    ...(fuzzCorpusMax !== undefined ? { fuzz_corpus_max: fuzzCorpusMax } : {}),
+    ...(mutationMinScore !== undefined ? { mutation_min_score: mutationMinScore } : {}),
+    ...(mutationMaxMutants !== undefined ? { mutation_max_mutants: mutationMaxMutants } : {}),
+    ...(mutationTimeoutMs !== undefined ? { mutation_timeout_ms: mutationTimeoutMs } : {}),
     areas,
     adapters,
   };

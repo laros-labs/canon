@@ -52,6 +52,8 @@ export function emitTsExternsModule(
     resultErrKey: 'value',
     intMode,
     optionMode,
+    ...(guardModeOpts.bytesEncoding !== undefined ? { bytesEncoding: guardModeOpts.bytesEncoding } : {}),
+    ...(guardModeOpts.resolveBytesEncoding !== undefined ? { resolveBytesEncoding: guardModeOpts.resolveBytesEncoding } : {}),
     unionTagKey: options?.importTypesFrom !== undefined ? 'kind' : 'tag',
     ...(resolveEnumMember !== undefined ? { resolveEnumMember } : {}),
     ...(resolveFieldName !== undefined ? { resolveFieldName } : {}),
@@ -114,19 +116,22 @@ export function emitTsExternsModule(
     const fnName = toCamel(plan.ownerName);
     const tp = plan.typeParams.length > 0 ? `<${plan.typeParams.join(', ')}>` : '';
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
-    lines.push(`  readonly ${fnName}: ${tp}(${params}) => ${tsTypeFor(plan.returnType)};`);
+    const retType = plan.isAsync === true ? `Promise<${tsTypeFor(plan.returnType)}>` : tsTypeFor(plan.returnType);
+    lines.push(`  readonly ${fnName}: ${tp}(${params}) => ${retType};`);
   }
   lines.push('}', '');
 
-  lines.push(`const _guarded${iface} = new WeakSet<object>();`);
-  lines.push(`export function createGuarded${iface}(raw: ${iface}): ${iface} {`);
-  lines.push(`  if (_guarded${iface}.has(raw as unknown as object)) return raw;`);
-  lines.push(`  const _wrapped: ${iface} = {`);
+  lines.push(`const _guarded${iface} = new WeakSet<${iface}>();`);
+  lines.push(`export function createGuarded${iface}(_canonRaw: ${iface}): ${iface} {`);
+  lines.push(`  if (_guarded${iface}.has(_canonRaw)) return _canonRaw;`);
+  lines.push(`  const _canonWrapped: ${iface} = {`);
   for (const { plan, guard: g } of guardPlans) {
     const fnName = toCamel(plan.ownerName);
     const tp = plan.typeParams.length > 0 ? `<${plan.typeParams.join(', ')}>` : '';
     const params = plan.params.map(p => `${p.name}: ${tsTypeFor(p.type)}`).join(', ');
-    lines.push(`    ${fnName}${tp}(${params}) {`);
+    const asyncPrefix = plan.isAsync === true ? 'async ' : '';
+    const awaitPrefix = plan.isAsync === true ? 'await ' : '';
+    lines.push(`    ${asyncPrefix}${fnName}${tp}(${params}) {`);
     for (const s of g.steps) {
       if (s.snapshotExpr !== undefined) lines.push(`      const ${s.callArg} = ${s.snapshotExpr};`);
       for (const chk of s.checks) {
@@ -136,7 +141,7 @@ export function emitTsExternsModule(
     for (const chk of g.requiresChecks) {
       lines.push(`      if (!(${chk.cond})) throw new CanonExternContractError(${JSON.stringify(chk.msg)});`);
     }
-    lines.push(`      const _res = raw.${fnName}(${g.callArgs.join(', ')});`);
+    lines.push(`      const _res = ${awaitPrefix}_canonRaw.${fnName}(${g.callArgs.join(', ')});`);
     if (plan.returnType.kind === 'result') {
       lines.push('      if (_res === null || typeof _res !== "object" || typeof (_res as { ok?: unknown }).ok !== "boolean") {');
       lines.push(
@@ -151,8 +156,8 @@ export function emitTsExternsModule(
     lines.push('    },');
   }
   lines.push('  };');
-  lines.push(`  _guarded${iface}.add(_wrapped as unknown as object);`);
-  lines.push('  return _wrapped;');
+  lines.push(`  _guarded${iface}.add(_canonWrapped);`);
+  lines.push('  return _canonWrapped;');
   lines.push('}', '');
   lines.push(...ruleLines);
   const bodyText = lines.join('\n');

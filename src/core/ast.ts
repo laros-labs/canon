@@ -150,6 +150,7 @@ export interface ContractClause {
 export interface ExternFnDecl {
   readonly kind: 'ExternFnDecl';
   readonly isPub?: boolean;
+  readonly isAsync?: boolean;
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
   readonly params: readonly Param[];

@@ -401,7 +401,7 @@ export async function runAreaLawTests(ctx: AreaRunnerContext): Promise<SuiteRunS
   await runSchemaRuntimeChecks(ctx, baseState, numRuns, diagnostics, addTestRun);
   const { callExternalFn, failedFns, loadedExterns } = await loadBoundExternalFns(ctx, diagnostics);
   if (loadedExterns.size > 0) {
-    runLiveExternProbes({ area, program, loadedMap: loadedExterns, diagnostics, addTestRun });
+    await runLiveExternProbes({ area, program, loadedMap: loadedExterns, diagnostics, addTestRun });
   }
 
   const hits: Record<string, number> = {};

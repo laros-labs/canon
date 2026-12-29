@@ -98,6 +98,72 @@ export function canonicalProbeKey(value: unknown): string {
   return canonicalStubValueKey(value);
 }
 
+function checkRepeatedCallKeys(externName: string, key1: string, key2: string, mutatedInput: boolean): ExternProbeResult | null {
+  if (key1 === key2) return null;
+  return {
+    ok: false,
+    probe: mutatedInput ? 'bytes_aliasing' : 'repeated_call',
+    message: `E506: Non-deterministic or aliasing extern fn "${externName}" diverged across repeated identical calls (${key1} != ${key2}).`,
+  };
+}
+
+function checkAliasedOutKey(externName: string, key2: string, key3: string): ExternProbeResult {
+  if (key3 === key2) return { ok: true };
+  return {
+    ok: false,
+    probe: 'bytes_aliasing',
+    message: `E506: Extern fn "${externName}" leaked a mutable Bytes buffer across calls (${key2} != ${key3}).`,
+  };
+}
+
+function checkReorderedCallKeys(
+  externName: string,
+  ax1: string,
+  ay1: string,
+  ax2: string,
+  by1: string,
+  bx1: string,
+  by2: string,
+): ExternProbeResult {
+  if (ax1 !== ax2 || ax1 !== bx1 || ay1 !== by1 || ay1 !== by2) {
+    return {
+      ok: false,
+      probe: 'reordered_call',
+      message: `E506: Extern fn "${externName}" output depended on call order across distinct inputs (x: ${ax1}/${ax2}/${bx1}, y: ${ay1}/${by1}/${by2}).`,
+    };
+  }
+  return { ok: true };
+}
+
+function checkKnownAnswerKey(externName: string, expected: unknown, actual: unknown): ExternProbeResult | null {
+  if (canonicalProbeKey(actual) === canonicalProbeKey(expected)) return null;
+  return {
+    ok: false,
+    probe: 'known_answer_mismatch',
+    message: `E506: Extern fn "${externName}" disagreed with known answer vector (expected ${canonicalProbeKey(expected)}, got ${canonicalProbeKey(actual)}).`,
+  };
+}
+
+function checkVacuousAlwaysErr(
+  externName: string,
+  isResultReturn: boolean,
+  hasPositiveExpectation: boolean,
+  observedOutputs: readonly unknown[],
+): ExternProbeResult {
+  if (isResultReturn && hasPositiveExpectation && observedOutputs.length > 0) {
+    const sawOk = observedOutputs.some(isOkResultValue);
+    const allErr = observedOutputs.every(isErrResultValue);
+    if (!sawOk && allErr) {
+      return {
+        ok: false,
+        probe: 'always_err',
+        message: `E506: Vacuous always-err extern fn "${externName}" returned only err(...) across ${observedOutputs.length} sampled valid call(s) despite positive ok(...) expectation.`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 /**
  * Repeated-call determinism & `Bytes` aliasing probe:
  * calls `fn(x)` twice with cloned identical inputs, mutating caller `Bytes` buffers after call 1
@@ -112,30 +178,10 @@ export function runRepeatedCallProbe(
   const out1 = invoke(input1);
   const key1 = canonicalProbeKey(out1);
   const mutatedInput = mutateBytesInPlace(input1);
-  const input2 = cloneBytesDeep(args);
-  const out2 = invoke(input2);
-  const key2 = canonicalProbeKey(out2);
-  if (key1 !== key2) {
-    return {
-      ok: false,
-      probe: mutatedInput ? 'bytes_aliasing' : 'repeated_call',
-      message: `E506: Non-deterministic or aliasing extern fn "${externName}" diverged across repeated identical calls (${key1} != ${key2}).`,
-    };
-  }
-  // Mutate returned buffer snapshot and re-call with fresh cloned input to catch shared output buffer caching.
-  const mutatedOut = mutateBytesInPlace(out1);
-  if (mutatedOut) {
-    const out3 = invoke(cloneBytesDeep(args));
-    const key3 = canonicalProbeKey(out3);
-    if (key3 !== key2) {
-      return {
-        ok: false,
-        probe: 'bytes_aliasing',
-        message: `E506: Extern fn "${externName}" leaked a mutable Bytes buffer across calls (${key2} != ${key3}).`,
-      };
-    }
-  }
-  return { ok: true };
+  const key2 = canonicalProbeKey(invoke(cloneBytesDeep(args)));
+  const mismatch = checkRepeatedCallKeys(externName, key1, key2, mutatedInput);
+  if (mismatch !== null) return mismatch;
+  return mutateBytesInPlace(out1) ? checkAliasedOutKey(externName, key2, canonicalProbeKey(invoke(cloneBytesDeep(args)))) : { ok: true };
 }
 
 /**
@@ -150,22 +196,15 @@ export function runReorderedCallProbe(
   invoke: (callArgs: readonly unknown[]) => unknown,
 ): ExternProbeResult {
   if (canonicalProbeKey(x) === canonicalProbeKey(y)) return { ok: true };
-  const ax1 = canonicalProbeKey(invoke(cloneBytesDeep(x)));
-  const ay1 = canonicalProbeKey(invoke(cloneBytesDeep(y)));
-  const ax2 = canonicalProbeKey(invoke(cloneBytesDeep(x)));
-
-  const by1 = canonicalProbeKey(invoke(cloneBytesDeep(y)));
-  const bx1 = canonicalProbeKey(invoke(cloneBytesDeep(x)));
-  const by2 = canonicalProbeKey(invoke(cloneBytesDeep(y)));
-
-  if (ax1 !== ax2 || ax1 !== bx1 || ay1 !== by1 || ay1 !== by2) {
-    return {
-      ok: false,
-      probe: 'reordered_call',
-      message: `E506: Extern fn "${externName}" output depended on call order across distinct inputs (x: ${ax1}/${ax2}/${bx1}, y: ${ay1}/${by1}/${by2}).`,
-    };
-  }
-  return { ok: true };
+  return checkReorderedCallKeys(
+    externName,
+    canonicalProbeKey(invoke(cloneBytesDeep(x))),
+    canonicalProbeKey(invoke(cloneBytesDeep(y))),
+    canonicalProbeKey(invoke(cloneBytesDeep(x))),
+    canonicalProbeKey(invoke(cloneBytesDeep(y))),
+    canonicalProbeKey(invoke(cloneBytesDeep(x))),
+    canonicalProbeKey(invoke(cloneBytesDeep(y))),
+  );
 }
 
 function isErrResultValue(val: unknown): boolean {
@@ -187,29 +226,74 @@ export function evaluateVacuousAndKnownAnswers(params: {
   readonly knownVectors: readonly ExternKnownVector[];
   readonly invoke: (callArgs: readonly unknown[]) => unknown;
 }): ExternProbeResult {
+  let mismatch: ExternProbeResult | null = null;
+  params.knownVectors.some(vec => {
+    mismatch = checkKnownAnswerKey(params.externName, vec.expected, params.invoke(cloneBytesDeep(vec.args)));
+    return mismatch !== null;
+  });
+  return mismatch ?? checkVacuousAlwaysErr(params.externName, params.isResultReturn, params.hasPositiveExpectation, params.observedOutputs);
+}
+
+/**
+ * Async variant of `runRepeatedCallProbe`: awaits every invocation so async host externs
+ * are checked for determinism and `Bytes` input/output aliasing.
+ */
+export async function runRepeatedCallProbeAsync(
+  externName: string,
+  args: readonly unknown[],
+  invoke: (callArgs: readonly unknown[]) => unknown | Promise<unknown>,
+): Promise<ExternProbeResult> {
+  const input1 = cloneBytesDeep(args);
+  const out1 = await invoke(input1);
+  const key1 = canonicalProbeKey(out1);
+  const mutatedInput = mutateBytesInPlace(input1);
+  const key2 = canonicalProbeKey(await invoke(cloneBytesDeep(args)));
+  const mismatch = checkRepeatedCallKeys(externName, key1, key2, mutatedInput);
+  if (mismatch !== null) return mismatch;
+  return mutateBytesInPlace(out1)
+    ? checkAliasedOutKey(externName, key2, canonicalProbeKey(await invoke(cloneBytesDeep(args))))
+    : { ok: true };
+}
+
+/**
+ * Async variant of `runReorderedCallProbe`: awaits every invocation across `[f(x), f(y), f(x)]`
+ * and `[f(y), f(x), f(y)]`.
+ */
+export async function runReorderedCallProbeAsync(
+  externName: string,
+  x: readonly unknown[],
+  y: readonly unknown[],
+  invoke: (callArgs: readonly unknown[]) => unknown | Promise<unknown>,
+): Promise<ExternProbeResult> {
+  if (canonicalProbeKey(x) === canonicalProbeKey(y)) return { ok: true };
+  return checkReorderedCallKeys(
+    externName,
+    canonicalProbeKey(await invoke(cloneBytesDeep(x))),
+    canonicalProbeKey(await invoke(cloneBytesDeep(y))),
+    canonicalProbeKey(await invoke(cloneBytesDeep(x))),
+    canonicalProbeKey(await invoke(cloneBytesDeep(y))),
+    canonicalProbeKey(await invoke(cloneBytesDeep(x))),
+    canonicalProbeKey(await invoke(cloneBytesDeep(y))),
+  );
+}
+
+/**
+ * Async variant of `evaluateVacuousAndKnownAnswers`: awaits every known-answer vector invocation.
+ */
+export async function evaluateVacuousAndKnownAnswersAsync(params: {
+  readonly externName: string;
+  readonly isResultReturn: boolean;
+  readonly hasPositiveExpectation: boolean;
+  readonly observedOutputs: readonly unknown[];
+  readonly knownVectors: readonly ExternKnownVector[];
+  readonly invoke: (callArgs: readonly unknown[]) => unknown | Promise<unknown>;
+}): Promise<ExternProbeResult> {
   const { externName, isResultReturn, hasPositiveExpectation, observedOutputs, knownVectors, invoke } = params;
   for (const vec of knownVectors) {
-    const actual = invoke(cloneBytesDeep(vec.args));
-    if (canonicalProbeKey(actual) !== canonicalProbeKey(vec.expected)) {
-      return {
-        ok: false,
-        probe: 'known_answer_mismatch',
-        message: `E506: Extern fn "${externName}" disagreed with known answer vector (expected ${canonicalProbeKey(vec.expected)}, got ${canonicalProbeKey(actual)}).`,
-      };
-    }
+    const mismatch = checkKnownAnswerKey(externName, vec.expected, await invoke(cloneBytesDeep(vec.args)));
+    if (mismatch !== null) return mismatch;
   }
-  if (isResultReturn && hasPositiveExpectation && observedOutputs.length > 0) {
-    const sawOk = observedOutputs.some(isOkResultValue);
-    const allErr = observedOutputs.every(isErrResultValue);
-    if (!sawOk && allErr) {
-      return {
-        ok: false,
-        probe: 'always_err',
-        message: `E506: Vacuous always-err extern fn "${externName}" returned only err(...) across ${observedOutputs.length} sampled valid call(s) despite positive ok(...) expectation.`,
-      };
-    }
-  }
-  return { ok: true };
+  return checkVacuousAlwaysErr(externName, isResultReturn, hasPositiveExpectation, observedOutputs);
 }
 
 /**

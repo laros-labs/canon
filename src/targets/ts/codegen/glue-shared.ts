@@ -5,8 +5,8 @@
  * stay aligned with `<area>.types.canon.ts`, `_runtime.canon.ts`, and `[codec]`.
  */
 
-import { resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
-import type { AppCodecMeta } from '../../../core/app-codec.ts';
+import { resolveCodecBytesEncoding, resolveWireFieldName, type CodecOptions } from '../../../core/config-codec.ts';
+import { resolveAreaAppCodec, type AppCodecMeta } from '../../../core/app-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 import type { ContractModeOptions } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ExternTypeTable } from '../../../core/glue/contracts.ts';
@@ -41,22 +41,33 @@ const DEFAULT_TS_TYPE_TABLE: ExternTypeTable = resolveExternTsCodecTable();
 
 /** Shared `AppCodecMeta` / `CodecOptions`-aware setup consumed by both `glue-externs.ts` and `glue-ports.ts`. */
 export function resolveTsGlueSetup(options?: TsGlueEmitOptions): TsGlueSetup {
+  const effectiveAreaMeta =
+    options?.areaMeta ??
+    (options?.area !== undefined ? resolveAreaAppCodec(options.area, options.codec ?? {}, 'typescript', options.program) : undefined);
   const gctx = createGlueCodecContext({
     ...(options?.area !== undefined ? { area: options.area } : {}),
     ...(options?.program !== undefined ? { program: options.program } : {}),
-    ...(options?.areaMeta !== undefined ? { areaMeta: options.areaMeta } : {}),
+    ...(effectiveAreaMeta !== undefined ? { areaMeta: effectiveAreaMeta } : {}),
     ...(options?.codec !== undefined ? { codec: options.codec } : {}),
     ...(options?.importTypesFrom !== undefined ? { unionTagKey: 'kind' as const } : {}),
     resultErrKey: 'value',
     ...(options?.enumStripPrefix !== undefined ? { enumStripPrefix: options.enumStripPrefix } : {}),
     ...(options?.enumPrefixes !== undefined ? { enumPrefixes: options.enumPrefixes } : {}),
   });
-  const typeTable = resolveExternTsCodecTable(gctx.codec, { useCanonResult: true, useRefinedAliases: true });
+  const resolveBytesEncoding = (t: SemType): 'raw' | 'hex' | 'base64' | 'base64url' =>
+    resolveCodecBytesEncoding(resolveGlueTypeCodec(t, gctx.areaMeta, gctx.codec));
+  const baseTypeTable = resolveExternTsCodecTable(gctx.codec, {
+    useCanonResult: true,
+    useRefinedAliases: true,
+    bytesEncoding: gctx.bytesEncoding,
+  });
+  const typeTable: ExternTypeTable = { ...baseTypeTable, bytesForType: t => (resolveBytesEncoding(t) === 'raw' ? 'Uint8Array' : 'string') };
   const guardModeOpts: ContractModeOptions = {
     resultErrKey: gctx.resultErrKey,
     intMode: gctx.intMode,
     optionMode: gctx.optionMode,
     bytesEncoding: gctx.bytesEncoding,
+    resolveBytesEncoding,
     ...(options?.importTypesFrom !== undefined ? { unionTagKey: 'kind' as const } : {}),
     ...(gctx.resolveEnumMember !== undefined ? { resolveEnumMember: gctx.resolveEnumMember } : {}),
     resolveFieldName: gctx.resolveFieldName,

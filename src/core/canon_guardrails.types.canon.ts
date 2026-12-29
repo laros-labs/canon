@@ -72,6 +72,76 @@ export const TEST_HYGIENE_VERDICT_MEMBERS: readonly ["test_hygiene_ok", "test_va
 export function decodeTestHygieneVerdict(raw: unknown): DecodeResult<TestHygieneVerdict> { return _runDecoder(_dec_TestHygieneVerdict, raw); }
 export function assertTestHygieneVerdict(raw: unknown): TestHygieneVerdict { return _runAsserter("TestHygieneVerdict", decodeTestHygieneVerdict, raw); }
 
+export type HygieneDenyEntryKind = "deny_exact_match" | "deny_wildcard_w" | "deny_wildcard_all" | "deny_no_match";
+export const HYGIENE_DENY_ENTRY_KIND_MEMBERS: readonly ["deny_exact_match", "deny_wildcard_w", "deny_wildcard_all", "deny_no_match"] = /* @__PURE__ */ Object.freeze(["deny_exact_match", "deny_wildcard_w", "deny_wildcard_all", "deny_no_match"] as const);
+export function decodeHygieneDenyEntryKind(raw: unknown): DecodeResult<HygieneDenyEntryKind> { return _runDecoder(_dec_HygieneDenyEntryKind, raw); }
+export function assertHygieneDenyEntryKind(raw: unknown): HygieneDenyEntryKind { return _runAsserter("HygieneDenyEntryKind", decodeHygieneDenyEntryKind, raw); }
+
+export type CanonAllowVerdict = "allow_valid" | "allow_missing_reason" | "allow_not_matched";
+export const CANON_ALLOW_VERDICT_MEMBERS: readonly ["allow_valid", "allow_missing_reason", "allow_not_matched"] = /* @__PURE__ */ Object.freeze(["allow_valid", "allow_missing_reason", "allow_not_matched"] as const);
+export function decodeCanonAllowVerdict(raw: unknown): DecodeResult<CanonAllowVerdict> { return _runDecoder(_dec_CanonAllowVerdict, raw); }
+export function assertCanonAllowVerdict(raw: unknown): CanonAllowVerdict { return _runAsserter("CanonAllowVerdict", decodeCanonAllowVerdict, raw); }
+
+export type AdapterConstParamVerdict = "adapter_const_param_ok" | "adapter_const_param_w421";
+export const ADAPTER_CONST_PARAM_VERDICT_MEMBERS: readonly ["adapter_const_param_ok", "adapter_const_param_w421"] = /* @__PURE__ */ Object.freeze(["adapter_const_param_ok", "adapter_const_param_w421"] as const);
+export function decodeAdapterConstParamVerdict(raw: unknown): DecodeResult<AdapterConstParamVerdict> { return _runDecoder(_dec_AdapterConstParamVerdict, raw); }
+export function assertAdapterConstParamVerdict(raw: unknown): AdapterConstParamVerdict { return _runAsserter("AdapterConstParamVerdict", decodeAdapterConstParamVerdict, raw); }
+
+export type AdapterHookComplexityVerdict = "adapter_hook_ok" | "adapter_hook_bloated_w422";
+export const ADAPTER_HOOK_COMPLEXITY_VERDICT_MEMBERS: readonly ["adapter_hook_ok", "adapter_hook_bloated_w422"] = /* @__PURE__ */ Object.freeze(["adapter_hook_ok", "adapter_hook_bloated_w422"] as const);
+export function decodeAdapterHookComplexityVerdict(raw: unknown): DecodeResult<AdapterHookComplexityVerdict> { return _runDecoder(_dec_AdapterHookComplexityVerdict, raw); }
+export function assertAdapterHookComplexityVerdict(raw: unknown): AdapterHookComplexityVerdict { return _runAsserter("AdapterHookComplexityVerdict", decodeAdapterHookComplexityVerdict, raw); }
+
+export type CoverageFloorVerdict = "cov_floor_ok" | "cov_floor_missing_area" | "cov_floor_line_regression" | "cov_floor_branch_regression" | "cov_floor_both_regression";
+export const COVERAGE_FLOOR_VERDICT_MEMBERS: readonly ["cov_floor_ok", "cov_floor_missing_area", "cov_floor_line_regression", "cov_floor_branch_regression", "cov_floor_both_regression"] = /* @__PURE__ */ Object.freeze(["cov_floor_ok", "cov_floor_missing_area", "cov_floor_line_regression", "cov_floor_branch_regression", "cov_floor_both_regression"] as const);
+export function decodeCoverageFloorVerdict(raw: unknown): DecodeResult<CoverageFloorVerdict> { return _runDecoder(_dec_CoverageFloorVerdict, raw); }
+export function assertCoverageFloorVerdict(raw: unknown): CoverageFloorVerdict { return _runAsserter("CoverageFloorVerdict", decodeCoverageFloorVerdict, raw); }
+
+export type PipelineCloneOrigin = "clone_already_matched" | "clone_subblock_match" | "clone_sibling_over_budget" | "clone_general";
+export const PIPELINE_CLONE_ORIGIN_MEMBERS: readonly ["clone_already_matched", "clone_subblock_match", "clone_sibling_over_budget", "clone_general"] = /* @__PURE__ */ Object.freeze(["clone_already_matched", "clone_subblock_match", "clone_sibling_over_budget", "clone_general"] as const);
+export function decodePipelineCloneOrigin(raw: unknown): DecodeResult<PipelineCloneOrigin> { return _runDecoder(_dec_PipelineCloneOrigin, raw); }
+export function assertPipelineCloneOrigin(raw: unknown): PipelineCloneOrigin { return _runAsserter("PipelineCloneOrigin", decodePipelineCloneOrigin, raw); }
+
+export type PipelineCloneVerdict = "pipeline_clone_none" | "pipeline_subblock_w515" | "pipeline_upstream_seq_w515" | "pipeline_sibling_hook_w515";
+export const PIPELINE_CLONE_VERDICT_MEMBERS: readonly ["pipeline_clone_none", "pipeline_subblock_w515", "pipeline_upstream_seq_w515", "pipeline_sibling_hook_w515"] = /* @__PURE__ */ Object.freeze(["pipeline_clone_none", "pipeline_subblock_w515", "pipeline_upstream_seq_w515", "pipeline_sibling_hook_w515"] as const);
+export function decodePipelineCloneVerdict(raw: unknown): DecodeResult<PipelineCloneVerdict> { return _runDecoder(_dec_PipelineCloneVerdict, raw); }
+export function assertPipelineCloneVerdict(raw: unknown): PipelineCloneVerdict { return _runAsserter("PipelineCloneVerdict", decodePipelineCloneVerdict, raw); }
+
+export type FuzzFeedbackVerdict = "fuzz_add_to_corpus" | "fuzz_replace_weakest" | "fuzz_discard";
+export const FUZZ_FEEDBACK_VERDICT_MEMBERS: readonly ["fuzz_add_to_corpus", "fuzz_replace_weakest", "fuzz_discard"] = /* @__PURE__ */ Object.freeze(["fuzz_add_to_corpus", "fuzz_replace_weakest", "fuzz_discard"] as const);
+export function decodeFuzzFeedbackVerdict(raw: unknown): DecodeResult<FuzzFeedbackVerdict> { return _runDecoder(_dec_FuzzFeedbackVerdict, raw); }
+export function assertFuzzFeedbackVerdict(raw: unknown): FuzzFeedbackVerdict { return _runAsserter("FuzzFeedbackVerdict", decodeFuzzFeedbackVerdict, raw); }
+
+export type FuzzSlotBucket = "fuzz_slot_fresh" | "fuzz_slot_extend" | "fuzz_slot_mutate";
+export const FUZZ_SLOT_BUCKET_MEMBERS: readonly ["fuzz_slot_fresh", "fuzz_slot_extend", "fuzz_slot_mutate"] = /* @__PURE__ */ Object.freeze(["fuzz_slot_fresh", "fuzz_slot_extend", "fuzz_slot_mutate"] as const);
+export function decodeFuzzSlotBucket(raw: unknown): DecodeResult<FuzzSlotBucket> { return _runDecoder(_dec_FuzzSlotBucket, raw); }
+export function assertFuzzSlotBucket(raw: unknown): FuzzSlotBucket { return _runAsserter("FuzzSlotBucket", decodeFuzzSlotBucket, raw); }
+
+export type FuzzScheduleStrategy = "fuzz_fresh_walk" | "fuzz_extend_corpus" | "fuzz_mutate_corpus";
+export const FUZZ_SCHEDULE_STRATEGY_MEMBERS: readonly ["fuzz_fresh_walk", "fuzz_extend_corpus", "fuzz_mutate_corpus"] = /* @__PURE__ */ Object.freeze(["fuzz_fresh_walk", "fuzz_extend_corpus", "fuzz_mutate_corpus"] as const);
+export function decodeFuzzScheduleStrategy(raw: unknown): DecodeResult<FuzzScheduleStrategy> { return _runDecoder(_dec_FuzzScheduleStrategy, raw); }
+export function assertFuzzScheduleStrategy(raw: unknown): FuzzScheduleStrategy { return _runAsserter("FuzzScheduleStrategy", decodeFuzzScheduleStrategy, raw); }
+
+export type MutationOperatorKind = "mut_negate_condition" | "mut_flip_comparison" | "mut_swap_boolean" | "mut_swap_arithmetic" | "mut_drop_early_return" | "mut_zero_numeric";
+export const MUTATION_OPERATOR_KIND_MEMBERS: readonly ["mut_negate_condition", "mut_flip_comparison", "mut_swap_boolean", "mut_swap_arithmetic", "mut_drop_early_return", "mut_zero_numeric"] = /* @__PURE__ */ Object.freeze(["mut_negate_condition", "mut_flip_comparison", "mut_swap_boolean", "mut_swap_arithmetic", "mut_drop_early_return", "mut_zero_numeric"] as const);
+export function decodeMutationOperatorKind(raw: unknown): DecodeResult<MutationOperatorKind> { return _runDecoder(_dec_MutationOperatorKind, raw); }
+export function assertMutationOperatorKind(raw: unknown): MutationOperatorKind { return _runAsserter("MutationOperatorKind", decodeMutationOperatorKind, raw); }
+
+export type MutantOutcome = "mutant_killed" | "mutant_survived" | "mutant_compile_error" | "mutant_timeout";
+export const MUTANT_OUTCOME_MEMBERS: readonly ["mutant_killed", "mutant_survived", "mutant_compile_error", "mutant_timeout"] = /* @__PURE__ */ Object.freeze(["mutant_killed", "mutant_survived", "mutant_compile_error", "mutant_timeout"] as const);
+export function decodeMutantOutcome(raw: unknown): DecodeResult<MutantOutcome> { return _runDecoder(_dec_MutantOutcome, raw); }
+export function assertMutantOutcome(raw: unknown): MutantOutcome { return _runAsserter("MutantOutcome", decodeMutantOutcome, raw); }
+
+export type MutantRunAction = "mut_act_timeout" | "mut_act_abort_infra" | "mut_act_compile_error" | "mut_act_killed" | "mut_act_survived";
+export const MUTANT_RUN_ACTION_MEMBERS: readonly ["mut_act_timeout", "mut_act_abort_infra", "mut_act_compile_error", "mut_act_killed", "mut_act_survived"] = /* @__PURE__ */ Object.freeze(["mut_act_timeout", "mut_act_abort_infra", "mut_act_compile_error", "mut_act_killed", "mut_act_survived"] as const);
+export function decodeMutantRunAction(raw: unknown): DecodeResult<MutantRunAction> { return _runDecoder(_dec_MutantRunAction, raw); }
+export function assertMutantRunAction(raw: unknown): MutantRunAction { return _runAsserter("MutantRunAction", decodeMutantRunAction, raw); }
+
+export type MutationScoreVerdict = "mutation_score_ok" | "mutation_score_below_min" | "mutation_no_valid_mutants";
+export const MUTATION_SCORE_VERDICT_MEMBERS: readonly ["mutation_score_ok", "mutation_score_below_min", "mutation_no_valid_mutants"] = /* @__PURE__ */ Object.freeze(["mutation_score_ok", "mutation_score_below_min", "mutation_no_valid_mutants"] as const);
+export function decodeMutationScoreVerdict(raw: unknown): DecodeResult<MutationScoreVerdict> { return _runDecoder(_dec_MutationScoreVerdict, raw); }
+export function assertMutationScoreVerdict(raw: unknown): MutationScoreVerdict { return _runAsserter("MutationScoreVerdict", decodeMutationScoreVerdict, raw); }
+
 export type SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
 export const SPEC_STRICTNESS_PROFILE_MEMBERS: readonly ["strictness_standard", "strictness_warn", "strictness_strict"] = /* @__PURE__ */ Object.freeze(["strictness_standard", "strictness_warn", "strictness_strict"] as const);
 export function decodeSpecStrictnessProfile(raw: unknown): DecodeResult<SpecStrictnessProfile> { return _runDecoder(_dec_SpecStrictnessProfile, raw); }
@@ -82,8 +152,8 @@ export const SPEC_HYGIENE_MODE_MEMBERS: readonly ["hygiene_off", "hygiene_warn",
 export function decodeSpecHygieneMode(raw: unknown): DecodeResult<SpecHygieneMode> { return _runDecoder(_dec_SpecHygieneMode, raw); }
 export function assertSpecHygieneMode(raw: unknown): SpecHygieneMode { return _runAsserter("SpecHygieneMode", decodeSpecHygieneMode, raw); }
 
-export type SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy";
-export const SPEC_HYGIENE_CHECK_KIND_MEMBERS: readonly ["chk_law_recitation", "chk_spec_islands", "chk_domain_opacity", "chk_unfactored_laws", "chk_example_bloat", "chk_witness_redundancy"] = /* @__PURE__ */ Object.freeze(["chk_law_recitation", "chk_spec_islands", "chk_domain_opacity", "chk_unfactored_laws", "chk_example_bloat", "chk_witness_redundancy"] as const);
+export type SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy" | "chk_spec_modeling";
+export const SPEC_HYGIENE_CHECK_KIND_MEMBERS: readonly ["chk_law_recitation", "chk_spec_islands", "chk_domain_opacity", "chk_unfactored_laws", "chk_example_bloat", "chk_witness_redundancy", "chk_spec_modeling"] = /* @__PURE__ */ Object.freeze(["chk_law_recitation", "chk_spec_islands", "chk_domain_opacity", "chk_unfactored_laws", "chk_example_bloat", "chk_witness_redundancy", "chk_spec_modeling"] as const);
 export function decodeSpecHygieneCheckKind(raw: unknown): DecodeResult<SpecHygieneCheckKind> { return _runDecoder(_dec_SpecHygieneCheckKind, raw); }
 export function assertSpecHygieneCheckKind(raw: unknown): SpecHygieneCheckKind { return _runAsserter("SpecHygieneCheckKind", decodeSpecHygieneCheckKind, raw); }
 
@@ -132,6 +202,11 @@ export interface ResolvedHygienePresetModes {
 export function decodeResolvedHygienePresetModes(raw: unknown): DecodeResult<ResolvedHygienePresetModes> { return _runDecoder(_dec_ResolvedHygienePresetModes, raw); }
 export function assertResolvedHygienePresetModes(raw: unknown): ResolvedHygienePresetModes { return _runAsserter("ResolvedHygienePresetModes", decodeResolvedHygienePresetModes, raw); }
 
+export type SpecModelingVerdict = "spec_modeling_ok" | "spec_finite_priority_rule_w539" | "spec_gated_boolean_soup_w539" | "spec_stringly_code_output_w539" | "spec_unrolled_indexed_fields_w539" | "spec_unmarked_ghost_counter_w539";
+export const SPEC_MODELING_VERDICT_MEMBERS: readonly ["spec_modeling_ok", "spec_finite_priority_rule_w539", "spec_gated_boolean_soup_w539", "spec_stringly_code_output_w539", "spec_unrolled_indexed_fields_w539", "spec_unmarked_ghost_counter_w539"] = /* @__PURE__ */ Object.freeze(["spec_modeling_ok", "spec_finite_priority_rule_w539", "spec_gated_boolean_soup_w539", "spec_stringly_code_output_w539", "spec_unrolled_indexed_fields_w539", "spec_unmarked_ghost_counter_w539"] as const);
+export function decodeSpecModelingVerdict(raw: unknown): DecodeResult<SpecModelingVerdict> { return _runDecoder(_dec_SpecModelingVerdict, raw); }
+export function assertSpecModelingVerdict(raw: unknown): SpecModelingVerdict { return _runAsserter("SpecModelingVerdict", decodeSpecModelingVerdict, raw); }
+
 
 
 type _O_SecretScanOutcome = "secret_scan_skipped" | "secret_scan_clean" | "secret_scan_e527";
@@ -147,9 +222,23 @@ type _O_PolicyShadowVerdict = "policy_shadow_ok" | "policy_exact_egraph_shadow_w
 type _O_AdapterHonestyVerdict = "adapter_honesty_ok" | "adapter_oracle_echo_w535" | "adapter_hollow_hook_w535" | "boundary_cast_bypass_w535";
 type _O_CodeIslandVerdict = "code_decl_live_ok" | "code_shadow_twin_w536" | "code_test_only_or_dead_export_w536";
 type _O_TestHygieneVerdict = "test_hygiene_ok" | "test_vacuous_or_self_mock_w537" | "test_bound_rule_recitation_w537" | "test_unrolled_clone_group_w537";
+type _O_HygieneDenyEntryKind = "deny_exact_match" | "deny_wildcard_w" | "deny_wildcard_all" | "deny_no_match";
+type _O_CanonAllowVerdict = "allow_valid" | "allow_missing_reason" | "allow_not_matched";
+type _O_AdapterConstParamVerdict = "adapter_const_param_ok" | "adapter_const_param_w421";
+export type _O_AdapterHookComplexityVerdict = "adapter_hook_ok" | "adapter_hook_bloated_w422";
+export type _O_CoverageFloorVerdict = "cov_floor_ok" | "cov_floor_missing_area" | "cov_floor_line_regression" | "cov_floor_branch_regression" | "cov_floor_both_regression";
+export type _O_PipelineCloneOrigin = "clone_already_matched" | "clone_subblock_match" | "clone_sibling_over_budget" | "clone_general";
+export type _O_PipelineCloneVerdict = "pipeline_clone_none" | "pipeline_subblock_w515" | "pipeline_upstream_seq_w515" | "pipeline_sibling_hook_w515";
+type _O_FuzzFeedbackVerdict = "fuzz_add_to_corpus" | "fuzz_replace_weakest" | "fuzz_discard";
+type _O_FuzzSlotBucket = "fuzz_slot_fresh" | "fuzz_slot_extend" | "fuzz_slot_mutate";
+type _O_FuzzScheduleStrategy = "fuzz_fresh_walk" | "fuzz_extend_corpus" | "fuzz_mutate_corpus";
+type _O_MutationOperatorKind = "mut_negate_condition" | "mut_flip_comparison" | "mut_swap_boolean" | "mut_swap_arithmetic" | "mut_drop_early_return" | "mut_zero_numeric";
+type _O_MutantOutcome = "mutant_killed" | "mutant_survived" | "mutant_compile_error" | "mutant_timeout";
+type _O_MutantRunAction = "mut_act_timeout" | "mut_act_abort_infra" | "mut_act_compile_error" | "mut_act_killed" | "mut_act_survived";
+export type _O_MutationScoreVerdict = "mutation_score_ok" | "mutation_score_below_min" | "mutation_no_valid_mutants";
 export type _O_SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
 export type _O_SpecHygieneMode = "hygiene_off" | "hygiene_warn" | "hygiene_error";
-type _O_SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy";
+type _O_SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy" | "chk_spec_modeling";
 type _O_LawRecitationVerdict = "law_hygiene_ok" | "law_fake_parity_w528" | "law_err_unchanged_tautology_w528" | "law_pure_recitation_w528" | "law_refuse_recitation_w528" | "law_ckv_vacuous_antecedent_w528";
 type _O_SpecLivenessVerdict = "decl_live_ok" | "decl_spec_island_w529" | "decl_shadow_twin_w529";
 type _O_DomainOpacityVerdict = "domain_opacity_ok" | "foreign_ctor_branch_w530" | "foreign_footprint_gravity_w530";
@@ -164,6 +253,7 @@ export interface _O_ResolvedHygienePresetModes {
   readonly progressive_bands: boolean;
   readonly clone_mode: _O_canon_core__CloneScanMode;
 }
+type _O_SpecModelingVerdict = "spec_modeling_ok" | "spec_finite_priority_rule_w539" | "spec_gated_boolean_soup_w539" | "spec_stringly_code_output_w539" | "spec_unrolled_indexed_fields_w539" | "spec_unmarked_ghost_counter_w539";
 const _mapTo_SecretScanOutcome: Readonly<Record<string, _O_SecretScanOutcome>> = { secret_scan_skipped: "secret_scan_skipped", secret_scan_clean: "secret_scan_clean", secret_scan_e527: "secret_scan_e527" };
 function _dec_SecretScanOutcome(raw: unknown, path: string, errs: DecodeError[]): SecretScanOutcome { return _dEnum(raw, path, errs, _mapTo_SecretScanOutcome, SECRET_SCAN_OUTCOME_MEMBERS, "SecretScanOutcome") as SecretScanOutcome; }
 const _mapTo_RatchetBaselineState: Readonly<Record<string, _O_RatchetBaselineState>> = { baseline_absent: "baseline_absent", baseline_present: "baseline_present" };
@@ -190,11 +280,39 @@ const _mapTo_CodeIslandVerdict: Readonly<Record<string, _O_CodeIslandVerdict>> =
 function _dec_CodeIslandVerdict(raw: unknown, path: string, errs: DecodeError[]): CodeIslandVerdict { return _dEnum(raw, path, errs, _mapTo_CodeIslandVerdict, CODE_ISLAND_VERDICT_MEMBERS, "CodeIslandVerdict") as CodeIslandVerdict; }
 const _mapTo_TestHygieneVerdict: Readonly<Record<string, _O_TestHygieneVerdict>> = { test_hygiene_ok: "test_hygiene_ok", test_vacuous_or_self_mock_w537: "test_vacuous_or_self_mock_w537", test_bound_rule_recitation_w537: "test_bound_rule_recitation_w537", test_unrolled_clone_group_w537: "test_unrolled_clone_group_w537" };
 function _dec_TestHygieneVerdict(raw: unknown, path: string, errs: DecodeError[]): TestHygieneVerdict { return _dEnum(raw, path, errs, _mapTo_TestHygieneVerdict, TEST_HYGIENE_VERDICT_MEMBERS, "TestHygieneVerdict") as TestHygieneVerdict; }
+const _mapTo_HygieneDenyEntryKind: Readonly<Record<string, _O_HygieneDenyEntryKind>> = { deny_exact_match: "deny_exact_match", deny_wildcard_w: "deny_wildcard_w", deny_wildcard_all: "deny_wildcard_all", deny_no_match: "deny_no_match" };
+function _dec_HygieneDenyEntryKind(raw: unknown, path: string, errs: DecodeError[]): HygieneDenyEntryKind { return _dEnum(raw, path, errs, _mapTo_HygieneDenyEntryKind, HYGIENE_DENY_ENTRY_KIND_MEMBERS, "HygieneDenyEntryKind") as HygieneDenyEntryKind; }
+const _mapTo_CanonAllowVerdict: Readonly<Record<string, _O_CanonAllowVerdict>> = { allow_valid: "allow_valid", allow_missing_reason: "allow_missing_reason", allow_not_matched: "allow_not_matched" };
+function _dec_CanonAllowVerdict(raw: unknown, path: string, errs: DecodeError[]): CanonAllowVerdict { return _dEnum(raw, path, errs, _mapTo_CanonAllowVerdict, CANON_ALLOW_VERDICT_MEMBERS, "CanonAllowVerdict") as CanonAllowVerdict; }
+const _mapTo_AdapterConstParamVerdict: Readonly<Record<string, _O_AdapterConstParamVerdict>> = { adapter_const_param_ok: "adapter_const_param_ok", adapter_const_param_w421: "adapter_const_param_w421" };
+function _dec_AdapterConstParamVerdict(raw: unknown, path: string, errs: DecodeError[]): AdapterConstParamVerdict { return _dEnum(raw, path, errs, _mapTo_AdapterConstParamVerdict, ADAPTER_CONST_PARAM_VERDICT_MEMBERS, "AdapterConstParamVerdict") as AdapterConstParamVerdict; }
+const _mapTo_AdapterHookComplexityVerdict: Readonly<Record<string, _O_AdapterHookComplexityVerdict>> = { adapter_hook_ok: "adapter_hook_ok", adapter_hook_bloated_w422: "adapter_hook_bloated_w422" };
+function _dec_AdapterHookComplexityVerdict(raw: unknown, path: string, errs: DecodeError[]): AdapterHookComplexityVerdict { return _dEnum(raw, path, errs, _mapTo_AdapterHookComplexityVerdict, ADAPTER_HOOK_COMPLEXITY_VERDICT_MEMBERS, "AdapterHookComplexityVerdict") as AdapterHookComplexityVerdict; }
+const _mapTo_CoverageFloorVerdict: Readonly<Record<string, _O_CoverageFloorVerdict>> = { cov_floor_ok: "cov_floor_ok", cov_floor_missing_area: "cov_floor_missing_area", cov_floor_line_regression: "cov_floor_line_regression", cov_floor_branch_regression: "cov_floor_branch_regression", cov_floor_both_regression: "cov_floor_both_regression" };
+function _dec_CoverageFloorVerdict(raw: unknown, path: string, errs: DecodeError[]): CoverageFloorVerdict { return _dEnum(raw, path, errs, _mapTo_CoverageFloorVerdict, COVERAGE_FLOOR_VERDICT_MEMBERS, "CoverageFloorVerdict") as CoverageFloorVerdict; }
+const _mapTo_PipelineCloneOrigin: Readonly<Record<string, _O_PipelineCloneOrigin>> = { clone_already_matched: "clone_already_matched", clone_subblock_match: "clone_subblock_match", clone_sibling_over_budget: "clone_sibling_over_budget", clone_general: "clone_general" };
+function _dec_PipelineCloneOrigin(raw: unknown, path: string, errs: DecodeError[]): PipelineCloneOrigin { return _dEnum(raw, path, errs, _mapTo_PipelineCloneOrigin, PIPELINE_CLONE_ORIGIN_MEMBERS, "PipelineCloneOrigin") as PipelineCloneOrigin; }
+const _mapTo_PipelineCloneVerdict: Readonly<Record<string, _O_PipelineCloneVerdict>> = { pipeline_clone_none: "pipeline_clone_none", pipeline_subblock_w515: "pipeline_subblock_w515", pipeline_upstream_seq_w515: "pipeline_upstream_seq_w515", pipeline_sibling_hook_w515: "pipeline_sibling_hook_w515" };
+function _dec_PipelineCloneVerdict(raw: unknown, path: string, errs: DecodeError[]): PipelineCloneVerdict { return _dEnum(raw, path, errs, _mapTo_PipelineCloneVerdict, PIPELINE_CLONE_VERDICT_MEMBERS, "PipelineCloneVerdict") as PipelineCloneVerdict; }
+const _mapTo_FuzzFeedbackVerdict: Readonly<Record<string, _O_FuzzFeedbackVerdict>> = { fuzz_add_to_corpus: "fuzz_add_to_corpus", fuzz_replace_weakest: "fuzz_replace_weakest", fuzz_discard: "fuzz_discard" };
+function _dec_FuzzFeedbackVerdict(raw: unknown, path: string, errs: DecodeError[]): FuzzFeedbackVerdict { return _dEnum(raw, path, errs, _mapTo_FuzzFeedbackVerdict, FUZZ_FEEDBACK_VERDICT_MEMBERS, "FuzzFeedbackVerdict") as FuzzFeedbackVerdict; }
+const _mapTo_FuzzSlotBucket: Readonly<Record<string, _O_FuzzSlotBucket>> = { fuzz_slot_fresh: "fuzz_slot_fresh", fuzz_slot_extend: "fuzz_slot_extend", fuzz_slot_mutate: "fuzz_slot_mutate" };
+function _dec_FuzzSlotBucket(raw: unknown, path: string, errs: DecodeError[]): FuzzSlotBucket { return _dEnum(raw, path, errs, _mapTo_FuzzSlotBucket, FUZZ_SLOT_BUCKET_MEMBERS, "FuzzSlotBucket") as FuzzSlotBucket; }
+const _mapTo_FuzzScheduleStrategy: Readonly<Record<string, _O_FuzzScheduleStrategy>> = { fuzz_fresh_walk: "fuzz_fresh_walk", fuzz_extend_corpus: "fuzz_extend_corpus", fuzz_mutate_corpus: "fuzz_mutate_corpus" };
+function _dec_FuzzScheduleStrategy(raw: unknown, path: string, errs: DecodeError[]): FuzzScheduleStrategy { return _dEnum(raw, path, errs, _mapTo_FuzzScheduleStrategy, FUZZ_SCHEDULE_STRATEGY_MEMBERS, "FuzzScheduleStrategy") as FuzzScheduleStrategy; }
+const _mapTo_MutationOperatorKind: Readonly<Record<string, _O_MutationOperatorKind>> = { mut_negate_condition: "mut_negate_condition", mut_flip_comparison: "mut_flip_comparison", mut_swap_boolean: "mut_swap_boolean", mut_swap_arithmetic: "mut_swap_arithmetic", mut_drop_early_return: "mut_drop_early_return", mut_zero_numeric: "mut_zero_numeric" };
+function _dec_MutationOperatorKind(raw: unknown, path: string, errs: DecodeError[]): MutationOperatorKind { return _dEnum(raw, path, errs, _mapTo_MutationOperatorKind, MUTATION_OPERATOR_KIND_MEMBERS, "MutationOperatorKind") as MutationOperatorKind; }
+const _mapTo_MutantOutcome: Readonly<Record<string, _O_MutantOutcome>> = { mutant_killed: "mutant_killed", mutant_survived: "mutant_survived", mutant_compile_error: "mutant_compile_error", mutant_timeout: "mutant_timeout" };
+function _dec_MutantOutcome(raw: unknown, path: string, errs: DecodeError[]): MutantOutcome { return _dEnum(raw, path, errs, _mapTo_MutantOutcome, MUTANT_OUTCOME_MEMBERS, "MutantOutcome") as MutantOutcome; }
+const _mapTo_MutantRunAction: Readonly<Record<string, _O_MutantRunAction>> = { mut_act_timeout: "mut_act_timeout", mut_act_abort_infra: "mut_act_abort_infra", mut_act_compile_error: "mut_act_compile_error", mut_act_killed: "mut_act_killed", mut_act_survived: "mut_act_survived" };
+function _dec_MutantRunAction(raw: unknown, path: string, errs: DecodeError[]): MutantRunAction { return _dEnum(raw, path, errs, _mapTo_MutantRunAction, MUTANT_RUN_ACTION_MEMBERS, "MutantRunAction") as MutantRunAction; }
+const _mapTo_MutationScoreVerdict: Readonly<Record<string, _O_MutationScoreVerdict>> = { mutation_score_ok: "mutation_score_ok", mutation_score_below_min: "mutation_score_below_min", mutation_no_valid_mutants: "mutation_no_valid_mutants" };
+function _dec_MutationScoreVerdict(raw: unknown, path: string, errs: DecodeError[]): MutationScoreVerdict { return _dEnum(raw, path, errs, _mapTo_MutationScoreVerdict, MUTATION_SCORE_VERDICT_MEMBERS, "MutationScoreVerdict") as MutationScoreVerdict; }
 const _mapTo_SpecStrictnessProfile: Readonly<Record<string, _O_SpecStrictnessProfile>> = { strictness_standard: "strictness_standard", strictness_warn: "strictness_warn", strictness_strict: "strictness_strict" };
 function _dec_SpecStrictnessProfile(raw: unknown, path: string, errs: DecodeError[]): SpecStrictnessProfile { return _dEnum(raw, path, errs, _mapTo_SpecStrictnessProfile, SPEC_STRICTNESS_PROFILE_MEMBERS, "SpecStrictnessProfile") as SpecStrictnessProfile; }
 const _mapTo_SpecHygieneMode: Readonly<Record<string, _O_SpecHygieneMode>> = { hygiene_off: "hygiene_off", hygiene_warn: "hygiene_warn", hygiene_error: "hygiene_error" };
 function _dec_SpecHygieneMode(raw: unknown, path: string, errs: DecodeError[]): SpecHygieneMode { return _dEnum(raw, path, errs, _mapTo_SpecHygieneMode, SPEC_HYGIENE_MODE_MEMBERS, "SpecHygieneMode") as SpecHygieneMode; }
-const _mapTo_SpecHygieneCheckKind: Readonly<Record<string, _O_SpecHygieneCheckKind>> = { chk_law_recitation: "chk_law_recitation", chk_spec_islands: "chk_spec_islands", chk_domain_opacity: "chk_domain_opacity", chk_unfactored_laws: "chk_unfactored_laws", chk_example_bloat: "chk_example_bloat", chk_witness_redundancy: "chk_witness_redundancy" };
+const _mapTo_SpecHygieneCheckKind: Readonly<Record<string, _O_SpecHygieneCheckKind>> = { chk_law_recitation: "chk_law_recitation", chk_spec_islands: "chk_spec_islands", chk_domain_opacity: "chk_domain_opacity", chk_unfactored_laws: "chk_unfactored_laws", chk_example_bloat: "chk_example_bloat", chk_witness_redundancy: "chk_witness_redundancy", chk_spec_modeling: "chk_spec_modeling" };
 function _dec_SpecHygieneCheckKind(raw: unknown, path: string, errs: DecodeError[]): SpecHygieneCheckKind { return _dEnum(raw, path, errs, _mapTo_SpecHygieneCheckKind, SPEC_HYGIENE_CHECK_KIND_MEMBERS, "SpecHygieneCheckKind") as SpecHygieneCheckKind; }
 const _mapTo_LawRecitationVerdict: Readonly<Record<string, _O_LawRecitationVerdict>> = { law_hygiene_ok: "law_hygiene_ok", law_fake_parity_w528: "law_fake_parity_w528", law_err_unchanged_tautology_w528: "law_err_unchanged_tautology_w528", law_pure_recitation_w528: "law_pure_recitation_w528", law_refuse_recitation_w528: "law_refuse_recitation_w528", law_ckv_vacuous_antecedent_w528: "law_ckv_vacuous_antecedent_w528" };
 function _dec_LawRecitationVerdict(raw: unknown, path: string, errs: DecodeError[]): LawRecitationVerdict { return _dEnum(raw, path, errs, _mapTo_LawRecitationVerdict, LAW_RECITATION_VERDICT_MEMBERS, "LawRecitationVerdict") as LawRecitationVerdict; }
@@ -218,3 +336,5 @@ function _dec_ResolvedHygienePresetModes(raw: unknown, path: string, errs: Decod
   for (const _uk of Object.keys(obj)) { if (!_fx.has(_uk)) errs.push({ path: _jp(path, _uk), message: `Unknown property "${_uk}"` }); }
   return { spec_strictness: _dec_SpecStrictnessProfile(Object.prototype.hasOwnProperty.call(obj, "spec_strictness") ? obj.spec_strictness : undefined, _jp(path, "spec_strictness"), errs), code_strictness: _dec_SpecStrictnessProfile(Object.prototype.hasOwnProperty.call(obj, "code_strictness") ? obj.code_strictness : undefined, _jp(path, "code_strictness"), errs), unused_pub: _dec_SpecHygieneMode(Object.prototype.hasOwnProperty.call(obj, "unused_pub") ? obj.unused_pub : undefined, _jp(path, "unused_pub"), errs), progressive_bands: _dBool(Object.prototype.hasOwnProperty.call(obj, "progressive_bands") ? obj.progressive_bands : undefined, _jp(path, "progressive_bands"), errs), clone_mode: _dec_canon_core__CloneScanMode(Object.prototype.hasOwnProperty.call(obj, "clone_mode") ? obj.clone_mode : undefined, _jp(path, "clone_mode"), errs) };
 }
+const _mapTo_SpecModelingVerdict: Readonly<Record<string, _O_SpecModelingVerdict>> = { spec_modeling_ok: "spec_modeling_ok", spec_finite_priority_rule_w539: "spec_finite_priority_rule_w539", spec_gated_boolean_soup_w539: "spec_gated_boolean_soup_w539", spec_stringly_code_output_w539: "spec_stringly_code_output_w539", spec_unrolled_indexed_fields_w539: "spec_unrolled_indexed_fields_w539", spec_unmarked_ghost_counter_w539: "spec_unmarked_ghost_counter_w539" };
+function _dec_SpecModelingVerdict(raw: unknown, path: string, errs: DecodeError[]): SpecModelingVerdict { return _dEnum(raw, path, errs, _mapTo_SpecModelingVerdict, SPEC_MODELING_VERDICT_MEMBERS, "SpecModelingVerdict") as SpecModelingVerdict; }

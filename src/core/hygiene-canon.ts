@@ -14,11 +14,19 @@ import { attachCloneMembers } from './hygiene-ratchet.ts';
 import { checkAntiUnifyHygiene } from './hygiene/anti-unify.ts';
 import { checkDomainOpacityHygiene } from './hygiene/domain-opacity.ts';
 import { checkExamplesWitnessHygiene } from './hygiene/examples-witness.ts';
+import { checkSpecModelingHygiene } from './hygiene/spec-modeling.ts';
 import { checkLawRecitationHygiene } from './hygiene/law-recitation.ts';
 import { checkSpecIslandsHygiene } from './hygiene/spec-islands.ts';
 import { clauseMatchesTarget } from './target.ts';
 
-export { checkAntiUnifyHygiene, checkDomainOpacityHygiene, checkExamplesWitnessHygiene, checkLawRecitationHygiene, checkSpecIslandsHygiene };
+export {
+  checkAntiUnifyHygiene,
+  checkDomainOpacityHygiene,
+  checkExamplesWitnessHygiene,
+  checkLawRecitationHygiene,
+  checkSpecIslandsHygiene,
+  checkSpecModelingHygiene,
+};
 
 /** Counts lines using POSIX newline semantics (trailing newline does not start an empty line). */
 export function countLines(content: string): number {
@@ -41,6 +49,20 @@ function resolveRelativePosixDirFile(fromFile: string, relSpec: string): string 
     }
   }
   return dirParts.join('/');
+}
+
+/** Expands `.js`/`.jsx`/`.mjs`/`.cjs` import specifiers to their corresponding TypeScript source extensions. */
+export function appendTsJsSourceAliases(cand: string, add: (path: string) => void): void {
+  if (cand.endsWith('.js')) {
+    add(`${cand.slice(0, -3)}.ts`);
+    add(`${cand.slice(0, -3)}.tsx`);
+  } else if (cand.endsWith('.jsx')) {
+    add(`${cand.slice(0, -4)}.tsx`);
+  } else if (cand.endsWith('.mjs')) {
+    add(`${cand.slice(0, -4)}.mts`);
+  } else if (cand.endsWith('.cjs')) {
+    add(`${cand.slice(0, -4)}.cts`);
+  }
 }
 
 /**
@@ -90,16 +112,7 @@ export function collectBoundAdapterCandidatePaths(program: ProgramEnv, targetOrI
           out.add(`${cand}${ext}`);
         }
         if (!isPython && !isRust) {
-          if (cand.endsWith('.js')) {
-            out.add(`${cand.slice(0, -3)}.ts`);
-            out.add(`${cand.slice(0, -3)}.tsx`);
-          } else if (cand.endsWith('.jsx')) {
-            out.add(`${cand.slice(0, -4)}.tsx`);
-          } else if (cand.endsWith('.mjs')) {
-            out.add(`${cand.slice(0, -4)}.mts`);
-          } else if (cand.endsWith('.cjs')) {
-            out.add(`${cand.slice(0, -4)}.cts`);
-          }
+          appendTsJsSourceAliases(cand, p => out.add(p));
         }
       }
     }
@@ -121,8 +134,9 @@ export function isSpecHygieneAllowlisted(
   const unqualified = `${areaName}::${declName}`;
   const withCode = `${areaName}::${declName}::${code}`;
   const codePrefix = `${code}::${areaName}::${declName}`;
+  const pipePrefix = `${code}|${unqualified}`;
   for (const entry of allowlist) {
-    if (entry === unqualified || entry === withCode || entry === codePrefix || entry === code) {
+    if (entry === unqualified || entry === withCode || entry === codePrefix || entry === pipePrefix || entry === code) {
       return true;
     }
   }
@@ -403,10 +417,13 @@ export function analyzeCanonSpecHygiene(
     for (const item of band.items) {
       const span = makeSpan({ line: max_spec_lines + 1, col: 1, offset: 0 }, { line: item.lines, col: 1, offset: item.rawLen });
       diags.push(
-        makeDiagnostic('W514', item.specFile, span, `Spec file "${item.specFile}" has ${item.lines} lines (limit ${max_spec_lines})${tierNote}.`, {
-          severity: 'warning',
-          area: item.areaName,
-        }),
+        makeDiagnostic(
+          'W514',
+          item.specFile,
+          span,
+          `Spec file "${item.specFile}" has ${item.lines} lines (limit ${max_spec_lines})${tierNote}.`,
+          { severity: 'warning', area: item.areaName },
+        ),
       );
     }
   }
@@ -453,9 +470,7 @@ export function analyzeCanonSpecHygiene(
       filterNearPair: pair => !isSubsetCapExemptLawPair(pair.a, pair.b, lawMetaByKey),
     });
     const tierNote =
-      scanResult.activeTier > scanResult.floorTier
-        ? ` [tier >= ${scanResult.activeTier} nodes, floor ${scanResult.floorTier}]`
-        : '';
+      scanResult.activeTier > scanResult.floorTier ? ` [tier >= ${scanResult.activeTier} nodes, floor ${scanResult.floorTier}]` : '';
 
     for (const grp of scanResult.exactGroups) {
       const kept = grp.members;
@@ -503,6 +518,7 @@ export function analyzeCanonSpecHygiene(
   diags.push(...checkDomainOpacityHygiene(program, config));
   diags.push(...checkAntiUnifyHygiene(program, config));
   diags.push(...checkExamplesWitnessHygiene(program, config));
+  diags.push(...checkSpecModelingHygiene(program, config));
 
   return diags;
 }

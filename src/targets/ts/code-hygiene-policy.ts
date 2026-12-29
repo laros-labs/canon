@@ -9,6 +9,7 @@ import { posix as pathPosix } from 'node:path';
 import ts from 'typescript';
 import type { CodeBinaryOp, CodeExprAst, CodeFnInput, CodeSwitchCase } from '../../core/code-hygiene/code-ast.ts';
 import { buildSpecPolicyEgraphIndex, matchCodeFnAgainstSpecPolicies } from '../../core/code-hygiene/code-egraph.ts';
+import { hasValidCanonAllowPragma } from '../../core/code-hygiene/code-pragmas.ts';
 import { effectiveCodeHygieneMode, isCodeHygieneAllowlisted } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import { attachCodeHygieneRatchetKey } from '../../core/hygiene-ratchet.ts';
@@ -204,7 +205,11 @@ function liftExpr(node: ts.Expression, locals: ReadonlyMap<string, CodeExprAst>,
     }
     const args = u.arguments.map(a => liftExpr(a, locals, depth + 1));
     if (args.every((x): x is CodeExprAst => x !== null)) {
-      const callee = ts.isIdentifier(u.expression) ? u.expression.text : ts.isPropertyAccessExpression(u.expression) ? u.expression.name.text : null;
+      const callee = ts.isIdentifier(u.expression)
+        ? u.expression.text
+        : ts.isPropertyAccessExpression(u.expression)
+          ? u.expression.name.text
+          : null;
       if (callee !== null) return { kind: 'call', name: callee, args };
     }
   }
@@ -225,7 +230,9 @@ function liftQuantifier(
   const item = cbNode.parameters[0]!.name.text;
   const innerLocals = new Map(locals);
   innerLocals.delete(item);
-  const predicate = ts.isBlock(cbNode.body) ? liftStmts(cbNode.body.statements, innerLocals, depth + 1) : liftExpr(cbNode.body, innerLocals, depth + 1);
+  const predicate = ts.isBlock(cbNode.body)
+    ? liftStmts(cbNode.body.statements, innerLocals, depth + 1)
+    : liftExpr(cbNode.body, innerLocals, depth + 1);
   return predicate !== null ? { kind: 'list_quant', op, list, item, predicate } : null;
 }
 
@@ -248,7 +255,9 @@ function liftStmts(stmts: readonly ts.Statement[], locals: ReadonlyMap<string, C
     }
     if (ts.isIfStatement(st)) {
       const cond = liftExpr(st.expression, curLocals, depth + 1);
-      const thenBody = ts.isBlock(st.thenStatement) ? liftStmts(st.thenStatement.statements, curLocals, depth + 1) : liftStmts([st.thenStatement], curLocals, depth + 1);
+      const thenBody = ts.isBlock(st.thenStatement)
+        ? liftStmts(st.thenStatement.statements, curLocals, depth + 1)
+        : liftStmts([st.thenStatement], curLocals, depth + 1);
       const elseBody =
         st.elseStatement !== undefined
           ? ts.isBlock(st.elseStatement)
@@ -320,6 +329,8 @@ export function analyzeTsPolicyShadows(
     const sf = sourceCache.get(normPath, file.content);
     const checkFn = (name: string, params: ts.NodeArray<ts.ParameterDeclaration>, body: ts.ConciseBody, node: ts.Node): void => {
       if (isCodeHygieneAllowlisted(ctx.config.hygiene.code_hygiene_allowlist, normPath, name, 'W534')) return;
+      const fnLine = ts.getLineAndCharacterOfPosition(sf, node.getStart(sf, false)).line + 1;
+      if (hasValidCanonAllowPragma(file.content, fnLine, 'W534')) return;
       const lifted = liftFnBody(body);
       if (lifted === null) return;
       const paramNames = params.map(p => (ts.isIdentifier(p.name) ? p.name.text : '_'));

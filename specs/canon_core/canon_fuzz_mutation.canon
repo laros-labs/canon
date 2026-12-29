@@ -1,0 +1,126 @@
+canon 1.0
+
+fragment area canon_guardrails
+
+pub enum FuzzFeedbackVerdict = fuzz_add_to_corpus | fuzz_replace_weakest | fuzz_discard
+
+pub grid classify_fuzz_trace_feedback(has_new_edges: Bool, has_trace_steps: Bool, corpus_at_capacity: Bool) -> FuzzFeedbackVerdict
+  because "Traces that discover new production edges and execute at least one step enter the fuzz corpus, replacing the weakest entry when at capacity; otherwise they are discarded."
+{
+  | has_new_edges | has_trace_steps | corpus_at_capacity | => verdict              |
+  | false         | _               | _                  | => fuzz_discard         |
+  | true          | false           | _                  | => fuzz_discard         |
+  | true          | true            | false              | => fuzz_add_to_corpus   |
+  | true          | true            | true               | => fuzz_replace_weakest |
+}
+
+pub enum FuzzSlotBucket = fuzz_slot_fresh | fuzz_slot_extend | fuzz_slot_mutate
+
+pub enum FuzzScheduleStrategy = fuzz_fresh_walk | fuzz_extend_corpus | fuzz_mutate_corpus
+
+pub grid select_fuzz_strategy(has_corpus: Bool, bucket: FuzzSlotBucket) -> FuzzScheduleStrategy
+  because "When the fuzz corpus is empty every run uses a fresh random walk; otherwise the schedule bucket selects fresh walk, prefix extension, or prefix mutation."
+{
+  | has_corpus | bucket           | => strategy           |
+  | false      | _                | => fuzz_fresh_walk    |
+  | true       | fuzz_slot_fresh  | => fuzz_fresh_walk    |
+  | true       | fuzz_slot_extend | => fuzz_extend_corpus |
+  | true       | fuzz_slot_mutate | => fuzz_mutate_corpus |
+}
+
+pub enum MutationOperatorKind = mut_negate_condition | mut_flip_comparison | mut_swap_boolean | mut_swap_arithmetic | mut_drop_early_return | mut_zero_numeric
+
+pub enum MutantOutcome = mutant_killed | mutant_survived | mutant_compile_error | mutant_timeout
+
+pub enum MutantRunAction = mut_act_timeout | mut_act_abort_infra | mut_act_compile_error | mut_act_killed | mut_act_survived
+
+pub grid classify_mutant_worker_result(timed_out: Bool, has_infra_crash: Bool, has_compile_error: Bool, has_test_failure: Bool) -> MutantRunAction
+  because "Classifies mutant worker results deterministically so infrastructure crashes abort instead of counting as killed mutants and compile errors are excluded from valid scores."
+{
+  | timed_out | has_infra_crash | has_compile_error | has_test_failure | => action                |
+  | true      | _               | _                 | _                | => mut_act_timeout       |
+  | false     | true            | _                 | _                | => mut_act_abort_infra   |
+  | false     | false           | true              | _                | => mut_act_compile_error |
+  | false     | false           | false             | true             | => mut_act_killed        |
+  | false     | false           | false             | false            | => mut_act_survived      |
+}
+
+pub enum MutationScoreVerdict = mutation_score_ok | mutation_score_below_min | mutation_no_valid_mutants
+
+pub rule compute_mutation_score_tenths(detected: Int, valid: Int) -> Int
+  because "Computes mutation detection score in rounded integer tenths of a percent (0..1000), returning 1000 when no valid mutants exist."
+  = if valid <= 0 then 1000 else if detected <= 0 then 0 else if detected >= valid then 1000 else (((detected * 10000) div valid) + 5) div 10
+
+pub rule evaluate_mutation_score_verdict(detected: Int, survived: Int, has_min: Bool, min_tenths: Int) -> MutationScoreVerdict
+  because "Reports no valid mutants when detected + survived is zero, below-minimum when an active floor exceeds the score in tenths, and ok otherwise."
+  = if detected + survived <= 0 then mutation_no_valid_mutants else if has_min and compute_mutation_score_tenths(detected, detected + survived) < min_tenths then mutation_score_below_min else mutation_score_ok
+
+law fuzz_feedback_requires_edges_and_steps [pure]
+  because "Fuzz corpus only admits traces with both newly discovered edges and non-empty steps."
+{
+  for any cap: Bool:
+    classify_fuzz_trace_feedback(false, true, cap) == fuzz_discard and classify_fuzz_trace_feedback(true, false, cap) == fuzz_discard and select_fuzz_strategy(false, fuzz_slot_extend) == fuzz_fresh_walk and select_fuzz_strategy(false, fuzz_slot_mutate) == fuzz_fresh_walk
+}
+
+law mutant_worker_infra_never_killed [pure]
+  because "Worker infrastructure failures never classify as mut_act_killed and compile errors take precedence over test failures."
+{
+  for any c: Bool, f: Bool:
+    classify_mutant_worker_result(false, true, c, f) == mut_act_abort_infra and classify_mutant_worker_result(false, false, true, f) == mut_act_compile_error
+}
+
+law mutation_score_bounds [pure]
+  because "Mutation score in tenths stays bounded in [0, 1000] and handles zero valid mutants safely."
+{
+  for any d: Int(min: 0, max: 50), s: Int(min: 0, max: 50):
+    compute_mutation_score_tenths(d, d + s) >= 0 and compute_mutation_score_tenths(d, d + s) <= 1000
+}
+
+law mutation_score_monotonic_and_verdict [pure]
+  because "Detecting more mutants never lowers mutation score, and zero valid mutants always yields mutation_no_valid_mutants."
+{
+  for any d: Int(min: 0, max: 20), valid: Int(min: 1, max: 25):
+    (d < valid implies compute_mutation_score_tenths(d, valid) <= compute_mutation_score_tenths(d + 1, valid)) and evaluate_mutation_score_verdict(0, 0, true, 800) == mutation_no_valid_mutants
+}
+
+law live_fuzz_feedback_parity [pure]
+  because "Live FuzzCorpus.recordTrace matches classify_fuzz_trace_feedback across all edge, step, and capacity states."
+{
+  for any has_edges: Bool, has_steps: Bool, at_cap: Bool:
+    live_fuzz_feedback_verdict(has_edges, has_steps, at_cap) == classify_fuzz_trace_feedback(has_edges, has_steps, at_cap)
+}
+
+law live_fuzz_strategy_parity [pure]
+  because "Live FuzzCorpus.nextStrategy matches select_fuzz_strategy across corpus emptiness and schedule buckets."
+{
+  for any has_corpus: Bool, bucket: FuzzSlotBucket:
+    live_fuzz_schedule_strategy(has_corpus, bucket) == select_fuzz_strategy(has_corpus, bucket)
+}
+
+law live_mutant_worker_parity [pure]
+  because "Live classifyTsMutantWorkerOutcome matches classify_mutant_worker_result across all worker signal combinations."
+{
+  for any t: Bool, inf: Bool, cmp: Bool, fail: Bool:
+    live_classify_mutant_worker_result(t, inf, cmp, fail) == classify_mutant_worker_result(t, inf, cmp, fail)
+}
+
+law live_mutation_score_verdict_parity [pure]
+  because "Live summarizeMutationResults matches evaluate_mutation_score_verdict across killed, timed-out, survived, and compile-error outcomes."
+{
+  for any k: Int(min: 0, max: 4), t: Int(min: 0, max: 2), s: Int(min: 0, max: 4), c: Int(min: 0, max: 2), has_min: Bool:
+    live_mutation_score_verdict(k, t, s, c, has_min, 800) == evaluate_mutation_score_verdict(k + t, s, has_min, 800)
+}
+
+example "fuzz_and_mutation_verdicts"
+  because "Spot-checks fuzz feedback, scheduling, worker classification, and mutation score rounding boundaries."
+{
+  expect classify_fuzz_trace_feedback(true, true, false) == fuzz_add_to_corpus
+  expect classify_fuzz_trace_feedback(true, true, true) == fuzz_replace_weakest
+  expect select_fuzz_strategy(true, fuzz_slot_mutate) == fuzz_mutate_corpus
+  expect classify_mutant_worker_result(false, true, false, true) == mut_act_abort_infra
+  expect classify_mutant_worker_result(false, false, true, true) == mut_act_compile_error
+  expect compute_mutation_score_tenths(3, 4) == 750
+  expect compute_mutation_score_tenths(2, 3) == 667
+  expect evaluate_mutation_score_verdict(2, 1, true, 668) == mutation_score_below_min
+  expect evaluate_mutation_score_verdict(2, 1, true, 667) == mutation_score_ok
+}

@@ -11,6 +11,7 @@ import { evaluateAdapterHonesty } from '../../core/code-hygiene/code-twins-and-t
 import { effectiveCodeHygieneMode, isCodeHygieneAllowlisted } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import { collectBoundAdapterCandidatePaths } from '../../core/hygiene-canon.ts';
+import { hasValidCanonAllowPragma } from '../../core/code-hygiene/code-pragmas.ts';
 import { attachCodeHygieneRatchetKey } from '../../core/hygiene-ratchet.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
@@ -105,11 +106,7 @@ function hasSwallowedCatch(body: ts.Node): boolean {
         }
         if (ts.isReturnStatement(s)) {
           const expr = s.expression !== undefined ? unwrapExpr(s.expression) : undefined;
-          if (
-            expr === undefined ||
-            expr.kind === ts.SyntaxKind.NullKeyword ||
-            (ts.isIdentifier(expr) && expr.text === 'undefined')
-          ) {
+          if (expr === undefined || expr.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(expr) && expr.text === 'undefined')) {
             found = true;
             return;
           }
@@ -267,6 +264,8 @@ export function analyzeTsAdapterHonesty(
 
   const emit = (file: string, normPath: string, line: number, symbol: string, verdict: string, msg: string, hint: string): void => {
     if (isCodeHygieneAllowlisted(ctx.config.hygiene.code_hygiene_allowlist, normPath, symbol, 'W535')) return;
+    const content = ctx.files.find(f => toPosixPath(f.path) === normPath)?.content;
+    if (content !== undefined && hasValidCanonAllowPragma(content, line, 'W535')) return;
     diags.push(
       attachCodeHygieneRatchetKey(
         makeDiagnostic('W535', file, makeSpan({ line, col: 1, offset: 0 }, { line, col: 1, offset: 0 }), msg, { severity, hint }),
@@ -336,9 +335,10 @@ export function analyzeTsAdapterHonesty(
           isBindsFnFile &&
           /\.rules\.canon/.test(spec) &&
           exportedAliases.some(alias => bindsFnExports?.has(alias) ?? false);
-        const echoesOracle = forbidRulesImport || reexportsBoundRule
-          ? /\.(?:rules|oracle)\.canon/.test(spec) || importedNames.some(n => ORACLE_SYMBOL_RE.test(n))
-          : /\.oracle\.canon/.test(spec) || importedNames.some(n => ORACLE_SYMBOL_RE.test(n));
+        const echoesOracle =
+          forbidRulesImport || reexportsBoundRule
+            ? /\.(?:rules|oracle)\.canon/.test(spec) || importedNames.some(n => ORACLE_SYMBOL_RE.test(n))
+            : /\.oracle\.canon/.test(spec) || importedNames.some(n => ORACLE_SYMBOL_RE.test(n));
         if (echoesOracle) {
           const v = evaluateAdapterHonesty({
             inAdapterOrBindsFile: true,
@@ -385,7 +385,11 @@ export function analyzeTsAdapterHonesty(
             checkExport(stmt.name.text, stmt.parameters, stmt.body, stmt);
           } else if (ts.isVariableStatement(stmt)) {
             for (const d of stmt.declarationList.declarations) {
-              if (ts.isIdentifier(d.name) && d.initializer !== undefined && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
+              if (
+                ts.isIdentifier(d.name) &&
+                d.initializer !== undefined &&
+                (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))
+              ) {
                 checkExport(d.name.text, d.initializer.parameters, d.initializer.body, d);
               }
             }
@@ -428,7 +432,11 @@ export function analyzeTsAdapterHonesty(
         const walkAdapter = (n: ts.Node): void => {
           if (ts.isMethodDeclaration(n) && n.body !== undefined && ts.isIdentifier(n.name)) {
             checkHook(n.name.text, n.parameters, n.body, n);
-          } else if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) {
+          } else if (
+            ts.isPropertyAssignment(n) &&
+            ts.isIdentifier(n.name) &&
+            (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+          ) {
             checkHook(n.name.text, n.initializer.parameters, n.initializer.body, n);
           } else if (ts.isFunctionDeclaration(n) && n.body !== undefined && n.name !== undefined) {
             checkHook(n.name.text, n.parameters, n.body, n);
@@ -450,7 +458,15 @@ export function analyzeTsAdapterHonesty(
         });
         if (v === 'boundary_cast_bypass_w535') {
           const line = ts.getLineAndCharacterOfPosition(sf, node.getStart(sf, false)).line + 1;
-          emit(file.path, normPath, line, symbol, v, reason, `Validate via the generated decode${symbol}/assert${symbol} helper instead of casting.`);
+          emit(
+            file.path,
+            normPath,
+            line,
+            symbol,
+            v,
+            reason,
+            `Validate via the generated decode${symbol}/assert${symbol} helper instead of casting.`,
+          );
         }
       };
 
@@ -503,7 +519,11 @@ export function analyzeTsAdapterHonesty(
             ) {
               const innerSrc = unwrapExpr(inner.expression);
               const srcDom = ts.isIdentifier(innerSrc) ? nextScope.get(innerSrc.text) : undefined;
-              checkBypass(n, dom, `Unsafe double cast ("as unknown/any as ${dom}") bypasses Canon boundary validation${srcDom ? ` from "${srcDom}"` : ''}.`);
+              checkBypass(
+                n,
+                dom,
+                `Unsafe double cast ("as unknown/any as ${dom}") bypasses Canon boundary validation${srcDom ? ` from "${srcDom}"` : ''}.`,
+              );
               return;
             }
           } else if (
@@ -525,12 +545,11 @@ export function analyzeTsAdapterHonesty(
             }
             let parent: ts.Node = n.parent;
             while (ts.isParenthesizedExpression(parent)) parent = parent.parent;
-            const parentDom =
-              ts.isVariableDeclaration(parent)
-                ? typeNodeMentionsDomain(parent.type, domainTypes)
-                : ts.isReturnStatement(parent)
-                  ? typeNodeMentionsDomain(findEnclosingReturnType(parent), domainTypes)
-                  : null;
+            const parentDom = ts.isVariableDeclaration(parent)
+              ? typeNodeMentionsDomain(parent.type, domainTypes)
+              : ts.isReturnStatement(parent)
+                ? typeNodeMentionsDomain(findEnclosingReturnType(parent), domainTypes)
+                : null;
             if (parentDom !== null) {
               checkBypass(n, parentDom, `Unsafe "as any" bypasses domain type "${parentDom}".`);
               return;

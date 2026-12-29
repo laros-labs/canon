@@ -13,6 +13,7 @@ import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
 import { fileForSpan, type ProgramEnv } from '../env.ts';
 import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
 import { attachSpecHygieneRatchetKey } from '../hygiene-ratchet.ts';
+import { checkContractVacuityHygiene } from './contract-vacuity.ts';
 import {
   canonicalExprKey,
   canonicalizeIrExpr,
@@ -34,8 +35,10 @@ import {
 } from './law-recitation-fold.ts';
 import { findSingleLocalViewRecitation } from './law-recitation-view.ts';
 
-const PARITY_SNAKE_RE = /(?:^|_)(?:matches|parity|impl)(?:$|_)|^live_|_live$|_bound_to(?:$|_)|(?:^|_)(?:matches|parity|vs)_(?:ts|py|rust)$|(?:^|_)(?:ts|py|rust)_(?:parity|impl|oracle)(?:$|_)/i;
-const PARITY_CAMEL_RE = /(?<=[a-z0-9])(?:Matches|Parity|Impl)(?:$|_|(?=[A-Z]))|^Live(?=[A-Z])|(?<=[a-z0-9])Live$|(?<=[a-z0-9])BoundTo(?:$|_|(?=[A-Z]))|(?:^|(?<=[a-z0-9]))(?:Matches|Parity|Vs)(?:Ts|Py|Rust)$|(?:^|(?<=[a-z0-9]))(?:Ts|Py|Rust)(?:Parity|Impl|Oracle)(?:$|_|(?=[A-Z]))/;
+const PARITY_SNAKE_RE =
+  /(?:^|_)(?:matches|parity|impl)(?:$|_)|^live_|_live$|_bound_to(?:$|_)|(?:^|_)(?:matches|parity|vs)_(?:ts|py|rust)$|(?:^|_)(?:ts|py|rust)_(?:parity|impl|oracle)(?:$|_)/i;
+const PARITY_CAMEL_RE =
+  /(?<=[a-z0-9])(?:Matches|Parity|Impl)(?:$|_|(?=[A-Z]))|^Live(?=[A-Z])|(?<=[a-z0-9])Live$|(?<=[a-z0-9])BoundTo(?:$|_|(?=[A-Z]))|(?:^|(?<=[a-z0-9]))(?:Matches|Parity|Vs)(?:Ts|Py|Rust)$|(?:^|(?<=[a-z0-9]))(?:Ts|Py|Rust)(?:Parity|Impl|Oracle)(?:$|_|(?=[A-Z]))/;
 
 function isParityClaimName(name: string): boolean {
   return PARITY_SNAKE_RE.test(name) || PARITY_CAMEL_RE.test(name);
@@ -292,7 +295,9 @@ function hasCkvVacuousConjunct(law: IrLaw, irArea: IrArea): boolean {
 }
 
 /** Returns local workspace areas (with lowered IR) subject to spec-hygiene obligations. */
-export function collectLocalHygieneAreas(program: ProgramEnv): { readonly area: ProgramEnv['areaOrder'][number]; readonly irArea: IrArea }[] {
+export function collectLocalHygieneAreas(
+  program: ProgramEnv,
+): { readonly area: ProgramEnv['areaOrder'][number]; readonly irArea: IrArea }[] {
   const out: { readonly area: ProgramEnv['areaOrder'][number]; readonly irArea: IrArea }[] = [];
   for (const area of program.areaOrder) {
     if (!areaObligationsForOrigin(area.origin).check_hygiene) continue;
@@ -333,9 +338,7 @@ export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConf
     const pureFoldCountByCallee = new Map<string, number>();
     for (const law of irArea.laws) {
       const hasExtBind =
-        law.adapters.length > 0 ||
-        hasAnyBindsFnCall(law.body, irArea) ||
-        (law.where !== undefined && hasAnyBindsFnCall(law.where, irArea));
+        law.adapters.length > 0 || hasAnyBindsFnCall(law.body, irArea) || (law.where !== undefined && hasAnyBindsFnCall(law.where, irArea));
       if (hasExtBind) continue;
       const pf = analyzePureFold(law, irArea);
       pureFoldByLaw.set(law.name, pf);
@@ -348,9 +351,7 @@ export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConf
     for (const law of irArea.laws) {
       if (isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, area.areaName, law.name, 'W528')) continue;
       const hasExtBind =
-        law.adapters.length > 0 ||
-        hasAnyBindsFnCall(law.body, irArea) ||
-        (law.where !== undefined && hasAnyBindsFnCall(law.where, irArea));
+        law.adapters.length > 0 || hasAnyBindsFnCall(law.body, irArea) || (law.where !== undefined && hasAnyBindsFnCall(law.where, irArea));
       const claimsParity =
         isParityClaimName(law.name) && (law.mode === 'pure' || !areaHasBindsAdapter) && law.adapters.length === 0 && !hasExtBind;
       const errOrQueryUnchanged = hasErrOrQueryUnchanged(law, irArea);
@@ -393,6 +394,7 @@ export function checkLawRecitationHygiene(program: ProgramEnv, config: CanonConf
 
       recordSpecHygieneDiag(diags, config, area, 'W528', law.name, law.span, msg, severity);
     }
+    checkContractVacuityHygiene(area, program, config, severity, diags);
   }
   return diags;
 }

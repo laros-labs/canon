@@ -270,7 +270,7 @@ type InvoicePayload = {
 });
 
 describe('Wave 2: P2 canon task 1.0 header support', () => {
-  test('accepts both canon task 1.0 and canon task 1.0, rejects unsupported versions', () => {
+  test('accepts canon task 1.0 and rejects unsupported versions', () => {
     const body = `
 task feature "Header test" {
   base: "HEAD"
@@ -280,16 +280,14 @@ task feature "Header test" {
   }
 }
 `;
-    const r08 = parseTaskContract(`canon task 1.0${body}`);
-    expect(r08.diagnostics).toEqual([]);
-    expect(r08.ast?.version).toMatchObject({ major: '0', minor: '8' });
+    const r10 = parseTaskContract(`canon task 1.0${body}`);
+    expect(r10.diagnostics).toEqual([]);
+    expect(r10.ast?.version).toMatchObject({ major: '1', minor: '0' });
 
-    const r09 = parseTaskContract(`canon task 1.0${body}`);
-    expect(r09.diagnostics).toEqual([]);
-    expect(r09.ast?.version).toMatchObject({ major: '0', minor: '9' });
-
-    const r07 = parseTaskContract(`canon task 0.7${body}`);
-    expect(r07.ast).toBeNull();
-    expect(r07.diagnostics.some(d => d.message.includes('Unsupported task contract version'))).toBe(true);
+    for (const badVer of ['0.7', '0.8', '0.9']) {
+      const rBad = parseTaskContract(`canon task ${badVer}${body}`);
+      expect(rBad.ast).toBeNull();
+      expect(rBad.diagnostics.some(d => d.message.includes('Unsupported task contract version'))).toBe(true);
+    }
   });
 });

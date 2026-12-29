@@ -2,7 +2,7 @@
 
 Canon's semantic spec hygiene engine detects redundant laws, dead islands, cross-area domain leakage, unfactored boilerplate, oversized examples, and duplicate AST skeletons across `.canon` specifications.
 
-All six semantic checks (`W528`–`W533`) are off by default under `spec_strictness = "standard"` and opt in cleanly via `canon.toml`, per-check overrides, `deny` promotions, and downward-only ratchets.
+All six semantic checks (`W528`–`W533`) are off by default under `spec_strictness = "standard"` and opt in cleanly via `canon.toml`, per-check overrides, `deny` promotions, and downward-only ratchets. `W539` (`spec_modeling`) defaults to `"warn"` unless disabled via `preset = "none"` or `spec_modeling = "off"`.
 
 ## Configuration
 
@@ -22,6 +22,7 @@ domain_opacity = "warn"        # W530
 unfactored_laws = "warn"       # W531 (LGG anti-unification)
 example_bloat = "warn"         # W532
 witness_redundancy = "warn"    # W533
+spec_modeling = "warn"         # W539
 
 max_example_lines = 80         # default: 80
 max_example_steps = 15         # default: 15
@@ -46,6 +47,7 @@ spec_hygiene_allowlist = [
 | `unfactored_laws`        | profile            | Per-check override for `W531` (LGG groups banded `[6, 4, 3]`)                                                                                                                              |
 | `example_bloat`          | profile            | Per-check override for `W532` (lines `[300, 200, 120, 80]`, steps `[40, 25, 15]`)                                                                                                          |
 | `witness_redundancy`     | profile            | Per-check override for `W533`                                                                                                                                                              |
+| `spec_modeling`          | `"warn"`           | Per-check override for `W539` (defaults to `"warn"`; off only under `preset = "none"` or `spec_modeling = "off"`, promoted to `"error"` under `strict` / `deny`)                           |
 | `max_example_lines`      | `80`               | Maximum source lines per `example` block before `W532` fires                                                                                                                               |
 | `max_example_steps`      | `15`               | Maximum `step` calls per `example` block before `W532` fires                                                                                                                               |
 | `deny`                   | `[]`               | List of diagnostic codes promoted to error regardless of profile or ratchet                                                                                                                |

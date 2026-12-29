@@ -18,6 +18,8 @@ policy_shadow = "warn"           # W534 override ("off" | "warn" | "error")
 adapter_honesty = "error"        # W535 override ("off" | "warn" | "error")
 code_islands = "warn"            # W536 override ("off" | "warn" | "error")
 test_hygiene = "warn"            # W537 override ("off" | "warn" | "error")
+max_adapter_action_complexity = 10   # W422 per-hook cyclomatic complexity budget (default 10)
+max_adapter_action_branch_depth = 4  # W422 per-hook nested branch-depth budget (default 4)
 code_hygiene_allowlist = [
   "src/compat/legacy.ts::parseLegacyPayload",
   "W536|src/public-api.ts::helperHook",
@@ -32,6 +34,7 @@ deny = ["W534", "W535"]
 - `preset = "strict"` disables progressive banding and promotes checks and `unused_pub` to errors.
 - Per-check overrides (`policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`) override `preset`/`code_strictness`, and `deny` promotes listed diagnostic codes to errors consistently across plain `canon check`, `--ratchet`, config `ratchet_file`, and `--ratchet-update`.
 - `code_hygiene_allowlist` accepts `<file>::<symbol>`, `<code>|<file>::<symbol>`, or `<code>|<file>` entries.
+- Inline suppression pragmas (`// canon-allow: <code> <reason>` in TS/Rust, `# canon-allow: <code> <reason>` in Python; `@canon-allow` is also recognized) suppress `W421`, `W422`, `W534`, `W535`, `W536`, and `W537` findings on the annotated declaration/block only when a non-empty reason is provided. Bare pragmas without a reason are rejected.
 
 Pillar 5 contract hygiene is configured under `[codegen.<family>]` (`unused_pub = "off" | "warn" | "error"`, `caller_roots`, `unused_pub_ignore_areas`) and `[hygiene]` (`generated_type_clones`, `generated_member_clones`, `contract_allowlist`).
 
@@ -76,6 +79,9 @@ Guards the boundary between `.canon` specs, live adapters, and production decode
   - **TypeScript:** flags `as unknown as Domain`, `as any` targeting or erasing a Canon domain type (including parenthesized and angle-bracket assertions), direct `JSON.parse(...)` flowing into domain-typed returns/variables, and comment-trivia `@ts-ignore`/`@ts-expect-error` suppressions on domain lines (emitting once per `JSON.parse(s) as ...` statement and ignoring string literals and generic utility types such as `Record<K, V>`).
   - **Python:** flags unvalidated `json.loads(...)` flowing into domain returns, annotations (including string forward refs), or `typing.cast`, while allowing `model_validate(json.loads(...))` and `from_json_*` decoders. Excludes Python built-ins (`dict`, `list`, `str`, `int`, `Any`, etc.).
   - **Rust:** flags `serde_json::from_str`/`from_value`/`from_slice` targeting domain types (both turbofish and `let x: Domain = serde_json::from_str(...)`, ignoring `FromStr::from_str` on non-`serde_json` types and std/serde built-ins like `HashMap<String, Value>`).
+- **Companion adapter lints (`W421` & `W422`, enabled with `adapter_honesty` across TS, Python, and Rust):**
+  - `W421`: flags adapter helper functions (including local and relative-imported helpers) where a `bool`, enum, or literal-union parameter only ever receives the same constant literal across all adapter call sites.
+  - `W422`: flags individual adapter hooks (`step` per action branch, plus `init`, `hydrate`, `query`, and `project`) that exceed `max_adapter_action_complexity` or `max_adapter_action_branch_depth`, encouraging logic to live in production code rather than thick test adapters.
 
 ### `W536` — Code Islands and Shadow Twins
 

@@ -3,7 +3,7 @@
  * Calls real production functions in `src/core/glue/` (never delegates back to the oracle).
  */
 
-import { evaluateExternCallSite, evaluateExternGuardVerdict } from '../../src/core/glue/contracts.ts';
+import { evaluateAsyncExternCallSite, evaluateExternCallSite, evaluateExternGuardVerdict } from '../../src/core/glue/contracts.ts';
 import {
   evaluateExternReplay,
   evaluateOfflineExternStub,
@@ -24,6 +24,18 @@ export function liveClassifyExternCallSite(
   if (diag.code === 'E231') return 'extern_site_reject_e231';
   if (diag.code === 'E824') return 'extern_site_reject_e824';
   throw new Error(`Unexpected diagnostic code "${diag.code}" from evaluateExternCallSite(${site}, ${hasContractCycle})`);
+}
+
+export function liveClassifyAsyncExternCallSite(
+  site: ExternCallSite,
+  isAsync: boolean,
+  hasContractCycle: boolean,
+): 'async_extern_site_ok' | 'async_extern_site_reject_e231' | 'async_extern_site_reject_e824' {
+  const diag = evaluateAsyncExternCallSite(site, isAsync, hasContractCycle, 'sample.canon', ZERO_SPAN, 'ext_fn');
+  if (diag === null) return 'async_extern_site_ok';
+  if (diag.code === 'E231') return 'async_extern_site_reject_e231';
+  if (diag.code === 'E824') return 'async_extern_site_reject_e824';
+  throw new Error(`Unexpected diagnostic code "${diag.code}" from evaluateAsyncExternCallSite(${site}, ${isAsync}, ${hasContractCycle})`);
 }
 
 export function liveClassifyExternReplay(

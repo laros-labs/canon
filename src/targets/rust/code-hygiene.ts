@@ -8,7 +8,7 @@
 
 import type { CodeExportSymbol, CodeFnInput, CodeRecordShape, CodeTestBlock } from '../../core/code-hygiene/code-ast.ts';
 import { buildSpecPolicyEgraphIndex, matchCodeFnAgainstSpecPolicies } from '../../core/code-hygiene/code-egraph.ts';
-import { collectAllowedW536Keys } from '../../core/code-hygiene/code-pragmas.ts';
+import { collectAllowedW536Keys, hasValidCanonAllowPragma } from '../../core/code-hygiene/code-pragmas.ts';
 import { formatPolicyShadowMessage, recordCodeHygieneDiag, runCodeHygienePipeline } from '../../core/code-hygiene/code-hygiene-pipeline.ts';
 import {
   analyzeCodeTestBlocks,
@@ -28,6 +28,7 @@ import {
   makeRsDiag,
   type ParsedRustFile,
 } from './boundaries-helpers.ts';
+import { analyzeRustAdapterLints } from './code-hygiene-adapter-lints.ts';
 import { liftRustExprTokens } from './code-hygiene-expr.ts';
 import {
   buildTestSkeletonWithCallees,
@@ -62,7 +63,20 @@ export function analyzeRustCodeHygiene(
   const info = collectDomainAndBoundInfo(ctx);
   for (const bp of info.bindsAdapterFilePaths) adapterPaths.add(bp);
 
-  return runCodeHygienePipeline(hygiene, {
+  const rsContentByNorm = new Map(parsed.map(f => [toPosixPath(f.path), f.content] as const));
+  const rsDeclPragmaLine = (filePath: string, startLine: number): number => {
+    const src = rsContentByNorm.get(toPosixPath(filePath));
+    if (src === undefined) return startLine;
+    const lines = src.split(/\r?\n/);
+    let ln = Math.max(1, startLine);
+    while (ln <= lines.length) {
+      const t = lines[ln - 1]!.trim();
+      if (t.startsWith('//')) ln += 1;
+      else break;
+    }
+    return ln;
+  };
+  const pipelineDiags = runCodeHygienePipeline(hygiene, {
     runPolicy: (severity, diags) => {
       const specIdx = buildSpecPolicyEgraphIndex(ctx.program, ctx.config);
       for (const file of parsed) {
@@ -87,6 +101,7 @@ export function analyzeRustCodeHygiene(
           };
           const match = matchCodeFnAgainstSpecPolicies(codeFn, specIdx);
           if (match.verdict === 'policy_shadow_ok') continue;
+          if (hasValidCanonAllowPragma(file.content, rsDeclPragmaLine(file.path, item.span.line), 'W534')) continue;
           const msg = formatPolicyShadowMessage('Rust', item.name, match.verdict, match.matchedRule, match.similarity);
           recordCodeHygieneDiag(diags, hygiene, 'W534', file.path, item.name, match.matchedRule ?? 'shadow', () =>
             makeRsDiag('W534', file.path, item.span, msg, {
@@ -181,6 +196,7 @@ export function analyzeRustCodeHygiene(
             hasDomainCastOrUncheckedParse: bypassType !== undefined,
           });
           if (verdict === 'adapter_honesty_ok') continue;
+          if (hasValidCanonAllowPragma(file.content, rsDeclPragmaLine(file.path, item.span.line), 'W535')) continue;
           const msg =
             verdict === 'adapter_hollow_hook_w535'
               ? `Adapter function "${item.name}" contains a hollow hook or swallowed error.`
@@ -356,6 +372,8 @@ export function analyzeRustCodeHygiene(
       const unrolledByGroup = new Map<string, CodeTestBlock[]>();
       for (const res of results) {
         if (res.verdict === 'test_hygiene_ok') continue;
+        const tSrc = rsContentByNorm.get(toPosixPath(res.test.file));
+        if (tSrc !== undefined && hasValidCanonAllowPragma(tSrc, rsDeclPragmaLine(res.test.file, res.test.line), 'W537')) continue;
         if (res.verdict === 'test_unrolled_clone_group_w537') {
           const gk = `${res.test.file}|${res.test.normalizedSkeletonKey}`;
           const list = unrolledByGroup.get(gk) ?? [];
@@ -391,4 +409,7 @@ export function analyzeRustCodeHygiene(
       }
     },
   });
+  const out = [...pipelineDiags];
+  analyzeRustAdapterLints(ctx, parsed, genDirs, lockMap, out);
+  return out;
 }

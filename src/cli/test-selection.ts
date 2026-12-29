@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parse, type CheckedFileInput, type Diagnostic, type SpecFile } from '../core/index.ts';
+import { clauseMatchesTarget, parse, type CheckedFileInput, type Diagnostic, type ProgramEnv, type SpecFile } from '../core/index.ts';
 import { canonicalDiskPath, formatCliUsageError, readFiles, resolveExplicitDiskPath } from './args.ts';
 import { shouldTestArea, singleFileLoadsTransitiveDeps } from './canon_cli_workspace.rules.canon.ts';
 import { discoverCanonFiles } from './workspace.ts';
@@ -400,4 +400,43 @@ function collectClosureAreaNames(
     }
   }
   return needed;
+}
+
+/** Parses repeatable/comma-separated CLI string flags (e.g. `--area`, `--adapter`). */
+export function parseCsvCliFlag(raw: unknown, subcmd: string, flag: string): string[] | null {
+  const out: string[] = [];
+  for (const val of Array.isArray(raw) ? raw : []) {
+    if (typeof val !== 'string') continue;
+    const parts = val.split(',').map(s => s.trim());
+    if (parts.some(p => p.length === 0)) {
+      console.error(formatCliUsageError(subcmd, `"${flag}" requires a non-empty value`));
+      return null;
+    }
+    out.push(...parts);
+  }
+  return out;
+}
+
+/** Verifies every requested `--adapter` id exists for at least one active target; returns error message or `null`. */
+export function validateSelectedAdapters(
+  program: ProgramEnv,
+  activeTargets: readonly string[],
+  selectedAdapters: readonly string[],
+): string | null {
+  if (selectedAdapters.length === 0) return null;
+  const knownAdapterIds = new Set<string>();
+  for (const area of program.areaOrder) {
+    for (const c of area.header.clauses) {
+      if (c.kind === 'binds_adapter' && activeTargets.some(t => clauseMatchesTarget(c.forTarget?.name, t))) {
+        knownAdapterIds.add(c.name.name);
+      }
+    }
+  }
+  for (const reqId of selectedAdapters) {
+    if (!knownAdapterIds.has(reqId)) {
+      const available = [...knownAdapterIds].join(', ');
+      return `canon test: unknown --adapter "${reqId}". Known adapter(s): ${available || '(none)'}`;
+    }
+  }
+  return null;
 }

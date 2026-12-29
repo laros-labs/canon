@@ -108,9 +108,16 @@ grid governance_entry_verdict(status: GovernanceStatus) -> GovernanceDiag
   | in RejectedStatus     | => error_unapproved_e701 |
 }
 
-pub rule governance_verifier_called(enabled: Bool, verify_command_present: Bool, is_diff: Bool, strict_mode: Bool) -> Bool
+pub grid governance_verifier_called(enabled: Bool, verify_command_present: Bool, is_diff: Bool, strict_mode: Bool) -> Bool
   because "Check and strict diff invoke a configured governance verifier only when governance is enabled."
-  = enabled and verify_command_present and (not is_diff or strict_mode)
+{
+  | enabled | verify_command_present | is_diff | strict_mode | => called |
+  | false   | _                      | _       | _           | => false  |
+  | true    | false                  | _       | _           | => false  |
+  | true    | true                   | false   | _           | => true   |
+  | true    | true                   | true    | true        | => true   |
+  | true    | true                   | true    | false       | => false  |
+}
 
 pub grid needs_source_discovery(has_host_clause: Bool, has_boundaries: Bool, has_hygiene: Bool) -> Bool
   because "Target source discovery and AST scanning are deferred until a spec declares host ownership/bindings or canon.toml configures boundaries or hygiene."

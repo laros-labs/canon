@@ -6,6 +6,18 @@ pub enum WitnessCacheCliMode = cache_default | cache_custom | cache_disabled
 
 pub enum CoverageFlagOutcome = emit_human_report | emit_json_report | skip_report
 
+pub enum TsExecMode = ts_exec_subprocess | ts_exec_in_process
+
+pub grid resolve_ts_exec_mode(in_process_flag: Bool, has_hooks: Bool, worker_preferred: Bool) -> TsExecMode
+  because "Passing --in-process or supplying test hooks forces in-process execution; otherwise subprocess execution runs when a worker is preferred."
+{
+  | in_process_flag | has_hooks | worker_preferred | => mode               |
+  | true            | _         | _                | => ts_exec_in_process |
+  | false           | true      | _                | => ts_exec_in_process |
+  | false           | false     | false            | => ts_exec_in_process |
+  | false           | false     | true             | => ts_exec_subprocess |
+}
+
 pub rule witness_cache_cli_valid(has_cache_flag: Bool, has_no_cache_flag: Bool) -> Bool
   because "Passing --witness-cache and --no-witness-cache together is contradictory and exits 2."
   = not (has_cache_flag and has_no_cache_flag)
@@ -121,4 +133,8 @@ example "CLI test run plan composes ...CliRunFlags and ...CliRunBudget mixins"
   let bad_plan = CliTestRunPlan { has_cache_flag: true, has_no_cache_flag: true, json_output: false, max_runs: 50, coverage_report: false }
   expect resolve_cli_gate_outcome(bad_plan) == gate_conflict { has_cache_flag: true, has_no_cache_flag: true, json_output: false, exit_code: 2 }
   expect not cli_gate_is_json(resolve_cli_gate_outcome(bad_plan))
+  expect resolve_ts_exec_mode(true, false, true) == ts_exec_in_process
+  expect resolve_ts_exec_mode(false, true, true) == ts_exec_in_process
+  expect resolve_ts_exec_mode(false, false, false) == ts_exec_in_process
+  expect resolve_ts_exec_mode(false, false, true) == ts_exec_subprocess
 }

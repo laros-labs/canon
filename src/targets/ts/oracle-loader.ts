@@ -165,7 +165,7 @@ export async function importBoundExport(
   } else {
     try {
       const isTsTarget = /\.[cm]?tsx?$/i.test(importTarget);
-      if (!isRunningUnderBun() && isTsTarget) {
+      if ((!isRunningUnderBun() || process.env.CANON_COLLECT_V8_SOURCEMAPS === '1') && isTsTarget) {
         const { createTsConfigResolver } = await import('./tsconfig-resolver.ts');
         const { transpileAndLoadTsFile } = await import('./ts-node-loader.ts');
         const resolver = createTsConfigResolver(workspaceRoot, tsconfigRel);

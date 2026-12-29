@@ -10,10 +10,9 @@
  */
 
 import { codecForType, type AppCodecMeta } from '../app-codec.ts';
-import { resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
+import { resolveCodecBytesEncoding, resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
-import { resolveExternBytesEncoding } from './extern-codec-plan.ts';
 import { buildExternEnumMemberResolver } from './extern-types.ts';
 
 export type FieldNameResolver = (canonField: string, ownerType?: SemType) => string;
@@ -63,7 +62,7 @@ export function createGlueCodecContext(options?: CreateGlueCodecContextOptions):
   const baseCodec = options?.codec ?? areaMeta?.areaCodec;
   const intMode: 'bigint' | 'number' = baseCodec?.int === 'number' ? 'number' : 'bigint';
   const optionMode: 'null' | 'undefined' | 'omit' | 'nullish' = baseCodec?.option ?? 'null';
-  const bytesEncoding = resolveExternBytesEncoding(baseCodec);
+  const bytesEncoding = resolveCodecBytesEncoding(baseCodec);
   const unionTagKey: 'kind' | 'tag' = options?.unionTagKey ?? 'tag';
   const resultErrKey: 'value' | 'error' = options?.resultErrKey ?? 'value';
 

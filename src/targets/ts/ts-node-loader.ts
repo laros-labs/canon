@@ -8,8 +8,9 @@ import { ensureBundledPackageShimMjs, isCompiledBunExecutable } from './bundled-
 import { isRunningUnderBun } from './config.ts';
 import { isDeclarationFilePath, resolveNodeEsmPackageEntry, type TsConfigResolver } from './tsconfig-resolver.ts';
 import { getTypeScript } from './ts-lazy.ts';
+import { clearStagedSourceMaps, getStagedSourceMap, registerStagedSourceMap, type StagedSourceMapEntry } from './staged-source-maps.ts';
 
-export { isRunningUnderBun };
+export { clearStagedSourceMaps, getStagedSourceMap, isRunningUnderBun, type StagedSourceMapEntry };
 
 const TRANSPILE_CACHE = new Map<string, { readonly src: string; readonly optsKey: string; readonly outputText: string }>();
 
@@ -65,7 +66,7 @@ function resolveImportSpecifier(
   resolver?: TsConfigResolver,
   stageDir?: string,
 ): { readonly kind: 'stage_ts'; readonly path: string } | { readonly kind: 'rewrite'; readonly href: string } | { readonly kind: 'keep' } {
-  if (spec.startsWith('node:') || spec.startsWith('file:') || spec.startsWith('data:')) {
+  if (spec.startsWith('node:') || spec.startsWith('bun:') || spec.startsWith('file:') || spec.startsWith('data:')) {
     return { kind: 'keep' };
   }
   if (stageDir !== undefined && isCompiledBunExecutable() && (spec === 'fast-check' || spec === 'typescript')) {
@@ -208,6 +209,7 @@ async function transpileAndImportWithStage(
   const stagedBySource = new Map<string, string>();
   const sourceLabelByStaged = new Map<string, string>();
   const wsRequire = createRequire(join(resolve(workspaceRoot), '__canon_node_loader__.js'));
+  const wantSourceMaps = process.env.CANON_COLLECT_V8_SOURCEMAPS === '1';
   const makeTranspileOpts = (absFile: string): ts.CompilerOptions => {
     const fileOpts = resolver !== undefined ? resolver.getContextForFile(absFile).options : compilerOptions;
     return {
@@ -217,7 +219,7 @@ async function transpileAndImportWithStage(
       moduleResolution: fileOpts.moduleResolution ?? ts.ModuleResolutionKind.Bundler,
       verbatimModuleSyntax: false,
       isolatedModules: false,
-      sourceMap: false,
+      sourceMap: wantSourceMaps,
       inlineSourceMap: false,
       declaration: false,
     };
@@ -237,7 +239,8 @@ async function transpileAndImportWithStage(
     const src = overrideSrc ?? readFileSync(key, 'utf8');
     const transpileOpts = makeTranspileOpts(key);
     let outputText: string;
-    if (overrideSrc === undefined) {
+    let sourceMapText: string | undefined;
+    if (overrideSrc === undefined && !wantSourceMaps) {
       const optsKey = getOptsCacheKey(transpileOpts);
       const cached = TRANSPILE_CACHE.get(key);
       if (cached !== undefined && cached.src === src && cached.optsKey === optsKey) {
@@ -247,7 +250,9 @@ async function transpileAndImportWithStage(
         TRANSPILE_CACHE.set(key, { src, optsKey, outputText });
       }
     } else {
-      outputText = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts }).outputText;
+      const transpiled = ts.transpileModule(src, { fileName: key, compilerOptions: transpileOpts });
+      outputText = transpiled.outputText;
+      sourceMapText = transpiled.sourceMapText;
     }
     const rewritten = collectSpecifierRewrites(outputText, outMjs, key, spec => {
       const res = resolveImportSpecifier(spec, key, workspaceRoot, transpileOpts, wsRequire, resolver, stageDir);
@@ -256,7 +261,13 @@ async function transpileAndImportWithStage(
       return pathToFileURL(stageFile(res.path)).href;
     });
     if (rewritten.hasDynamicImport) graphHasDynamicImport = true;
-    writeFileSync(outMjs, rewritten.code, 'utf8');
+    const origUrl = pathToFileURL(key).href;
+    const codeWithSourceUrl = overrideSrc === undefined ? `${rewritten.code}\n//# sourceURL=${origUrl}\n` : rewritten.code;
+    if (wantSourceMaps && overrideSrc === undefined && sourceMapText !== undefined) {
+      const entry: StagedSourceMapEntry = { origUrl, generatedCode: codeWithSourceUrl, sourceMap: sourceMapText };
+      registerStagedSourceMap(entry, [origUrl, pathToFileURL(outMjs).href, key]);
+    }
+    writeFileSync(outMjs, codeWithSourceUrl, 'utf8');
     return outMjs;
   };
 

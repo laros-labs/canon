@@ -18,9 +18,9 @@ import { isResultSemType, type ContractSpecPlan } from '../../core/glue/contract
 import {
   buildExternSampleInputs,
   canonicalProbeKey,
-  evaluateVacuousAndKnownAnswers,
-  runReorderedCallProbe,
-  runRepeatedCallProbe,
+  evaluateVacuousAndKnownAnswersAsync,
+  runReorderedCallProbeAsync,
+  runRepeatedCallProbeAsync,
   type ExternKnownVector,
 } from '../../core/glue/extern-probes.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
@@ -201,17 +201,21 @@ function collectKnownVectorsFromArea(
   return { vectors, hasPositiveExpectation };
 }
 
+function isThenable(val: unknown): val is PromiseLike<unknown> {
+  return val !== null && (typeof val === 'object' || typeof val === 'function') && typeof (val as { then?: unknown }).then === 'function';
+}
+
 /**
  * Executes live TS `extern fn` contract checks plus repeated-call (with `Bytes` mutation),
  * reordered-call, known-answer, and vacuous always-`err` probes (`G03`).
  */
-export function runLiveExternProbes(params: {
+export async function runLiveExternProbes(params: {
   readonly area: AreaEnv;
   readonly program: ProgramEnv;
   readonly loadedMap: ReadonlyMap<string, LiveExternEntry>;
   readonly diagnostics: Diagnostic[];
   readonly addTestRun: () => void;
-}): void {
+}): Promise<void> {
   const { area, program, loadedMap, diagnostics, addTestRun } = params;
   const localPlans = ensureAreaExternPlans(area, program);
   if (localPlans.size === 0) return;
@@ -278,8 +282,22 @@ export function runLiveExternProbes(params: {
     const emitE506 = (message: string): void => {
       diagnostics.push(makeDiagnostic('E506', diagFile, plan.span, message, { area: area.areaName }));
     };
+    const emitInvokeE506 = (err: unknown): void => {
+      const msg = err instanceof Error ? err.message : String(err);
+      emitE506(msg.startsWith('E506:') ? msg : `E506: Live extern fn "${plan.qualifiedName}" threw: ${msg}.`);
+    };
 
-    const rawInvoke = (wireArgs: readonly unknown[]): unknown => entry.normalizeReturn(entry.fn(...wireArgs));
+    const isAsyncPlan = plan.isAsync === true;
+    const rawInvoke = async (wireArgs: readonly unknown[]): Promise<unknown> => {
+      const called = entry.fn(...wireArgs);
+      if (!isAsyncPlan && isThenable(called)) {
+        throw new Error(
+          `E506: Synchronous extern fn "${plan.qualifiedName}" returned a Promise/thenable at runtime; declare it as "async extern fn".`,
+        );
+      }
+      const awaited = isAsyncPlan ? await called : called;
+      return entry.normalizeReturn(awaited);
+    };
     const observedOutputs: unknown[] = [];
 
     // 1. Validate output refinements & postconditions on every valid sample.
@@ -288,9 +306,9 @@ export function runLiveExternProbes(params: {
       addTestRun();
       let rawOut: unknown;
       try {
-        rawOut = rawInvoke(s.wire.map(x => (x instanceof Uint8Array ? new Uint8Array(x) : x)));
+        rawOut = await rawInvoke(s.wire.map(x => (x instanceof Uint8Array ? new Uint8Array(x) : x)));
       } catch (err) {
-        emitE506(`E506: Live extern fn "${plan.qualifiedName}" threw: ${err instanceof Error ? err.message : String(err)}.`);
+        emitInvokeE506(err);
         contractFailed = true;
         break;
       }
@@ -328,9 +346,15 @@ export function runLiveExternProbes(params: {
       let repFailed = false;
       for (const rt of repTargets) {
         addTestRun();
-        const rep = runRepeatedCallProbe(plan.qualifiedName, rt.wire, rawInvoke);
-        if (!rep.ok) {
-          emitE506(rep.message!);
+        try {
+          const rep = await runRepeatedCallProbeAsync(plan.qualifiedName, rt.wire, rawInvoke);
+          if (!rep.ok) {
+            emitE506(rep.message!);
+            repFailed = true;
+            break;
+          }
+        } catch (err) {
+          emitInvokeE506(err);
           repFailed = true;
           break;
         }
@@ -344,9 +368,14 @@ export function runLiveExternProbes(params: {
       const y = validSamples.find(s => canonicalProbeKey(s.wire) !== canonicalProbeKey(x.wire));
       if (y !== undefined) {
         addTestRun();
-        const reo = runReorderedCallProbe(plan.qualifiedName, x.wire, y.wire, rawInvoke);
-        if (!reo.ok) {
-          emitE506(reo.message!);
+        try {
+          const reo = await runReorderedCallProbeAsync(plan.qualifiedName, x.wire, y.wire, rawInvoke);
+          if (!reo.ok) {
+            emitE506(reo.message!);
+            continue;
+          }
+        } catch (err) {
+          emitInvokeE506(err);
           continue;
         }
       }
@@ -355,15 +384,19 @@ export function runLiveExternProbes(params: {
     // 4. Vacuous always-`err` detection (`G03`) + known-answer `given fn` check.
     if (validSamples.length > 0 || vectors.length > 0) {
       addTestRun();
-      const vac = evaluateVacuousAndKnownAnswers({
-        externName: plan.qualifiedName,
-        isResultReturn: isResultSemType(plan.returnType),
-        hasPositiveExpectation,
-        observedOutputs,
-        knownVectors: vectors,
-        invoke: rawInvoke,
-      });
-      if (!vac.ok) emitE506(vac.message!);
+      try {
+        const vac = await evaluateVacuousAndKnownAnswersAsync({
+          externName: plan.qualifiedName,
+          isResultReturn: isResultSemType(plan.returnType),
+          hasPositiveExpectation,
+          observedOutputs,
+          knownVectors: vectors,
+          invoke: rawInvoke,
+        });
+        if (!vac.ok) emitE506(vac.message!);
+      } catch (err) {
+        emitInvokeE506(err);
+      }
     }
   }
 }

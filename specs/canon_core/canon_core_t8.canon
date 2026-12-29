@@ -5,16 +5,30 @@ fragment area canon_core
 -- Record Mixins (E331-E333): structural mixin expansion on record declarations.
 pub enum MixinCheckVerdict = mixin_ok | mixin_reject_non_record | mixin_reject_cycle | mixin_reject_duplicate_field
 
-pub rule check_record_mixin(target_is_record: Bool, creates_cycle: Bool, duplicates_field: Bool) -> MixinCheckVerdict
+pub grid check_record_mixin(target_is_record: Bool, creates_cycle: Bool, duplicates_field: Bool) -> MixinCheckVerdict
   because "Record mixins (E331-E333) accept iff the target is a record, introduces no inheritance cycle, and introduces no duplicate field."
-  = if not target_is_record then mixin_reject_non_record else if creates_cycle then mixin_reject_cycle else if duplicates_field then mixin_reject_duplicate_field else mixin_ok
+{
+  | target_is_record | creates_cycle | duplicates_field | => verdict                      |
+  | false            | _             | _                | => mixin_reject_non_record      |
+  | true             | true          | _                | => mixin_reject_cycle           |
+  | true             | false         | true             | => mixin_reject_duplicate_field |
+  | true             | false         | false            | => mixin_ok                     |
+}
 
 -- Numeric Enums (E334-E337): typed enum Name: Int declarations.
 pub enum NumericEnumVerdict = num_enum_ok | num_enum_reject_value_on_string | num_enum_reject_missing_value | num_enum_reject_duplicate_value | num_enum_reject_string_codec
 
-pub rule check_numeric_enum_member(is_int_backed: Bool, has_explicit_int: Bool, duplicate_int: Bool, has_string_codec: Bool) -> NumericEnumVerdict
+pub grid check_numeric_enum_member(is_int_backed: Bool, has_explicit_int: Bool, duplicate_int: Bool, has_string_codec: Bool) -> NumericEnumVerdict
   because "Numeric enums (E334-E337) require explicit unique integer values and forbid string codecs on Int-backed enums, while rejecting integer values on String enums."
-  = if not is_int_backed and has_explicit_int then num_enum_reject_value_on_string else if not is_int_backed then num_enum_ok else if has_string_codec then num_enum_reject_string_codec else if not has_explicit_int then num_enum_reject_missing_value else if duplicate_int then num_enum_reject_duplicate_value else num_enum_ok
+{
+  | is_int_backed | has_explicit_int | duplicate_int | has_string_codec | => verdict                         |
+  | false         | true             | _             | _                | => num_enum_reject_value_on_string |
+  | false         | false            | _             | _                | => num_enum_ok                     |
+  | true          | _                | _             | true             | => num_enum_reject_string_codec    |
+  | true          | false            | _             | false            | => num_enum_reject_missing_value   |
+  | true          | true             | true          | false            | => num_enum_reject_duplicate_value |
+  | true          | true             | false         | false            | => num_enum_ok                     |
+}
 
 law check_record_mixin_sound [pure]
   because "check_record_mixin returns mixin_ok iff target_is_record, no cycle is created, and no field is duplicated."

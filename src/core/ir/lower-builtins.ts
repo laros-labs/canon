@@ -12,6 +12,8 @@ const SIMPLE_BUILTINS: Record<
 > = {
   is_ok: [undefined, 'bool'],
   is_err: [undefined, 'bool'],
+  is_some: [undefined, 'bool'],
+  is_none: [undefined, 'bool'],
   is_empty: [undefined, 'bool'],
   live: [undefined, 'bool'],
   unchanged: [undefined, 'bool'],

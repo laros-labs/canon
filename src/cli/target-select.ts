@@ -1,14 +1,20 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   replayCanonicalTrace,
   type CanonConfig,
   type Diagnostic,
+  type FuzzRunSummary,
   type ObligationOutcome,
   type ProgramEnv,
+  type V8CoveragePayload,
   type WitnessFileInput,
 } from '../core/index.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliUsageError } from './args.ts';
 import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
+import { resolveTsExecMode } from './canon_cli.rules.canon.ts';
 
 export interface CanonTestTsHooks {
   readonly runAreaLaws?: (ctx: AreaRunnerContext) => Promise<SuiteRunSummary>;
@@ -52,6 +58,13 @@ export async function executeTsAreasTestRun(params: {
   readonly witnessCacheDir?: string;
   readonly disableWitnessCache?: boolean;
   readonly coverageEnabled?: boolean;
+  readonly inProcess?: boolean;
+  readonly collectV8Coverage?: boolean;
+  readonly nodeV8CoverageDir?: string;
+  readonly onV8Coverage?: (payload: V8CoveragePayload) => void;
+  readonly coverageGuided?: boolean;
+  readonly fuzzCorpusMax?: number;
+  readonly onFuzzSummaries?: (summaries: readonly FuzzRunSummary[]) => void;
   readonly progress?: boolean;
   readonly strictImportsOnly: boolean;
   readonly witnesses: readonly WitnessFileInput[];
@@ -77,6 +90,13 @@ export async function executeTsAreasTestRun(params: {
     witnessCacheDir,
     disableWitnessCache,
     coverageEnabled,
+    inProcess,
+    collectV8Coverage,
+    nodeV8CoverageDir,
+    onV8Coverage,
+    coverageGuided,
+    fuzzCorpusMax,
+    onFuzzSummaries,
     progress,
     strictImportsOnly,
     witnesses,
@@ -90,39 +110,73 @@ export async function executeTsAreasTestRun(params: {
 
   emitWorkspaceBindsBarrel(program, outGenDir, workspaceRoot);
   const { shouldUseTsSubprocessWorker, executeTsAreasInSubprocess } = await import('../targets/ts/ts-exec.ts');
-  if (hooks === undefined && shouldUseTsSubprocessWorker(config)) {
+  const { readV8CoverageFilesFromDir, startIncrementalV8Coverage, writeV8CoveragePayloadToDir } =
+    await import('../targets/ts/v8-coverage.ts');
+  if (resolveTsExecMode(inProcess === true, hooks !== undefined, shouldUseTsSubprocessWorker(config)) === 'ts_exec_subprocess') {
     const specFiles = [...contents.entries()].map(([file, content]) => ({ file, content }));
-    const subRes = executeTsAreasInSubprocess({
-      specFiles,
-      config,
-      workspaceRoot,
-      outGenDir,
-      activeAreaNames: [...activeAreaNames],
-      selectedAdapters,
-      ...(cliRuns !== undefined ? { cliRuns } : {}),
-      ...(cliSeed !== undefined ? { cliSeed } : {}),
-      ...(draft ? { draft: true } : {}),
-      ...(concurrency ? { concurrency: true } : {}),
-      ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
-      ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
-      ...(coverageEnabled ? { collectCoverage: true } : {}),
-      ...(progress ? { progress: true } : {}),
-      strictImportsOnly,
-      witnesses,
-    });
-    for (const [areaName, resolved] of Object.entries(subRes.resolvedW411ByArea)) {
-      onResolvedW411(areaName, resolved);
+    let covTmpDir: string | undefined;
+    let v8CoverageOutPath: string | undefined;
+    if (collectV8Coverage) {
+      covTmpDir = mkdtempSync(join(tmpdir(), 'canon-v8cov-'));
+      v8CoverageOutPath = join(covTmpDir, 'v8-coverage.json');
     }
-    if (subRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
-      onObligationOutcomes(subRes.obligationOutcomes);
+    try {
+      const subRes = executeTsAreasInSubprocess({
+        specFiles,
+        config,
+        workspaceRoot,
+        outGenDir,
+        activeAreaNames: [...activeAreaNames],
+        selectedAdapters,
+        ...(cliRuns !== undefined ? { cliRuns } : {}),
+        ...(cliSeed !== undefined ? { cliSeed } : {}),
+        ...(draft ? { draft: true } : {}),
+        ...(concurrency ? { concurrency: true } : {}),
+        ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+        ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+        ...(coverageEnabled ? { collectCoverage: true } : {}),
+        ...(collectV8Coverage ? { collectV8Coverage: true } : {}),
+        ...(v8CoverageOutPath !== undefined ? { v8CoverageOutPath } : {}),
+        ...(nodeV8CoverageDir !== undefined ? { nodeV8CoverageDir } : {}),
+        ...(coverageGuided ? { coverageGuided: true } : {}),
+        ...(fuzzCorpusMax !== undefined ? { fuzzCorpusMax } : {}),
+        ...(progress ? { progress: true } : {}),
+        strictImportsOnly,
+        witnesses,
+      });
+      if (onV8Coverage !== undefined) {
+        if (v8CoverageOutPath !== undefined && existsSync(v8CoverageOutPath)) {
+          try {
+            const parsed = JSON.parse(readFileSync(v8CoverageOutPath, 'utf8')) as V8CoveragePayload;
+            if (Array.isArray(parsed?.result)) onV8Coverage(parsed);
+          } catch {
+            // Fall through to directory scan if available.
+          }
+        } else if (nodeV8CoverageDir !== undefined) {
+          for (const p of readV8CoverageFilesFromDir(nodeV8CoverageDir)) onV8Coverage(p);
+        }
+      }
+      for (const [areaName, resolved] of Object.entries(subRes.resolvedW411ByArea)) {
+        onResolvedW411(areaName, resolved);
+      }
+      if (subRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
+        onObligationOutcomes(subRes.obligationOutcomes);
+      }
+      if (subRes.fuzzSummaries !== undefined && subRes.fuzzSummaries.length > 0 && onFuzzSummaries !== undefined) {
+        onFuzzSummaries(subRes.fuzzSummaries);
+      }
+      allDiags.push(...subRes.diagnostics);
+      crashes.push(...subRes.crashes);
+      onTelemetry({ concurrencyTrials: subRes.concurrencyTrials });
+      return subRes.testsRun;
+    } finally {
+      if (covTmpDir !== undefined) {
+        rmSync(covTmpDir, { recursive: true, force: true });
+      }
     }
-    allDiags.push(...subRes.diagnostics);
-    crashes.push(...subRes.crashes);
-    onTelemetry({ concurrencyTrials: subRes.concurrencyTrials });
-    return subRes.testsRun;
   }
 
-  const { resolveTsTargetConfig } = await import('../targets/ts/plugin.ts');
+  const { isRunningUnderBun, resolveTsTargetConfig } = await import('../targets/ts/config.ts');
   const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
   const { loadAreaBoundAdapters, writeAndLoadAreaOracle } = await import('../targets/ts/oracle-loader.ts');
   const { runAdapterModelTests } = await import('../targets/ts/test-runner.ts');
@@ -133,76 +187,102 @@ export async function executeTsAreasTestRun(params: {
   const runTwinAdapters = hooks?.runTwinAdapters ?? runTwinAdapterTests;
   const runConcurrency = hooks?.runConcurrency ?? runConcurrencyTests;
 
+  const externalNodeV8Dir =
+    typeof process.env.NODE_V8_COVERAGE === 'string' && process.env.NODE_V8_COVERAGE.trim().length > 0
+      ? process.env.NODE_V8_COVERAGE.trim()
+      : undefined;
+  const accumulateV8 = collectV8Coverage === true || (externalNodeV8Dir !== undefined && isRunningUnderBun());
+  const shouldCollectInProcess = accumulateV8 || coverageGuided === true;
+  const v8Session = shouldCollectInProcess ? await startIncrementalV8Coverage({ accumulate: accumulateV8 }) : null;
+
   const boundModuleCache = new Map<string, Record<string, unknown>>();
   let runs = 0;
 
-  for (const area of program.areaOrder) {
-    if (!activeAreaNames.has(area.areaName)) continue;
-    const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, program, outGenDir, workspaceRoot, tsConfigPath);
-    const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, selectedAdapters, boundModuleCache, {
-      config,
-      program,
-    });
-    allDiags.push(...loadedAdapters.diagnostics);
+  try {
+    for (const area of program.areaOrder) {
+      if (!activeAreaNames.has(area.areaName)) continue;
+      const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, program, outGenDir, workspaceRoot, tsConfigPath);
+      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, selectedAdapters, boundModuleCache, {
+        config,
+        program,
+      });
+      allDiags.push(...loadedAdapters.diagnostics);
 
-    const areaCtx: AreaRunnerContext = {
-      area,
-      program,
-      config,
-      workspaceRoot,
-      oracle,
-      oraclePath,
-      outGenDir,
-      ...(cliRuns !== undefined ? { cliRuns } : {}),
-      ...(cliSeed !== undefined ? { cliSeed } : {}),
-      ...(draft ? { draft: true } : {}),
-      ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
-      ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
-      ...(coverageEnabled !== undefined ? { collectCoverage: coverageEnabled } : {}),
-      ...(progress ? { progress: true } : {}),
-      ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
-      boundAdapters: loadedAdapters.adapters,
-      boundModuleCache,
-    };
+      const areaCtx: AreaRunnerContext = {
+        area,
+        program,
+        config,
+        workspaceRoot,
+        oracle,
+        oraclePath,
+        outGenDir,
+        ...(cliRuns !== undefined ? { cliRuns } : {}),
+        ...(cliSeed !== undefined ? { cliSeed } : {}),
+        ...(draft ? { draft: true } : {}),
+        ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
+        ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
+        ...(coverageEnabled !== undefined ? { collectCoverage: coverageEnabled } : {}),
+        ...(coverageGuided ? { coverageGuided: true } : {}),
+        ...(fuzzCorpusMax !== undefined ? { fuzzCorpusMax } : {}),
+        ...(v8Session !== null ? { takeV8CoverageDelta: () => v8Session.takeDelta() } : {}),
+        ...(progress ? { progress: true } : {}),
+        ...(selectedAdapters.length > 0 ? { selectedAdapterIds: selectedAdapters } : {}),
+        boundAdapters: loadedAdapters.adapters,
+        boundModuleCache,
+      };
 
-    await replayAreaWitnesses(witnesses, area, oracle, loadedAdapters.adapters, replayCanonicalTrace, allDiags);
+      await replayAreaWitnesses(witnesses, area, oracle, loadedAdapters.adapters, replayCanonicalTrace, allDiags);
 
-    const lawRes = await runAreaLaws(areaCtx);
-    if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
-      onResolvedW411(area.areaName, lawRes.resolvedW411Examples);
-    }
-    if (lawRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
-      onObligationOutcomes(lawRes.obligationOutcomes);
-    }
-    allDiags.push(...lawRes.diagnostics);
-    crashes.push(...lawRes.crashes);
-    runs += lawRes.testsRun;
-
-    for (const bound of loadedAdapters.adapters) {
-      const modelRes = await runAdapterModelTests(areaCtx, bound);
-      if (modelRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
-        onObligationOutcomes(modelRes.obligationOutcomes);
+      const lawRes = await runAreaLaws(areaCtx);
+      if (lawRes.resolvedW411Examples !== undefined && lawRes.resolvedW411Examples.length > 0) {
+        onResolvedW411(area.areaName, lawRes.resolvedW411Examples);
       }
-      allDiags.push(...modelRes.diagnostics);
-      crashes.push(...modelRes.crashes);
-      runs += modelRes.testsRun;
+      if (lawRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
+        onObligationOutcomes(lawRes.obligationOutcomes);
+      }
+      allDiags.push(...lawRes.diagnostics);
+      crashes.push(...lawRes.crashes);
+      runs += lawRes.testsRun;
 
-      if (concurrency) {
-        const concRes = await runConcurrency(areaCtx, bound);
-        allDiags.push(...concRes.diagnostics);
-        crashes.push(...concRes.crashes);
-        runs += concRes.testsRun;
-        onTelemetry({ concurrencyTrials: concRes.concurrencyTrials ?? concRes.testsRun });
+      for (const bound of loadedAdapters.adapters) {
+        const modelRes = await runAdapterModelTests(areaCtx, bound);
+        if (modelRes.obligationOutcomes !== undefined && onObligationOutcomes !== undefined) {
+          onObligationOutcomes(modelRes.obligationOutcomes);
+        }
+        if (modelRes.fuzzSummary !== undefined && onFuzzSummaries !== undefined) {
+          onFuzzSummaries([modelRes.fuzzSummary]);
+        }
+        allDiags.push(...modelRes.diagnostics);
+        crashes.push(...modelRes.crashes);
+        runs += modelRes.testsRun;
+
+        if (concurrency) {
+          const concRes = await runConcurrency(areaCtx, bound);
+          allDiags.push(...concRes.diagnostics);
+          crashes.push(...concRes.crashes);
+          runs += concRes.testsRun;
+          onTelemetry({ concurrencyTrials: concRes.concurrencyTrials ?? concRes.testsRun });
+        }
+      }
+
+      if (loadedAdapters.adapters.length >= 2) {
+        const primary = loadedAdapters.adapters[0]!;
+        for (let i = 1; i < loadedAdapters.adapters.length; i++) {
+          const twinRes = await runTwinAdapters(areaCtx, primary, loadedAdapters.adapters[i]!);
+          allDiags.push(...twinRes.diagnostics);
+          crashes.push(...twinRes.crashes);
+          runs += twinRes.testsRun;
+        }
       }
     }
-
-    if (loadedAdapters.adapters.length >= 2) {
-      const primary = loadedAdapters.adapters[0]!;
-      for (let i = 1; i < loadedAdapters.adapters.length; i++) {
-        const twinRes = await runTwinAdapters(areaCtx, primary, loadedAdapters.adapters[i]!);
-        allDiags.push(...twinRes.diagnostics);
-        crashes.push(...twinRes.crashes);
-        runs += twinRes.testsRun;
+  } finally {
+    if (v8Session !== null) {
+      const merged = await v8Session.stop();
+      if (merged !== null) {
+        if (onV8Coverage !== undefined) onV8Coverage(merged);
+        if (externalNodeV8Dir !== undefined && isRunningUnderBun()) {
+          writeV8CoveragePayloadToDir(externalNodeV8Dir, merged);
+        }
       }
     }
   }

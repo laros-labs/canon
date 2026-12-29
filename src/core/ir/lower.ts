@@ -188,28 +188,51 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
     }
   }
 
+  const lowerStepBind = (pat: import('../ast.ts').StepBind, t: SemType): import('./types-examples.ts').IrStepBind => {
+    if (pat.kind === 'plain') {
+      vars.set(pat.name.name, t);
+      return { kind: 'plain', name: pat.name.name, type: t };
+    }
+    const u = unwrapType(t);
+    if (pat.kind === 'ok' || pat.kind === 'err') {
+      const innerT = u.kind === 'result' ? (pat.kind === 'ok' ? u.ok : u.err) : { kind: 'error' as const };
+      return { kind: pat.kind, inner: lowerStepBind(pat.inner, innerT) };
+    }
+    if (pat.kind === 'some') {
+      const innerT = u.kind === 'option' ? u.elem : { kind: 'error' as const };
+      return { kind: 'some', inner: lowerStepBind(pat.inner, innerT) };
+    }
+    return { kind: 'none' };
+  };
+
   for (const s of decl.stmts) {
     const sCtx = subLowerContext(baseCtx, vars);
     if (s.kind === 'let') {
-      const declaredType = s.type !== undefined ? resolveTypeExpr(area, program, s.type, []) : undefined;
-      const value = lowerExpr(s.value, sCtx, declaredType),
-        type = declaredType ?? value.type;
-      vars.set(s.name.name, type);
-      stmts.push({
-        kind: 'let',
-        name: s.name.name,
-        value,
-        type,
-        ...(declaredType !== undefined ? { declaredType } : {}),
-        needsRefinement: declaredType !== undefined && hasRefinement(declaredType),
-        span: s.span,
-      });
+      if (s.bind !== undefined) {
+        const value = lowerExpr(s.value, sCtx);
+        const bind = lowerStepBind(s.bind, value.type);
+        stmts.push({ kind: 'let', name: s.name.name, bind, value, type: value.type, needsRefinement: false, span: s.span });
+      } else {
+        const declaredType = s.type !== undefined ? resolveTypeExpr(area, program, s.type, []) : undefined;
+        const value = lowerExpr(s.value, sCtx, declaredType),
+          type = declaredType ?? value.type;
+        vars.set(s.name.name, type);
+        stmts.push({
+          kind: 'let',
+          name: s.name.name,
+          value,
+          type,
+          ...(declaredType !== undefined ? { declaredType } : {}),
+          needsRefinement: declaredType !== undefined && hasRefinement(declaredType),
+          span: s.span,
+        });
+      }
     } else if (s.kind === 'step') {
       const callEntry = area.callables.get(s.action.name) ?? area.importedCallables.get(s.action.name);
       const callable = callEntry !== undefined && (callEntry.kind === 'action' || callEntry.kind === 'query') ? callEntry : undefined;
       const callableKind: 'action' | 'query' = callable?.kind === 'query' ? 'query' : 'action';
       const args = s.args.map((a, i) => lowerExpr(a, sCtx, callable?.params[i]?.type));
-      let bind: { readonly kind: 'plain' | 'ok' | 'err'; readonly name: string; readonly type: SemType } | undefined;
+      let bind: import('./types-examples.ts').IrStepBind | undefined;
       if (s.bind !== undefined) {
         const fullRes: SemType =
           callable !== undefined
@@ -217,16 +240,7 @@ function lowerExampleDecl(decl: ExampleDecl, area: AreaEnv, program: ProgramEnv,
               ? { kind: 'result', ok: callable.returnType, err: callable.errorType }
               : callable.returnType
             : { kind: 'error' };
-        const bType =
-          s.bind.kind === 'plain'
-            ? fullRes
-            : fullRes.kind === 'result'
-              ? s.bind.kind === 'ok'
-                ? fullRes.ok
-                : fullRes.err
-              : { kind: 'error' as const };
-        vars.set(s.bind.name.name, bType);
-        bind = { kind: s.bind.kind, name: s.bind.name.name, type: bType };
+        bind = lowerStepBind(s.bind, fullRes);
       }
       stmts.push({
         kind: 'step',

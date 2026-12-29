@@ -51,7 +51,7 @@ describe('hygiene deny wildcards and Rust Ord bounds helper', () => {
     expect(isDiagnosticCodeDenied('W515', ['W*'])).toBe(true);
     expect(isDiagnosticCodeDenied('E506', ['W*'])).toBe(false);
     expect(isDiagnosticCodeDenied('W515', ['*'])).toBe(true);
-    expect(isDiagnosticCodeDenied('E506', ['*'])).toBe(true);
+    expect(isDiagnosticCodeDenied('E506', ['*'])).toBe(false);
     expect(isDiagnosticCodeDenied('W515', undefined)).toBe(false);
   });
 

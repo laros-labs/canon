@@ -1,4 +1,3 @@
-import { dirname } from 'node:path';
 import * as fc from 'fast-check';
 import { AdapterDiagnosticError, HandleTable } from '../../core/adapter.ts';
 import {
@@ -6,30 +5,23 @@ import {
   executeVerifiedAdapterStep,
   findMultiCreateAction,
   resolveActionCallForState,
-  resolveQueryCallForState,
   type ActionCallLike,
   type OracleStateLike,
   type QueryCallLike,
 } from '../../core/adapter-step.ts';
 import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
-import { fileForSpan } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { LawCoverageObservation } from '../../core/law-coverage.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
-import {
-  buildFailureCanonicalTrace,
-  formatWitnessReplayHint,
-  makeActionTraceStep,
-  makeQueryTraceStep,
-  serializeOracleValueForTrace,
-} from '../../core/runtime/witness-trace.ts';
+import { buildFailureCanonicalTrace, makeActionTraceStep, serializeOracleValueForTrace } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
-import { runLawObligations } from './law-obligations-runner.ts';
+import { runCoverageGuidedAdapterTests } from './fuzz-runner.ts';
+import { assertInitialLaws, executeLiveQueryProbe, finalizeAdapterModelRun } from './model-finalize.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
 import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
 import { createAdapterProgressReporter } from './progress.ts';
-import { buildConditionalLawW406Diagnostic, resolveEffectiveSeed, writeFailureWitnessFile } from './runner-utils.ts';
+import { resolveEffectiveSeed } from './runner-utils.ts';
 
 interface ModelState {
   state: OracleStateLike;
@@ -92,6 +84,9 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
   const cov: Record<string, LawCoverageObservation> = {};
   const irArea = getOrLowerArea(area, program);
   const hasRunnableActions = irArea.actions.some(a => allowEnv || !(oracle.ACTION_META[a.name]?.isEnv ?? false));
+  if (ctx.coverageGuided === true && hasRunnableActions) {
+    return runCoverageGuidedAdapterTests(ctx, bound);
+  }
 
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
   const hasLiveQueries =
@@ -111,22 +106,24 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
     hint: string,
     setPendingQuery?: (step: CanonicalTraceStep | undefined) => void,
   ): Promise<void> => {
-    if (typeof adapter.query !== 'function' || oracle.runQuery === undefined) return;
-    const effQuery = resolveQueryCallForState(qCand, state, area, program, oracle.canonEq);
-    if (!oracle.canRunQuery?.(state, effQuery)) return;
-    const expectedQ = oracle.runQuery(state, effQuery);
-    setPendingQuery?.(makeQueryTraceStep(effQuery));
-    queriesRun++;
-    const actualQ = await adapter.query(driver, effQuery, handles.asQueryHandles());
-    if (!oracle.canonEq(actualQ, expectedQ)) {
-      throw new AdapterDiagnosticError(
-        'E506',
-        `Adapter "${adapter.name}" query "${effQuery.query}" mismatch: expected ${oracle.serializeCanonJson(expectedQ)}, got ${oracle.serializeCanonJson(actualQ)}. ${hint}`,
-      );
-    }
-    setPendingQuery?.(undefined);
+    await executeLiveQueryProbe({
+      adapter,
+      oracle,
+      area,
+      program,
+      driver,
+      state,
+      handles,
+      qCand,
+      hint,
+      onPendingQuery: setPendingQuery,
+      onExecutedQuery: () => {
+        queriesRun++;
+      },
+    });
   };
 
+  let fallbackError: unknown;
   try {
     if (!hasRunnableActions) {
       const readOnlyArb: fc.Arbitrary<readonly [OracleStateLike, readonly QueryCallLike[]]> = hasLiveQueries
@@ -395,14 +392,7 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
             active = true;
             handles.finalizeHydrate(hr.initialState);
             const mem0 = oracle.initLawMemory(hr.initialState);
-            const initFail = oracle.checkInitialLaws(hr.initialState, mem0, { hits, cov, adapter: adapter.name });
-            if (initFail !== null) {
-              throw new AdapterDiagnosticError(
-                'E506',
-                `Initial law "${initFail.law}" failed${initFail.label ? ` [@${initFail.label}]` : ''}: ${oracle.serializeCanonJson(initFail.witness)}.`,
-                { law: initFail.law, ...(initFail.label !== null ? { label: initFail.label } : {}) },
-              );
-            }
+            assertInitialLaws(oracle, hr.initialState, mem0, hits, cov, adapter.name);
             model = { state: hr.initialState, mem: mem0, handles, trace: [], steps: [], stepsExecuted: 0, queriesExecuted: 0 };
             for (const rawCall of hr.steps) {
               const effCall = resolveActionCallForState(rawCall, model.state, area, program, oracle.canonEq);
@@ -426,79 +416,24 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
       }
     }
   } catch (err) {
-    if (lastDiagnostic !== null) {
-      const diagErr = lastDiagnostic as AdapterDiagnosticError;
-      const lawSpan = diagErr.law !== undefined ? irArea.laws.find(l => l.name === diagErr.law)?.span : undefined;
-      const diagSpan = lawSpan ?? bound.endpoint.span;
-      let hint = diagErr.hint;
-      if (lastFailureTrace !== null) {
-        const relWitness = writeFailureWitnessFile({
-          outGenDir: ctx.outGenDir ?? dirname(ctx.oraclePath),
-          workspaceRoot: ctx.workspaceRoot,
-          areaName: area.areaName,
-          adapterName: adapter.name,
-          trace: lastFailureTrace,
-        });
-        if (relWitness !== null) hint = formatWitnessReplayHint(hint, relWitness, area.areaName, adapter.name);
-      }
-      diags.push(
-        makeDiagnostic(diagErr.code, fileForSpan(area, diagSpan), diagSpan, diagErr.message, {
-          area: area.areaName,
-          ...(hint !== undefined ? { hint } : {}),
-        }),
-      );
-    } else if (lastCrash !== null) {
-      crashes.push(`Adapter "${adapter.name}" crashed: ${lastCrash}`);
-    } else {
-      crashes.push(`Adapter "${adapter.name}" failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    fallbackError = err;
   }
 
-  if (diags.length === 0 && crashes.length === 0) {
-    for (const condLaw of oracle.CONDITIONAL_LAWS ?? []) {
-      if (condLaw.mode !== 'reachable') continue;
-      if (condLaw.adapters.length > 0 && !condLaw.adapters.includes(adapter.name)) continue;
-      if ((hits[condLaw.name] ?? 0) === 0) {
-        const wDiag = buildConditionalLawW406Diagnostic({
-          area,
-          program,
-          workspaceRoot: ctx.workspaceRoot,
-          lawName: condLaw.name,
-          runs: numRuns,
-          obs: cov[condLaw.name],
-          adapterName: adapter.name,
-        });
-        if (wDiag !== null) diags.push(wDiag);
-      }
-    }
-  }
-
-  const hasAdapterCondLaws = (oracle.CONDITIONAL_LAWS ?? []).some(
-    cl => cl.mode !== 'pure' && (cl.adapters.length === 0 || cl.adapters.includes(adapter.name) || cl.adapters.includes(bound.specName)),
-  );
-  if (ctx.collectCoverage === true || hasAdapterCondLaws || (ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true)) {
-    const obRes = await runLawObligations(ctx, {
-      ...(ctx.witnessCacheDir !== undefined && ctx.disableWitnessCache !== true ? { witnessCacheDir: ctx.witnessCacheDir } : {}),
-      ...(ctx.disableWitnessCache !== undefined ? { disableWitnessCache: ctx.disableWitnessCache } : {}),
-      includeModel: false,
-      adapters: [bound.specName],
-    });
-    const coveredLaws = new Set(obRes.outcomes.filter(o => o.status === 'covered').map(o => o.law));
-    const mergedDiags = diags.filter(d => !(d.code === 'W406' && d.coverage?.law !== undefined && coveredLaws.has(d.coverage.law)));
-    for (const d of obRes.diagnostics) {
-      if (!mergedDiags.some(m => m.code === d.code && m.span.start.offset === d.span.start.offset && m.message === d.message)) {
-        mergedDiags.push(d);
-      }
-    }
-    return {
-      diagnostics: mergedDiags,
-      testsRun,
-      crashes,
-      actionsRun,
-      queriesRun,
-      obligationOutcomes: obRes.outcomes,
-      coverageReport: obRes.report,
-    };
-  }
-  return { diagnostics: diags, testsRun, crashes, actionsRun, queriesRun };
+  return finalizeAdapterModelRun({
+    ctx,
+    bound,
+    irArea,
+    numRuns,
+    hits,
+    cov,
+    diags,
+    crashes,
+    lastDiagnostic,
+    lastFailureTrace,
+    lastCrash,
+    ...(fallbackError !== undefined ? { fallbackError } : {}),
+    testsRun,
+    actionsRun,
+    queriesRun,
+  });
 }

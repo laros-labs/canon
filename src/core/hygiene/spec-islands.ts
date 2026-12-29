@@ -15,9 +15,8 @@ import { areaObligationsForOrigin } from '../canon_core.rules.canon.ts';
 import { classifySpecLiveness } from '../canon_guardrails.rules.canon.ts';
 import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
-import { computeStrippedEnumVariants } from '../config-codegen.ts';
 import { effectiveSpecHygieneMode, shouldUseProgressiveBands } from '../config-hygiene.ts';
-import { makeDiagnostic, type Diagnostic, type Span } from '../diagnostics.ts';
+import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
 import { fileForSpan, isExternalArea, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
 import { attachSpecHygieneRatchetKey } from '../hygiene-ratchet.ts';
@@ -26,59 +25,10 @@ import type { IrArea, IrExpr, IrLaw, IrPat, IrRule } from '../ir/types.ts';
 import { visitIrEffect, visitIrExpr, visitIrOutcome, visitIrPat } from '../ir/visit.ts';
 import { matchesGlobPattern, toPosixPath } from '../paths.ts';
 import { unwrapType, type SemType } from '../types.ts';
-import { formatSemType } from '../types-format.ts';
-import {
-  collectNominalOwners,
-  collectOwnersFromTypeExpr,
-  collectPreEffectExprs,
-  type NominalOwner,
-} from './domain-opacity.ts';
-
-interface DeclInfo {
-  readonly key: string;
-  readonly area: AreaEnv;
-  readonly name: string;
-  readonly category: 'type' | 'callable';
-  readonly isPub: boolean;
-  readonly span: Span;
-}
+import { collectNominalOwners, collectOwnersFromTypeExpr, collectPreEffectExprs, type NominalOwner } from './domain-opacity.ts';
+import { collectShadowTwins, collectSingletonTagEnumFindings, declKey, type DeclInfo } from './shadow-twins.ts';
 
 type TrackedDecl = Extract<Decl, { kind: 'TypeDecl' | 'RecordDecl' | 'EnumDecl' | 'LatticeDecl' | 'RuleDecl' | 'GridDecl' }>;
-
-const REVISION_SUFFIX_RE = /(?:_v\d+|V\d+|_new|_next|_legacy|_old|_updated)$/;
-const GENERIC_ENUM_NAME_TOKENS = new Set(['code', 'error', 'err', 'kind', 'type', 'mode', 'verdict', 'outcome']);
-const declKey = (areaName: string, name: string): string => `${areaName}::${name}`;
-
-function shareEnumNameStem(nameA: string, nameB: string): boolean {
-  const toksA = toSnakeTokens(nameA).split('_').filter(t => t.length > 0 && !GENERIC_ENUM_NAME_TOKENS.has(t));
-  const toksB = new Set(toSnakeTokens(nameB).split('_').filter(t => t.length > 0 && !GENERIC_ENUM_NAME_TOKENS.has(t)));
-  return toksA.some(t => toksB.has(t));
-}
-
-function toSnakeTokens(raw: string): string {
-  return raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase();
-}
-
-function stripEnumMemberStem(member: string, enumName: string, areaName: string): string {
-  const m = toSnakeTokens(member);
-  for (const p of [`${toSnakeTokens(areaName)}_`, `${toSnakeTokens(enumName)}_`]) {
-    if (p.length > 1 && m.startsWith(p) && m.length > p.length) return m.slice(p.length);
-  }
-  return m;
-}
-
-function enumMemberStems(members: readonly string[], enumName: string, areaName: string): Set<string> {
-  const autoStripped = computeStrippedEnumVariants(members, undefined, true);
-  return new Set(members.map(m => stripEnumMemberStem(autoStripped[m] ?? m, enumName, areaName)));
-}
-
-function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): { readonly ratio: number; readonly shared: number } {
-  if (a.size === 0 && b.size === 0) return { ratio: 0, shared: 0 };
-  let shared = 0;
-  for (const item of a) if (b.has(item)) shared += 1;
-  const union = a.size + b.size - shared;
-  return { ratio: union === 0 ? 0 : shared / union, shared };
-}
 
 function addTypeKeys(t: SemType, out: Set<string>, seen: Set<SemType>): void {
   const owners: NominalOwner[] = [];
@@ -242,16 +192,13 @@ function matchesAnyTestPattern(modPath: string, patterns: readonly string[]): bo
   return patterns.some(p => norm.includes(p) || matchesGlobPattern(norm, p));
 }
 
-function collectLiveRoots(
-  area: AreaEnv,
-  irArea: IrArea,
-  out: Set<string>,
-  seen: Set<SemType>,
-  testPatterns: readonly string[],
-): void {
+function collectLiveRoots(area: AreaEnv, irArea: IrArea, out: Set<string>, seen: Set<SemType>, testPatterns: readonly string[]): void {
   const onExpr = (e: IrExpr): void => collectRefsFromIrExpr(e, out, seen);
   const onType = (t: SemType): void => addTypeKeys(t, out, seen);
-  for (const sf of irArea.stateFields) { onType(sf.type); onExpr(sf.init); }
+  for (const sf of irArea.stateFields) {
+    onType(sf.type);
+    onExpr(sf.init);
+  }
   for (const inv of irArea.invariants) onExpr(inv.expr);
   const walkCallableRoots = (cal: IrArea['queries'][number] | IrArea['actions'][number]): void => {
     for (const p of cal.params) onType(p.type);
@@ -303,182 +250,6 @@ function collectLiveRoots(
   }
 }
 
-function collectShadowTwins(
-  localAreas: readonly AreaEnv[],
-  declsByKey: ReadonlyMap<string, DeclInfo>,
-): ReadonlyMap<string, { readonly twin: string; readonly reason: string; readonly hint: string; readonly score: number }> {
-  const twins = new Map<string, { readonly twin: string; readonly reason: string; readonly hint: string; readonly score: number }>();
-  const recordTwin = (key: string, twin: string, reason: string, hint: string, score: number): void => {
-    const prev = twins.get(key);
-    if (prev === undefined || score > prev.score) twins.set(key, { twin, reason, hint, score });
-  };
-
-  // 1. Enum shadow twins (same area or imported workspace-local area)
-  const enumsByArea = new Map<string, { name: string; key: string; stems: Set<string>; area: string }[]>();
-  for (const area of localAreas) {
-    const list: { name: string; key: string; stems: Set<string>; area: string }[] = [];
-    for (const [name, te] of area.types) {
-      if (te.area !== area.areaName) continue;
-      const u = unwrapType(te.semType);
-      if (u.kind !== 'enum') continue;
-      list.push({ name, key: declKey(area.areaName, name), stems: enumMemberStems(u.members, name, area.areaName), area: area.areaName });
-    }
-    enumsByArea.set(area.areaName, list);
-  }
-  for (const area of localAreas) {
-    const localEnums = enumsByArea.get(area.areaName) ?? [];
-    for (let i = 0; i < localEnums.length; i++) {
-      for (let j = i + 1; j < localEnums.length; j++) {
-        const { ratio, shared } = jaccard(localEnums[i]!.stems, localEnums[j]!.stems);
-        if (shared >= 2 && ratio >= 0.6) {
-          recordTwin(localEnums[j]!.key, localEnums[i]!.name, `enum member stems overlap ${Math.round(ratio * 100)}% with "${localEnums[i]!.name}"`, `Consolidate "${localEnums[j]!.name}" and "${localEnums[i]!.name}" or derive a subset.`, Math.round(ratio * 100));
-        }
-      }
-    }
-    const importedAreas = new Set([...(area.importsOnly ?? []), ...area.spec.uses.map(u => u.area.name)]);
-    for (const impArea of importedAreas) {
-      for (const a of localEnums) {
-        for (const b of enumsByArea.get(impArea) ?? []) {
-          const { ratio, shared } = jaccard(a.stems, b.stems);
-          const sameStem = shareEnumNameStem(a.name, b.name);
-          const ok = sameStem ? shared >= 2 && ratio >= 0.6 : shared >= 3 && ratio >= 0.75;
-          if (ok) {
-            recordTwin(a.key, `${b.area}::${b.name}`, `enum member stems overlap ${Math.round(ratio * 100)}% with imported "${b.area}::${b.name}"`, `Reuse "${b.area}::${b.name}" or define a subset instead of duplicating it.`, Math.round(ratio * 100));
-          }
-        }
-      }
-    }
-  }
-
-  // 2. Record shadow twins (same area OR imported workspace-local area)
-  // Compute transitive mixin ancestors M(R) and compare only un-factored fields.
-  interface RecMeta {
-    readonly areaName: string;
-    readonly name: string;
-    readonly key: string;
-    readonly ownFields: ReadonlySet<string>;
-    readonly fields: ReadonlyMap<string, SemType>;
-    readonly directMixins: readonly string[];
-  }
-  const recMetaByKey = new Map<string, RecMeta>();
-  const recKeysByArea = new Map<string, string[]>();
-  for (const area of localAreas) {
-    const keys: string[] = [];
-    for (const d of area.spec.decls) {
-      if (d.kind !== 'RecordDecl') continue;
-      const te = area.types.get(d.name.name);
-      const u = te ? unwrapType(te.semType) : undefined;
-      const fields = u?.kind === 'record' ? u.fields : new Map<string, SemType>();
-      const directMixins = (d.mixins ?? []).flatMap(m => {
-        if (m.target.kind !== 'named') return [];
-        const refName = m.target.ref.name.name;
-        if (m.target.ref.area !== undefined) return [declKey(m.target.ref.area.name, refName)];
-        const imp = area.importedTypes.get(refName);
-        return [declKey(imp?.area ?? area.areaName, imp?.name ?? refName)];
-      });
-      const key = declKey(area.areaName, d.name.name);
-      recMetaByKey.set(key, {
-        areaName: area.areaName,
-        name: d.name.name,
-        key,
-        ownFields: new Set(d.fields.map(f => f.name.name)),
-        fields,
-        directMixins,
-      });
-      keys.push(key);
-    }
-    recKeysByArea.set(area.areaName, keys);
-  }
-  const mixinCache = new Map<string, ReadonlySet<string>>();
-  const getMixinAncestors = (key: string): ReadonlySet<string> => {
-    const cached = mixinCache.get(key);
-    if (cached !== undefined) return cached;
-    const out = new Set<string>();
-    const stack = [...(recMetaByKey.get(key)?.directMixins ?? [])];
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (out.has(cur) || cur === key) continue;
-      out.add(cur);
-      for (const next of recMetaByKey.get(cur)?.directMixins ?? []) stack.push(next);
-    }
-    mixinCache.set(key, out);
-    return out;
-  };
-  const compareRecordPair = (a: RecMeta, b: RecMeta, sameArea: boolean): void => {
-    if (a.key === b.key) return;
-    const mA = getMixinAncestors(a.key);
-    const mB = getMixinAncestors(b.key);
-    if (mA.has(b.key) || mB.has(a.key)) return;
-    const factored = new Set<string>();
-    for (const mk of mA) {
-      if (!mB.has(mk)) continue;
-      for (const fn of recMetaByKey.get(mk)?.ownFields ?? []) factored.add(fn);
-    }
-    const sigA = new Set([...a.fields.entries()].filter(([fn]) => !factored.has(fn)).map(([fn, ft]) => `${fn}:${formatSemType(ft)}`));
-    const sigB = new Set([...b.fields.entries()].filter(([fn]) => !factored.has(fn)).map(([fn, ft]) => `${fn}:${formatSemType(ft)}`));
-    if (sigA.size < 4 || sigB.size < 4) return;
-    const { ratio, shared } = jaccard(sigA, sigB);
-    const minSize = sameArea ? Math.min(sigA.size, sigB.size) : sigB.size;
-    const containment = sameArea ? shared / minSize : sigA.size >= sigB.size ? shared / sigB.size : 0;
-    if (shared < 4 || (ratio < 0.7 && containment < 0.85)) return;
-    if (sameArea) {
-      const blameA = ratio < 0.7 && sigA.size > sigB.size;
-      const targetKey = blameA ? a.key : b.key;
-      const twinLabel = blameA ? b.name : a.name;
-      const detail =
-        ratio < 0.7
-          ? `un-factored record fields copy ${Math.round(containment * 100)}% (${shared}/${minSize}) of "${twinLabel}"`
-          : `un-factored record fields overlap ${Math.round(ratio * 100)}% with "${twinLabel}"`;
-      recordTwin(targetKey, twinLabel, detail, `Extract a shared mixin from "${a.name}" and "${b.name}".`, Math.round((ratio < 0.7 ? containment : ratio) * 100));
-      return;
-    }
-    const twinLabel = `${b.areaName}::${b.name}`;
-    const detail =
-      ratio < 0.7
-        ? `un-factored record fields copy ${Math.round(containment * 100)}% (${shared}/${minSize}) of "${twinLabel}"`
-        : `un-factored record fields overlap ${Math.round(ratio * 100)}% with "${twinLabel}"`;
-    recordTwin(a.key, twinLabel, detail, `Reuse "${b.areaName}::${b.name}" or extract a shared mixin.`, Math.round((ratio < 0.7 ? containment : ratio) * 100));
-  };
-  for (const area of localAreas) {
-    const localRecs = (recKeysByArea.get(area.areaName) ?? []).map(k => recMetaByKey.get(k)!);
-    for (let i = 0; i < localRecs.length; i++) {
-      for (let j = i + 1; j < localRecs.length; j++) {
-        compareRecordPair(localRecs[i]!, localRecs[j]!, true);
-      }
-    }
-    const importedAreas = new Set([...(area.importsOnly ?? []), ...area.spec.uses.map(u => u.area.name)]);
-    for (const impArea of importedAreas) {
-      const foreignRecs = (recKeysByArea.get(impArea) ?? []).map(k => recMetaByKey.get(k)!);
-      for (const a of localRecs) {
-        for (const b of foreignRecs) {
-          compareRecordPair(a, b, false);
-        }
-      }
-    }
-  }
-
-  // 3. Revision-suffix twins in the same area
-  const byStem = new Map<string, DeclInfo[]>();
-  for (const info of declsByKey.values()) {
-    const base = info.name.replace(REVISION_SUFFIX_RE, '');
-    if (base.length === 0) continue;
-    const gKey = `${info.area.areaName}|${info.category}|${base}`;
-    const list = byStem.get(gKey);
-    if (list) list.push(info);
-    else byStem.set(gKey, [info]);
-  }
-  for (const group of byStem.values()) {
-    if (group.length < 2) continue;
-    const canonical = group.find(g => !REVISION_SUFFIX_RE.test(g.name)) ?? group[0]!;
-    for (const item of group) {
-      if (item.key !== canonical.key && REVISION_SUFFIX_RE.test(item.name)) {
-        recordTwin(item.key, canonical.name, `revision-suffixed twin of "${canonical.name}"`, `Remove obsolete revision "${item.name}" or merge changes into "${canonical.name}".`, 100);
-      }
-    }
-  }
-  return twins;
-}
-
 /** Checks workspace-local areas for spec islands and structural shadow twins (`W529`). */
 export function checkSpecIslandsHygiene(program: ProgramEnv, config: CanonConfig): readonly Diagnostic[] {
   const mode = effectiveSpecHygieneMode(config.hygiene, 'chk_spec_islands', 'W529');
@@ -490,7 +261,12 @@ export function checkSpecIslandsHygiene(program: ProgramEnv, config: CanonConfig
   const declsByKey = new Map<string, DeclInfo>();
   const irByArea = new Map<string, IrArea>();
   const isTrackable = (d: Decl): d is TrackedDecl =>
-    d.kind === 'TypeDecl' || d.kind === 'RecordDecl' || d.kind === 'EnumDecl' || d.kind === 'LatticeDecl' || d.kind === 'RuleDecl' || d.kind === 'GridDecl';
+    d.kind === 'TypeDecl' ||
+    d.kind === 'RecordDecl' ||
+    d.kind === 'EnumDecl' ||
+    d.kind === 'LatticeDecl' ||
+    d.kind === 'RuleDecl' ||
+    d.kind === 'GridDecl';
 
   for (const area of localAreas) {
     irByArea.set(area.areaName, getOrLowerArea(area, program));
@@ -506,7 +282,11 @@ export function checkSpecIslandsHygiene(program: ProgramEnv, config: CanonConfig
   const queue: string[] = [];
   const seenTypes = new Set<SemType>();
   const seed = (keys: ReadonlySet<string>): void => {
-    for (const k of keys) if (!reachable.has(k)) { reachable.add(k); queue.push(k); }
+    for (const k of keys)
+      if (!reachable.has(k)) {
+        reachable.add(k);
+        queue.push(k);
+      }
   };
   const rootKeys = new Set<string>();
   const pureBridges: Set<string>[] = [];
@@ -557,9 +337,15 @@ export function checkSpecIslandsHygiene(program: ProgramEnv, config: CanonConfig
         const bridge = pureBridges[i]!;
         let connected = false;
         for (const k of bridge) {
-          if (reachable.has(k)) { connected = true; break; }
+          if (reachable.has(k)) {
+            connected = true;
+            break;
+          }
         }
-        if (connected) { activeBridges[i] = true; seed(bridge); }
+        if (connected) {
+          activeBridges[i] = true;
+          seed(bridge);
+        }
       }
     }
   }
@@ -577,12 +363,46 @@ export function checkSpecIslandsHygiene(program: ProgramEnv, config: CanonConfig
     const verdict = classifySpecLiveness(reachable.has(info.key), info.isPub, twin !== undefined);
     if (verdict === 'decl_live_ok') continue;
     if (isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, info.area.areaName, info.name, 'W529')) continue;
-    const tNote = verdict === 'decl_shadow_twin_w529' && twinBand.activeTier > twinBand.floorTier ? ` [tier >= ${twinBand.activeTier}%, floor ${twinBand.floorTier}%]` : '';
+    const tNote =
+      verdict === 'decl_shadow_twin_w529' && twinBand.activeTier > twinBand.floorTier
+        ? ` [tier >= ${twinBand.activeTier}%, floor ${twinBand.floorTier}%]`
+        : '';
     const diag =
       verdict === 'decl_shadow_twin_w529'
-        ? makeDiagnostic('W529', fileForSpan(info.area, info.span), info.span, `Declaration "${info.area.areaName}::${info.name}" is a structural shadow twin: ${twin!.reason}${tNote}.`, { severity, area: info.area.areaName, hint: twin!.hint })
-        : makeDiagnostic('W529', fileForSpan(info.area, info.span), info.span, `Non-pub ${info.category} "${info.area.areaName}::${info.name}" is a spec island (unreachable from live roots; laws/examples do not keep declarations alive).`, { severity, area: info.area.areaName, hint: `Reference "${info.name}" from a state/entity/action/query/invariant/binds/pub root, mark it pub, or delete it.` });
+        ? makeDiagnostic(
+            'W529',
+            fileForSpan(info.area, info.span),
+            info.span,
+            `Declaration "${info.area.areaName}::${info.name}" is a structural shadow twin: ${twin!.reason}${tNote}.`,
+            { severity, area: info.area.areaName, hint: twin!.hint },
+          )
+        : makeDiagnostic(
+            'W529',
+            fileForSpan(info.area, info.span),
+            info.span,
+            `Non-pub ${info.category} "${info.area.areaName}::${info.name}" is a spec island (unreachable from live roots; laws/examples do not keep declarations alive).`,
+            {
+              severity,
+              area: info.area.areaName,
+              hint: `Reference "${info.name}" from a state/entity/action/query/invariant/binds/pub root, mark it pub, or delete it.`,
+            },
+          );
     diags.push(attachSpecHygieneRatchetKey(diag, `W529|${info.area.areaName}::${info.name}`));
+  }
+  for (const f of collectSingletonTagEnumFindings(localAreas)) {
+    if (isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, f.area.areaName, f.name, 'W529')) continue;
+    const diag = makeDiagnostic(
+      'W529',
+      fileForSpan(f.area, f.span),
+      f.span,
+      `Single-variant enum "${f.area.areaName}::${f.name}" is used only as a record discriminator alongside "${f.firstEnumName}".`,
+      {
+        severity,
+        area: f.area.areaName,
+        hint: 'Consolidate sibling records into a named-field tagged union: `type Union = variant { ...SharedMixin, ... } codec with { union_style: "tagged", tag: "kind" }`.',
+      },
+    );
+    diags.push(attachSpecHygieneRatchetKey(diag, `W529|${f.area.areaName}::${f.name}|singleton_tag_enum`));
   }
   return diags;
 }

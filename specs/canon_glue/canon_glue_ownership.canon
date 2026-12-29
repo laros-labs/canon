@@ -98,9 +98,16 @@ pub grid task_selector_admits_path(selector: TaskSelectorKind, baseline_is_code:
 
 pub enum GlueHeaderDiffKind = glue_diff_none | glue_diff_added | glue_diff_removed | glue_diff_roles_changed
 
-pub rule classify_glue_header_diff(in_base: Bool, in_head: Bool, roles_equal: Bool) -> GlueHeaderDiffKind
+pub grid classify_glue_header_diff(in_base: Bool, in_head: Bool, roles_equal: Bool) -> GlueHeaderDiffKind
   because "Semantic diff classifies owns glue headers as added, removed, roles_changed, or unchanged."
-  = if not in_base and in_head then glue_diff_added else if in_base and not in_head then glue_diff_removed else if in_base and in_head and not roles_equal then glue_diff_roles_changed else glue_diff_none
+{
+  | in_base | in_head | roles_equal | => kind                    |
+  | false   | true    | _           | => glue_diff_added         |
+  | true    | false   | _           | => glue_diff_removed       |
+  | true    | true    | false       | => glue_diff_roles_changed |
+  | true    | true    | true        | => glue_diff_none          |
+  | false   | false   | _           | => glue_diff_none          |
+}
 
 pub enum GlueRegistrationError = ownership_conflict_e825 | missing_glue_role_e826
 

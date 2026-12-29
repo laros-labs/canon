@@ -15,6 +15,7 @@ import {
   type CanonConfig,
   type CheckedFileInput,
   type Diagnostic,
+  type HygieneRatchetBaseline,
   type ProgramEnv,
   type SpecOriginMeta,
 } from '../core/index.ts';
@@ -237,8 +238,19 @@ export async function runParallelAreaRuntimeChecks(params: {
   readonly cacheHits: number;
   readonly cacheTotal: number;
 }> {
-  const { program, parsedSpecs, contents, staticDiags, draft, strictImportsOnly, jobs, collectTimings, cache, originByFile, depDigestInputs } =
-    params;
+  const {
+    program,
+    parsedSpecs,
+    contents,
+    staticDiags,
+    draft,
+    strictImportsOnly,
+    jobs,
+    collectTimings,
+    cache,
+    originByFile,
+    depDigestInputs,
+  } = params;
   const isBlocked = (area: AreaEnv): boolean =>
     staticDiags.some(
       d => d.severity === 'error' && (d.area === area.areaName || area.fileSet.has(d.file)) && !(draft && d.code === 'E305'),
@@ -293,8 +305,7 @@ export async function runParallelAreaRuntimeChecks(params: {
       const buckets = partitionAreasLpt(missAreas, Math.min(jobs, missAreas.length));
       workerCount = buckets.length;
       const files = parsedSpecs.map(s => ({ file: s.file, content: contents.get(s.file) ?? '' }));
-      const originRecord =
-        originByFile !== undefined && originByFile.size > 0 ? Object.fromEntries(originByFile.entries()) : undefined;
+      const originRecord = originByFile !== undefined && originByFile.size > 0 ? Object.fromEntries(originByFile.entries()) : undefined;
       const outputs = await Promise.all(
         buckets.map(areas =>
           spawnCheckWorker(workerCmd.cmd, workerCmd.prefixArgs, {
@@ -388,8 +399,18 @@ export function handleCheckRatchet(params: {
       return 2;
     }
     const baseline = buildRatchetBaselineFromDiagnostics(allDiags);
+    let existingCoverageFloors: HygieneRatchetBaseline['coverage_floors'];
+    if (existsSync(ratchetDiskPath)) {
+      try {
+        existingCoverageFloors = parseHygieneRatchetJson(readFileSync(ratchetDiskPath, 'utf8'), ratchetRel).coverage_floors;
+      } catch {
+        // Ignore corrupt existing baseline when explicitly overwriting via --ratchet-update.
+      }
+    }
+    const nextBaseline: HygieneRatchetBaseline =
+      existingCoverageFloors !== undefined ? { ...baseline, coverage_floors: existingCoverageFloors } : baseline;
     mkdirSync(dirname(ratchetDiskPath), { recursive: true });
-    writeFileSync(ratchetDiskPath, serializeHygieneRatchetJson(baseline), 'utf8');
+    writeFileSync(ratchetDiskPath, serializeHygieneRatchetJson(nextBaseline), 'utf8');
     if (!json) {
       console.log(
         `canon check: updated ratchet baseline "${ratchetRel}" (${Object.keys(baseline.line_budgets).length} line budget(s), ${baseline.clones.length} clone(s), ${baseline.contract_clones?.length ?? 0} contract clone(s))`,

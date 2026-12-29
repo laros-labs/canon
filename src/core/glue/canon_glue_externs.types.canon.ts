@@ -15,6 +15,11 @@ export const EXTERN_SITE_VERDICT_MEMBERS: readonly ["extern_site_ok", "extern_si
 export function decodeExternSiteVerdict(raw: unknown): DecodeResult<ExternSiteVerdict> { return _runDecoder(_dec_ExternSiteVerdict, raw); }
 export function assertExternSiteVerdict(raw: unknown): ExternSiteVerdict { return _runAsserter("ExternSiteVerdict", decodeExternSiteVerdict, raw); }
 
+export type AsyncExternSiteVerdict = "async_extern_site_ok" | "async_extern_site_reject_e231" | "async_extern_site_reject_e824";
+export const ASYNC_EXTERN_SITE_VERDICT_MEMBERS: readonly ["async_extern_site_ok", "async_extern_site_reject_e231", "async_extern_site_reject_e824"] = /* @__PURE__ */ Object.freeze(["async_extern_site_ok", "async_extern_site_reject_e231", "async_extern_site_reject_e824"] as const);
+export function decodeAsyncExternSiteVerdict(raw: unknown): DecodeResult<AsyncExternSiteVerdict> { return _runDecoder(_dec_AsyncExternSiteVerdict, raw); }
+export function assertAsyncExternSiteVerdict(raw: unknown): AsyncExternSiteVerdict { return _runAsserter("AsyncExternSiteVerdict", decodeAsyncExternSiteVerdict, raw); }
+
 export type ContractPredicateVerdict = "contract_pred_ok" | "contract_pred_reject_e822" | "contract_pred_reject_e824";
 export const CONTRACT_PREDICATE_VERDICT_MEMBERS: readonly ["contract_pred_ok", "contract_pred_reject_e822", "contract_pred_reject_e824"] = /* @__PURE__ */ Object.freeze(["contract_pred_ok", "contract_pred_reject_e822", "contract_pred_reject_e824"] as const);
 export function decodeContractPredicateVerdict(raw: unknown): DecodeResult<ContractPredicateVerdict> { return _runDecoder(_dec_ContractPredicateVerdict, raw); }
@@ -39,6 +44,11 @@ export interface PredicateCheck {
 }
 export function decodePredicateCheck(raw: unknown): DecodeResult<PredicateCheck> { return _runDecoder(_dec_PredicateCheck, raw); }
 export function assertPredicateCheck(raw: unknown): PredicateCheck { return _runAsserter("PredicateCheck", decodePredicateCheck, raw); }
+
+export type ContractClauseKind = "clause_requires" | "clause_ensures";
+export const CONTRACT_CLAUSE_KIND_MEMBERS: readonly ["clause_requires", "clause_ensures"] = /* @__PURE__ */ Object.freeze(["clause_requires", "clause_ensures"] as const);
+export function decodeContractClauseKind(raw: unknown): DecodeResult<ContractClauseKind> { return _runDecoder(_dec_ContractClauseKind, raw); }
+export function assertContractClauseKind(raw: unknown): ContractClauseKind { return _runAsserter("ContractClauseKind", decodeContractClauseKind, raw); }
 
 export type OfflineExternStubVerdict = "stub_match_ok" | "stub_reject_contradiction_e824" | "stub_reject_contract_e506" | "stub_reject_missing_e820";
 export const OFFLINE_EXTERN_STUB_VERDICT_MEMBERS: readonly ["stub_match_ok", "stub_reject_contradiction_e824", "stub_reject_contract_e506", "stub_reject_missing_e820"] = /* @__PURE__ */ Object.freeze(["stub_match_ok", "stub_reject_contradiction_e824", "stub_reject_contract_e506", "stub_reject_missing_e820"] as const);
@@ -107,6 +117,7 @@ export function assertEchoVector(raw: unknown): EchoVector { return _runAsserter
 export const MAX_FRAME = 8 as const;
 type _O_ExternCallSite = "site_const_init" | "site_rule_or_grid" | "site_check_or_effect" | "site_query_or_action" | "site_view_or_invariant" | "site_extern_contract";
 type _O_ExternSiteVerdict = "extern_site_ok" | "extern_site_reject_e231" | "extern_site_reject_e824";
+type _O_AsyncExternSiteVerdict = "async_extern_site_ok" | "async_extern_site_reject_e231" | "async_extern_site_reject_e824";
 export type _O_ContractPredicateVerdict = "contract_pred_ok" | "contract_pred_reject_e822" | "contract_pred_reject_e824";
 export type _O_DependencyKind = "dep_pure" | "dep_state" | "dep_impure" | "dep_port" | "dep_extern";
 export interface _O_DependencyPath {
@@ -118,6 +129,7 @@ export interface _O_PredicateCheck {
   readonly verdict: _O_ContractPredicateVerdict;
   readonly path: _O_DependencyPath;
 }
+export type _O_ContractClauseKind = "clause_requires" | "clause_ensures";
 export type _O_OfflineExternStubVerdict = "stub_match_ok" | "stub_reject_contradiction_e824" | "stub_reject_contract_e506" | "stub_reject_missing_e820";
 type _O_LiveExternBindingVerdict = "live_extern_ok" | "live_extern_skip_draft" | "live_extern_reject_missing_e821";
 export type _O_RuntimeExternGuardVerdict = "guard_pass_value" | "guard_pass_domain_err" | "guard_abort_input_e506" | "guard_abort_output_e506";
@@ -148,6 +160,8 @@ const _mapTo_ExternCallSite: Readonly<Record<string, _O_ExternCallSite>> = { sit
 function _dec_ExternCallSite(raw: unknown, path: string, errs: DecodeError[]): ExternCallSite { return _dEnum(raw, path, errs, _mapTo_ExternCallSite, EXTERN_CALL_SITE_MEMBERS, "ExternCallSite") as ExternCallSite; }
 const _mapTo_ExternSiteVerdict: Readonly<Record<string, _O_ExternSiteVerdict>> = { extern_site_ok: "extern_site_ok", extern_site_reject_e231: "extern_site_reject_e231", extern_site_reject_e824: "extern_site_reject_e824" };
 function _dec_ExternSiteVerdict(raw: unknown, path: string, errs: DecodeError[]): ExternSiteVerdict { return _dEnum(raw, path, errs, _mapTo_ExternSiteVerdict, EXTERN_SITE_VERDICT_MEMBERS, "ExternSiteVerdict") as ExternSiteVerdict; }
+const _mapTo_AsyncExternSiteVerdict: Readonly<Record<string, _O_AsyncExternSiteVerdict>> = { async_extern_site_ok: "async_extern_site_ok", async_extern_site_reject_e231: "async_extern_site_reject_e231", async_extern_site_reject_e824: "async_extern_site_reject_e824" };
+function _dec_AsyncExternSiteVerdict(raw: unknown, path: string, errs: DecodeError[]): AsyncExternSiteVerdict { return _dEnum(raw, path, errs, _mapTo_AsyncExternSiteVerdict, ASYNC_EXTERN_SITE_VERDICT_MEMBERS, "AsyncExternSiteVerdict") as AsyncExternSiteVerdict; }
 const _mapTo_ContractPredicateVerdict: Readonly<Record<string, _O_ContractPredicateVerdict>> = { contract_pred_ok: "contract_pred_ok", contract_pred_reject_e822: "contract_pred_reject_e822", contract_pred_reject_e824: "contract_pred_reject_e824" };
 function _dec_ContractPredicateVerdict(raw: unknown, path: string, errs: DecodeError[]): ContractPredicateVerdict { return _dEnum(raw, path, errs, _mapTo_ContractPredicateVerdict, CONTRACT_PREDICATE_VERDICT_MEMBERS, "ContractPredicateVerdict") as ContractPredicateVerdict; }
 const _mapTo_DependencyKind: Readonly<Record<string, _O_DependencyKind>> = { dep_pure: "dep_pure", dep_state: "dep_state", dep_impure: "dep_impure", dep_port: "dep_port", dep_extern: "dep_extern" };
@@ -169,6 +183,8 @@ function _dec_PredicateCheck(raw: unknown, path: string, errs: DecodeError[]): P
   for (const _uk of Object.keys(obj)) { if (!_fx.has(_uk)) errs.push({ path: _jp(path, _uk), message: `Unknown property "${_uk}"` }); }
   return { verdict: _dec_ContractPredicateVerdict(Object.prototype.hasOwnProperty.call(obj, "verdict") ? obj.verdict : undefined, _jp(path, "verdict"), errs), path: _dec_DependencyPath(Object.prototype.hasOwnProperty.call(obj, "path") ? obj.path : undefined, _jp(path, "path"), errs) };
 }
+const _mapTo_ContractClauseKind: Readonly<Record<string, _O_ContractClauseKind>> = { clause_requires: "clause_requires", clause_ensures: "clause_ensures" };
+function _dec_ContractClauseKind(raw: unknown, path: string, errs: DecodeError[]): ContractClauseKind { return _dEnum(raw, path, errs, _mapTo_ContractClauseKind, CONTRACT_CLAUSE_KIND_MEMBERS, "ContractClauseKind") as ContractClauseKind; }
 const _mapTo_OfflineExternStubVerdict: Readonly<Record<string, _O_OfflineExternStubVerdict>> = { stub_match_ok: "stub_match_ok", stub_reject_contradiction_e824: "stub_reject_contradiction_e824", stub_reject_contract_e506: "stub_reject_contract_e506", stub_reject_missing_e820: "stub_reject_missing_e820" };
 function _dec_OfflineExternStubVerdict(raw: unknown, path: string, errs: DecodeError[]): OfflineExternStubVerdict { return _dEnum(raw, path, errs, _mapTo_OfflineExternStubVerdict, OFFLINE_EXTERN_STUB_VERDICT_MEMBERS, "OfflineExternStubVerdict") as OfflineExternStubVerdict; }
 const _mapTo_LiveExternBindingVerdict: Readonly<Record<string, _O_LiveExternBindingVerdict>> = { live_extern_ok: "live_extern_ok", live_extern_skip_draft: "live_extern_skip_draft", live_extern_reject_missing_e821: "live_extern_reject_missing_e821" };

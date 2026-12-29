@@ -9,11 +9,14 @@
  * - `compileAndRunRustStandalone` / `compileAndRunCargoHarness` (`rustc --edition 2024 -D warnings`)
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { ObligationStatus as canon_core__ObligationStatus } from '../../core/canon_core.types.canon.ts';
 import { resolveEffectiveFcRuns, type CanonConfig } from '../../core/config.ts';
+import type { DirectLineCoverageFile } from '../../core/coverage-summary.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
+import { collectRustBinaryCoverage, detectRustLlvmCovTools, makeRustCoverageUnavailableDiag } from './rs-coverage.ts';
+import { tmpdir } from 'node:os';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import {
@@ -71,6 +74,7 @@ export interface RustAreaTestSummary {
   readonly obligations: readonly ObligationOutcome[];
   readonly witnessCacheHits: number;
   readonly witnessCacheMisses: number;
+  readonly codeCoverageFiles?: readonly DirectLineCoverageFile[];
 }
 
 export interface RustAreaTestParams {
@@ -89,6 +93,7 @@ export interface RustAreaTestParams {
   readonly coverageReport?: boolean;
   /** Alias passed by `src/cli/test-rust.ts` for `coverageReport`. */
   readonly coverageEnabled?: boolean;
+  readonly collectCodeCoverage?: boolean;
   readonly witnessCache?: boolean;
   /** Alias passed by `src/cli/test-rust.ts` (`!witnessCache`). */
   readonly disableWitnessCache?: boolean;
@@ -105,13 +110,7 @@ export interface RustAreaTestParams {
   readonly cargoToml?: string;
 }
 
-function buildStandaloneOracleDriver(
-  oracleMod: string,
-  seed: number,
-  runs: number,
-  extraProbe?: string,
-  replayProbe?: string,
-): string {
+function buildStandaloneOracleDriver(oracleMod: string, seed: number, runs: number, extraProbe?: string, replayProbe?: string): string {
   if (extraProbe) {
     return ['mod _runtime;', `mod ${oracleMod};`, extraProbe, ''].join('\n');
   }
@@ -246,6 +245,14 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
     { path: `${oracleMod}.rs`, content: oracleCode },
     { path: 'main.rs', content: driverSource },
   ];
+  const llvmTools = params.collectCodeCoverage === true ? detectRustLlvmCovTools(toolchain?.rustc_bin) : null;
+  if (params.collectCodeCoverage === true && llvmTools === null) {
+    diagnostics.push(makeRustCoverageUnavailableDiag(area.file, area.areaName));
+  }
+  const covProfraw =
+    llvmTools !== null ? join(tmpdir(), `canon-rs-cov-${rsModName(area.areaName)}-${process.pid}-${Date.now()}.profraw`) : undefined;
+  const covProfdata = covProfraw !== undefined ? covProfraw.replace(/\.profraw$/, '.profdata') : undefined;
+  const covEnv = covProfraw !== undefined ? { LLVM_PROFILE_FILE: covProfraw } : undefined;
   const runResult = cargoToml
     ? compileAndRunCargoHarness({
         crateName: `canon_oracle_${rsModName(area.areaName)}`,
@@ -255,20 +262,20 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
         parseJson: true,
         offline: true,
         toolchain,
+        ...(covEnv !== undefined ? { env: { ...covEnv, RUSTFLAGS: '-C instrument-coverage' } } : {}),
       })
     : compileAndRunRustStandalone({
         files: execFiles,
         parseJson: true,
         toolchain,
+        ...(covProfraw !== undefined ? { extraRustcArgs: ['-C', 'instrument-coverage'], env: covEnv } : {}),
       });
 
   if (!runResult.ok) {
     const detail = runResult.error ?? runResult.stderr ?? 'Rust oracle execution failed';
     crashes.push(detail);
     diagnostics.push(
-      makeDiagnostic('E401', area.file, zeroSpan, `Rust oracle ${runResult.phase} failed: ${detail}`, {
-        area: area.areaName,
-      }),
+      makeDiagnostic('E401', area.file, zeroSpan, `Rust oracle ${runResult.phase} failed: ${detail}`, { area: area.areaName }),
     );
     return {
       diagnostics,
@@ -311,9 +318,7 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
     if (!wr.ok) {
       const code = wr.code === 'E506' ? 'E506' : 'E401';
       diagnostics.push(
-        makeDiagnostic(code, area.file, zeroSpan, `Rust witness replay failed for '${wr.law}': ${wr.message}`, {
-          area: area.areaName,
-        }),
+        makeDiagnostic(code, area.file, zeroSpan, `Rust witness replay failed for '${wr.law}': ${wr.message}`, { area: area.areaName }),
       );
     }
   }
@@ -329,11 +334,7 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
       strippedStillHits: ob.strippedStillHits ?? false,
     });
     if (mappedStatus === 'ob_failed') {
-      diagnostics.push(
-        makeDiagnostic('E401', area.file, zeroSpan, `Rust law '${ob.law}' failed or panicked.`, {
-          area: area.areaName,
-        }),
-      );
+      diagnostics.push(makeDiagnostic('E401', area.file, zeroSpan, `Rust law '${ob.law}' failed or panicked.`, { area: area.areaName }));
     } else if (mappedStatus === 'ob_budget_exhausted') {
       diagnostics.push(
         makeDiagnostic('W412', area.file, zeroSpan, `Rust law '${ob.law}' exhausted budget with 0 guard hits.`, {
@@ -350,15 +351,7 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
   }
 
   // Live user Rust `binds fn` verification (resolves `.rs` files relative to `.canon` file).
-  const liveBinds = runLiveRustBindsFnChecks({
-    area,
-    program,
-    workspaceRoot: params.workspaceRoot,
-    oracleCode,
-    seed,
-    runs,
-    toolchain,
-  });
+  const liveBinds = runLiveRustBindsFnChecks({ area, program, workspaceRoot: params.workspaceRoot, oracleCode, seed, runs, toolchain });
   for (const d of liveBinds.diagnostics) diagnostics.push(d);
   for (const c of liveBinds.crashes) crashes.push(c);
   for (const w of liveBinds.witnesses) {
@@ -409,15 +402,7 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
         ? config.verification.adapters?.[selectedAdapterIds[0]!]?.concurrency_trials
         : config.verification.adapters?.[area.areaName]?.concurrency_trials;
     const concTrials = Math.max(1, adapterConc ?? Math.min(runs, 25));
-    const conc = runRustConcurrencyChecks({
-      area,
-      program,
-      runtimeRs,
-      oracleCode,
-      seed,
-      trials: concTrials,
-      toolchain,
-    });
+    const conc = runRustConcurrencyChecks({ area, program, runtimeRs, oracleCode, seed, trials: concTrials, toolchain });
     concurrencyTrials = conc.concurrencyTrials;
     for (const d of conc.diagnostics) diagnostics.push(d);
     for (const c of conc.crashes) crashes.push(c);
@@ -446,6 +431,32 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
   if (params.coverageReport === true || params.coverageEnabled === true) {
     buildCoverageReport(obligationOutcomes);
   }
+  const codeCoverageFiles: DirectLineCoverageFile[] = [];
+  if (params.collectCodeCoverage === true && llvmTools !== null && covProfraw !== undefined && covProfdata !== undefined) {
+    if (runResult.binaryPath !== undefined && existsSync(covProfraw)) {
+      codeCoverageFiles.push(
+        ...collectRustBinaryCoverage({
+          tools: llvmTools,
+          binaryPath: runResult.binaryPath,
+          profrawPath: covProfraw,
+          profdataPath: covProfdata,
+          workspaceRoot: config.project.specs_dir ? resolve(outGenDir, '..') : process.cwd(),
+        }),
+      );
+    } else if (cargoToml !== undefined) {
+      diagnostics.push(
+        makeDiagnostic(
+          'W411',
+          area.file,
+          zeroSpan,
+          `Rust code coverage could not locate compiled Cargo binary for area "${area.areaName}".`,
+          { area: area.areaName },
+        ),
+      );
+    }
+    rmSync(covProfraw, { force: true });
+    rmSync(covProfdata, { force: true });
+  }
 
   return {
     diagnostics,
@@ -461,5 +472,6 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
     obligations: obligationOutcomes,
     witnessCacheHits,
     witnessCacheMisses,
+    ...(codeCoverageFiles.length > 0 ? { codeCoverageFiles } : {}),
   };
 }

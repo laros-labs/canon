@@ -2,6 +2,7 @@ canon 1.0
 
 area canon_glue_externs
   binds fn live_classify_extern_call_site(site: ExternCallSite, has_contract_cycle: Bool) -> ExternSiteVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyExternCallSite
+  binds fn live_classify_async_extern_call_site(site: ExternCallSite, is_async: Bool, has_contract_cycle: Bool) -> AsyncExternSiteVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyAsyncExternCallSite
   binds fn live_classify_extern_replay(mode: ExternReplayMode, exact_target_profile_matches: Bool, semantic_profile_compatible: Bool, has_validated_fixture: Bool) -> ExternReplayVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyExternReplay
   binds fn live_classify_offline_extern_stub(has_contradictory_duplicate: Bool, has_matching_stub: Bool, stub_satisfies_contract: Bool) -> OfflineExternStubVerdict = "../../tests/dogfood-adapters/glue-externs-binds.ts"::liveClassifyOfflineExternStub
 
@@ -19,6 +20,21 @@ pub grid classify_extern_call_site(site: ExternCallSite, has_contract_cycle: Boo
   | site_rule_or_grid, site_check_or_effect, site_query_or_action, site_view_or_invariant | false              | => extern_site_ok          |
 }
 
+pub enum AsyncExternSiteVerdict = async_extern_site_ok | async_extern_site_reject_e231 | async_extern_site_reject_e824
+
+pub grid classify_async_extern_call_site(site: ExternCallSite, is_async: Bool, has_contract_cycle: Bool) -> AsyncExternSiteVerdict
+  because "Async extern calls are only allowed in checks, effects, queries, and actions; pure rules, grids, views, invariants, and extern contracts reject with E824 and const initializers reject with E231."
+{
+  | site                                       | is_async | has_contract_cycle | => verdict                       |
+  | site_const_init                            | _        | _                  | => async_extern_site_reject_e231 |
+  | site_extern_contract                       | _        | _                  | => async_extern_site_reject_e824 |
+  | site_rule_or_grid, site_view_or_invariant  | true     | _                  | => async_extern_site_reject_e824 |
+  | site_rule_or_grid, site_view_or_invariant  | false    | true               | => async_extern_site_reject_e824 |
+  | site_rule_or_grid, site_view_or_invariant  | false    | false              | => async_extern_site_ok          |
+  | site_check_or_effect, site_query_or_action | _        | true               | => async_extern_site_reject_e824 |
+  | site_check_or_effect, site_query_or_action | _        | false              | => async_extern_site_ok          |
+}
+
 pub enum ContractPredicateVerdict = contract_pred_ok | contract_pred_reject_e822 | contract_pred_reject_e824
 
 pub enum DependencyKind = dep_pure | dep_state | dep_impure | dep_port | dep_extern
@@ -34,9 +50,11 @@ pub record PredicateCheck {
   path: DependencyPath
 }
 
-pub rule classify_contract_predicate_scope(post: Bool, reads_result: Bool, bad_binder: Bool, path: DependencyPath) -> PredicateCheck
+pub enum ContractClauseKind = clause_requires | clause_ensures
+
+pub rule classify_contract_predicate_scope(clause: ContractClauseKind, reads_result: Bool, bad_binder: Bool, path: DependencyPath) -> PredicateCheck
   because "Preserve the complete helper chain and give forbidden port edges priority over scope errors."
-  = { path: path, verdict: if path.kind == dep_port then contract_pred_reject_e822 else if bad_binder or (reads_result and not post) or path.kind != dep_pure then contract_pred_reject_e824 else contract_pred_ok }
+  = { path: path, verdict: if path.kind == dep_port then contract_pred_reject_e822 else if bad_binder or (reads_result and clause == clause_requires) or path.kind != dep_pure then contract_pred_reject_e824 else contract_pred_ok }
 
 pub enum OfflineExternStubVerdict = stub_match_ok | stub_reject_contradiction_e824 | stub_reject_contract_e506 | stub_reject_missing_e820
 
@@ -134,6 +152,20 @@ law live_extern_site_parity [pure]
     live_classify_extern_call_site(site, has_cycle) == classify_extern_call_site(site, has_cycle)
 }
 
+law live_async_extern_site_parity [pure]
+  because "Live production async extern call-site classification agrees with classify_async_extern_call_site."
+{
+  for any site: ExternCallSite, is_async: Bool, has_cycle: Bool:
+    live_classify_async_extern_call_site(site, is_async, has_cycle) == classify_async_extern_call_site(site, is_async, has_cycle)
+}
+
+law async_extern_rejected_in_pure_contexts [pure]
+  because "Async extern calls are always rejected in const initializers (E231) and in rules, grids, views, invariants, and extern contracts (E824)."
+{
+  for any has_cycle: Bool:
+    classify_async_extern_call_site(site_const_init, true, has_cycle) == async_extern_site_reject_e231 and classify_async_extern_call_site(site_rule_or_grid, true, has_cycle) == async_extern_site_reject_e824 and classify_async_extern_call_site(site_view_or_invariant, true, has_cycle) == async_extern_site_reject_e824 and classify_async_extern_call_site(site_extern_contract, true, has_cycle) == async_extern_site_reject_e824
+}
+
 law live_extern_replay_parity [pure]
   because "Live production extern replay classification agrees with classify_extern_replay."
 {
@@ -155,12 +187,21 @@ example "G01 extern call sites, contract scope, and offline stubs"
   expect classify_extern_call_site(site_extern_contract, false) == extern_site_reject_e824
   expect classify_extern_call_site(site_rule_or_grid, true) == extern_site_reject_e824
   expect classify_extern_call_site(site_rule_or_grid, false) == extern_site_ok
+  expect classify_async_extern_call_site(site_const_init, true, false) == async_extern_site_reject_e231
+  expect classify_async_extern_call_site(site_extern_contract, true, false) == async_extern_site_reject_e824
+  expect classify_async_extern_call_site(site_rule_or_grid, true, false) == async_extern_site_reject_e824
+  expect classify_async_extern_call_site(site_view_or_invariant, true, false) == async_extern_site_reject_e824
+  expect classify_async_extern_call_site(site_rule_or_grid, false, false) == async_extern_site_ok
+  expect classify_async_extern_call_site(site_view_or_invariant, false, true) == async_extern_site_reject_e824
+  expect classify_async_extern_call_site(site_check_or_effect, true, false) == async_extern_site_ok
+  expect classify_async_extern_call_site(site_query_or_action, true, false) == async_extern_site_ok
+  expect classify_async_extern_call_site(site_query_or_action, true, true) == async_extern_site_reject_e824
   let edge: DependencyPath = { helpers: ["validate", "load"], terminal: "remote.read", kind: dep_port }
-  let violation = classify_contract_predicate_scope(false, true, true, edge)
+  let violation = classify_contract_predicate_scope(clause_requires, true, true, edge)
   expect violation.verdict == contract_pred_reject_e822 and violation.path == edge
-  expect classify_contract_predicate_scope(true, false, false, edge with { kind: dep_impure }).verdict == contract_pred_reject_e824
-  expect classify_contract_predicate_scope(false, true, false, edge with { kind: dep_pure }).verdict == contract_pred_reject_e824
-  expect classify_contract_predicate_scope(true, true, false, edge with { kind: dep_pure }).verdict == contract_pred_ok
+  expect classify_contract_predicate_scope(clause_ensures, false, false, edge with { kind: dep_impure }).verdict == contract_pred_reject_e824
+  expect classify_contract_predicate_scope(clause_requires, true, false, edge with { kind: dep_pure }).verdict == contract_pred_reject_e824
+  expect classify_contract_predicate_scope(clause_ensures, true, false, edge with { kind: dep_pure }).verdict == contract_pred_ok
   expect classify_offline_extern_stub(true, true, true) == stub_reject_contradiction_e824
   expect classify_offline_extern_stub(false, false, false) == stub_reject_missing_e820
   expect classify_offline_extern_stub(false, true, false) == stub_reject_contract_e506

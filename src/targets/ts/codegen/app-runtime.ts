@@ -48,16 +48,20 @@ export function buildTsAppRuntime(
   functionCase: 'snake' | 'camel' = 'snake',
   allowedRuleNames?: ReadonlySet<string>,
   includeStatefulPublic = true,
+  allowedViewNames?: ReadonlySet<string>,
 ): TsAppRuntimeOutput {
   const oracleTypeLines: string[] = [];
   const internalFnBlocks: NamedHelperBlock[] = [];
 
   const areaPascal = pascalAreaName(area.areaName);
-  const oracleOrderedTypes = tables.orderedTypes.map(td => ({
-    ...td,
-    exported: false,
-    tsName: oracleCtx.tsNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}`,
-  }));
+  const emittedPublicViewKeys = new Set(
+    (irArea.views ?? [])
+      .filter(v => allowedViewNames === undefined || allowedViewNames.has(v.name))
+      .map(v => `${area.areaName}::${v.name}`),
+  );
+  const oracleOrderedTypes = tables.orderedTypes
+    .filter(td => !emittedPublicViewKeys.has(`${td.areaName}::${td.origName}`))
+    .map(td => ({ ...td, exported: false, tsName: oracleCtx.tsNameByKey.get(`${td.areaName}::${td.origName}`) ?? `_O_${td.tsName}` }));
   for (const item of buildTypeDeclItems(oracleOrderedTypes, oracleCtx)) {
     const clean = item.lines.map(l => {
       const rw = rewriteOracleInternalLine(l, areaPascal);

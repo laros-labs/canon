@@ -229,14 +229,23 @@ export type GivenStmt =
     };
 
 export type ExampleRunStmt =
-  | { readonly kind: 'let'; readonly name: IdentNode; readonly type?: TypeExpr; readonly value: Expr; readonly span: Span }
+  | {
+      readonly kind: 'let';
+      readonly name: IdentNode;
+      readonly bind?: StepBind;
+      readonly type?: TypeExpr;
+      readonly value: Expr;
+      readonly span: Span;
+    }
   | { readonly kind: 'step'; readonly bind?: StepBind; readonly action: IdentNode; readonly args: readonly Expr[]; readonly span: Span }
   | { readonly kind: 'expect'; readonly expr: Expr; readonly span: Span };
 
 export type StepBind =
-  | { readonly kind: 'plain'; readonly name: IdentNode }
-  | { readonly kind: 'ok'; readonly name: IdentNode }
-  | { readonly kind: 'err'; readonly name: IdentNode };
+  | { readonly kind: 'plain'; readonly name: IdentNode; readonly span?: Span }
+  | { readonly kind: 'none'; readonly span: Span }
+  | { readonly kind: 'ok'; readonly inner: StepBind; readonly span: Span }
+  | { readonly kind: 'err'; readonly inner: StepBind; readonly span: Span }
+  | { readonly kind: 'some'; readonly inner: StepBind; readonly span: Span };
 
 export interface FieldInit {
   readonly name: IdentNode;

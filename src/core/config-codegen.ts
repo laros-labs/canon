@@ -50,7 +50,7 @@ import {
   DEFAULT_TS_ZOD_PUB_ONLY,
 } from './config-codegen-schemas.ts';
 import { asTable, assertKnownKeys } from './config-sections.ts';
-import { resolveEffectiveTsAreas } from './codegen-auto.ts';
+import { resolveEffectivePythonCodegenConfig, resolveEffectiveRustCodegenConfig, resolveEffectiveTsAreas } from './codegen-auto.ts';
 import type { ProgramEnv } from './env.ts';
 import { toCamelFunctionName } from './naming.ts';
 import { toPosixPath } from './paths.ts';
@@ -225,17 +225,21 @@ export function collectCodegenOutputDirs(
     for (const dir of Object.values(cfg.areas)) addDir(dir);
   };
   addFamilyCfg(config.codegen.ts);
+  const prog =
+    programOrDerivedTsAreas !== undefined && 'areaOrder' in programOrDerivedTsAreas && Array.isArray(programOrDerivedTsAreas.areaOrder)
+      ? (programOrDerivedTsAreas as ProgramEnv)
+      : undefined;
   const derivedTsAreas =
     programOrDerivedTsAreas === undefined
       ? undefined
-      : 'areaOrder' in programOrDerivedTsAreas && Array.isArray(programOrDerivedTsAreas.areaOrder)
-        ? resolveEffectiveTsAreas(config, programOrDerivedTsAreas as ProgramEnv)
+      : prog !== undefined
+        ? resolveEffectiveTsAreas(config, prog)
         : (programOrDerivedTsAreas as Readonly<Record<string, string>>);
   if (derivedTsAreas !== undefined) {
     for (const dir of Object.values(derivedTsAreas)) addDir(dir);
   }
-  addFamilyCfg(config.codegen.python);
-  addFamilyCfg(config.codegen.rust);
+  addFamilyCfg(prog !== undefined ? resolveEffectivePythonCodegenConfig(config.codegen.python, prog) : config.codegen.python);
+  addFamilyCfg(prog !== undefined ? resolveEffectiveRustCodegenConfig(config.codegen.rust, prog) : config.codegen.rust);
   return [...dirs].sort();
 }
 

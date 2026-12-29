@@ -6,6 +6,7 @@
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
+import { classifyCanonAllowPragma } from '../canon_guardrails.rules.canon.ts';
 import { toPosixPath } from '../paths.ts';
 
 export interface CanonAllowPragmaMatch {
@@ -70,12 +71,14 @@ export function parseCanonAllowCommentText(commentText: string, targetCode: stri
     if (!codes.includes(want)) continue;
     const reason = m[2]!.replace(/^[\s:\-\u2014]+/, '').trim();
     const alnumCount = reason.match(/[A-Za-z0-9]/g)?.length ?? 0;
-    if (alnumCount >= 3) {
+    const verdict = classifyCanonAllowPragma(true, alnumCount >= 3);
+    if (verdict === 'allow_valid') {
       return { allowed: true, reason };
     }
-    sawMissingReason = true;
+    sawMissingReason = verdict === 'allow_missing_reason';
   }
-  return sawMissingReason ? { allowed: false, missingReason: true } : { allowed: false };
+  if (sawMissingReason) return { allowed: false, missingReason: true };
+  return { allowed: classifyCanonAllowPragma(false, false) === 'allow_valid' };
 }
 
 function collectLeadingCommentLines(sourceText: string, declStartLine1Based: number, declStartCol0Based?: number): string {
@@ -90,6 +93,7 @@ function collectLeadingCommentLines(sourceText: string, declStartLine1Based: num
   if (i >= 0 && lines[i]!.trim() === '') i -= 1;
 
   let inBlockComment = false;
+  let inRustAttr = false;
   let blockBuf: string[] = [];
   while (i >= 0) {
     const trimmed = lines[i]!.trim();
@@ -103,6 +107,25 @@ function collectLeadingCommentLines(sourceText: string, declStartLine1Based: num
         // Code preceded `/*` on the opening line (e.g. `const x = 1; /* ...`).
         break;
       }
+      i -= 1;
+      continue;
+    }
+    if (inRustAttr) {
+      if (trimmed.startsWith('#[') || trimmed.startsWith('#![')) inRustAttr = false;
+      i -= 1;
+      continue;
+    }
+    if (trimmed.startsWith('@')) {
+      // Skip Python/TS decorators between a declaration and its leading pragma comment.
+      i -= 1;
+      continue;
+    }
+    if ((trimmed.startsWith('#[') || trimmed.startsWith('#![')) && trimmed.endsWith(']')) {
+      i -= 1;
+      continue;
+    }
+    if (trimmed.endsWith(']') && !trimmed.includes('[') && !trimmed.startsWith('//') && !trimmed.startsWith('#')) {
+      inRustAttr = true;
       i -= 1;
       continue;
     }
@@ -155,18 +178,77 @@ export function hasValidCanonAllowPragma(
   return inspectCanonAllowPragma(sourceText, declStartLine1Based, targetCode, declStartCol0Based).allowed;
 }
 
-/** Collects `normalizedFile::name` keys for declarations carrying a valid `@canon-allow W536 <reason>` pragma. */
-export function collectAllowedW536Keys(
+/** Collects `normalizedFile::name` keys for declarations carrying a valid `@canon-allow <code> <reason>` pragma. */
+export function collectAllowedCodePragmaKeys(
   fileContents: ReadonlyMap<string, string>,
+  code: string,
   decls: readonly { readonly file: string; readonly name: string; readonly line: number; readonly col?: number }[],
 ): Set<string> {
   const allowed = new Set<string>();
   for (const d of decls) {
     const norm = toPosixPath(d.file);
     const content = fileContents.get(norm) ?? fileContents.get(d.file);
-    if (content !== undefined && hasValidCanonAllowPragma(content, d.line, 'W536', d.col)) {
+    if (content !== undefined && hasValidCanonAllowPragma(content, d.line, code, d.col)) {
       allowed.add(`${norm}::${d.name}`);
     }
   }
   return allowed;
+}
+
+/** Collects `normalizedFile::name` keys for declarations carrying a valid `@canon-allow W536 <reason>` pragma. */
+export function collectAllowedW536Keys(
+  fileContents: ReadonlyMap<string, string>,
+  decls: readonly { readonly file: string; readonly name: string; readonly line: number; readonly col?: number }[],
+): Set<string> {
+  return collectAllowedCodePragmaKeys(fileContents, 'W536', decls);
+}
+
+function extractTrailingCommentOutsideStrings(line: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote !== null) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '/' && line[i + 1] === '/') return line.slice(i);
+    if (ch === '/' && line[i + 1] === '*') {
+      const end = line.indexOf('*/', i + 2);
+      if (end >= 0) return line.slice(i, end + 2);
+      return line.slice(i);
+    }
+  }
+  return '';
+}
+
+/**
+ * Returns `true` iff a comment-only leading pragma (`//`, `/* ... *\/`, `/** ... *\/`)
+ * immediately before `line1Based`, or a real trailing comment on `line1Based` outside
+ * string literals, carries a valid reason-bearing `@canon-allow` / `canon-allow:` pragma.
+ */
+export function hasAnyCanonAllowPragmaAtLine(sourceText: string, line1Based: number): boolean {
+  const hasMatch = (commentText: string): boolean => {
+    for (const rawLine of commentText.split(/\r?\n/)) {
+      const cleaned = stripCommentLinePrefix(rawLine);
+      const m = PRAGMA_RE.exec(cleaned);
+      if (m === null) continue;
+      const reason = m[2]!.replace(/^[\s:\-\u2014]+/, '').trim();
+      const alnumCount = reason.match(/[A-Za-z0-9]/g)?.length ?? 0;
+      if (classifyCanonAllowPragma(true, alnumCount >= 3) === 'allow_valid') return true;
+    }
+    return false;
+  };
+  const leading = collectLeadingCommentLines(sourceText, line1Based);
+  if (leading.length > 0 && hasMatch(leading)) return true;
+  const line = sourceText.split(/\r?\n/)[line1Based - 1] ?? '';
+  const trailing = extractTrailingCommentOutsideStrings(line);
+  return trailing.length > 0 && hasMatch(trailing);
 }

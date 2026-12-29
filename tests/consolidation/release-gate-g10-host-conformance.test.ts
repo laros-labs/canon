@@ -138,7 +138,7 @@ describe('Release Gate #10: Host conformance (live externs, async port schedules
       const plans = [...ensureAreaExternPlans(area, program).values()];
 
       // Emit standalone TS & Python extern wrappers
-      const tsMod = emitTsExternsModule('g10_externs', plans, [], { area, program });
+      const tsMod = emitTsExternsModule('g10_externs', plans, [], { area, program, codec: { bytes_encoding: 'raw' } });
       const pyMod = emitPythonExternsModule('g10_externs', plans, [], { area, program });
       writeFileSync(join(dir, 'g10_externs.externs.canon.ts'), tsMod, 'utf8');
       writeFileSync(join(dir, 'g10_externs_externs_canon.py'), pyMod, 'utf8');
@@ -254,7 +254,11 @@ print(json.dumps({"r1": ser(r1), "r2": ser(r2), "r3": ser(r3), "bOut": bOut, "sO
       expect(diagnostics.filter(d => d.severity === 'error')).toEqual([]);
       const area = program.areas.get('g10_ports')!;
       const plans = [...buildAreaPortPlans(area, program, []).values()];
-      writeFileSync(join(dir, 'g10_ports.ports.canon.ts'), emitTsPortsModule('g10_ports', plans, { area, program }), 'utf8');
+      writeFileSync(
+        join(dir, 'g10_ports.ports.canon.ts'),
+        emitTsPortsModule('g10_ports', plans, { area, program, codec: { bytes_encoding: 'raw' } }),
+        'utf8',
+      );
       writeFileSync(join(dir, 'g10_ports_ports_canon.py'), emitPythonPortsModule('g10_ports', plans, { area, program }), 'utf8');
 
       // TypeScript: all 6 schedules + telemetry + real async reordered completion + concurrent same-key + Bytes mutation + cross-op same-key + await tx isolation

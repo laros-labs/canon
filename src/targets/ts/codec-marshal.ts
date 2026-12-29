@@ -21,6 +21,7 @@ import {
   extractRawCodecOpts,
   mergeCodecOptions,
   parseAstCodecOpts,
+  resolveCodecBytesEncoding,
   resolveFieldOptionMode,
   resolveUnionVariantWireTag,
   resolveWireFieldName,
@@ -29,7 +30,6 @@ import {
 } from '../../core/config-codec.ts';
 import { codecForType, type AppCodecMeta } from '../../core/app-codec.ts';
 import type { CanonConfig } from '../../core/config.ts';
-import { resolveExternBytesEncoding } from '../../core/glue/extern-codec-plan.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { makeCanonMap, makeCanonSet, type CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
@@ -146,7 +146,7 @@ export function canonValueToWire(
       return val.kind === 'string' ? val.value : '';
     case 'bytes': {
       const rawBytes = val.kind === 'bytes' ? val.value : new Uint8Array();
-      const enc = resolveExternBytesEncoding(effOpts);
+      const enc = resolveCodecBytesEncoding(effOpts);
       if (enc === 'hex') return Buffer.from(rawBytes).toString('hex');
       if (enc === 'base64' || enc === 'base64url') return Buffer.from(rawBytes).toString(enc);
       return new Uint8Array(rawBytes);
@@ -333,15 +333,16 @@ export function wireToCanonValue(
     case 'string':
       return { kind: 'string', value: String(raw) };
     case 'bytes': {
-      if (raw instanceof Uint8Array) return { kind: 'bytes', value: new Uint8Array(raw) };
-      if (typeof raw === 'string' && effOpts.bytes_encoding === 'hex') {
+      const enc = resolveCodecBytesEncoding(effOpts);
+      if (raw instanceof Uint8Array && (fromOracle || enc === 'raw')) return { kind: 'bytes', value: new Uint8Array(raw) };
+      if (typeof raw === 'string' && enc === 'hex') {
         if (!/^(?:[0-9a-fA-F]{2})*$/.test(raw)) throw new Error('Invalid hex Bytes value');
         return { kind: 'bytes', value: new Uint8Array(Buffer.from(raw, 'hex')) };
       }
-      if (typeof raw === 'string' && (effOpts.bytes_encoding === 'base64' || effOpts.bytes_encoding === 'base64url')) {
-        return { kind: 'bytes', value: new Uint8Array(Buffer.from(raw, effOpts.bytes_encoding)) };
+      if (typeof raw === 'string' && (enc === 'base64' || enc === 'base64url')) {
+        return { kind: 'bytes', value: new Uint8Array(Buffer.from(raw, enc)) };
       }
-      throw new Error(`Expected Uint8Array for Bytes, got ${typeof raw}`);
+      throw new Error(`Expected ${enc === 'raw' ? 'Uint8Array' : `${enc} string`} for Bytes, got ${typeof raw}`);
     }
     case 'refined':
       if (u.base === 'int') return { kind: 'int', value: parseBigIntWire(raw, 'refined Int') };

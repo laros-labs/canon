@@ -114,6 +114,11 @@ export const JSON_SCHEMA_ID_ACTION_MEMBERS: readonly ["emit_schema_id", "skip_sc
 export function decodeJsonSchemaIdAction(raw: unknown): DecodeResult<JsonSchemaIdAction> { return _runDecoder(_dec_JsonSchemaIdAction, raw); }
 export function assertJsonSchemaIdAction(raw: unknown): JsonSchemaIdAction { return _runAsserter("JsonSchemaIdAction", decodeJsonSchemaIdAction, raw); }
 
+export type UnionBranchArity = "union_branches_zero" | "union_branches_one" | "union_branches_many";
+export const UNION_BRANCH_ARITY_MEMBERS: readonly ["union_branches_zero", "union_branches_one", "union_branches_many"] = /* @__PURE__ */ Object.freeze(["union_branches_zero", "union_branches_one", "union_branches_many"] as const);
+export function decodeUnionBranchArity(raw: unknown): DecodeResult<UnionBranchArity> { return _runDecoder(_dec_UnionBranchArity, raw); }
+export function assertUnionBranchArity(raw: unknown): UnionBranchArity { return _runAsserter("UnionBranchArity", decodeUnionBranchArity, raw); }
+
 export type ZodUnionCombinator = "zod_never" | "zod_single" | "zod_xor" | "zod_discriminated_union" | "zod_union";
 export const ZOD_UNION_COMBINATOR_MEMBERS: readonly ["zod_never", "zod_single", "zod_xor", "zod_discriminated_union", "zod_union"] = /* @__PURE__ */ Object.freeze(["zod_never", "zod_single", "zod_xor", "zod_discriminated_union", "zod_union"] as const);
 export function decodeZodUnionCombinator(raw: unknown): DecodeResult<ZodUnionCombinator> { return _runDecoder(_dec_ZodUnionCombinator, raw); }
@@ -167,7 +172,8 @@ type _O_ContractCandidateVerdict = "candidate_report" | "candidate_allowlisted" 
 type _O_GeneratedContractVisibility = "contract_exported" | "contract_omitted";
 type _O_ZodPatternAction = "zod_emit_pattern_regex" | "zod_no_pattern" | "zod_reject_invalid_pattern";
 type _O_JsonSchemaIdAction = "emit_schema_id" | "skip_schema_id";
-export type _O_ZodUnionCombinator = "zod_never" | "zod_single" | "zod_xor" | "zod_discriminated_union" | "zod_union";
+type _O_UnionBranchArity = "union_branches_zero" | "union_branches_one" | "union_branches_many";
+type _O_ZodUnionCombinator = "zod_never" | "zod_single" | "zod_xor" | "zod_discriminated_union" | "zod_union";
 type _O_WhereMetaShape = "meta_none" | "meta_set_unique_items" | "meta_dependent_required" | "meta_mutual_exclusion" | "meta_at_least_one_of" | "meta_forbidden_literal" | "meta_if_then";
 type _O_RecordRestVerdict = "rest_ok" | "rest_reject_multiple" | "rest_reject_non_string_key" | "rest_reject_fixed_collision";
 type _O_TsReadonlyPlacement = "ts_ro_emit" | "ts_ro_omit";
@@ -216,6 +222,8 @@ const _mapTo_ZodPatternAction: Readonly<Record<string, _O_ZodPatternAction>> = {
 function _dec_ZodPatternAction(raw: unknown, path: string, errs: DecodeError[]): ZodPatternAction { return _dEnum(raw, path, errs, _mapTo_ZodPatternAction, ZOD_PATTERN_ACTION_MEMBERS, "ZodPatternAction") as ZodPatternAction; }
 const _mapTo_JsonSchemaIdAction: Readonly<Record<string, _O_JsonSchemaIdAction>> = { emit_schema_id: "emit_schema_id", skip_schema_id: "skip_schema_id" };
 function _dec_JsonSchemaIdAction(raw: unknown, path: string, errs: DecodeError[]): JsonSchemaIdAction { return _dEnum(raw, path, errs, _mapTo_JsonSchemaIdAction, JSON_SCHEMA_ID_ACTION_MEMBERS, "JsonSchemaIdAction") as JsonSchemaIdAction; }
+const _mapTo_UnionBranchArity: Readonly<Record<string, _O_UnionBranchArity>> = { union_branches_zero: "union_branches_zero", union_branches_one: "union_branches_one", union_branches_many: "union_branches_many" };
+function _dec_UnionBranchArity(raw: unknown, path: string, errs: DecodeError[]): UnionBranchArity { return _dEnum(raw, path, errs, _mapTo_UnionBranchArity, UNION_BRANCH_ARITY_MEMBERS, "UnionBranchArity") as UnionBranchArity; }
 const _mapTo_ZodUnionCombinator: Readonly<Record<string, _O_ZodUnionCombinator>> = { zod_never: "zod_never", zod_single: "zod_single", zod_xor: "zod_xor", zod_discriminated_union: "zod_discriminated_union", zod_union: "zod_union" };
 function _dec_ZodUnionCombinator(raw: unknown, path: string, errs: DecodeError[]): ZodUnionCombinator { return _dEnum(raw, path, errs, _mapTo_ZodUnionCombinator, ZOD_UNION_COMBINATOR_MEMBERS, "ZodUnionCombinator") as ZodUnionCombinator; }
 const _mapTo_WhereMetaShape: Readonly<Record<string, _O_WhereMetaShape>> = { meta_none: "meta_none", meta_set_unique_items: "meta_set_unique_items", meta_dependent_required: "meta_dependent_required", meta_mutual_exclusion: "meta_mutual_exclusion", meta_at_least_one_of: "meta_at_least_one_of", meta_forbidden_literal: "meta_forbidden_literal", meta_if_then: "meta_if_then" };

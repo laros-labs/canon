@@ -10,6 +10,7 @@ import type { CodeSurfaceDelta, TargetAnalysisContext, TargetCodeSurfaceContext 
 import { extractTsPipelineArtifacts } from './ast-pipeline.ts';
 import { extractFunctionSkeletons, findSimilarFunctionsAgainstCorpus, type FunctionSkeleton } from './ast-skeleton.ts';
 import { analyzeTsAdapterHonesty } from './code-hygiene-honesty.ts';
+import { analyzeTsAdapterLints } from './code-hygiene-adapter-lints.ts';
 import { analyzeTsCodeIslands } from './code-hygiene-islands.ts';
 import { analyzeTsPolicyShadows } from './code-hygiene-policy.ts';
 import { analyzeTsTestHygiene } from './code-hygiene-tests.ts';
@@ -79,6 +80,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<s
       analyzeUnusedPubCallers(c, genDirs, lm, diags, sourceCache);
       analyzeTsPolicyShadows(c, genDirs, lm, sourceCache, diags);
       analyzeTsAdapterHonesty(c, genDirs, lm, sourceCache, diags);
+      analyzeTsAdapterLints(c, genDirs, lm, sourceCache, diags);
       analyzeTsCodeIslands(c, genDirs, lm, sourceCache, diags);
       analyzeTsTestHygiene(c, genDirs, lm, sourceCache, diags);
       return diags;

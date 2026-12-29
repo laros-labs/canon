@@ -2,7 +2,6 @@ import type {
   BytesEncoding,
   ConstDeclVerdict,
   EntityMixinVerdict,
-  PipelineCloneVerdict,
   ReservedConfigKey,
   ReservedConfigKeyVerdict,
   SpreadHostKind,
@@ -14,6 +13,8 @@ import type {
 } from '../../src/core/canon_core.types.canon.ts';
 import type {
   HygienePreset,
+  PipelineCloneOrigin,
+  PipelineCloneVerdict,
   ResolvedHygienePresetModes,
   SpecHygieneMode,
   SpecStrictnessProfile,
@@ -339,15 +340,14 @@ export function liveResolveDefaultNearClonePct(explicitNearPct: number | null): 
 }
 
 export function liveClassifyPipelineClone(
-  funcAlreadyMatched: boolean,
-  isSubblockMatch: boolean,
+  origin: PipelineCloneOrigin,
   upstreamLcs: number,
   upstreamDistinct: number,
   upstreamContainmentPct: number,
-  isSiblingHooks: boolean,
-  hooksOverBudget: boolean,
 ): PipelineCloneVerdict {
-  const matchedFuncPairs = funcAlreadyMatched ? new Set(['a/foo.ts::fnA|b/bar.ts::fnB']) : new Set<string>();
+  const isSubblockMatch = origin === 'clone_subblock_match';
+  const isSiblingHooks = origin === 'clone_sibling_over_budget';
+  const matchedFuncPairs = origin === 'clone_already_matched' ? new Set(['a/foo.ts::fnA|b/bar.ts::fnB']) : new Set<string>();
   const shingles = new Map<string, number>([
     ['a>b>c>d', 2],
     ['b>c>d>e', 2],
@@ -369,7 +369,7 @@ export function liveClassifyPipelineClone(
     while (out.length < targetLen) out.push(`${prefix}${out.length}`);
     return out;
   };
-  const nodeCount = hooksOverBudget ? 180 : 90;
+  const nodeCount = isSiblingHooks ? 180 : 90;
   const profiles = [
     {
       file: 'a/foo.ts',

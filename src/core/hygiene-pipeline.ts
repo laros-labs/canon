@@ -24,10 +24,11 @@ import {
   shouldUseProgressiveBands,
 } from './config-hygiene.ts';
 import { makeDiagnostic, makeSpan, type Diagnostic } from './diagnostics.ts';
+import { mapFileToOwnsCodeAreas } from './coverage-summary.ts';
 import { buildGlueOwnershipIndex, matchGlueOwnershipForPath } from './glue/ownership-index.ts';
 import { hasExplicitGlueBudgetOverride } from './glue/role-budgets.ts';
 import { estimateGlueBranchDepth, evaluateGlueBudgetDiagnostic } from './glue/role-checks.ts';
-import { collectBoundAdapterCandidatePaths, countLines } from './hygiene-canon.ts';
+import { appendTsJsSourceAliases, collectBoundAdapterCandidatePaths, countLines } from './hygiene-canon.ts';
 import { matchesGlobPattern, toPosixPath } from './paths.ts';
 import type { TargetAnalysisContext } from './target.ts';
 
@@ -69,6 +70,120 @@ export interface TargetHygieneExtractor<
 
 const DEFAULT_LABELS = { adapter: 'Adapter', test: 'Test', source: 'Source' } as const;
 const LINE_BAND_LADDER: readonly number[] = [1000, 800, 700, 600];
+const SPEC_TEST_FILE_RE = /(?:^|\/)[^/]+\.(?:test|spec)\.[^/]+$|(?:^|\/)test_[^/]+\.py$|(?:^|\/)[^/]+_test\.py$/i;
+const TS_REL_IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"](\.{1,2}\/[^'"]+)['"]/g;
+const PY_REL_IMPORT_RE = /^\s*from\s+(\.+[A-Za-z0-9_.]*)\s+import\s+([A-Za-z0-9_,\s()*]+)/gm;
+const RS_MOD_IMPORT_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/gm;
+
+function resolveRelPosix(fromFile: string, spec: string): string | null {
+  const slash = fromFile.lastIndexOf('/');
+  const baseParts = slash >= 0 ? fromFile.slice(0, slash).split('/').filter(Boolean) : [];
+  for (const seg of toPosixPath(spec).split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (baseParts.length === 0) return null;
+      baseParts.pop();
+    } else {
+      baseParts.push(seg);
+    }
+  }
+  return baseParts.join('/');
+}
+
+function dirOfPosix(normPath: string): string {
+  const slash = normPath.lastIndexOf('/');
+  return slash >= 0 ? normPath.slice(0, slash) : '';
+}
+
+function collectAdapterHelperPaths(
+  adapterCandidates: ReadonlySet<string>,
+  parsedFiles: readonly TargetHygieneFileView[],
+  testPatterns: readonly string[],
+  isTest: (normPath: string, pats: readonly string[]) => boolean,
+  targetId: 'typescript' | 'python' | 'rust',
+  ctx: TargetAnalysisContext,
+): ReadonlySet<string> {
+  const byNorm = new Map<string, TargetHygieneFileView>();
+  for (const f of parsedFiles) byNorm.set(f.normPath, f);
+
+  const exts =
+    targetId === 'python'
+      ? ['', '.py', '/__init__.py']
+      : targetId === 'rust'
+        ? ['', '.rs', '/mod.rs']
+        : ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '/index.ts'];
+
+  const resolveCandidates = (importer: TargetHygieneFileView): string[] => {
+    const out: string[] = [];
+    if (targetId === 'typescript') {
+      TS_REL_IMPORT_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = TS_REL_IMPORT_RE.exec(importer.content)) !== null) {
+        const base = resolveRelPosix(importer.normPath, m[1]!);
+        if (base === null) continue;
+        for (const ext of exts) out.push(`${base}${ext}`);
+        appendTsJsSourceAliases(base, p => out.push(p));
+      }
+    } else if (targetId === 'python') {
+      PY_REL_IMPORT_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = PY_REL_IMPORT_RE.exec(importer.content)) !== null) {
+        const raw = m[1]!;
+        let dots = 0;
+        while (dots < raw.length && raw[dots] === '.') dots++;
+        const modRest = raw.slice(dots).replace(/\./g, '/');
+        const up = dots > 1 ? '../'.repeat(dots - 1) : './';
+        if (modRest.length > 0) {
+          const base = resolveRelPosix(importer.normPath, `${up}${modRest}`);
+          if (base !== null) {
+            for (const ext of exts) out.push(`${base}${ext}`);
+          }
+        } else {
+          // Handle `from . import foo, bar as b`.
+          const importedList = m[2]!.replace(/[()]/g, '').split(',');
+          for (const rawItem of importedList) {
+            const name = rawItem.trim().split(/\s+/)[0];
+            if (!name || name === '*') continue;
+            const base = resolveRelPosix(importer.normPath, `${up}${name}`);
+            if (base === null) continue;
+            for (const ext of exts) out.push(`${base}${ext}`);
+          }
+        }
+      }
+    } else {
+      RS_MOD_IMPORT_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = RS_MOD_IMPORT_RE.exec(importer.content)) !== null) {
+        const base = resolveRelPosix(importer.normPath, `./${m[1]!}`);
+        if (base === null) continue;
+        for (const ext of exts) out.push(`${base}${ext}`);
+      }
+    }
+    return out;
+  };
+
+  const helpers = new Set<string>();
+  const queue: TargetHygieneFileView[] = parsedFiles.filter(f => adapterCandidates.has(f.normPath));
+  const adapterDirs = new Set<string>(queue.map(f => dirOfPosix(f.normPath)));
+  const visited = new Set<string>(queue.map(f => f.normPath));
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const cand of resolveCandidates(cur)) {
+      if (visited.has(cand)) continue;
+      const target = byNorm.get(cand);
+      if (target === undefined) continue;
+      visited.add(cand);
+      if (SPEC_TEST_FILE_RE.test(target.normPath)) continue;
+      const inAdapterDir = adapterDirs.has(dirOfPosix(target.normPath));
+      if (!isTest(target.normPath, testPatterns) && !inAdapterDir) continue;
+      if (mapFileToOwnsCodeAreas(target.normPath, ctx.program, ctx.config).length > 0) continue;
+      helpers.add(target.normPath);
+      queue.push(target);
+    }
+  }
+  return helpers;
+}
 
 /**
  * Runs the shared target hygiene pipeline (`W514`, function `W515`, pipeline `W515`, and `analyzeTail`).
@@ -146,6 +261,10 @@ export function runTargetHygienePipeline(
   if (isPresetNone) return diags;
 
   if (max_code_lines !== undefined || max_test_lines !== undefined || max_adapter_lines !== undefined) {
+    const adapterHelperPaths =
+      max_adapter_lines !== undefined
+        ? collectAdapterHelperPaths(adapterCandidates, parsedFiles, test_patterns, isTest, extractor.targetId, ctx)
+        : new Set<string>();
     const overItems: Array<{
       readonly file: string;
       readonly contentLength: number;
@@ -154,7 +273,7 @@ export function runTargetHygienePipeline(
       readonly label: string;
     }> = [];
     for (const file of parsedFiles) {
-      const adapterMatch = adapterCandidates.has(file.normPath);
+      const adapterMatch = adapterCandidates.has(file.normPath) || adapterHelperPaths.has(file.normPath);
       const testMatch = isTest(file.normPath, test_patterns);
       const limit = adapterMatch && max_adapter_lines !== undefined ? max_adapter_lines : testMatch ? max_test_lines : max_code_lines;
       if (limit === undefined || file.lines <= limit) continue;

@@ -38,16 +38,53 @@ export function rsBarrelEntryPolicy(importer: canon_targets__ImporterScope, via_
   return "boundary_clean";
 }
 export function rsCachedWitnessAction(cache_status: canon_core__WitnessCacheStatus, domain_valid: boolean, handles_live: boolean, trace_legal: boolean, guard_hit: boolean, law_holds: boolean): RsCachedWitnessAction {
-  return (cache_status as string) !== "cache_fresh" as const || !domain_valid || !handles_live || !trace_legal || !guard_hit ? "rs_witness_rescan_fresh" as const : !law_holds ? "rs_witness_fail_e506" as const : "rs_witness_credit_covered" as const;
+  switch (cache_status) {
+    case "cache_fresh": {
+      if (domain_valid) {
+        if (handles_live) {
+          if (trace_legal) {
+            if (guard_hit) { return law_holds ? "rs_witness_credit_covered" : "rs_witness_fail_e506"; }
+            return "rs_witness_rescan_fresh";
+          }
+          return "rs_witness_rescan_fresh";
+        }
+        return "rs_witness_rescan_fresh";
+      }
+      return "rs_witness_rescan_fresh";
+    }
+    case "cache_stale_spec": case "cache_stale_inputs": case "cache_invalid": return "rs_witness_rescan_fresh";
+  }
 }
 export function rsCatchallRestPolicy(has_duplicate_rest: boolean, key_is_string_domain: boolean, collides_fixed_wire_key: boolean): RsCatchallVerdict {
-  return has_duplicate_rest ? "rs_catchall_reject_multiple" as const : !key_is_string_domain ? "rs_catchall_reject_non_string_key" as const : collides_fixed_wire_key ? "rs_catchall_reject_fixed_collision" as const : "rs_catchall_ok" as const;
+  if (has_duplicate_rest) { return "rs_catchall_reject_multiple"; }
+  if (key_is_string_domain) { return collides_fixed_wire_key ? "rs_catchall_reject_fixed_collision" : "rs_catchall_ok"; }
+  return "rs_catchall_reject_non_string_key";
 }
 export function rsCheckProjectionPair(same_entity_kind: boolean, first_key: RsProjKeyClass, second_key: RsProjKeyClass, same_canonical_handle: boolean): RsProjBatchVerdict {
-  return (first_key as string) === "rs_pkey_ambiguous" as const || (second_key as string) === "rs_pkey_ambiguous" as const ? "rs_proj_err_ambiguous" as const : (first_key as string) === "rs_pkey_unknown" as const || (second_key as string) === "rs_pkey_unknown" as const ? "rs_proj_err_unknown_id" as const : same_entity_kind && same_canonical_handle ? "rs_proj_err_dup_canonical" as const : "rs_proj_ok" as const;
+  switch (first_key) {
+    case "rs_pkey_db_id":
+    case "rs_pkey_handle": {
+      switch (second_key) {
+        case "rs_pkey_db_id": case "rs_pkey_handle": return same_entity_kind && same_canonical_handle ? "rs_proj_err_dup_canonical" : "rs_proj_ok";
+        case "rs_pkey_unknown": return "rs_proj_err_unknown_id";
+        case "rs_pkey_ambiguous": return "rs_proj_err_ambiguous";
+      }
+    }
+    case "rs_pkey_unknown": {
+      switch (second_key) {
+        case "rs_pkey_db_id": case "rs_pkey_handle": case "rs_pkey_unknown": return "rs_proj_err_unknown_id";
+        case "rs_pkey_ambiguous": return "rs_proj_err_ambiguous";
+      }
+    }
+    case "rs_pkey_ambiguous": return "rs_proj_err_ambiguous";
+  }
 }
 export function rsClassifyProjectionKey(is_known_db_id: boolean, is_known_handle: boolean, same_target_handle: boolean): RsProjKeyClass {
-  return is_known_db_id && is_known_handle && !same_target_handle ? "rs_pkey_ambiguous" as const : is_known_handle ? "rs_pkey_handle" as const : is_known_db_id ? "rs_pkey_db_id" as const : "rs_pkey_unknown" as const;
+  if (is_known_handle) {
+    if (same_target_handle) { return "rs_pkey_handle"; }
+    return is_known_db_id ? "rs_pkey_ambiguous" : "rs_pkey_handle";
+  }
+  return is_known_db_id ? "rs_pkey_db_id" : "rs_pkey_unknown";
 }
 export function rsCompanionAndFreshnessPolicy(is_lattice: boolean, is_partial_lattice: boolean, codegen_flag: boolean, has_stale_file: boolean): RsCompanionFreshnessVerdict {
   if (codegen_flag) {

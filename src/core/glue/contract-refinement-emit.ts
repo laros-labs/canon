@@ -31,6 +31,7 @@ export interface RefinementEmitContext {
   readonly optionMode?: 'null' | 'undefined' | 'omit' | 'nullish';
   readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly resolveBytesEncoding?: (t: SemType) => 'raw' | 'hex' | 'base64' | 'base64url';
   readonly unionTagKey?: 'kind' | 'tag';
 }
 
@@ -129,7 +130,7 @@ export function emitRecursiveRefinementChecks(
   }
 
   if (t.kind === 'bytes' && t.lenBounds !== undefined) {
-    const enc = ctx.bytesEncoding ?? 'raw';
+    const enc = dialect === 'ts' ? (ctx.resolveBytesEncoding ? ctx.resolveBytesEncoding(t) : (ctx.bytesEncoding ?? 'base64')) : 'raw';
     const lenExpr =
       enc === 'hex'
         ? dialect === 'ts'

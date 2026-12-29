@@ -3,13 +3,35 @@
 import type { CachedWitnessDisposition, CachedWitnessReplayOutcome, ProjectionBatchVerdict, ProjectionKeyKind, ProtocolChannel, ProtocolTranslationAction, ProtocolValueRole } from "./canon_witnesses.types.canon.ts";
 
 export function cachedWitnessReplayOutcome(disposition: CachedWitnessDisposition, guard_hit: boolean, law_holds: boolean): CachedWitnessReplayOutcome {
-  return (disposition as string) === "witness_invalid_rescan" as const ? "replay_invalid_fresh_search" as const : !guard_hit ? "replay_invalid_fresh_search" as const : !law_holds ? "replay_repro_e506" as const : "replay_credit_covered" as const;
+  switch (disposition) {
+    case "witness_replay_ok": {
+      if (guard_hit) { return law_holds ? "replay_credit_covered" : "replay_repro_e506"; }
+      return "replay_invalid_fresh_search";
+    }
+    case "witness_invalid_rescan": return "replay_invalid_fresh_search";
+  }
 }
 export function checkProjectionPair(same_entity_kind: boolean, first_key: ProjectionKeyKind, second_key: ProjectionKeyKind, same_canonical_handle: boolean): ProjectionBatchVerdict {
-  return (first_key as string) === "proj_key_ambiguous" as const || (second_key as string) === "proj_key_ambiguous" as const ? "proj_reject_ambiguous_key" as const : (first_key as string) === "proj_key_unknown" as const || (second_key as string) === "proj_key_unknown" as const ? "proj_reject_unknown_id" as const : same_entity_kind && same_canonical_handle ? "proj_reject_duplicate_canonical_id" as const : "proj_accept" as const;
+  switch (first_key) {
+    case "proj_key_db_id":
+    case "proj_key_handle": {
+      switch (second_key) {
+        case "proj_key_db_id": case "proj_key_handle": return same_entity_kind && same_canonical_handle ? "proj_reject_duplicate_canonical_id" : "proj_accept";
+        case "proj_key_unknown": return "proj_reject_unknown_id";
+        case "proj_key_ambiguous": return "proj_reject_ambiguous_key";
+      }
+    }
+    case "proj_key_unknown": {
+      switch (second_key) {
+        case "proj_key_db_id": case "proj_key_handle": case "proj_key_unknown": return "proj_reject_unknown_id";
+        case "proj_key_ambiguous": return "proj_reject_ambiguous_key";
+      }
+    }
+    case "proj_key_ambiguous": return "proj_reject_ambiguous_key";
+  }
 }
 export function classifyCachedWitness(fingerprint_matches: boolean, version_matches: boolean, identity_matches: boolean, arity_matches: boolean, args_in_domain: boolean, handles_live: boolean, trace_legal: boolean): CachedWitnessDisposition {
-  return fingerprint_matches && version_matches && identity_matches && arity_matches && args_in_domain && handles_live && trace_legal ? "witness_replay_ok" as const : "witness_invalid_rescan" as const;
+  return fingerprint_matches && version_matches && identity_matches && arity_matches && args_in_domain && handles_live && trace_legal ? "witness_replay_ok" : "witness_invalid_rescan";
 }
 export function protocolTranslationAction(channel: ProtocolChannel, role: ProtocolValueRole, is_mapped_handle_spelling: boolean): ProtocolTranslationAction {
   void channel;
@@ -22,5 +44,9 @@ export function protocolTranslationAction(channel: ProtocolChannel, role: Protoc
   throw new Error('Non-exhaustive match in oracle');
 }
 export function resolveProjectionKey(is_known_db_id: boolean, is_known_handle: boolean, same_target_handle: boolean): ProjectionKeyKind {
-  return is_known_db_id && is_known_handle && !same_target_handle ? "proj_key_ambiguous" as const : is_known_handle ? "proj_key_handle" as const : is_known_db_id ? "proj_key_db_id" as const : "proj_key_unknown" as const;
+  if (is_known_handle) {
+    if (same_target_handle) { return "proj_key_handle"; }
+    return is_known_db_id ? "proj_key_ambiguous" : "proj_key_handle";
+  }
+  return is_known_db_id ? "proj_key_db_id" : "proj_key_unknown";
 }

@@ -34,10 +34,18 @@ export type IrGiven =
       readonly span: Span;
     };
 
+export type IrStepBind =
+  | { readonly kind: 'plain'; readonly name: string; readonly type: SemType }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'ok'; readonly inner: IrStepBind }
+  | { readonly kind: 'err'; readonly inner: IrStepBind }
+  | { readonly kind: 'some'; readonly inner: IrStepBind };
+
 export type IrExampleStmt =
   | {
       readonly kind: 'let';
       readonly name: string;
+      readonly bind?: IrStepBind;
       readonly value: IrExpr;
       readonly type: SemType;
       readonly declaredType?: SemType;
@@ -50,7 +58,7 @@ export type IrExampleStmt =
       readonly actionName: string;
       readonly actionArea?: string;
       readonly args: readonly IrExpr[];
-      readonly bind?: { readonly kind: 'plain' | 'ok' | 'err'; readonly name: string; readonly type: SemType };
+      readonly bind?: IrStepBind;
       readonly span: Span;
     }
   | { readonly kind: 'expect'; readonly expr: IrExpr; readonly span: Span };

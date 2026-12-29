@@ -43,13 +43,29 @@ pub enum RsProjKeyClass = rs_pkey_db_id | rs_pkey_handle | rs_pkey_unknown | rs_
 
 pub enum RsProjBatchVerdict = rs_proj_ok | rs_proj_err_unknown_id | rs_proj_err_ambiguous | rs_proj_err_dup_canonical
 
-pub rule rs_classify_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> RsProjKeyClass
+pub grid rs_classify_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> RsProjKeyClass
   because "F02 (G2, G6): Rust HandleTracker classifies keys matching both a mapped DB ID and a distinct canonical handle as ambiguous; otherwise handle, DB ID, or unknown."
-  = if is_known_db_id and is_known_handle and not same_target_handle then rs_pkey_ambiguous else if is_known_handle then rs_pkey_handle else if is_known_db_id then rs_pkey_db_id else rs_pkey_unknown
+{
+  | is_known_db_id | is_known_handle | same_target_handle | => key_class         |
+  | true           | true            | false              | => rs_pkey_ambiguous |
+  | _              | true            | true               | => rs_pkey_handle    |
+  | false          | true            | false              | => rs_pkey_handle    |
+  | true           | false           | _                  | => rs_pkey_db_id     |
+  | false          | false           | _                  | => rs_pkey_unknown   |
+}
 
-pub rule rs_check_projection_pair(same_entity_kind: Bool, first_key: RsProjKeyClass, second_key: RsProjKeyClass, same_canonical_handle: Bool) -> RsProjBatchVerdict
+pub grid rs_check_projection_pair(same_entity_kind: Bool, first_key: RsProjKeyClass, second_key: RsProjKeyClass, same_canonical_handle: Bool) -> RsProjBatchVerdict
   because "F02 (G2, G6): Rust projection rejects ambiguous keys, unknown IDs, and DB-ID/handle collisions within one entity kind BEFORE BTreeMap construction in either arrival order, while allowing equal raw IDs across distinct entity kinds."
-  = if first_key == rs_pkey_ambiguous or second_key == rs_pkey_ambiguous then rs_proj_err_ambiguous else if first_key == rs_pkey_unknown or second_key == rs_pkey_unknown then rs_proj_err_unknown_id else if same_entity_kind and same_canonical_handle then rs_proj_err_dup_canonical else rs_proj_ok
+{
+  | same_entity_kind | first_key                                      | second_key                                     | same_canonical_handle | => verdict                   |
+  | _                | rs_pkey_ambiguous                              | _                                              | _                     | => rs_proj_err_ambiguous     |
+  | _                | rs_pkey_db_id, rs_pkey_handle, rs_pkey_unknown | rs_pkey_ambiguous                              | _                     | => rs_proj_err_ambiguous     |
+  | _                | rs_pkey_unknown                                | rs_pkey_db_id, rs_pkey_handle, rs_pkey_unknown | _                     | => rs_proj_err_unknown_id    |
+  | _                | rs_pkey_db_id, rs_pkey_handle                  | rs_pkey_unknown                                | _                     | => rs_proj_err_unknown_id    |
+  | true             | rs_pkey_db_id, rs_pkey_handle                  | rs_pkey_db_id, rs_pkey_handle                  | true                  | => rs_proj_err_dup_canonical |
+  | true             | rs_pkey_db_id, rs_pkey_handle                  | rs_pkey_db_id, rs_pkey_handle                  | false                 | => rs_proj_ok                |
+  | false            | rs_pkey_db_id, rs_pkey_handle                  | rs_pkey_db_id, rs_pkey_handle                  | _                     | => rs_proj_ok                |
+}
 
 pub enum RsAdapterChannel = rs_chan_init | rs_chan_hydrate | rs_chan_apply | rs_chan_query | rs_chan_projection
 

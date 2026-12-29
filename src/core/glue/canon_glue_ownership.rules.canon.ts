@@ -10,7 +10,11 @@ export function checkBarrelImport(chain: readonly (string)[], banned: readonly (
 export function checkRoleExport(declared: GlueRole, resolved: GlueRole, symbol: ExportEvidence, evidence: GlueEvidenceKind): RoleEvidenceVerdict { return fn_check_role_export(_toI_GlueRole(declared), _toI_GlueRole(resolved), symbol, evidence); }
 export function classifyGlueBudget(lines: number, max_lines: number, branch_depth: number, max_branch_depth: number): GlueBudgetVerdict { return fn_classify_glue_budget(_fromSafeNum(lines), _fromSafeNum(max_lines), _fromSafeNum(branch_depth), _fromSafeNum(max_branch_depth)); }
 export function classifyGlueHeaderDiff(in_base: boolean, in_head: boolean, roles_equal: boolean): GlueHeaderDiffKind {
-  return !in_base && in_head ? "glue_diff_added" as const : in_base && !in_head ? "glue_diff_removed" as const : in_base && in_head && !roles_equal ? "glue_diff_roles_changed" as const : "glue_diff_none" as const;
+  if (in_base) {
+    if (in_head) { return roles_equal ? "glue_diff_none" : "glue_diff_roles_changed"; }
+    return "glue_diff_removed";
+  }
+  return in_head ? "glue_diff_added" : "glue_diff_none";
 }
 export function classifyGlueRoleEvidence(analysis_supported: boolean, evidence: GlueEvidenceKind): RoleEvidenceVerdict { return fn_classify_glue_role_evidence(analysis_supported, evidence); }
 export function classifyGlueRolePackageImport(explicitly_banned: boolean, is_role_restricted_pkg: boolean, in_owns_glue: boolean, file_has_matching_role: boolean): GluePackageImportVerdict { return fn_classify_glue_role_package_import(explicitly_banned, is_role_restricted_pkg, in_owns_glue, file_has_matching_role); }

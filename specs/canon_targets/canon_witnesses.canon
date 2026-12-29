@@ -131,25 +131,57 @@ pub enum CachedWitnessDisposition = witness_replay_ok | witness_invalid_rescan
 
 pub enum CachedWitnessReplayOutcome = replay_credit_covered | replay_repro_e506 | replay_invalid_fresh_search
 
-pub rule classify_cached_witness(fingerprint_matches: Bool, version_matches: Bool, identity_matches: Bool, arity_matches: Bool, args_in_domain: Bool, handles_live: Bool, trace_legal: Bool) -> CachedWitnessDisposition
+pub grid classify_cached_witness(fingerprint_matches: Bool, version_matches: Bool, identity_matches: Bool, arity_matches: Bool, args_in_domain: Bool, handles_live: Bool, trace_legal: Bool) -> CachedWitnessDisposition
   because "F18 (G1, G6): Cached witness decoding accepts a replay witness only when fingerprint, version, identity, arity, argument domains, handle liveness, and trace legality all hold."
-  = if fingerprint_matches and version_matches and identity_matches and arity_matches and args_in_domain and handles_live and trace_legal then witness_replay_ok else witness_invalid_rescan
+{
+  | fingerprint_matches | version_matches | identity_matches | arity_matches | args_in_domain | handles_live | trace_legal | => disposition            |
+  | false               | _               | _                | _             | _              | _            | _           | => witness_invalid_rescan |
+  | true                | false           | _                | _             | _              | _            | _           | => witness_invalid_rescan |
+  | true                | true            | false            | _             | _              | _            | _           | => witness_invalid_rescan |
+  | true                | true            | true             | false         | _              | _            | _           | => witness_invalid_rescan |
+  | true                | true            | true             | true          | false          | _            | _           | => witness_invalid_rescan |
+  | true                | true            | true             | true          | true           | false        | _           | => witness_invalid_rescan |
+  | true                | true            | true             | true          | true           | true         | false       | => witness_invalid_rescan |
+  | true                | true            | true             | true          | true           | true         | true        | => witness_replay_ok      |
+}
 
-pub rule cached_witness_replay_outcome(disposition: CachedWitnessDisposition, guard_hit: Bool, law_holds: Bool) -> CachedWitnessReplayOutcome
+pub grid cached_witness_replay_outcome(disposition: CachedWitnessDisposition, guard_hit: Bool, law_holds: Bool) -> CachedWitnessReplayOutcome
   because "F18 (G1, G2, G6): Invalid cached witnesses and unhit guards always trigger a fresh search (never E506 or coverage credit); hit guards yield E506 when the law fails or coverage credit when it holds."
-  = if disposition == witness_invalid_rescan then replay_invalid_fresh_search else if not guard_hit then replay_invalid_fresh_search else if not law_holds then replay_repro_e506 else replay_credit_covered
+{
+  | disposition            | guard_hit | law_holds | => outcome                     |
+  | witness_invalid_rescan | _         | _         | => replay_invalid_fresh_search |
+  | witness_replay_ok      | false     | _         | => replay_invalid_fresh_search |
+  | witness_replay_ok      | true      | false     | => replay_repro_e506           |
+  | witness_replay_ok      | true      | true      | => replay_credit_covered       |
+}
 
 pub enum ProjectionKeyKind = proj_key_db_id | proj_key_handle | proj_key_unknown | proj_key_ambiguous
 
 pub enum ProjectionBatchVerdict = proj_accept | proj_reject_unknown_id | proj_reject_ambiguous_key | proj_reject_duplicate_canonical_id
 
-pub rule resolve_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> ProjectionKeyKind
+pub grid resolve_projection_key(is_known_db_id: Bool, is_known_handle: Bool, same_target_handle: Bool) -> ProjectionKeyKind
   because "F02 (G2, G6): Protocol projection keys classify as ambiguous when a key matches both a known database ID and a known handle for different targets, otherwise known handle, known database ID, or unknown ID."
-  = if is_known_db_id and is_known_handle and not same_target_handle then proj_key_ambiguous else if is_known_handle then proj_key_handle else if is_known_db_id then proj_key_db_id else proj_key_unknown
+{
+  | is_known_db_id | is_known_handle | same_target_handle | => kind               |
+  | true           | true            | false              | => proj_key_ambiguous |
+  | _              | true            | true               | => proj_key_handle    |
+  | false          | true            | false              | => proj_key_handle    |
+  | true           | false           | _                  | => proj_key_db_id     |
+  | false          | false           | _                  | => proj_key_unknown   |
+}
 
-pub rule check_projection_pair(same_entity_kind: Bool, first_key: ProjectionKeyKind, second_key: ProjectionKeyKind, same_canonical_handle: Bool) -> ProjectionBatchVerdict
+pub grid check_projection_pair(same_entity_kind: Bool, first_key: ProjectionKeyKind, second_key: ProjectionKeyKind, same_canonical_handle: Bool) -> ProjectionBatchVerdict
   because "F02 (G2, G6): Protocol projection rejects ambiguous dual-mapped keys, rejects unknown IDs, and rejects duplicate canonical handles within the same entity kind regardless of key order or spelling, while allowing equal DB IDs in distinct entity kinds."
-  = if first_key == proj_key_ambiguous or second_key == proj_key_ambiguous then proj_reject_ambiguous_key else if first_key == proj_key_unknown or second_key == proj_key_unknown then proj_reject_unknown_id else if same_entity_kind and same_canonical_handle then proj_reject_duplicate_canonical_id else proj_accept
+{
+  | same_entity_kind | first_key                                         | second_key                                        | same_canonical_handle | => verdict                            |
+  | _                | proj_key_ambiguous                                | _                                                 | _                     | => proj_reject_ambiguous_key          |
+  | _                | proj_key_db_id, proj_key_handle, proj_key_unknown | proj_key_ambiguous                                | _                     | => proj_reject_ambiguous_key          |
+  | _                | proj_key_unknown                                  | proj_key_db_id, proj_key_handle, proj_key_unknown | _                     | => proj_reject_unknown_id             |
+  | _                | proj_key_db_id, proj_key_handle                   | proj_key_unknown                                  | _                     | => proj_reject_unknown_id             |
+  | true             | proj_key_db_id, proj_key_handle                   | proj_key_db_id, proj_key_handle                   | true                  | => proj_reject_duplicate_canonical_id |
+  | true             | proj_key_db_id, proj_key_handle                   | proj_key_db_id, proj_key_handle                   | false                 | => proj_accept                        |
+  | false            | proj_key_db_id, proj_key_handle                   | proj_key_db_id, proj_key_handle                   | _                     | => proj_accept                        |
+}
 
 pub enum ProtocolChannel = proto_init | proto_hydrate | proto_apply | proto_query | proto_projection
 

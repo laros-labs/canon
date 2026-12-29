@@ -111,6 +111,8 @@ export interface PythonFamilyCodegenConfig {
   readonly out_dir?: string;
   readonly areas: Readonly<Record<string, string>>;
   readonly imports?: Readonly<Record<string, string>>;
+  readonly auto_areas?: boolean;
+  readonly auto_features?: boolean;
   readonly pydantic_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
@@ -135,6 +137,8 @@ export interface RustFamilyCodegenConfig {
   readonly runtime_roots?: readonly string[];
   readonly areas: Readonly<Record<string, string>>;
   readonly imports?: Readonly<Record<string, string>>;
+  readonly auto_areas?: boolean;
+  readonly auto_features?: boolean;
   readonly file_suffix?: string;
   readonly serde_file_suffix?: string;
   readonly store_file_suffix?: string;
@@ -198,6 +202,8 @@ const ALLOWED_PYTHON_FAMILY_KEYS = new Set([
   'out_dir',
   'areas',
   'imports',
+  'auto_areas',
+  'auto_features',
   'pydantic_file_suffix',
   'store_file_suffix',
   'adapter_file_suffix',
@@ -222,6 +228,8 @@ const ALLOWED_RUST_FAMILY_KEYS = new Set([
   'runtime_roots',
   'areas',
   'imports',
+  'auto_areas',
+  'auto_features',
   'file_suffix',
   'serde_file_suffix',
   'store_file_suffix',
@@ -418,6 +426,8 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
   const outDir = readOptRelDir(t, section, 'out_dir');
   const areas = parseAreasTable(t.areas, `${section}.areas`);
   const imports = t.imports !== undefined ? parseImportsTable(t.imports, `${section}.imports`) : undefined;
+  const autoAreas = readOptBool(t, section, 'auto_areas');
+  const autoFeatures = readOptBool(t, section, 'auto_features');
   const pydanticFileSuffix = parsePySuffix(t.pydantic_file_suffix, `${section}.pydantic_file_suffix`, '"_pydantic_canon.py"');
   const storeFileSuffix = parsePySuffix(t.store_file_suffix, `${section}.store_file_suffix`, '"_store_canon.py"');
   const adapterFileSuffix = parsePySuffix(t.adapter_file_suffix, `${section}.adapter_file_suffix`, '"_adapter_canon.py"');
@@ -444,6 +454,8 @@ export function parsePythonFamilyCodegenConfig(raw: TomlValue): PythonFamilyCode
     ...(outDir !== undefined ? { out_dir: outDir } : {}),
     areas,
     ...(imports !== undefined ? { imports } : {}),
+    ...(autoAreas !== undefined ? { auto_areas: autoAreas } : {}),
+    ...(autoFeatures !== undefined ? { auto_features: autoFeatures } : {}),
     ...(pydanticFileSuffix !== undefined ? { pydantic_file_suffix: pydanticFileSuffix } : {}),
     ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),
     ...(adapterFileSuffix !== undefined ? { adapter_file_suffix: adapterFileSuffix } : {}),
@@ -474,6 +486,8 @@ export function parseRustFamilyCodegenConfig(raw: TomlValue): RustFamilyCodegenC
   const runtimeRoots = t.runtime_roots !== undefined ? parseRelDirList(t.runtime_roots, `${section}.runtime_roots`) : undefined;
   const areas = parseAreasTable(t.areas, `${section}.areas`);
   const imports = t.imports !== undefined ? parseImportsTable(t.imports, `${section}.imports`) : undefined;
+  const autoAreas = readOptBool(t, section, 'auto_areas');
+  const autoFeatures = readOptBool(t, section, 'auto_features');
   const fileSuffix = parseRsSuffix(t.file_suffix, `${section}.file_suffix`, '".canon.rs"');
   const serdeFileSuffix = parseRsSuffix(t.serde_file_suffix, `${section}.serde_file_suffix`, '".serde.canon.rs"');
   const storeFileSuffix = parseRsSuffix(t.store_file_suffix, `${section}.store_file_suffix`, '".store.canon.rs"');
@@ -514,6 +528,8 @@ export function parseRustFamilyCodegenConfig(raw: TomlValue): RustFamilyCodegenC
     ...(runtimeRoots !== undefined ? { runtime_roots: runtimeRoots } : {}),
     areas,
     ...(imports !== undefined ? { imports } : {}),
+    ...(autoAreas !== undefined ? { auto_areas: autoAreas } : {}),
+    ...(autoFeatures !== undefined ? { auto_features: autoFeatures } : {}),
     ...(fileSuffix !== undefined ? { file_suffix: fileSuffix } : {}),
     ...(serdeFileSuffix !== undefined ? { serde_file_suffix: serdeFileSuffix } : {}),
     ...(storeFileSuffix !== undefined ? { store_file_suffix: storeFileSuffix } : {}),

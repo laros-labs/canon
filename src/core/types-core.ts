@@ -248,6 +248,8 @@ export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
   'values',
   'entries',
   'unwrap_or',
+  'is_some',
+  'is_none',
   'is_ok',
   'is_err',
   'instances',

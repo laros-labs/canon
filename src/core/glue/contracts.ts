@@ -9,6 +9,7 @@ import type { ContractClause, Expr } from '../ast.ts';
 import { makeDiagnostic, type Diagnostic, type Span } from '../diagnostics.ts';
 import type { SemType } from '../types.ts';
 import {
+  classifyAsyncExternCallSite,
   classifyContractPredicateScope,
   classifyExternCallSite,
   classifyExternRuntimeGuard,
@@ -16,6 +17,7 @@ import {
   requiredExterns,
 } from './canon_glue_externs.rules.canon.ts';
 import type {
+  AsyncExternSiteVerdict,
   ContractPredicateVerdict,
   DependencyKind,
   DependencyPath,
@@ -26,6 +28,7 @@ import type {
 } from './canon_glue_externs.types.canon.ts';
 
 export type {
+  AsyncExternSiteVerdict,
   ContractPredicateVerdict,
   DependencyKind,
   DependencyPath,
@@ -53,6 +56,7 @@ export interface ContractSpecPlan {
   readonly area: string;
   readonly ownerName: string;
   readonly ownerKind: 'extern_fn' | 'port_op';
+  readonly isAsync?: boolean;
   readonly qualifiedName: string;
   readonly typeParams: readonly string[];
   readonly params: readonly ContractParamPlan[];
@@ -104,6 +108,27 @@ export function typeContainsBytes(semType: SemType, seen: Set<SemType> = new Set
   return typeContainsMatch(semType, t => t.kind === 'bytes' || t.kind === 'type_param', seen);
 }
 
+/** Returns true when `semType` contains an unresolved generic `type_param` (runtime value may hold `Bytes`). */
+export function typeContainsTypeParam(semType: SemType, seen: Set<SemType> = new Set()): boolean {
+  return typeContainsMatch(semType, t => t.kind === 'type_param', seen);
+}
+
+/** Returns true when `semType` contains a `Bytes` node matching `pred` or a generic `type_param`. */
+export function typeContainsRawBytesOrTypeParam(
+  semType: SemType,
+  isRawBytes: (t: SemType) => boolean,
+  seen: Set<SemType> = new Set(),
+): boolean {
+  return typeContainsMatch(
+    semType,
+    t =>
+      t.kind === 'type_param' ||
+      (t.kind === 'refined_alias' && t.base.kind === 'bytes' && isRawBytes(t)) ||
+      (t.kind === 'bytes' && isRawBytes(t)),
+    seen,
+  );
+}
+
 /** Returns true when `semType` contains a `Result<T, E>` anywhere in its structural tree. */
 export function typeContainsResult(semType: SemType, seen: Set<SemType> = new Set()): boolean {
   return typeContainsMatch(semType, t => t.kind === 'result', seen);
@@ -124,6 +149,7 @@ export function buildContractSpecPlan(params: {
   readonly area: string;
   readonly ownerName: string;
   readonly ownerKind: 'extern_fn' | 'port_op';
+  readonly isAsync?: boolean;
   readonly typeParams?: readonly string[];
   readonly params: readonly { readonly name: string; readonly type: SemType }[];
   readonly returnType: SemType;
@@ -144,6 +170,7 @@ export function buildContractSpecPlan(params: {
     area: params.area,
     ownerName: params.ownerName,
     ownerKind: params.ownerKind,
+    ...(params.isAsync ? { isAsync: true } : {}),
     qualifiedName: `${params.area}::${params.ownerName}`,
     typeParams: params.typeParams ?? [],
     params: params.params.map(p => ({ name: p.name, type: p.type, needsBytesCopy: typeContainsBytes(p.type) })),
@@ -293,6 +320,32 @@ export function evaluateExternCallSite(
   return makeDiagnostic('E824', file, span, `Invalid extern contract: ${reason}.`, { ...(area !== undefined ? { area } : {}) });
 }
 
+/** Validates an async-aware extern call site via generated `classifyAsyncExternCallSite` (`E231` / `E824`). */
+export function evaluateAsyncExternCallSite(
+  site: ExternCallSite,
+  isAsync: boolean,
+  hasContractCycle: boolean,
+  file: string,
+  span: Span,
+  externName: string,
+  area?: string,
+): Diagnostic | null {
+  const verdict: AsyncExternSiteVerdict = classifyAsyncExternCallSite(site, isAsync, hasContractCycle);
+  if (verdict === 'async_extern_site_ok') return null;
+  if (verdict === 'async_extern_site_reject_e231') {
+    const kindLabel = isAsync ? 'async extern fn' : 'extern fn';
+    return makeDiagnostic('E231', file, span, `Constant initializer cannot depend on ${kindLabel} "${externName}".`, {
+      ...(area !== undefined ? { area } : {}),
+    });
+  }
+  const reason = hasContractCycle
+    ? `contract cycle involving ${isAsync ? 'async extern fn' : 'extern fn'} "${externName}"`
+    : isAsync && (site === 'site_rule_or_grid' || site === 'site_view_or_invariant')
+      ? `async extern fn "${externName}" cannot be called from pure ${site === 'site_rule_or_grid' ? 'rule or grid' : 'view or invariant'}`
+      : `${isAsync ? 'async extern fn' : 'extern fn'} "${externName}" cannot be called inside an extern contract predicate`;
+  return makeDiagnostic('E824', file, span, `Invalid extern contract: ${reason}.`, { ...(area !== undefined ? { area } : {}) });
+}
+
 /** Validates a `requires`/`ensures` predicate via `classifyContractPredicateScope` (`E822` / `E824`). */
 export function validateContractPredicate(params: {
   readonly plan: ContractSpecPlan;
@@ -325,7 +378,7 @@ export function validateContractPredicate(params: {
       worstPath = { helpers: [], terminal: ident, kind: 'dep_pure' };
       continue;
     }
-    const check = classifyContractPredicateScope(isPost, false, false, edge);
+    const check = classifyContractPredicateScope(isPost ? 'clause_ensures' : 'clause_requires', false, false, edge);
     if (check.verdict === 'contract_pred_reject_e822') {
       const chain = [...check.path.helpers, check.path.terminal].join(' -> ');
       diags.push(
@@ -340,7 +393,7 @@ export function validateContractPredicate(params: {
     }
   }
 
-  const finalCheck = classifyContractPredicateScope(isPost, readsResult, badBinder, worstPath);
+  const finalCheck = classifyContractPredicateScope(isPost ? 'clause_ensures' : 'clause_requires', readsResult, badBinder, worstPath);
   if (finalCheck.verdict === 'contract_pred_reject_e822') {
     diags.push(
       makeDiagnostic(
@@ -380,6 +433,7 @@ export interface ExternTypeTable {
   readonly decimal: string;
   readonly string: string;
   readonly bytes: string;
+  readonly bytesForType?: (t: Extract<SemType, { kind: 'bytes' }>) => string;
   readonly unit: string;
   readonly fallback: string;
   readonly option: (inner: string) => string;
@@ -407,7 +461,7 @@ export function formatExternTargetType(t: SemType, table: ExternTypeTable): stri
     case 'string':
       return table.string;
     case 'bytes':
-      return table.bytes;
+      return table.bytesForType !== undefined ? table.bytesForType(t) : table.bytes;
     case 'unit':
       return table.unit;
     case 'option':

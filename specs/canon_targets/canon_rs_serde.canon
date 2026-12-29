@@ -119,9 +119,15 @@ pub grid rs_wire_item_exported(wire_only: Bool, pub_only: Bool, area_has_pub: Bo
 
 pub enum RsCatchallVerdict = rs_catchall_ok | rs_catchall_reject_multiple | rs_catchall_reject_non_string_key | rs_catchall_reject_fixed_collision
 
-pub rule rs_catchall_rest_policy(has_duplicate_rest: Bool, key_is_string_domain: Bool, collides_fixed_wire_key: Bool) -> RsCatchallVerdict
+pub grid rs_catchall_rest_policy(has_duplicate_rest: Bool, key_is_string_domain: Bool, collides_fixed_wire_key: Bool) -> RsCatchallVerdict
   because "Canon 0.9 mixed fixed-key + ..rest: Map<K, V> records in Rust serde permit at most one String-domain BTreeMap catchall that never collides with fixed wire keys."
-  = if has_duplicate_rest then rs_catchall_reject_multiple else if not key_is_string_domain then rs_catchall_reject_non_string_key else if collides_fixed_wire_key then rs_catchall_reject_fixed_collision else rs_catchall_ok
+{
+  | has_duplicate_rest | key_is_string_domain | collides_fixed_wire_key | => verdict                            |
+  | true               | _                    | _                       | => rs_catchall_reject_multiple        |
+  | false              | false                | _                       | => rs_catchall_reject_non_string_key  |
+  | false              | true                 | true                    | => rs_catchall_reject_fixed_collision |
+  | false              | true                 | false                   | => rs_catchall_ok                     |
+}
 
 record RsSerdeBase {
   deny_unknown: Bool

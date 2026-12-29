@@ -12,6 +12,7 @@ import { advanceExampleTemporalMemory, checkInitialExampleLaws, checkStepExample
 import { validateImportedRuntimeStates } from './imported-seed.ts';
 import { checkValueMatchesType, cloneRuntimeState, createRuntimeInitialState, validatePostState } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
+import { matchAndBindIrStepPat } from './step-bind.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 export { exampleUsesExternalBindsFn, exprUsesExternalBindsFn, irExprUsesExternalBindsFn };
@@ -197,14 +198,22 @@ export function verifySingleExample(
     if (stmt.kind === 'let') {
       try {
         const val = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks, stmt.declaredType);
-        if (stmt.declaredType !== undefined) {
-          const validLet = checkValueMatchesType(val, stmt.declaredType, area, program, hooks, curState);
-          if (!validLet.ok) {
-            addDiag(diags, 'E407', exFile, stmt.span, `let ${stmt.name}: ${validLet.message}`, { area: area.areaName });
+        if (stmt.bind !== undefined) {
+          const bindRes = matchAndBindIrStepPat(stmt.bind, val, env, `let in example "${ex.name}"`);
+          if (!bindRes.ok) {
+            addDiag(diags, bindRes.code, exFile, stmt.span, bindRes.message, { area: area.areaName });
             return failOut();
           }
+        } else {
+          if (stmt.declaredType !== undefined) {
+            const validLet = checkValueMatchesType(val, stmt.declaredType, area, program, hooks, curState);
+            if (!validLet.ok) {
+              addDiag(diags, 'E407', exFile, stmt.span, `let ${stmt.name}: ${validLet.message}`, { area: area.areaName });
+              return failOut();
+            }
+          }
+          env.set(stmt.name, val);
         }
-        env.set(stmt.name, val);
       } catch (err) {
         return handleAbort(
           err,
@@ -283,34 +292,10 @@ export function verifySingleExample(
           ? res.value
           : res.error;
       if (stmt.bind !== undefined) {
-        if (stmt.bind.kind === 'plain') {
-          env.set(stmt.bind.name, outcomeVal);
-        } else if (stmt.bind.kind === 'ok') {
-          if (res.status === 'refused') {
-            addDiag(
-              diags,
-              'E402',
-              exFile,
-              stmt.span,
-              `Expected step "${callEntry.name}" to succeed (ok), but it refused with ${formatCanonValue(res.error)}.`,
-              { area: area.areaName },
-            );
-            return failOut();
-          }
-          env.set(stmt.bind.name, res.value);
-        } else {
-          if (res.status === 'ok') {
-            addDiag(
-              diags,
-              'E401',
-              exFile,
-              stmt.span,
-              `Expected step "${callEntry.name}" to refuse (err), but it succeeded with ${formatCanonValue(res.value)}.`,
-              { area: area.areaName },
-            );
-            return failOut();
-          }
-          env.set(stmt.bind.name, res.error);
+        const bindRes = matchAndBindIrStepPat(stmt.bind, outcomeVal, env, `step "${callEntry.name}"`);
+        if (!bindRes.ok) {
+          addDiag(diags, bindRes.code, exFile, stmt.span, bindRes.message, { area: area.areaName });
+          return failOut();
         }
       }
       curState = res.nextState;

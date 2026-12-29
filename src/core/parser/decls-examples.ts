@@ -6,6 +6,62 @@ import { parseArgList, parseExpr, parseFieldInitList } from './expr.ts';
 import type { ParserCursor } from './state.ts';
 import { parseTypeExpr, parseTypeRef } from './types.ts';
 
+function looksLikeStepBindAssign(p: ParserCursor): boolean {
+  if ((p.atKw('ok') || p.atKw('err') || p.atKw('some')) && p.atPunct('(', 1)) {
+    let depth = 0;
+    for (let i = 1; i < 64; i++) {
+      if (p.atPunct('(', i)) depth += 1;
+      else if (p.atPunct(')', i)) {
+        depth -= 1;
+        if (depth === 0) return p.atPunct('=', i + 1);
+      } else if (p.peek(i).kind === 'eof') return false;
+    }
+    return false;
+  }
+  return (p.atKw('none') || p.atContextualIdent()) && p.atPunct('=', 1);
+}
+
+function parseStepBind(p: ParserCursor): StepBind {
+  if ((p.atKw('ok') || p.atKw('err') || p.atKw('some')) && p.atPunct('(', 1)) {
+    const kwTok = p.advance();
+    const kind = kwTok.text as 'ok' | 'err' | 'some';
+    p.expectPunct('(');
+    const inner = parseStepBind(p);
+    const end = p.expectPunct(')').span.end;
+    return { kind, inner, span: makeSpan(kwTok.span.start, end) };
+  }
+  if (p.atKw('none')) {
+    const tok = p.advance();
+    return { kind: 'none', span: tok.span };
+  }
+  const bName = p.expectContextualIdent('snake', 'Step result binding');
+  return { kind: 'plain', name: bName, span: bName.span };
+}
+
+function parseExampleLetStmt(p: ParserCursor, lStart: { line: number; col: number; offset: number }): ExampleRunStmt {
+  const isPat = ((p.atKw('ok') || p.atKw('err') || p.atKw('some')) && p.atPunct('(', 1)) || (p.atKw('none') && p.atPunct('=', 1));
+  if (isPat) {
+    const bind = parseStepBind(p);
+    p.expectPunct('=');
+    const value = parseExpr(p, true);
+    return {
+      kind: 'let',
+      name: { name: '_', span: bind.span ?? makeSpan(lStart, value.span.end) },
+      bind,
+      value,
+      span: makeSpan(lStart, value.span.end),
+    };
+  }
+  const lName = p.expectContextualIdent('snake', 'Local binding');
+  let lType: TypeExpr | undefined;
+  if (p.matchPunct(':')) {
+    lType = parseTypeExpr(p);
+  }
+  p.expectPunct('=');
+  const value = parseExpr(p, true);
+  return { kind: 'let', name: lName, ...(lType !== undefined ? { type: lType } : {}), value, span: makeSpan(lStart, value.span.end) };
+}
+
 export function parseExampleDecl(p: ParserCursor): ExampleDecl {
   const start = p.expectKw('example').span.start;
   const name = p.expectString();
@@ -71,39 +127,16 @@ export function parseExampleDecl(p: ParserCursor): ExampleDecl {
       }
     } else if (p.matchKw('let')) {
       seenRunStmt = true;
-      const lStart = p.prev().span.start;
-      const lName = p.expectContextualIdent('snake', 'Local binding');
-      let lType: TypeExpr | undefined;
-      if (p.matchPunct(':')) {
-        lType = parseTypeExpr(p);
-      }
-      p.expectPunct('=');
-      const value = parseExpr(p, true);
-      stmts.push({
-        kind: 'let',
-        name: lName,
-        ...(lType !== undefined ? { type: lType } : {}),
-        value,
-        span: makeSpan(lStart, value.span.end),
-      });
+      stmts.push(parseExampleLetStmt(p, p.prev().span.start));
     } else if (p.matchKw('step')) {
       seenRunStmt = true;
       const sStart = p.prev().span.start;
       let bind: StepBind | undefined;
       let action: IdentNode;
 
-      if ((p.atKw('ok') || p.atKw('err')) && p.atPunct('(', 1)) {
-        const isOk = p.advance().text === 'ok';
-        p.expectPunct('(');
-        const bName = p.expectContextualIdent('snake', 'Step result binding');
-        p.expectPunct(')');
+      if (looksLikeStepBindAssign(p)) {
+        bind = parseStepBind(p);
         p.expectPunct('=');
-        bind = { kind: isOk ? 'ok' : 'err', name: bName };
-        action = p.expectContextualIdent('snake', 'Step action');
-      } else if (p.atContextualIdent() && p.atPunct('=', 1)) {
-        const bName = p.expectContextualIdent('snake', 'Step result binding');
-        p.expectPunct('=');
-        bind = { kind: 'plain', name: bName };
         action = p.expectContextualIdent('snake', 'Step action');
       } else {
         action = p.expectContextualIdent('snake', 'Step action');

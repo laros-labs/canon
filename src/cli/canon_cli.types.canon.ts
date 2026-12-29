@@ -40,6 +40,11 @@ export const COVERAGE_FLAG_OUTCOME_MEMBERS: readonly ["emit_human_report", "emit
 export function decodeCoverageFlagOutcome(raw: unknown): DecodeResult<CoverageFlagOutcome> { return _runDecoder(_dec_CoverageFlagOutcome, raw); }
 export function assertCoverageFlagOutcome(raw: unknown): CoverageFlagOutcome { return _runAsserter("CoverageFlagOutcome", decodeCoverageFlagOutcome, raw); }
 
+export type TsExecMode = "ts_exec_subprocess" | "ts_exec_in_process";
+export const TS_EXEC_MODE_MEMBERS: readonly ["ts_exec_subprocess", "ts_exec_in_process"] = /* @__PURE__ */ Object.freeze(["ts_exec_subprocess", "ts_exec_in_process"] as const);
+export function decodeTsExecMode(raw: unknown): DecodeResult<TsExecMode> { return _runDecoder(_dec_TsExecMode, raw); }
+export function assertTsExecMode(raw: unknown): TsExecMode { return _runAsserter("TsExecMode", decodeTsExecMode, raw); }
+
 export type CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
 export const CHECK_CODEGEN_VERDICT_MEMBERS: readonly ["codegen_skip", "codegen_fresh", "codegen_stale_e523"] = /* @__PURE__ */ Object.freeze(["codegen_skip", "codegen_fresh", "codegen_stale_e523"] as const);
 export function decodeCheckCodegenVerdict(raw: unknown): DecodeResult<CheckCodegenVerdict> { return _runDecoder(_dec_CheckCodegenVerdict, raw); }
@@ -59,6 +64,7 @@ type _O_DepSourceResolution = "dep_res_manifest_specs_dir" | "dep_res_override_s
 type _O_InheritedDepWinner = "dep_win_none" | "dep_win_root" | "dep_win_member";
 type _O_WitnessCacheCliMode = "cache_default" | "cache_custom" | "cache_disabled";
 type _O_CoverageFlagOutcome = "emit_human_report" | "emit_json_report" | "skip_report";
+type _O_TsExecMode = "ts_exec_subprocess" | "ts_exec_in_process";
 type _O_CheckCodegenVerdict = "codegen_skip" | "codegen_fresh" | "codegen_stale_e523";
 type _O_CodegenCustomEmitterVerdict = "custom_emitter_skip" | "custom_emitter_warn_w524";
 const _mapTo_CliExitCode: Readonly<Record<string, _O_CliExitCode>> = { exit_ok: "exit_ok", exit_spec_failure: "exit_spec_failure", exit_usage_or_block: "exit_usage_or_block" };
@@ -75,6 +81,8 @@ const _mapTo_WitnessCacheCliMode: Readonly<Record<string, _O_WitnessCacheCliMode
 function _dec_WitnessCacheCliMode(raw: unknown, path: string, errs: DecodeError[]): WitnessCacheCliMode { return _dEnum(raw, path, errs, _mapTo_WitnessCacheCliMode, WITNESS_CACHE_CLI_MODE_MEMBERS, "WitnessCacheCliMode") as WitnessCacheCliMode; }
 const _mapTo_CoverageFlagOutcome: Readonly<Record<string, _O_CoverageFlagOutcome>> = { emit_human_report: "emit_human_report", emit_json_report: "emit_json_report", skip_report: "skip_report" };
 function _dec_CoverageFlagOutcome(raw: unknown, path: string, errs: DecodeError[]): CoverageFlagOutcome { return _dEnum(raw, path, errs, _mapTo_CoverageFlagOutcome, COVERAGE_FLAG_OUTCOME_MEMBERS, "CoverageFlagOutcome") as CoverageFlagOutcome; }
+const _mapTo_TsExecMode: Readonly<Record<string, _O_TsExecMode>> = { ts_exec_subprocess: "ts_exec_subprocess", ts_exec_in_process: "ts_exec_in_process" };
+function _dec_TsExecMode(raw: unknown, path: string, errs: DecodeError[]): TsExecMode { return _dEnum(raw, path, errs, _mapTo_TsExecMode, TS_EXEC_MODE_MEMBERS, "TsExecMode") as TsExecMode; }
 const _mapTo_CheckCodegenVerdict: Readonly<Record<string, _O_CheckCodegenVerdict>> = { codegen_skip: "codegen_skip", codegen_fresh: "codegen_fresh", codegen_stale_e523: "codegen_stale_e523" };
 function _dec_CheckCodegenVerdict(raw: unknown, path: string, errs: DecodeError[]): CheckCodegenVerdict { return _dEnum(raw, path, errs, _mapTo_CheckCodegenVerdict, CHECK_CODEGEN_VERDICT_MEMBERS, "CheckCodegenVerdict") as CheckCodegenVerdict; }
 const _mapTo_CodegenCustomEmitterVerdict: Readonly<Record<string, _O_CodegenCustomEmitterVerdict>> = { custom_emitter_skip: "custom_emitter_skip", custom_emitter_warn_w524: "custom_emitter_warn_w524" };

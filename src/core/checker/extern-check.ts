@@ -13,15 +13,18 @@ import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type ParamInfo, type ProgramEnv } from '../env.ts';
 import { synthExpr } from '../expr.ts';
 import { makeBaseContext } from '../expr/context.ts';
-import { emitContractPredicateExpr } from '../glue/contract-expr-emit.ts';
+import { BUILTIN_FUNCTION_NAMES } from '../types-core.ts';
+import { emitContractPredicateExpr, type ContractUnsupportedInfo } from '../glue/contract-expr-emit.ts';
 import {
   buildContractSpecPlan,
   collectExprFreeIdents,
+  evaluateAsyncExternCallSite,
   evaluateExternCallSite,
   propagateAndCollectExternDeps,
   validateContractPredicate,
   type ContractSpecPlan,
   type DependencyPath,
+  type ExternCallSite,
 } from '../glue/contracts.ts';
 import { isSubtype } from '../types.ts';
 
@@ -266,6 +269,7 @@ export function buildAreaExternPlans(area: AreaEnv, program: ProgramEnv, diags: 
         area: area.areaName,
         ownerName: decl.name.name,
         ownerKind: 'extern_fn',
+        isAsync: decl.isAsync === true,
         ...(decl.typeParams !== undefined ? { typeParams: decl.typeParams.map(t => t.name) } : {}),
         params,
         returnType,
@@ -289,15 +293,20 @@ function declGraphKey(decl: Decl, idx: number): string | undefined {
 export function buildTransitiveCallGraph(program: ProgramEnv): {
   readonly directCalls: Map<string, Set<string>>;
   readonly externKeys: Set<string>;
+  readonly asyncExternKeys: Set<string>;
 } {
   const directCalls = new Map<string, Set<string>>();
   const externKeys = new Set<string>();
+  const asyncExternKeys = new Set<string>();
   for (const a of program.areaOrder) {
     a.spec.decls.forEach((d, idx) => {
       const nm = declGraphKey(d, idx);
       if (nm === undefined) return;
       const qual = `${a.areaName}::${nm}`;
-      if (d.kind === 'ExternFnDecl') externKeys.add(qual);
+      if (d.kind === 'ExternFnDecl') {
+        externKeys.add(qual);
+        if (d.isAsync === true) asyncExternKeys.add(qual);
+      }
       const calls = new Set<string>();
       for (const expr of collectDeclExprs(d, calls)) collectCalledNames(expr, calls);
       const normalized = new Set<string>();
@@ -316,7 +325,30 @@ export function buildTransitiveCallGraph(program: ProgramEnv): {
       directCalls.set(qual, normalized);
     });
   }
-  return { directCalls, externKeys };
+  return { directCalls, externKeys, asyncExternKeys };
+}
+
+function declExternCallSite(kind: Decl['kind']): ExternCallSite | undefined {
+  switch (kind) {
+    case 'ConstDecl':
+      return 'site_const_init';
+    case 'RuleDecl':
+    case 'GridDecl':
+      return 'site_rule_or_grid';
+    case 'ViewDecl':
+    case 'InvariantDecl':
+      return 'site_view_or_invariant';
+    case 'CheckDecl':
+    case 'EffectDecl':
+      return 'site_check_or_effect';
+    case 'QueryDecl':
+    case 'ActionDecl':
+      return 'site_query_or_action';
+    case 'ExternFnDecl':
+      return 'site_extern_contract';
+    default:
+      return undefined;
+  }
 }
 
 function computeReachableFrom(start: string, directCalls: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
@@ -369,20 +401,23 @@ export function validateContractPlanPredicates(params: {
         typeEnv.set(pred.binder, plan.returnType);
         typeEnv.set('result', plan.returnType);
       }
+      const onUnsupported: ContractUnsupportedInfo = {};
       const lowered = emitContractPredicateExpr(
         pred.expr,
         'ts',
         pred.kind === 'ensures' ? '_res' : undefined,
         pred.kind === 'ensures' ? pred.binder : undefined,
-        { typeEnv, area, program },
+        { typeEnv, area, program, onUnsupported },
       );
       if (lowered === null) {
+        const targetSpan = onUnsupported.expr?.span ?? pred.span;
+        const detail = onUnsupported.reason !== undefined ? ` (${onUnsupported.reason})` : '';
         addDiag(
           diags,
           'E824',
           plan.file,
-          pred.span,
-          `Contract "${pred.kind}" predicate on "${plan.qualifiedName}" cannot be lowered to runtime guard codegen (refusing to drop guard silently).`,
+          targetSpan,
+          `Contract "${pred.kind}" predicate on "${plan.qualifiedName}" cannot be lowered to runtime guard codegen${detail} (refusing to drop guard silently).`,
           { area: plan.area },
         );
       }
@@ -404,7 +439,7 @@ export function checkAreaExterns(
   diags: Diagnostic[],
   options?: { readonly isPortName?: (name: string) => boolean },
 ): { readonly plans: ReadonlyMap<string, ContractSpecPlan>; readonly requiredExternsByDecl: ReadonlyMap<string, readonly string[]> } {
-  const { directCalls, externKeys } = buildTransitiveCallGraph(program);
+  const { directCalls, externKeys, asyncExternKeys } = buildTransitiveCallGraph(program);
   if (externKeys.size === 0) {
     return { plans: new Map(), requiredExternsByDecl: new Map() };
   }
@@ -414,50 +449,22 @@ export function checkAreaExterns(
   const declaredPorts = collectDeclaredPortNames(program);
   const isPortName = options?.isPortName ?? ((nm: string) => declaredPorts.has(nm));
 
-  const builtinNames = new Set([
-    'len',
-    'trim',
-    'lower',
-    'upper',
-    'abs',
-    'min',
-    'max',
-    'byte_len',
-    'bytes_hex',
-    'bytes_empty',
-    'bytes_slice',
-    'bytes_concat',
-    'unwrap_or',
-    'some',
-    'none',
-    'ok',
-    'err',
-    'is_ok',
-    'is_err',
-    'list_any',
-    'list_all',
-    'list_map',
-    'list_filter',
-    'list_fold',
-    'list_take',
-    'list_flat_map',
-    'list_dedup_by',
-    'is_empty',
-    'map_empty',
-    'map_of',
-    'get',
-    'true',
-    'false',
-    'result',
-  ]);
+  const STATEFUL_OR_TEMPORAL_BUILTINS = new Set(['instances', 'live', 'at', 'next', 'once', 'historically', 'unchanged']);
+  const pureBuiltins = new Set([...BUILTIN_FUNCTION_NAMES].filter(b => !STATEFUL_OR_TEMPORAL_BUILTINS.has(b)));
+  for (const extra of ['none', 'true', 'false', 'result', 'lower', 'upper', 'abs']) pureBuiltins.add(extra);
 
   const classifyIdent = (ident: string, ownerName: string): DependencyPath | null => {
-    if (builtinNames.has(ident)) return { helpers: [], terminal: ident, kind: 'dep_pure' };
     if (isPortName(ident)) return { helpers: [], terminal: ident, kind: 'dep_port' };
     const qual = ident.includes('::') ? ident : `${area.areaName}::${ident}`;
     if (ident === ownerName || externKeys.has(qual)) return { helpers: [], terminal: qual, kind: 'dep_extern' };
     if (area.stateFields.has(ident)) return { helpers: [], terminal: ident, kind: 'dep_state' };
-    if ((area.consts?.has(ident) ?? false) || area.constructors.has(ident) || area.types.has(ident)) {
+    if (pureBuiltins.has(ident)) return { helpers: [], terminal: ident, kind: 'dep_pure' };
+    if (
+      (area.consts?.has(ident) ?? false) ||
+      (area.importedConsts?.has(ident) ?? false) ||
+      area.constructors.has(ident) ||
+      area.types.has(ident)
+    ) {
       return { helpers: [], terminal: ident, kind: 'dep_pure' };
     }
     const call = area.callables.get(ident) ?? area.importedCallables.get(ident);
@@ -503,7 +510,12 @@ export function checkAreaExterns(
     const reachable = computeReachableFrom(qual, directCalls);
     const hitExterns = [...reachable].filter(r => externKeys.has(r));
     if (hitExterns.length === 0) return;
-    if (decl.kind === 'ConstDecl') {
+    const hitAsyncExterns = hitExterns.filter(r => asyncExternKeys.has(r));
+    const site = declExternCallSite(decl.kind);
+    if (hitAsyncExterns.length > 0 && site !== undefined) {
+      const d = evaluateAsyncExternCallSite(site, true, false, fileForSpan(area, decl.span), decl.span, hitAsyncExterns[0]!, area.areaName);
+      if (d !== null) diags.push(d);
+    } else if (decl.kind === 'ConstDecl') {
       const d = evaluateExternCallSite('site_const_init', false, fileForSpan(area, decl.span), decl.span, hitExterns[0]!, area.areaName);
       if (d !== null) diags.push(d);
     }

@@ -7,7 +7,12 @@
  * Pure module: zero `node:*`, `bun:*`, `typescript`, or `src/cli/` imports.
  */
 
-import { classifyAdapterHonesty, classifyCodeLiveness, classifyTestHygiene } from '../canon_guardrails.rules.canon.ts';
+import {
+  classifyAdapterHonesty,
+  classifyCodeLiveness,
+  classifyTestHygiene,
+  recordTwinExemptByHeritage,
+} from '../canon_guardrails.rules.canon.ts';
 import type { AdapterHonestyVerdict, CodeIslandVerdict, TestHygieneVerdict } from '../canon_guardrails.types.canon.ts';
 import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
@@ -215,7 +220,7 @@ export function findCodeRecordAndRevisionTwins(
         continue;
       }
       if (isWebComponentOrDomClass(a, byName) && isWebComponentOrDomClass(b, byName)) continue;
-      if (hasHeritageBase(a, b.name) || hasHeritageBase(b, a.name)) continue;
+      if (recordTwinExemptByHeritage(hasHeritageBase(a, b.name) || hasHeritageBase(b, a.name))) continue;
       if (fa.size < MIN_SHARED_RECORD_FIELDS || fb.size < MIN_SHARED_RECORD_FIELDS) continue;
       let shared = 0;
       for (const f of fa) if (fb.has(f)) shared++;

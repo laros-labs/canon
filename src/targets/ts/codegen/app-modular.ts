@@ -108,8 +108,14 @@ function buildPendingTypesFile(
         isMappedExternalType(td, entry.externalDepExports) ||
         isPrivateOfMappedExternalArea(td, entry.program, entry.importsCfg, entry.externalDepExports)
       : isLocal(td);
+  const allowedViewNames = entry.filtered ? entry.pubSurface.pubTypes : undefined;
+  const emittedPublicViewKeys = new Set(
+    (entry.irArea.views ?? [])
+      .filter(v => allowedViewNames === undefined || allowedViewNames.has(v.name))
+      .map(v => typeKey(entry.areaName, v.name)),
+  );
   const ownedOracle = entry.tables.orderedTypes
-    .filter(isOracleLocal)
+    .filter(td => isOracleLocal(td) && !emittedPublicViewKeys.has(typeKey(td.areaName, td.origName)))
     .map(td => ({ ...td, exported: false, tsName: entry.oracleTsNameByKey.get(typeKey(td.areaName, td.origName)) ?? `_O_${td.tsName}` }));
   const internalBlocks: StructuredTypeBlock[] = [];
   for (const item of buildTypeDeclItems(ownedOracle, entry.oracleCtx)) {
@@ -151,7 +157,6 @@ function buildPendingTypesFile(
     entry.meta,
     entry.meta.areaCodec,
   );
-  const allowedViewNames = entry.filtered ? entry.pubSurface.pubTypes : undefined;
   const extDepPlan = getAreaExternDepPlan(entry.area, entry.program);
   const viewOracleCtx = extDepPlan.hasAnyExtern ? { ...entry.oracleCtx, externDepPlan: extDepPlan } : entry.oracleCtx;
   const viewLines = emitTsViewDecls(entry.irArea.views, entry.wireCtx, fnCase, allowedViewNames, {

@@ -83,11 +83,6 @@ export type ExternCodecPlanNode =
 
 const IDENTITY_NODE: ExternCodecPlanNode = { kind: 'identity' };
 
-/** Resolves effective TS extern/port `Bytes` encoding (keeps `'raw'` when `bytes_encoding` is unset). */
-export function resolveExternBytesEncoding(codec?: CodecOptions): ExternBytesEncoding {
-  return codec?.bytes_encoding !== undefined ? resolveCodecBytesEncoding(codec) : 'raw';
-}
-
 /** Returns `true` when `node` requires any conversion in `direction`. */
 export function externCodecPlanNeedsConversion(node: ExternCodecPlanNode, direction: 'to_extern' | 'from_extern'): boolean {
   switch (node.kind) {
@@ -190,7 +185,7 @@ export function planExternCodecNode(
     case 'decimal':
       return { kind: 'decimal', wireMode: opts.decimal === 'number' ? 'number' : 'string' };
     case 'bytes':
-      return { kind: 'bytes', encoding: resolveExternBytesEncoding(opts) };
+      return { kind: 'bytes', encoding: resolveCodecBytesEncoding(opts) };
     case 'enum':
     case 'subset':
     case 'lattice': {

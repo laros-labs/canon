@@ -27,6 +27,16 @@ area canon_guardrails
   binds fn live_classify_code_island_or_twin(has_revision_or_structural_twin: Bool, is_entrypoint_or_bound_or_reexported: Bool, has_non_test_caller: Bool) -> CodeIslandVerdict = "../../tests/dogfood-adapters/code-hygiene-binds.ts"::liveClassifyCodeIslandOrTwin
   binds fn live_classify_test_hygiene(has_zero_or_trivial_assertions: Bool, mocks_subject_under_test: Bool, recites_exhaustively_bound_rule: Bool, unrolled_clone_group_ge_3: Bool) -> TestHygieneVerdict = "../../tests/dogfood-adapters/code-hygiene-binds.ts"::liveClassifyTestHygiene
   binds fn live_resolve_hygiene_preset_modes(preset: HygienePreset?, spec_ov: SpecStrictnessProfile?, code_ov: SpecStrictnessProfile?, unused_pub_ov: SpecHygieneMode?, has_codegen_family: Bool) -> ResolvedHygienePresetModes = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveHygienePresetModes
+  binds fn live_classify_hygiene_deny_match(is_warning: Bool, entry_kind: HygieneDenyEntryKind) -> Bool = "../../tests/dogfood-adapters/wave5-hygiene-binds.ts"::liveClassifyHygieneDenyMatch
+  binds fn live_classify_canon_allow_pragma(code_matched: Bool, alnum_reason_ge_3: Bool) -> CanonAllowVerdict = "../../tests/dogfood-adapters/wave5-hygiene-binds.ts"::liveClassifyCanonAllowPragma
+  binds fn live_classify_adapter_constant_param(calls_ge_2: Bool, all_literals: Bool, single_distinct_literal: Bool) -> AdapterConstParamVerdict = "../../tests/dogfood-adapters/wave5-hygiene-binds.ts"::liveClassifyAdapterConstantParam
+  binds fn live_classify_adapter_hook_complexity(cyclomatic: Int, max_cyclomatic: Int, branch_depth: Int, max_branch_depth: Int) -> AdapterHookComplexityVerdict = "../../tests/dogfood-adapters/wave5-hygiene-binds.ts"::liveClassifyAdapterHookComplexity
+  binds fn live_evaluate_coverage_floor_verdict(has_actual: Bool, line_tenths: Int, floor_line_tenths: Int, branch_tenths: Int, floor_branch_tenths: Int) -> CoverageFloorVerdict = "../../tests/dogfood-adapters/wave5-hygiene-binds.ts"::liveEvaluateCoverageFloorVerdict
+  binds fn live_classify_pipeline_clone(origin: PipelineCloneOrigin, upstream_lcs: Int, upstream_distinct: Int, upstream_containment_pct: Int) -> PipelineCloneVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyPipelineClone
+  binds fn live_fuzz_feedback_verdict(has_new_edges: Bool, has_trace_steps: Bool, corpus_at_capacity: Bool) -> FuzzFeedbackVerdict = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveFuzzFeedbackVerdict
+  binds fn live_fuzz_schedule_strategy(has_corpus: Bool, bucket: FuzzSlotBucket) -> FuzzScheduleStrategy = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveFuzzScheduleStrategy
+  binds fn live_mutation_score_verdict(killed: Int, timeouts: Int, survived: Int, compile_errs: Int, has_min: Bool, min_tenths: Int) -> MutationScoreVerdict = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveMutationScoreVerdict
+  binds fn live_classify_mutant_worker_result(timed_out: Bool, has_infra_crash: Bool, has_compile_error: Bool, has_test_failure: Bool) -> MutantRunAction = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveClassifyMutantWorkerResult
 
 enum ImportTargetKind = self_area | duplicate_area | known_area | unknown_area
 
@@ -109,9 +119,17 @@ grid pre_tool_hook_policy(tool: HookToolKind, unlock: HookUnlockState, targets_p
   | read_only_tool | in ValidUnlockState   | _                 | _             | => allow_tool          |
 }
 
-pub rule protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest: Bool, canon_suffix: Bool, known_failure_suffix: Bool) -> Bool
+pub grid protected_spec_path(in_workspace: Bool, in_specs_dir: Bool, is_manifest: Bool, canon_suffix: Bool, known_failure_suffix: Bool) -> Bool
   because "The pre-tool hook protects the configured spec directory, the workspace manifest, and spec and known-failure files after path normalization."
-  = in_workspace and (in_specs_dir or is_manifest or canon_suffix or known_failure_suffix)
+{
+  | in_workspace | in_specs_dir | is_manifest | canon_suffix | known_failure_suffix | => protected |
+  | false        | _            | _           | _            | _                    | => false     |
+  | true         | true         | _           | _            | _                    | => true      |
+  | true         | false        | true        | _            | _                    | => true      |
+  | true         | false        | false       | true         | _                    | => true      |
+  | true         | false        | false       | false        | true                 | => true      |
+  | true         | false        | false       | false        | false                | => false     |
+}
 
 grid config_parse_policy(c: ConfigCase) -> ConfigVerdict
   because "canon.toml and codec config parsing accept empty/full/BOM/codec TOML and throw CanonConfigError on invalid keys, bad integers/floats, duplicate headers, and prototype-pollution keys."
@@ -121,9 +139,16 @@ grid config_parse_policy(c: ConfigCase) -> ConfigVerdict
   | bad_test_runner, bad_project_runner, bad_boundaries_type, malformed_line, unknown_hygiene_key, unknown_section, dup_section, proto_pollution, bom_and_bad_ints_floats, unsupported_version, secrets_bad_fingerprint, secrets_unknown_key | => config_error |
 }
 
-pub rule secret_scan_verdict(enabled: Bool, is_forbidden_name: Bool, is_allowlisted: Bool, has_match: Bool) -> SecretScanOutcome
+pub grid secret_scan_verdict(enabled: Bool, is_forbidden_name: Bool, is_allowlisted: Bool, has_match: Bool) -> SecretScanOutcome
   because "When hygiene.scan_secrets is enabled, forbidden filenames and content matches emit E527 unless suppressed by a 64-hex allowlist fingerprint."
-  = if not enabled then secret_scan_skipped else if is_allowlisted then secret_scan_clean else if is_forbidden_name or has_match then secret_scan_e527 else secret_scan_clean
+{
+  | enabled | is_forbidden_name | is_allowlisted | has_match | => outcome             |
+  | false   | _                 | _              | _         | => secret_scan_skipped |
+  | true    | _                 | true           | _         | => secret_scan_clean   |
+  | true    | true              | false          | _         | => secret_scan_e527    |
+  | true    | false             | false          | true      | => secret_scan_e527    |
+  | true    | false             | false          | false     | => secret_scan_clean   |
+}
 
 grid hook_firewall_policy(c: HookFirewallCase) -> HookDecision
   because "Adversarial hook firewall rules protect known.json, canon.toml, symlinks, shell wrappers, and --no-verify aliases while unlocking intentionally."

@@ -21,6 +21,15 @@ import { checkValueMatchesType, createRuntimeInitialState } from './state.ts';
 import { runRuntimeAction } from './step.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 import { actionLivenessVerdict } from '../canon_core.rules.canon.ts';
+import {
+  collectActionGuardHintsFromIr,
+  createFrontierNoveltyTracker,
+  prioritizeGuardedParamCandidates,
+  sampleActionArgTuples,
+  scoreAndRecordStateNovelty,
+  selectDiverseEntityHandles,
+  type ActionGuardHints,
+} from './dead-actions-heuristic.ts';
 
 const ACTION_ARG_TUPLE_LIMIT = 128;
 
@@ -44,11 +53,8 @@ export function generateParamCandidates(
     const ownerState = u.area === area.areaName ? state : state.imported?.get(u.area);
     const pool = ownerState?.entities.get(u.name);
     if (pool === undefined) return { values: [], truncated: false };
-    const ids = [...pool.live.keys()].sort((a, b) => a - b);
-    return {
-      values: ids.slice(0, 4).map(id => ({ kind: 'handle' as const, entityKind: u.name, id })),
-      truncated: ids.length > 4 || pool.bound > 4,
-    };
+    const values = selectDiverseEntityHandles(u.name, pool, 6);
+    return { values, truncated: pool.live.size > values.length || pool.bound > values.length };
   }
   if (u.kind === 'atom') {
     const atoms = state.atoms.get(u.name) ?? [];
@@ -206,11 +212,8 @@ export function generateParamCandidates(
   }
 }
 
-/** Collects static literal hints once per action so BFS iterations do not re-walk AST/IR. */
-export function collectActionStaticHints(
-  actionEntry: Extract<CallableEntry, { kind: 'action' }>,
-  irAction?: IrAction,
-): { readonly ints: ReadonlySet<bigint>; readonly strings: ReadonlySet<string> } {
+/** Collects static literal and guard-equality hints once per action so BFS iterations do not re-walk AST/IR. */
+export function collectActionStaticHints(actionEntry: Extract<CallableEntry, { kind: 'action' }>, irAction?: IrAction): ActionGuardHints {
   const ints = new Set<bigint>(),
     strings = new Set<string>();
   if (irAction !== undefined) {
@@ -226,10 +229,10 @@ export function collectActionStaticHints(
       ints.add(BigInt(p.type.max));
     }
   }
-  return { ints, strings };
+  return collectActionGuardHintsFromIr(actionEntry, irAction, ints, strings);
 }
 
-/** Builds bounded argument tuples for `actionEntry` using Core IR guard literals and state hints. */
+/** Builds bounded argument tuples for `actionEntry` using Core IR guard literals, pairwise sampling, and state hints. */
 export function buildActionArgTuples(
   actionEntry: Extract<CallableEntry, { kind: 'action' }>,
   area: AreaEnv,
@@ -237,42 +240,38 @@ export function buildActionArgTuples(
   state: RuntimeState,
   limit = ACTION_ARG_TUPLE_LIMIT,
   irAction?: IrAction,
-  precomputedHints?: { readonly ints: ReadonlySet<bigint>; readonly strings: ReadonlySet<string> },
+  precomputedHints?: ActionGuardHints,
 ): { readonly tuples: readonly (readonly CanonValue[])[]; readonly exhaustive: boolean } {
   if (actionEntry.params.length === 0) return { tuples: [[]], exhaustive: true };
   const resolvedIr = irAction ?? getOrLowerArea(area, program).actions.find(a => a.name === actionEntry.name);
-  const { ints: hintInts, strings: hintStrings } = precomputedHints ?? collectActionStaticHints(actionEntry, resolvedIr);
+  const hints = precomputedHints ?? collectActionStaticHints(actionEntry, resolvedIr);
 
   let exhaustive = true;
+  let totalProduct = 1;
   const perParam: (readonly CanonValue[])[] = [];
   for (const p of actionEntry.params) {
-    const cands = generateParamCandidates(p.type, area, program, state, hintInts, hintStrings);
+    const cands = generateParamCandidates(p.type, area, program, state, hints.ints, hints.strings);
     if (cands.truncated) exhaustive = false;
     if (cands.values.length === 0) return { tuples: [], exhaustive: !cands.truncated };
-    if (actionEntry.params.length >= 3 && cands.values.length > 4) {
-      exhaustive = false;
-      perParam.push(cands.values.slice(0, 4));
-    } else perParam.push(cands.values);
+    const ordered = prioritizeGuardedParamCandidates(p.name, cands.values, hints);
+    totalProduct *= ordered.length;
+    perParam.push(ordered);
   }
 
-  let tuples: CanonValue[][] = [[]];
-  for (const cands of perParam) {
-    const next: CanonValue[][] = [];
-    let hitLimit = false;
-    for (const prefix of tuples) {
-      for (const c of cands) {
-        if (next.length >= limit) {
-          exhaustive = false;
-          hitLimit = true;
-          break;
-        }
-        next.push([...prefix, c]);
+  if (totalProduct <= limit && exhaustive) {
+    let tuples: CanonValue[][] = [[]];
+    for (const cands of perParam) {
+      const next: CanonValue[][] = [];
+      for (const prefix of tuples) {
+        for (const c of cands) next.push([...prefix, c]);
       }
-      if (hitLimit) break;
+      tuples = next;
     }
-    tuples = next;
+    return { tuples, exhaustive: true };
   }
-  return { tuples, exhaustive };
+
+  exhaustive = false;
+  return { tuples: sampleActionArgTuples(perParam, limit), exhaustive };
 }
 
 function fingerprintRuntimeState(state: RuntimeState): string {
@@ -343,20 +342,43 @@ export function checkDeadActions(
   }
   if (allRemainingProven()) return;
 
-  const queue: { readonly state: RuntimeState; readonly depth: number }[] = [{ state: init.state, depth: 0 }];
+  const novelty = createFrontierNoveltyTracker(actions, hintsByName, init.state);
+  const frontier: { readonly state: RuntimeState; readonly depth: number; readonly score: number; readonly seq: number }[] = [
+    { state: init.state, depth: 0, score: 0, seq: 0 },
+  ];
+  let nextSeq = 1;
+  const enqueueState = (st: RuntimeState, depth: number): void => {
+    const score = scoreAndRecordStateNovelty(novelty, st, enabledActions);
+    frontier.push({ state: st, depth, score, seq: nextSeq++ });
+  };
   if (seedInfo !== undefined) {
     for (const st of seedInfo.s0ReachableStates) {
       if (visited.size >= MAX_STATES) break;
       const fp = fingerprintRuntimeState(st);
       if (!visited.has(fp)) {
         visited.add(fp);
-        queue.push({ state: st, depth: 0 });
+        enqueueState(st, 0);
       }
     }
   }
-  let head = 0;
-  while (head < queue.length && !allRemainingProven()) {
-    const { state, depth } = queue[head++]!;
+  const popNextFrontier = () => {
+    let bestIdx = 0;
+    let best = frontier[0]!;
+    for (let i = 1; i < frontier.length; i++) {
+      const cur = frontier[i]!;
+      if (
+        cur.score > best.score ||
+        (cur.score === best.score && (cur.depth < best.depth || (cur.depth === best.depth && cur.seq < best.seq)))
+      ) {
+        best = cur;
+        bestIdx = i;
+      }
+    }
+    frontier.splice(bestIdx, 1);
+    return best;
+  };
+  while (frontier.length > 0 && !allRemainingProven()) {
+    const { state, depth } = popNextFrontier();
     for (const act of actions) {
       const { tuples: argTuples, exhaustive: argsExhaustive } = buildActionArgTuples(
         act,
@@ -383,7 +405,7 @@ export function checkDeadActions(
           if (!visited.has(fp)) {
             if (depth < MAX_DEPTH && visited.size < MAX_STATES) {
               visited.add(fp);
-              queue.push({ state: res.nextState, depth: depth + 1 });
+              enqueueState(res.nextState, depth + 1);
             } else bfsExhaustive = false;
           }
           if (allRemainingProven()) break;

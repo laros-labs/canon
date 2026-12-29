@@ -4,7 +4,7 @@ import type { CanonResult } from "./_runtime.canon.ts";
 import { err, ok } from "./_runtime.canon.ts";
 import { fn_target_feature_allowed as fn_canon_core__target_feature_allowed } from "../core/canon_core.rules.canon.ts";
 import type { _O_TargetFamily as _O_canon_core__TargetFamily, CheckOutcome as canon_core__CheckOutcome, TargetFamily as canon_core__TargetFamily, TargetFeature as canon_core__TargetFeature } from "../core/canon_core.types.canon.ts";
-import type { _O_TargetNameError, CheckCodegenVerdict, CliExitCode, CodegenCustomEmitterVerdict, CoverageFlagOutcome, DepSourceResolution, InheritedDepWinner, TargetNameError, WitnessCacheCliMode } from "./canon_cli.types.canon.ts";
+import type { _O_TargetNameError, CheckCodegenVerdict, CliExitCode, CodegenCustomEmitterVerdict, CoverageFlagOutcome, DepSourceResolution, InheritedDepWinner, TargetNameError, TsExecMode, WitnessCacheCliMode } from "./canon_cli.types.canon.ts";
 
 export function checkCodegenCustomEmitterVerdict(codegen_flag: boolean, has_unregistered_target: boolean): CodegenCustomEmitterVerdict {
   return codegen_flag && has_unregistered_target ? "custom_emitter_warn_w524" : "custom_emitter_skip";
@@ -67,6 +67,11 @@ export function resolveInheritedDepEntry(extends_active: boolean, in_root: boole
   return extends_active && in_root ? "dep_win_root" : "dep_win_none";
 }
 export function resolveTargetName(is_ts: boolean, is_python: boolean, is_rust: boolean, is_legacy: boolean): CanonResult<canon_core__TargetFamily, TargetNameError> { return ((_rw) => _rw.ok ? { ok: true as const, value: _rw.value } : { ok: false as const, value: _rw.value })(fn_resolve_target_name(is_ts, is_python, is_rust, is_legacy)); }
+export function resolveTsExecMode(in_process_flag: boolean, has_hooks: boolean, worker_preferred: boolean): TsExecMode {
+  if (in_process_flag) { return "ts_exec_in_process"; }
+  if (has_hooks) { return "ts_exec_in_process"; }
+  return worker_preferred ? "ts_exec_subprocess" : "ts_exec_in_process";
+}
 export function shouldRunTargetAnalysis(has_config_file: boolean, has_host_clause: boolean): boolean {
   return has_config_file || has_host_clause;
 }

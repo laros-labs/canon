@@ -3,19 +3,20 @@ import {
   buildCoverageReport,
   canonicalTargetId,
   checkProgram,
-  clauseMatchesTarget,
   formatCoverageReportHuman,
   formatDiagnosticsJson,
+  formatFuzzSummaryHuman,
   isExternalArea,
-  makeDiagnostic,
   resolveWorkspaceTargets,
-  serializeCoverageJson,
   type Diagnostic,
+  type DirectLineCoverageFile,
+  type FuzzRunSummary,
   type ObligationOutcome,
+  type V8CoveragePayload,
   type WitnessFileInput,
 } from '../core/index.ts';
 import { getAreaRequiredExterns } from '../core/checker/extern-check.ts';
-import { checkLiveExternBindings, computeExternProvenance } from '../core/glue/extern-plan.ts';
+import { checkLiveExternBindings } from '../core/glue/extern-plan.ts';
 import type { AreaRunnerContext, SuiteRunSummary } from '../targets/ts/runner-types.ts';
 import { formatCliDiagnosticsHuman, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
 import { runTargetAnalysisChecks } from './cmd-check.ts';
@@ -31,25 +32,19 @@ import {
 import type { CoverageFlagOutcome, WitnessCacheCliMode } from './canon_cli.types.canon.ts';
 import { testExitCode } from './canon_cli_workspace.rules.canon.ts';
 import { executeTsAreasTestRun, parseTargetListFlag } from './target-select.ts';
+import {
+  emitCanonTestHumanOutput,
+  finalizeTestCodeCoverage,
+  formatCanonTestJsonOutput,
+  resolveTestCodeCoverageOptions,
+} from './test-coverage.ts';
+import { finalizeTestMutationRun, resolveFuzzAndMutationOptions } from './test-mutation.ts';
 import { executePythonAreasTestRun } from './test-python.ts';
 import { executeRustAreasTestRun } from './test-rust.ts';
-import { loadAndSelectTestSpecs } from './test-selection.ts';
-import {
-  collectWitnessFiles,
-  extractValidatedRecordedFixtures,
-  runRecordedResponseReplayExamples,
-  validateLoadedWitnesses,
-  validateWitnessExternProvenanceEntries,
-  type WitnessExternEntry,
-} from './witness-loader.ts';
+import { loadAndSelectTestSpecs, parseCsvCliFlag, validateSelectedAdapters } from './test-selection.ts';
+import { collectWitnessFiles, validateReplayWitnessDir, type WitnessExternEntry } from './witness-loader.ts';
 import { isPythonTargetId, isRustTargetId, resolveCliWorkspaceConfig } from './workspace.ts';
-import {
-  formatPortRunnerSummary,
-  formatPortTestJsonOutput,
-  parsePortProviderFlags,
-  runCliPortScenarios,
-  type PortOpRunReport,
-} from './port-runner.ts';
+import { formatPortRunnerSummary, parsePortProviderFlags, runCliPortScenarios, type PortOpRunReport } from './port-runner.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 import { writeLiveExternProfiles } from './extern-profiles.ts';
 
@@ -95,6 +90,19 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     'replay-mode': { type: 'string' },
     'port-provider': { type: 'string', multiple: true },
     'coverage-report': { type: 'boolean' },
+    coverage: { type: 'boolean' },
+    'in-process': { type: 'boolean' },
+    'coverage-lcov': { type: 'string' },
+    'coverage-ratchet': { type: 'boolean' },
+    'coverage-ratchet-update': { type: 'boolean' },
+    fuzz: { type: 'boolean' },
+    'coverage-guided': { type: 'boolean' },
+    'fuzz-corpus-max': { type: 'string' },
+    mutation: { type: 'boolean' },
+    'mutation-min': { type: 'string' },
+    'mutation-max': { type: 'string' },
+    'mutation-timeout': { type: 'string' },
+    'ratchet-file': { type: 'string' },
     'witness-cache': { type: 'string' },
     'no-witness-cache': { type: 'boolean' },
     'quiet-warnings': { type: 'boolean' },
@@ -118,6 +126,16 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
   const concurrency = parsed.values.concurrency === true;
   const quietWarnings = parsed.values['quiet-warnings'] === true;
   const coverageEnabled = parsed.values['coverage-report'] === true;
+  const inProcess = parsed.values['in-process'] === true;
+  const codeCovOpts = resolveTestCodeCoverageOptions(parsed.values, cwd);
+  const fmRes = resolveFuzzAndMutationOptions(parsed.values, cfgRes.config);
+  if (!fmRes.ok) {
+    console.error(fmRes.error);
+    return 2;
+  }
+  const v8CoveragePayloads: V8CoveragePayload[] = [];
+  const fuzzSummaries: FuzzRunSummary[] = [];
+  const directCodeCovFiles: DirectLineCoverageFile[] = [];
   const disableWitnessCache = parsed.values['no-witness-cache'] === true;
   const rawWitnessCache = parsed.values['witness-cache'];
   const hasCustomCache = typeof rawWitnessCache === 'string';
@@ -158,29 +176,10 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     cliSeed = n;
   }
 
-  const selectedAreas: string[] = [];
-  const rawAreas = Array.isArray(parsed.values.area) ? parsed.values.area : [];
-  for (const val of rawAreas) {
-    if (typeof val !== 'string') continue;
-    const parts = val.split(',').map(s => s.trim());
-    if (parts.some(p => p.length === 0)) {
-      console.error(formatCliUsageError('test', '"--area" requires a non-empty area name'));
-      return 2;
-    }
-    selectedAreas.push(...parts);
-  }
-
-  const selectedAdapters: string[] = [];
-  const rawAdapters = Array.isArray(parsed.values.adapter) ? parsed.values.adapter : [];
-  for (const val of rawAdapters) {
-    if (typeof val !== 'string') continue;
-    const parts = val.split(',').map(s => s.trim());
-    if (parts.some(p => p.length === 0)) {
-      console.error(formatCliUsageError('test', '"--adapter" requires a non-empty adapter id'));
-      return 2;
-    }
-    selectedAdapters.push(...parts);
-  }
+  const selectedAreas = parseCsvCliFlag(parsed.values.area, 'test', '--area');
+  if (selectedAreas === null) return 2;
+  const selectedAdapters = parseCsvCliFlag(parsed.values.adapter, 'test', '--adapter');
+  if (selectedAdapters === null) return 2;
 
   let witnesses: readonly WitnessFileInput[] = [];
   let witnessExternEntries: readonly WitnessExternEntry[] = [];
@@ -331,69 +330,24 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
 
   if (replayWitnessDir !== undefined) {
     const knownAreas = new Set<string>([...checkRes.program.areas.keys(), ...sel.allKnownAreaNames]);
-    const witnessAreaDiags = validateLoadedWitnesses(witnesses, knownAreas, activeAreaNames, replayWitnessDir);
-    if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && witnessExternEntries.length < witnesses.length) {
-      witnessAreaDiags.push(
-        makeDiagnostic(
-          'E506',
-          replayWitnessDir,
-          { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
-          'Recorded-response replay requires externProvenance and validated fixture entries on every witness when extern fn(s) are reachable.',
-        ),
-      );
-    }
-    if (witnessExternEntries.length > 0) {
-      const currentProvenance = computeExternProvenance({
-        program: checkRes.program,
-        activeAreas: localActiveAreaNames,
-        targetId: activeTargets[0] ?? 'typescript',
-        specVersion: cfgRes.config.project.spec_version ?? '1.0',
-        ...(cfgRes.config.codec !== undefined ? { codecTag: JSON.stringify(cfgRes.config.codec) } : {}),
-        ...(process.env.CANON_EXTERN_PROVIDER_ID !== undefined ? { explicitProviderId: process.env.CANON_EXTERN_PROVIDER_ID } : {}),
-      });
-      const provRes = validateWitnessExternProvenanceEntries(witnessExternEntries, { mode: replayMode, currentProvenance });
-      witnessAreaDiags.push(...provRes.diags);
-      if (provRes.simulated) simulatedWitnessReplay = true;
-      if (replayMode === 'replay_recorded_response' && reachableByOwnerArea.size > 0 && provRes.diags.length === 0) {
-        const fixtureMap = extractValidatedRecordedFixtures(witnessExternEntries);
-        if (fixtureMap.size === 0) {
-          witnessAreaDiags.push(
-            makeDiagnostic(
-              'E506',
-              replayWitnessDir,
-              { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
-              'Recorded-response replay extracted zero validated fixture entries (failing closed).',
-            ),
-          );
-        } else {
-          // Verify every reachable extern fn has at least one validated fixture key (qualified or bare).
-          for (const [ownerArea, fnNames] of reachableByOwnerArea) {
-            for (const fnName of fnNames) {
-              const qual = `${ownerArea}::${fnName}`;
-              const matched = [...fixtureMap.keys()].some(
-                k => k === qual || k === fnName || k.startsWith(`${qual}(`) || k.startsWith(`${fnName}(`),
-              );
-              if (!matched) {
-                witnessAreaDiags.push(
-                  makeDiagnostic(
-                    'E506',
-                    replayWitnessDir,
-                    { start: { line: 1, col: 1, offset: 0 }, end: { line: 1, col: 1, offset: 0 } },
-                    `Recorded-response replay missing validated fixture entry for reachable extern fn "${qual}" (failing closed).`,
-                    { area: ownerArea },
-                  ),
-                );
-              }
-            }
-          }
-          if (witnessAreaDiags.length === 0) {
-            runRecordedResponseReplayExamples(checkRes.program, localActiveAreaNames, fixtureMap, replayWitnessDir, witnessAreaDiags);
-          }
-        }
-      }
-    }
-    if (witnessAreaDiags.length > 0) {
-      allDiags.push(...witnessAreaDiags);
+    const replayRes = validateReplayWitnessDir({
+      replayWitnessDir,
+      witnesses,
+      witnessExternEntries,
+      replayMode,
+      knownAreas,
+      activeAreaNames,
+      localActiveAreaNames,
+      reachableByOwnerArea,
+      program: checkRes.program,
+      targetId: activeTargets[0] ?? 'typescript',
+      specVersion: cfgRes.config.project.spec_version ?? '1.0',
+      ...(cfgRes.config.codec !== undefined ? { codecTag: JSON.stringify(cfgRes.config.codec) } : {}),
+      ...(process.env.CANON_EXTERN_PROVIDER_ID !== undefined ? { explicitProviderId: process.env.CANON_EXTERN_PROVIDER_ID } : {}),
+    });
+    if (replayRes.simulated) simulatedWitnessReplay = true;
+    if (replayRes.diagnostics.length > 0) {
+      allDiags.push(...replayRes.diagnostics);
       const outDiags = allDiags.filter(shouldEmitTestDiag);
       if (json) console.log(formatDiagnosticsJson(outDiags));
       else console.error(formatCliDiagnosticsHuman(outDiags, contents));
@@ -401,22 +355,10 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     }
   }
 
-  if (selectedAdapters.length > 0) {
-    const knownAdapterIds = new Set<string>();
-    for (const area of checkRes.program.areaOrder) {
-      for (const c of area.header.clauses) {
-        if (c.kind === 'binds_adapter' && activeTargets.some(t => clauseMatchesTarget(c.forTarget?.name, t))) {
-          knownAdapterIds.add(c.name.name);
-        }
-      }
-    }
-    for (const reqId of selectedAdapters) {
-      if (!knownAdapterIds.has(reqId)) {
-        const available = [...knownAdapterIds].join(', ');
-        console.error(`canon test: unknown --adapter "${reqId}". Known adapter(s): ${available || '(none)'}`);
-        return 2;
-      }
-    }
+  const adapterErr = validateSelectedAdapters(checkRes.program, activeTargets, selectedAdapters);
+  if (adapterErr !== null) {
+    console.error(adapterErr);
+    return 2;
   }
 
   const outGenDir = resolve(cfgRes.workspaceRoot, cfgRes.config.project.gen_dir);
@@ -434,8 +376,12 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
     }
   };
 
+  let mutRes: Awaited<ReturnType<typeof finalizeTestMutationRun>> = { diagnostics: [] };
+  let portReports: readonly PortOpRunReport[] = [];
+  let codeCovRes: ReturnType<typeof finalizeTestCodeCoverage> = { diagnostics: [] };
   try {
     await withWorkspaceLockSlot(cfgRes.workspaceRoot, cfgRes.config.verification.max_parallel_slots, async () => {
+      let tsBaselineMs = 0;
       for (const targetId of activeTargets) {
         if (canonicalTargetId(targetId) === 'rust') {
           totalRuns += await executeRustAreasTestRun({
@@ -452,6 +398,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
             ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
             ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
             ...(coverageEnabled ? { coverageEnabled: true } : {}),
+            ...(codeCovOpts.enabled ? { collectCodeCoverage: true, onDirectCodeCoverage: f => directCodeCovFiles.push(...f) } : {}),
             ...(!json ? { progress: true } : {}),
             witnesses,
             allDiags,
@@ -481,6 +428,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
             ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
             ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
             ...(coverageEnabled ? { coverageEnabled: true } : {}),
+            ...(codeCovOpts.enabled ? { collectCodeCoverage: true, onDirectCodeCoverage: f => directCodeCovFiles.push(...f) } : {}),
             ...(!json ? { progress: true } : {}),
             witnesses,
             allDiags,
@@ -495,6 +443,7 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
           });
           continue;
         }
+        const tsStartMs = Date.now();
         totalRuns += await executeTsAreasTestRun({
           program: checkRes.program,
           contents: specContents,
@@ -510,6 +459,11 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
           ...(witnessCacheDir !== undefined ? { witnessCacheDir } : {}),
           ...(disableWitnessCache ? { disableWitnessCache: true } : {}),
           ...(coverageEnabled ? { coverageEnabled: true } : {}),
+          ...(inProcess ? { inProcess: true } : {}),
+          ...(codeCovOpts.enabled ? { collectV8Coverage: true, onV8Coverage: p => v8CoveragePayloads.push(p) } : {}),
+          ...(fmRes.options.coverageGuided
+            ? { coverageGuided: true, fuzzCorpusMax: fmRes.options.fuzzCorpusMax, onFuzzSummaries: s => fuzzSummaries.push(...s) }
+            : {}),
           ...(!json ? { progress: true } : {}),
           strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
           witnesses,
@@ -524,53 +478,97 @@ export async function runTest(args: readonly string[], hooks?: CanonTestAreaRunn
             totalConcurrencyTrials += t.concurrencyTrials;
           },
         });
+        tsBaselineMs += Date.now() - tsStartMs;
       }
+
+      const baselineDurationMs = Math.ceil(tsBaselineMs / Math.max(1, localActiveAreaNames.size));
+      const portRes = await runCliPortScenarios({
+        program: checkRes.program,
+        activeAreaNames: localActiveAreaNames,
+        activeTargets,
+        config: cfgRes.config,
+        workspaceRoot: cfgRes.workspaceRoot,
+        providers: portProvRes.providers,
+      });
+      portReports = portRes.reports;
+      allDiags.push(...portRes.diagnostics);
+      totalRuns += portRes.testsRun;
+      codeCovRes = finalizeTestCodeCoverage({
+        opts: codeCovOpts,
+        payloads: v8CoveragePayloads,
+        directFiles: directCodeCovFiles,
+        workspaceRoot: cfgRes.workspaceRoot,
+        program: checkRes.program,
+        config: cfgRes.config,
+        activeAreas: localActiveAreaNames,
+        hasTestFailures: crashes.length > 0 || allDiags.some(d => d.severity === 'error'),
+        isAreaFiltered: selectedAreas.length > 0,
+      });
+      allDiags.push(...codeCovRes.diagnostics);
+      mutRes = await finalizeTestMutationRun({
+        opts: fmRes.options,
+        activeTargets,
+        hasBaselineFailures: crashes.length > 0 || allDiags.some(d => d.severity === 'error'),
+        program: checkRes.program,
+        specContents,
+        activeAreas: localActiveAreaNames,
+        config: cfgRes.config,
+        configFile: resolve(cfgRes.workspaceRoot, cfgRes.configFileName),
+        workspaceRoot: cfgRes.workspaceRoot,
+        selectedAdapters,
+        baselineDurationMs,
+        ...(cliRuns !== undefined ? { cliRuns } : {}),
+        ...(cliSeed !== undefined ? { cliSeed } : {}),
+        ...(draft ? { draft: true } : {}),
+        ...(concurrency ? { concurrency: true } : {}),
+        strictImportsOnly: cfgRes.hasConfigFile && !usedExplicitFiles && !isNarrowed,
+        witnesses,
+        json,
+      });
+      allDiags.push(...mutRes.diagnostics);
+      if (mutRes.infraError !== undefined) crashes.push(mutRes.infraError);
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     crashes.push(msg);
   }
-
-  const portRes = runCliPortScenarios({
-    program: checkRes.program,
-    activeAreaNames: localActiveAreaNames,
-    activeTargets,
-    config: cfgRes.config,
-    workspaceRoot: cfgRes.workspaceRoot,
-    providers: portProvRes.providers,
-  });
-  const portReports: readonly PortOpRunReport[] = portRes.reports;
-  allDiags.push(...portRes.diagnostics);
-  totalRuns += portRes.testsRun;
+  const hasEnvelopeExtras = portReports.length > 0 || codeCovRes.report !== undefined || mutRes.report !== undefined;
+  const includeFuzzInJson = fuzzSummaries.length > 0 && (fmRes.options.explicitFuzzFlag || hasEnvelopeExtras);
   const emittedDiags = allDiags.filter(shouldEmitTestDiag);
   const covOutcome: CoverageFlagOutcome = coverageFlagOutcome(coverageEnabled, json);
   const coverageReport = covOutcome !== 'skip_report' ? buildCoverageReport(obligationOutcomes) : undefined;
   if (json) {
-    if (portReports.length > 0) console.log(formatPortTestJsonOutput({ diagnostics: emittedDiags, portReports, coverageReport }));
-    else if (covOutcome === 'emit_json_report' && coverageReport !== undefined)
-      console.log(serializeCoverageJson({ diagnostics: emittedDiags, coverageReport }).trimEnd());
-    else console.log(formatDiagnosticsJson(emittedDiags));
+    console.log(
+      formatCanonTestJsonOutput({
+        diagnostics: emittedDiags,
+        portReports,
+        ...(coverageReport !== undefined && covOutcome === 'emit_json_report' ? { coverageReport } : {}),
+        ...(codeCovRes.report !== undefined ? { codeCoverage: codeCovRes.report } : {}),
+        ...(includeFuzzInJson ? { fuzzResults: fuzzSummaries } : {}),
+        ...(mutRes.report !== undefined ? { mutationReport: mutRes.report } : {}),
+      }),
+    );
     for (const c of crashes) console.error(`canon test crash: ${c}`);
   } else {
-    if (emittedDiags.length > 0) {
-      console.error(formatCliDiagnosticsHuman(emittedDiags, contents));
-    }
-    for (const c of crashes) {
-      console.error(`canon test crash: ${c}`);
-    }
-    if (crashes.length === 0 && !allDiags.some(d => d.severity === 'error')) {
-      const concNote = concurrency
-        ? `, ${totalConcurrencyTrials} concurrency trial(s)${totalConcurrencyTrials === 0 ? ' (no eligible concurrent pairs)' : ''}`
-        : '';
-      const portNote = portReports.length > 0 ? `, ${formatPortRunnerSummary(portReports)}` : '';
-      const simNote = simulatedWitnessReplay ? ' (simulated — not a live pass)' : '';
-      console.log(
-        `canon test: ${localActiveAreaNames.size} area(s), ${totalRuns} run(s)${concNote}${portNote}${simNote} ${simulatedWitnessReplay ? 'simulated' : 'ok'}`,
-      );
-    }
-    if (covOutcome === 'emit_human_report' && coverageReport !== undefined) {
-      console.log(formatCoverageReportHuman(coverageReport));
-    }
+    emitCanonTestHumanOutput({
+      emittedDiags,
+      allDiags,
+      contents,
+      crashes,
+      areaCount: localActiveAreaNames.size,
+      totalRuns,
+      concurrency,
+      totalConcurrencyTrials,
+      portSummary: formatPortRunnerSummary(portReports),
+      simulatedWitnessReplay,
+      ...(covOutcome === 'emit_human_report' && coverageReport !== undefined
+        ? { obligationHumanReport: formatCoverageReportHuman(coverageReport) }
+        : {}),
+      ...(fuzzSummaries.length > 0 ? { fuzzHumanBlock: formatFuzzSummaryHuman(fuzzSummaries) } : {}),
+      ...(codeCovRes.humanBlock !== undefined ? { codeCoverageHumanBlock: codeCovRes.humanBlock } : {}),
+      ...(mutRes.humanBlock !== undefined ? { mutationHumanBlock: mutRes.humanBlock } : {}),
+      formatHuman: formatCliDiagnosticsHuman,
+    });
   }
 
   const hasErrors = allDiags.some(d => d.severity === 'error');

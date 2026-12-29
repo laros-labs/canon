@@ -206,11 +206,6 @@ export const CLONE_SCAN_MODE_MEMBERS: readonly ["clone_progressive", "clone_all"
 export function decodeCloneScanMode(raw: unknown): DecodeResult<CloneScanMode> { return _runDecoder(_dec_CloneScanMode, raw); }
 export function assertCloneScanMode(raw: unknown): CloneScanMode { return _runAsserter("CloneScanMode", decodeCloneScanMode, raw); }
 
-export type PipelineCloneVerdict = "pipeline_clone_none" | "pipeline_subblock_w515" | "pipeline_upstream_seq_w515" | "pipeline_sibling_hook_w515";
-export const PIPELINE_CLONE_VERDICT_MEMBERS: readonly ["pipeline_clone_none", "pipeline_subblock_w515", "pipeline_upstream_seq_w515", "pipeline_sibling_hook_w515"] = /* @__PURE__ */ Object.freeze(["pipeline_clone_none", "pipeline_subblock_w515", "pipeline_upstream_seq_w515", "pipeline_sibling_hook_w515"] as const);
-export function decodePipelineCloneVerdict(raw: unknown): DecodeResult<PipelineCloneVerdict> { return _runDecoder(_dec_PipelineCloneVerdict, raw); }
-export function assertPipelineCloneVerdict(raw: unknown): PipelineCloneVerdict { return _runAsserter("PipelineCloneVerdict", decodePipelineCloneVerdict, raw); }
-
 export type StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export const STEP_CHECK_VERDICT_MEMBERS: readonly ["step_ok", "step_err_e506", "step_err_e509"] = /* @__PURE__ */ Object.freeze(["step_ok", "step_err_e506", "step_err_e509"] as const);
 export function decodeStepCheckVerdict(raw: unknown): DecodeResult<StepCheckVerdict> { return _runDecoder(_dec_StepCheckVerdict, raw); }
@@ -414,7 +409,6 @@ type _O_ViewTaintVerdict = "view_taint_ok" | "view_reject_e343";
 type _O_ReservedConfigKey = "key_project_locales" | "key_python_test_runner" | "key_verification_alloy" | "key_verification_z3_timeout_ms" | "key_other";
 type _O_ReservedConfigKeyVerdict = "config_key_ok" | "config_key_warn_w538";
 export type _O_CloneScanMode = "clone_progressive" | "clone_all" | "clone_off";
-export type _O_PipelineCloneVerdict = "pipeline_clone_none" | "pipeline_subblock_w515" | "pipeline_upstream_seq_w515" | "pipeline_sibling_hook_w515";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
 type _O_UntaggedDisjointVerdict = "disjoint_ok" | "overlap_e312" | "non_strict_e313";
@@ -530,8 +524,6 @@ const _mapTo_ReservedConfigKeyVerdict: Readonly<Record<string, _O_ReservedConfig
 function _dec_ReservedConfigKeyVerdict(raw: unknown, path: string, errs: DecodeError[]): ReservedConfigKeyVerdict { return _dEnum(raw, path, errs, _mapTo_ReservedConfigKeyVerdict, RESERVED_CONFIG_KEY_VERDICT_MEMBERS, "ReservedConfigKeyVerdict") as ReservedConfigKeyVerdict; }
 const _mapTo_CloneScanMode: Readonly<Record<string, _O_CloneScanMode>> = { clone_progressive: "clone_progressive", clone_all: "clone_all", clone_off: "clone_off" };
 export function _dec_CloneScanMode(raw: unknown, path: string, errs: DecodeError[]): CloneScanMode { return _dEnum(raw, path, errs, _mapTo_CloneScanMode, CLONE_SCAN_MODE_MEMBERS, "CloneScanMode") as CloneScanMode; }
-const _mapTo_PipelineCloneVerdict: Readonly<Record<string, _O_PipelineCloneVerdict>> = { pipeline_clone_none: "pipeline_clone_none", pipeline_subblock_w515: "pipeline_subblock_w515", pipeline_upstream_seq_w515: "pipeline_upstream_seq_w515", pipeline_sibling_hook_w515: "pipeline_sibling_hook_w515" };
-function _dec_PipelineCloneVerdict(raw: unknown, path: string, errs: DecodeError[]): PipelineCloneVerdict { return _dEnum(raw, path, errs, _mapTo_PipelineCloneVerdict, PIPELINE_CLONE_VERDICT_MEMBERS, "PipelineCloneVerdict") as PipelineCloneVerdict; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };
 function _dec_StepCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): StepCheckVerdict { return _dEnum(raw, path, errs, _mapTo_StepCheckVerdict, STEP_CHECK_VERDICT_MEMBERS, "StepCheckVerdict") as StepCheckVerdict; }
 const _mapTo_WireOptionMode: Readonly<Record<string, _O_WireOptionMode>> = { opt_null: "opt_null", opt_omit: "opt_omit", opt_undefined: "opt_undefined", opt_nullish: "opt_nullish" };

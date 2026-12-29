@@ -61,7 +61,10 @@ function expectShapeKey(expr: IrExpr): string {
     case 'match':
       return `match(${expectShapeKey(expr.scrutinee)},${expr.arms.map(a => `${a.pattern.kind}:${expectShapeKey(a.expr)}`).join('|')})`;
     case 'record_lit':
-      return `rec(${[...expr.fields].sort((a, b) => a.name.localeCompare(b.name)).map(f => `${f.name}:${expectShapeKey(f.value)}`).join(',')})`;
+      return `rec(${[...expr.fields]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(f => `${f.name}:${expectShapeKey(f.value)}`)
+        .join(',')})`;
     case 'set_lit':
     case 'list_lit':
     case 'tuple_lit':
@@ -74,10 +77,7 @@ function expectShapeKey(expr: IrExpr): string {
 function collectCalledLocalRules(expr: IrExpr, areaName: string, out: Set<string>): void {
   switch (expr.kind) {
     case 'call':
-      if (
-        (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') &&
-        expr.target.area === areaName
-      ) {
+      if ((expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') && expr.target.area === areaName) {
         const argKey = expr.args.map(a => canonicalExprKey(a)).join(',');
         out.add(`call:${expr.target.area}::${expr.target.name}(${argKey})`);
       }
@@ -176,7 +176,12 @@ function collectExampleFeatures(ex: IrExample, irArea: IrArea, trace: SingleExam
       features.add(`expect:${expectShapeKey(st.expr)}`);
       collectCalledLocalRules(st.expr, irArea.areaName, features);
     } else if (st.kind === 'step') {
-      const outcome = st.bind?.kind ?? 'plain';
+      const formatBindKey = (b: import('../ir/types-examples.ts').IrStepBind | undefined): string => {
+        if (b === undefined) return 'plain';
+        if (b.kind === 'plain' || b.kind === 'none') return b.kind;
+        return `${b.kind}(${formatBindKey(b.inner)})`;
+      };
+      const outcome = formatBindKey(st.bind);
       const targetArea = st.actionArea ?? irArea.areaName;
       features.add(`step:${targetArea}::${st.actionName}:${outcome}`);
       if (targetArea === irArea.areaName) {
@@ -216,9 +221,7 @@ function checkAreaWitnessRedundancy(
     const ex = irArea.examples[i]!;
     const tempDiags: Diagnostic[] = [];
     const traceHits = new Set<string>();
-    const trace = verifySingleExample(ex, irArea, area, program, tempDiags, undefined, {
-      onTraceHit: tag => traceHits.add(tag),
-    });
+    const trace = verifySingleExample(ex, irArea, area, program, tempDiags, undefined, { onTraceHit: tag => traceHits.add(tag) });
     if (!trace.ok || trace.skippedW411) continue;
     const stepCount = ex.stmts.filter(s => s.kind === 'step').length;
     const expectCount = ex.stmts.filter(s => s.kind === 'expect').length;
@@ -244,7 +247,8 @@ function checkAreaWitnessRedundancy(
       const verdict = classifyExampleHygiene(false, false, false, rec.stepCount === 0, false, true, true);
       if (verdict === 'example_zero_marginal_witness_w533') {
         if (!isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, area.areaName, rec.ex.name, 'W533')) {
-          const covering = prevExact !== undefined ? [prevExact] : [...new Set([...rec.features].map(f => featureOwners.get(f)!).filter(Boolean))].sort();
+          const covering =
+            prevExact !== undefined ? [prevExact] : [...new Set([...rec.features].map(f => featureOwners.get(f)!).filter(Boolean))].sort();
           const d = makeDiagnostic(
             'W533',
             fileForSpan(area, rec.ex.span),
@@ -269,9 +273,66 @@ function checkAreaWitnessRedundancy(
 }
 
 function exampleHasStatefulSetup(ex: IrExample): boolean {
-  return ex.givens.some(
-    g => g.kind === 'state' || g.kind === 'create' || (g.kind === 'typed' && unwrapType(g.type).kind === 'entity'),
-  );
+  return ex.givens.some(g => g.kind === 'state' || g.kind === 'create' || (g.kind === 'typed' && unwrapType(g.type).kind === 'entity'));
+}
+
+function countDistinctLocalExpectCallees(ex: IrExample, irArea: IrArea): number {
+  const callees = new Set<string>();
+  const walk = (expr: IrExpr): void => {
+    switch (expr.kind) {
+      case 'call':
+        if ((expr.target.area === undefined || expr.target.area === irArea.areaName) && irArea.rulesByName.has(expr.target.name)) {
+          callees.add(expr.target.name);
+        }
+        for (const a of expr.args) walk(a);
+        return;
+      case 'builtin':
+        for (const a of expr.args) walk(a);
+        return;
+      case 'binary':
+        walk(expr.left);
+        walk(expr.right);
+        return;
+      case 'unary':
+        walk(expr.operand);
+        return;
+      case 'paren':
+        walk(expr.inner);
+        return;
+      case 'if':
+        walk(expr.cond);
+        walk(expr.thenExpr);
+        walk(expr.elseExpr);
+        return;
+      case 'field':
+      case 'tuple_proj':
+        walk(expr.target);
+        return;
+      case 'record_lit':
+        for (const f of expr.fields) walk(f.value);
+        return;
+      case 'list_lit':
+      case 'set_lit':
+      case 'tuple_lit':
+        for (const el of expr.elements) walk(el);
+        return;
+      case 'match':
+        walk(expr.scrutinee);
+        for (const arm of expr.arms) walk(arm.expr);
+        return;
+      case 'let':
+        walk(expr.value);
+        walk(expr.body);
+        return;
+      default:
+        return;
+    }
+  };
+  for (const s of ex.stmts) {
+    if (s.kind === 'expect') walk(s.expr);
+    else if (s.kind === 'let') walk(s.value);
+  }
+  return callees.size;
 }
 
 /** Pillar 5 (`W532`/`W533`): detects bloated examples and zero-marginal-coverage redundant witnesses. */
@@ -285,7 +346,8 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
   const diags: Diagnostic[] = [];
 
   for (const { area, irArea } of collectLocalHygieneAreas(program)) {
-    const areaIsStateful = irArea.stateFields.length > 0 || irArea.actions.length > 0;
+    const areaIsTrulyStateful =
+      irArea.stateFields.length > 0 || irArea.actions.length > 0 || area.spec.decls.some(d => d.kind === 'EntityDecl');
 
     if (bloatMode !== 'hygiene_off') {
       const severity: 'warning' | 'error' = bloatMode === 'hygiene_error' ? 'error' : 'warning';
@@ -300,12 +362,16 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
         const lineCount = Math.max(1, ex.span.end.line - ex.span.start.line + 1 - givenLines.size);
         const stepCount = ex.stmts.filter(s => s.kind === 'step').length;
         const expectCount = ex.stmts.filter(s => s.kind === 'expect').length;
+        const distinctCallees = stepCount === 0 && expectCount > PURE_DUMP_EXPECT_CAP ? countDistinctLocalExpectCallees(ex, irArea) : 0;
+        const isPureDump =
+          (exampleHasStatefulSetup(ex) && expectCount > PURE_DUMP_EXPECT_CAP) ||
+          (areaIsTrulyStateful && (expectCount > 25 || (expectCount > PURE_DUMP_EXPECT_CAP && distinctCallees >= 6)));
         const verdict = classifyExampleHygiene(
           lineCount > maxLines,
           stepCount > maxSteps,
-          areaIsStateful && exampleHasStatefulSetup(ex),
+          areaIsTrulyStateful,
           stepCount === 0,
-          expectCount > PURE_DUMP_EXPECT_CAP,
+          isPureDump,
           false,
           false,
         );

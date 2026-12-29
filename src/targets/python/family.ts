@@ -6,6 +6,7 @@
  * so pure `app` contracts are byte-identical regardless of companion features.
  */
 
+import { resolveEffectivePythonCodegenConfig } from '../../core/codegen-auto.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
 import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
 import { joinDir, scopeProgramAreas } from '../../core/target.ts';
@@ -33,6 +34,8 @@ export interface PyFamilyCompileOptions {
   readonly area_features?: Readonly<Record<string, readonly PyFeature[]>>;
   readonly out_dir?: string;
   readonly areas?: Readonly<Record<string, string>>;
+  readonly auto_areas?: boolean;
+  readonly auto_features?: boolean;
   readonly codec?: unknown;
   readonly pub_only?: boolean;
   readonly wire_only?: boolean;
@@ -262,7 +265,11 @@ function emitPythonFamilyFeatures(
       const plans = [...ensureAreaExternPlans(area, program).values()];
       return plans.length === 0
         ? null
-        : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), { area, program });
+        : emitPythonExternsModule(area.areaName, plans, collectExternDependentRules(area, program, plans), {
+            area,
+            program,
+            ...(opts.codec !== undefined ? { codec: opts.codec as CodecOptions } : {}),
+          });
     });
   }
   return files;
@@ -291,7 +298,21 @@ export function compilePythonFamily(
   program: ProgramEnv,
   options?: PyFamilyCompileOptions | Readonly<Record<string, unknown>>,
 ): readonly EmittedFile[] {
-  const opts = readFamilyOptions(options);
+  const rawOpts = readFamilyOptions(options);
+  const resolved = resolveEffectivePythonCodegenConfig(
+    {
+      areas: rawOpts.areas ?? {},
+      ...(rawOpts.features !== undefined ? { features: rawOpts.features } : {}),
+      ...(rawOpts.area_features !== undefined ? { area_features: rawOpts.area_features } : {}),
+      ...(rawOpts.auto_areas !== undefined ? { auto_areas: rawOpts.auto_areas } : {}),
+      ...(rawOpts.auto_features !== undefined ? { auto_features: rawOpts.auto_features } : {}),
+    },
+    program,
+  );
+  const opts: PyFamilyCompileOptions =
+    resolved !== undefined
+      ? { ...rawOpts, areas: resolved.areas, ...(resolved.area_features !== undefined ? { area_features: resolved.area_features } : {}) }
+      : rawOpts;
   const areasByFeature = collectPyFeatureAreas(program, opts);
   const features = CANONICAL_PY_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
   return emitPythonFamilyFeatures(program, opts, features, areasByFeature, opts.out_dir ?? opts.defaultOutDir ?? '');

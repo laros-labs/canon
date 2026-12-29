@@ -1,3 +1,5 @@
+import { isDiagnosticCodeDenied } from './config-hygiene.ts';
+import type { CoverageFloorRatchetEntry } from './coverage-summary.ts';
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode } from './diagnostics.ts';
 import { compareCodePoints } from './tokens.ts';
 import { ratchetCloneGroupVerdict, ratchetLineLimitVerdict } from './canon_guardrails.rules.canon.ts';
@@ -7,6 +9,8 @@ const CLONE_MEMBERS = new WeakMap<Diagnostic, readonly string[]>();
 const CONTRACT_RATCHET_KEY = new WeakMap<Diagnostic, string>();
 const SPEC_HYGIENE_RATCHET_KEY = new WeakMap<Diagnostic, string>();
 const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set([
+  'W421',
+  'W422',
   'W528',
   'W529',
   'W530',
@@ -17,6 +21,7 @@ const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set([
   'W535',
   'W536',
   'W537',
+  'W539',
   'W829',
 ]);
 
@@ -62,10 +67,8 @@ export const getCodeHygieneRatchetKey = getSpecHygieneRatchetKey;
 /** Promotes any warning diagnostic matching `deny` (exact code, `"W*"`, or `"*"`) to `severity: 'error'`. */
 export function applyHygieneDenyList(diags: readonly Diagnostic[], deny: readonly string[] | undefined): Diagnostic[] {
   if (deny === undefined || deny.length === 0) return [...diags];
-  const denyAllWarnings = deny.includes('*') || deny.includes('W*');
-  const denySet = new Set(deny);
   return diags.map(d => {
-    if (d.severity !== 'warning' || (!denyAllWarnings && !denySet.has(d.code))) return d;
+    if (d.severity !== 'warning' || !isDiagnosticCodeDenied(d.code, deny)) return d;
     const promoted: Diagnostic = { ...d, severity: 'error' };
     const members = CLONE_MEMBERS.get(d);
     if (members !== undefined) CLONE_MEMBERS.set(promoted, members);
@@ -83,6 +86,7 @@ export interface HygieneRatchetBaseline {
   readonly clones: readonly string[];
   readonly contract_clones?: readonly string[];
   readonly spec_hygiene?: readonly string[];
+  readonly coverage_floors?: Readonly<Record<string, CoverageFloorRatchetEntry>>;
 }
 
 export interface RatchetApplyResult {
@@ -237,12 +241,41 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
   if (rec.spec_hygiene !== undefined && (!Array.isArray(rec.spec_hygiene) || rec.spec_hygiene.some(x => typeof x !== 'string'))) {
     throw new Error(`Invalid ratchet baseline "${label}": "spec_hygiene" must be a string array.`);
   }
+  let coverageFloors: Record<string, CoverageFloorRatchetEntry> | undefined;
+  if (rec.coverage_floors !== undefined) {
+    if (rec.coverage_floors === null || typeof rec.coverage_floors !== 'object' || Array.isArray(rec.coverage_floors)) {
+      throw new Error(`Invalid ratchet baseline "${label}": "coverage_floors" must be an object map.`);
+    }
+    coverageFloors = {};
+    for (const [area, entry] of Object.entries(rec.coverage_floors as Record<string, unknown>)) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new Error(`Invalid coverage floor for "${area}" in "${label}": expected { line_pct, branch_pct }.`);
+      }
+      const floorRec = entry as Record<string, unknown>;
+      const linePct = floorRec.line_pct;
+      const branchPct = floorRec.branch_pct;
+      if (
+        typeof linePct !== 'number' ||
+        !Number.isFinite(linePct) ||
+        linePct < 0 ||
+        linePct > 100 ||
+        typeof branchPct !== 'number' ||
+        !Number.isFinite(branchPct) ||
+        branchPct < 0 ||
+        branchPct > 100
+      ) {
+        throw new Error(`Invalid coverage floor for "${area}" in "${label}": line_pct and branch_pct must be numbers between 0 and 100.`);
+      }
+      coverageFloors[area] = { line_pct: linePct, branch_pct: branchPct };
+    }
+  }
   return {
     version: 1,
     line_budgets: budgets,
     clones: [...(rec.clones as string[])],
     ...(rec.contract_clones !== undefined ? { contract_clones: [...(rec.contract_clones as string[])] } : {}),
     ...(rec.spec_hygiene !== undefined ? { spec_hygiene: [...(rec.spec_hygiene as string[])] } : {}),
+    ...(coverageFloors !== undefined ? { coverage_floors: coverageFloors } : {}),
   };
 }
 

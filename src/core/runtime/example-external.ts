@@ -12,6 +12,7 @@ import { clauseMatchesTarget } from '../target.ts';
 import { forEachSemType, typeEquals, unwrapType, type SemType } from '../types.ts';
 import { cloneRuntimeState, createRuntimeInitialState, evalIrCreateExpr } from './state.ts';
 import { runRuntimeAction, stepRuntimeQuery } from './step.ts';
+import { collectIrStepBindLeaves, matchAndBindIrStepPat } from './step-bind.ts';
 import { makeStateReaderHooks, type RuntimeState } from './types.ts';
 
 export interface BoundSchemaTarget {
@@ -107,13 +108,20 @@ export function exampleUsesBoundSchema(
       return true;
   }
   for (const st of irEx.stmts) {
-    if (st.kind === 'let' && collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram, targetFilter).length > 0) {
+    if (
+      st.kind === 'let' &&
+      (st.bind !== undefined
+        ? collectIrStepBindLeaves(st.bind).some(
+            leaf => collectBoundSchemaTargets(leaf.type, program, fallbackProgram, targetFilter).length > 0,
+          )
+        : collectBoundSchemaTargets(st.declaredType ?? st.type, program, fallbackProgram, targetFilter).length > 0)
+    ) {
       return true;
     }
     if (
       st.kind === 'step' &&
       st.bind !== undefined &&
-      collectBoundSchemaTargets(st.bind.type, program, fallbackProgram, targetFilter).length > 0
+      collectIrStepBindLeaves(st.bind).some(leaf => collectBoundSchemaTargets(leaf.type, program, fallbackProgram, targetFilter).length > 0)
     ) {
       return true;
     }
@@ -330,8 +338,16 @@ export function collectExampleEvaluatedValues(
     const hooks = makeStateReaderHooks(curState, area, undefined, callExternalFn);
     if (st.kind === 'let') {
       const val = evalIrExpr(st.value, env, irArea, area, program, undefined, 0, hooks, st.declaredType);
-      env.set(st.name, val);
-      collected.push({ val, type: st.declaredType ?? st.type });
+      if (st.bind !== undefined) {
+        if (!matchAndBindIrStepPat(st.bind, val, env, `let in example "${irEx.name}"`).ok) continue;
+        for (const leaf of collectIrStepBindLeaves(st.bind)) {
+          const lv = env.get(leaf.name);
+          if (lv !== undefined) collected.push({ val: lv, type: leaf.type });
+        }
+      } else {
+        env.set(st.name, val);
+        collected.push({ val, type: st.declaredType ?? st.type });
+      }
     } else if (st.kind === 'step') {
       const targetArea = st.actionArea !== undefined ? (program.areas.get(st.actionArea) ?? area) : area;
       const callEntry =
@@ -345,14 +361,16 @@ export function collectExampleEvaluatedValues(
       if (res.status !== 'ok' && res.status !== 'refused') continue;
       curState = res.nextState;
       if (st.bind !== undefined) {
-        const val =
-          st.bind.kind === 'plain' && ceHasError(callEntry)
-            ? { kind: 'result' as const, ok: res.status === 'ok', value: res.status === 'ok' ? res.value : res.error }
-            : res.status === 'ok'
-              ? res.value
-              : res.error;
-        env.set(st.bind.name, val);
-        collected.push({ val, type: st.bind.type });
+        const outcomeVal: CanonValue = ceHasError(callEntry)
+          ? { kind: 'result' as const, ok: res.status === 'ok', value: res.status === 'ok' ? res.value : res.error }
+          : res.status === 'ok'
+            ? res.value
+            : res.error;
+        if (!matchAndBindIrStepPat(st.bind, outcomeVal, env, `step "${callEntry.name}"`).ok) continue;
+        for (const leaf of collectIrStepBindLeaves(st.bind)) {
+          const lv = env.get(leaf.name);
+          if (lv !== undefined) collected.push({ val: lv, type: leaf.type });
+        }
       }
     }
   }

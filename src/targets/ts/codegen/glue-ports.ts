@@ -152,15 +152,15 @@ export function emitTsPortsModule(areaName: string, plans: readonly PortPlan[], 
     }
     lines.push('}', '');
 
-    lines.push(`export function guard${iface}(raw: ${iface}, opts?: { readonly isTxActive?: () => boolean }): ${iface} {`);
-    lines.push('  const txCheck = () => isActiveTxScope() || (opts?.isTxActive?.() === true);');
+    lines.push(`export function guard${iface}(_canonRaw: ${iface}, _canonOpts?: { readonly isTxActive?: () => boolean }): ${iface} {`);
+    lines.push('  const _canonTxCheck = () => isActiveTxScope() || (_canonOpts?.isTxActive?.() === true);');
     lines.push('  return {');
     for (const op of ops) {
       const fn = toCamelPortName(op.opName);
       const ps = op.params.map(p => `${p.name}: ${p.type}`).join(', ');
       lines.push(`    async ${fn}(${ps}) {`);
       lines.push(
-        `      if (txCheck()) throw new CanonPortError("E822", ${JSON.stringify(`E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)});`,
+        `      if (_canonTxCheck()) throw new CanonPortError("E822", ${JSON.stringify(`E822: Cannot invoke ${plan.name}.${op.opName} while a transaction is active.`)});`,
       );
       for (const s of op.guards.steps) {
         if (s.snapshotExpr !== undefined) lines.push(`      const ${s.callArg} = ${s.snapshotExpr};`);
@@ -168,7 +168,7 @@ export function emitTsPortsModule(areaName: string, plans: readonly PortPlan[], 
       }
       for (const chk of op.guards.requiresChecks)
         lines.push(`      if (!(${chk.cond})) throw new CanonPortError("E506", ${JSON.stringify(chk.msg)});`);
-      lines.push(`      const _res = await raw.${fn}(${op.guards.callArgs.join(', ')});`);
+      lines.push(`      const _res = await _canonRaw.${fn}(${op.guards.callArgs.join(', ')});`);
       for (const chk of [...op.guards.returnChecks, ...op.guards.ensuresChecks]) {
         lines.push(`      if (!(${chk.cond})) throw new CanonPortError("E506", ${JSON.stringify(chk.msg)});`);
       }
@@ -180,9 +180,9 @@ export function emitTsPortsModule(areaName: string, plans: readonly PortPlan[], 
     const commitOnDomainErr = FAKE_TRANSITION_POLICY.commitOnDomainErr ? 'true' : 'false';
     const cacheOnDomainErr = FAKE_TRANSITION_POLICY.cacheOnDomainErr ? 'true' : 'false';
     lines.push(
-      `export function createFake${iface}(options: { readonly schedule?: readonly FakeScheduleStepKind[]; readonly handler: ${iface} }): { readonly port: ${iface}; readonly log: readonly FakePortLogEntry[]; readonly completions: readonly string[]; readonly attempts: number; readonly providerInvocations: number; readonly deliveries: number; readonly commits: number; readonly finalReceipts: number } {`,
+      `export function createFake${iface}(_canonOptions: { readonly schedule?: readonly FakeScheduleStepKind[]; readonly handler: ${iface} }): { readonly port: ${iface}; readonly log: readonly FakePortLogEntry[]; readonly completions: readonly string[]; readonly attempts: number; readonly providerInvocations: number; readonly deliveries: number; readonly commits: number; readonly finalReceipts: number } {`,
     );
-    lines.push('  const queue: FakeScheduleStepKind[] = [...(options.schedule ?? [])];');
+    lines.push('  const queue: FakeScheduleStepKind[] = [...(_canonOptions.schedule ?? [])];');
     lines.push('  const log: FakePortLogEntry[] = [];');
     lines.push('  const completions: string[] = [];');
     lines.push('  const receipts = new Map<string, { readonly frame: string; readonly value: unknown }>();');
@@ -218,7 +218,7 @@ export function emitTsPortsModule(areaName: string, plans: readonly PortPlan[], 
     );
     lines.push('  };');
     lines.push(
-      '  const runStep = async (opName: string, isIdem: boolean, opKey: string, frame: string, invoke: () => Promise<unknown>): Promise<unknown> => {',
+      '  const _canonRunStep = async (opName: string, isIdem: boolean, opKey: string, frame: string, invoke: () => Promise<unknown>): Promise<unknown> => {',
     );
     lines.push(`    const rKey = ${JSON.stringify(`${plan.name}::`)} + opName + "::" + opKey;`);
     lines.push('    const step: FakeScheduleStepKind = queue.length > 0 ? queue.shift()! : "fake_step_ok";');
@@ -305,7 +305,7 @@ export function emitTsPortsModule(areaName: string, plans: readonly PortPlan[], 
       const keyExpr = formatIdempotencyKeyExpr(op.idempotencyKey, e => `_canonFrameKey(${e})`, '""', resolveFieldName, keyParamType);
       const frameExpr = `_canonFrameKey([${argNames.join(', ')}])`;
       lines.push(
-        `    async ${fn}(${ps}) { return (await runStep(${JSON.stringify(op.opName)}, ${op.isIdempotent}, ${keyExpr}, ${frameExpr}, () => options.handler.${fn}(${argNames.join(', ')}))) as ${op.returnType}; },`,
+        `    async ${fn}(${ps}) { return (await _canonRunStep(${JSON.stringify(op.opName)}, ${op.isIdempotent}, ${keyExpr}, ${frameExpr}, () => _canonOptions.handler.${fn}(${argNames.join(', ')}))) as ${op.returnType}; },`,
       );
     }
     lines.push('  };');

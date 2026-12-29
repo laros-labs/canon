@@ -406,6 +406,30 @@ def main():
         if p and p not in sys.path: sys.path.insert(0, p)
     diags, crashes, tests_run, resolved_w411, hits, cov, vacuous_laws, law_hits, failed_witnesses = [], [], 0, [], {}, {}, [], [], []
     stats = {"actions_run": 0, "queries_run": 0, "states_evaluated": 0, "concurrency_trials": 0}
+    cov_line_counts = {}
+    cov_called_fns = {}
+    collect_code_cov = bool(payload.get("collectCodeCoverage"))
+    prev_trace = None
+    ws_root_abs = os.path.abspath(payload["workspaceRoot"]) if payload.get("workspaceRoot") else ""
+    gen_dir_abs = os.path.abspath(payload["outGenDir"]) if payload.get("outGenDir") else ""
+    if collect_code_cov and ws_root_abs:
+        def _canon_py_tracer(frame, event, arg):
+            if event == "line" or event == "call":
+                fn = os.path.abspath(frame.f_code.co_filename)
+                if fn.startswith(ws_root_abs + os.sep) and (not gen_dir_abs or not fn.startswith(gen_dir_abs + os.sep)) and "site-packages" not in fn:
+                    rel = os.path.relpath(fn, ws_root_abs).replace("\\\\", "/")
+                    if event == "line":
+                        bucket = cov_line_counts.setdefault(rel, {})
+                        ln = str(frame.f_lineno)
+                        bucket[ln] = bucket.get(ln, 0) + 1
+                    else:
+                        cset = cov_called_fns.setdefault(rel, set())
+                        co_name = frame.f_code.co_name
+                        if co_name and not co_name.startswith("<"):
+                            cset.add((co_name, int(frame.f_code.co_firstlineno)))
+            return _canon_py_tracer
+        prev_trace = sys.gettrace()
+        sys.settrace(_canon_py_tracer)
     try:
         _install_fresh_source_loader(payload["outGenDir"], payload["workspaceRoot"])
         om = importlib.import_module(payload["oracleModuleName"])
@@ -442,6 +466,10 @@ def main():
                 for ad_cfg in ad_cfgs: ct = _run_adapter_concurrency_tests(om, ad_cfg, payload, diags); tests_run += ct; stats["concurrency_trials"] += ct
             tests_run += _run_twin_adapters(om, ad_cfgs, payload, diags)
     except Exception as exc: crashes.append(f"{type(exc).__name__}: {exc}")
-    finally: _close_runner_loop()
-    sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411, "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"], "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"], "failedWitnesses": failed_witnesses, "vacuousLaws": vacuous_laws, "lawHits": law_hits}))
+    finally:
+        if collect_code_cov and ws_root_abs:
+            sys.settrace(prev_trace)
+        _close_runner_loop()
+    code_cov_files = [{"file": f, "lineHits": {int(k): v for k, v in hits_map.items()}, "calledFunctions": [{"name": nm, "line": ln} for nm, ln in sorted(cov_called_fns.get(f, set()))]} for f, hits_map in sorted(cov_line_counts.items())]
+    sys.stdout.write(json.dumps({"diagnostics": diags, "crashes": crashes, "testsRun": tests_run, "resolvedW411Examples": resolved_w411, "actionsRun": stats["actions_run"], "queriesRun": stats["queries_run"], "statesEvaluated": stats["states_evaluated"], "concurrencyTrials": stats["concurrency_trials"], "failedWitnesses": failed_witnesses, "vacuousLaws": vacuous_laws, "lawHits": law_hits, "codeCoverageFiles": code_cov_files}))
 `;

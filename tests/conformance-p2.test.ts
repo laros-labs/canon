@@ -111,7 +111,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     expect(secCfg.hygiene.secrets?.disabled_rules).toEqual(['slack-token']);
     expect(secCfg.hygiene.secrets?.allowlist_fingerprints).toEqual([fp]);
     expect(() => parseCanonConfig('[hygiene.secrets]\nallowlist_fingerprints = ["not-a-hash"]\n')).toThrow(/64-hex/);
-    expect(() => parseCanonConfig('[project]\nspec_version = "1.0"\n')).toThrow(/spec_version/);
+    expect(() => parseCanonConfig('[project]\nspec_version = "9.9"\n')).toThrow(/spec_version/);
     expect(RESERVED_CANON_CONFIG_KEYS).not.toContain('hygiene.scan_secrets');
     expect(RESERVED_TS_TARGET_KEYS).toEqual([]);
     expect(RESERVED_PYTHON_TARGET_KEYS).toContain('test_runner');
@@ -254,7 +254,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
 
     // Extract first fenced refund_policy snippet from README.md and run via Node
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
-    const m = /```canon\r?\n(canon 0\.[89][\s\S]*?refund_policy[\s\S]*?)\r?\n```/.exec(readme);
+    const m = /```canon\r?\n(canon (?:0\.[89]|1\.0)[\s\S]*?refund_policy[\s\S]*?)\r?\n```/.exec(readme);
     expect(m?.[1]).toBeDefined();
     writeFileSync(join(extProj, 'refund_policy.canon'), `${m![1]!}\n`);
     const chkOk = spawnSync('node', [cliBin, 'check', 'refund_policy.canon'], { cwd: extProj, encoding: 'utf8' });

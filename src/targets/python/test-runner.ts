@@ -48,6 +48,11 @@ export interface PythonAreaTestSummary {
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
   readonly vacuousLaws?: readonly PyVacuousLawObs[];
   readonly lawHits?: readonly PyLawHitObs[];
+  readonly codeCoverageFiles?: readonly {
+    readonly file: string;
+    readonly lineHits: Readonly<Record<number, number>>;
+    readonly calledFunctions?: readonly { readonly name: string; readonly line: number }[];
+  }[];
 }
 
 interface RawPyDiagnostic {
@@ -73,6 +78,11 @@ interface PyRunnerResponse {
   readonly failedWitnesses?: readonly RawPyFailedWitness[];
   readonly vacuousLaws?: readonly PyVacuousLawObs[];
   readonly lawHits?: readonly PyLawHitObs[];
+  readonly codeCoverageFiles?: readonly {
+    readonly file: string;
+    readonly lineHits: Readonly<Record<number, number>>;
+    readonly calledFunctions?: readonly { readonly name: string; readonly line: number }[];
+  }[];
 }
 
 const toPos = (p: Position | undefined): Position => ({ line: p?.line ?? 1, col: p?.col ?? 1, offset: p?.offset ?? 0 });
@@ -92,6 +102,7 @@ export async function runPythonAreaTests(params: {
   readonly draft?: boolean;
   readonly concurrency?: boolean;
   readonly progress?: boolean;
+  readonly collectCodeCoverage?: boolean;
   readonly witnesses?: readonly WitnessFileInput[];
   readonly reproMode?: 'witness-only' | 'binds-example-only';
   readonly onlyExampleName?: string;
@@ -118,6 +129,7 @@ export async function runPythonAreaTests(params: {
     draft,
     concurrency,
     progress,
+    collectCodeCoverage,
     witnesses = [],
     reproMode,
     onlyExampleName,
@@ -237,6 +249,7 @@ export async function runPythonAreaTests(params: {
           paramTypes: externPlan.params.map(p => serializeSemType(p.type)),
           returnType: serializeSemType(externPlan.returnType),
           isResultReturn: isResultSemType(externPlan.returnType),
+          isAsync: externPlan.isAsync === true,
           hasPositiveExpectation: areaHasOkExpectation || hasGivenOk,
           knownVectors: givenVecs,
           ...(pyGuards.unsupportedPredicates.length === 0
@@ -361,6 +374,7 @@ export async function runPythonAreaTests(params: {
     areaSpan: area.header.span,
     draft: Boolean(draft),
     codec: areaCodec,
+    ...(collectCodeCoverage ? { collectCodeCoverage: true } : {}),
     ...(reproMode !== undefined ? { reproMode } : {}),
     verification: {
       fc_runs: resolveEffectiveFcRuns({ cliRuns, verification: config.verification, areaName: area.areaName }),
@@ -467,5 +481,6 @@ export async function runPythonAreaTests(params: {
     ...(res.data.failedWitnesses !== undefined ? { failedWitnesses: res.data.failedWitnesses } : {}),
     ...(res.data.vacuousLaws !== undefined ? { vacuousLaws: res.data.vacuousLaws } : {}),
     ...(res.data.lawHits !== undefined ? { lawHits: res.data.lawHits } : {}),
+    ...(res.data.codeCoverageFiles !== undefined ? { codeCoverageFiles: res.data.codeCoverageFiles } : {}),
   };
 }

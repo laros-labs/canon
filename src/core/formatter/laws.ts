@@ -124,12 +124,16 @@ function formatGivenStmt(g: GivenStmt, cc: CommentCursor): string {
 
 function formatStepBind(b: StepBind): string {
   if (b.kind === 'plain') return b.name.name;
-  return `${b.kind}(${b.name.name})`;
+  if (b.kind === 'none') return 'none';
+  return `${b.kind}(${formatStepBind(b.inner)})`;
 }
 
 function formatExampleRunStmt(s: ExampleRunStmt, cc: CommentCursor): string {
   switch (s.kind) {
     case 'let': {
+      if (s.bind !== undefined) {
+        return `  let ${formatStepBind(s.bind)} = ${formatExpr(s.value, '  ', cc)}`;
+      }
       const t = s.type !== undefined ? `: ${formatTypeExpr(s.type, '  ', cc)}` : '';
       return `  let ${s.name.name}${t} = ${formatExpr(s.value, '  ', cc)}`;
     }

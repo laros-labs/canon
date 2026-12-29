@@ -7,6 +7,8 @@
  */
 
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import type { CodecOptions } from '../../../core/config-codec.ts';
+import { createGlueCodecContext } from '../../../core/glue/glue-codec-context.ts';
 import { buildExternParamGuardSteps, type PureHelperDef } from '../../../core/glue/contract-expr-emit.ts';
 import { formatExternTargetType, type ContractSpecPlan, type ExternTypeTable } from '../../../core/glue/contracts.ts';
 import { emitExternAwareRuleLines, type ExternDependentRule } from '../../../core/glue/extern-rule-emit.ts';
@@ -85,10 +87,29 @@ export function emitRustExternsModule(
   areaName: string,
   plans: readonly ContractSpecPlan[],
   externRules: readonly ExternDependentRule[] = [],
-  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv },
+  options?: { readonly area?: AreaEnv; readonly program?: ProgramEnv; readonly codec?: CodecOptions },
 ): string {
   const tr = `${toPascal(areaName)}Externs`;
-  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'rust', options) }));
+  const codecCtx =
+    options?.area !== undefined && options?.codec !== undefined
+      ? createGlueCodecContext({ area: options.area, codec: options.codec })
+      : undefined;
+  const guardOpts = {
+    ...(options?.area !== undefined ? { area: options.area } : {}),
+    ...(options?.program !== undefined ? { program: options.program } : {}),
+    ...(codecCtx !== undefined
+      ? {
+          intMode: codecCtx.intMode,
+          optionMode: codecCtx.optionMode,
+          bytesEncoding: 'raw' as const,
+          unionTagKey: codecCtx.unionTagKey,
+          resultErrKey: codecCtx.resultErrKey,
+          resolveFieldName: codecCtx.resolveFieldName,
+          ...(codecCtx.resolveEnumMember !== undefined ? { resolveEnumMember: codecCtx.resolveEnumMember } : {}),
+        }
+      : {}),
+  };
+  const guardPlans = plans.map(plan => ({ plan, guard: buildExternParamGuardSteps(plan, 'rust', guardOpts) }));
   const helpers = new Map<string, PureHelperDef>();
   let needsDecimal = false;
   for (const { guard } of guardPlans) {
@@ -122,6 +143,30 @@ export function emitRustExternsModule(
   ];
   if (needsDecimal) {
     lines.push(...buildRsDecimalHelpers(), '');
+  }
+  if (plans.some(p => p.isAsync)) {
+    lines.push(
+      'pub fn canon_block_on<F: core::future::Future>(fut: F) -> F::Output {',
+      '    use std::sync::Arc;',
+      '    use std::task::{Context, Poll, Wake, Waker};',
+      '    use std::thread::Thread;',
+      '    struct ThreadWaker(Thread);',
+      '    impl Wake for ThreadWaker {',
+      '        fn wake(self: Arc<Self>) { self.0.unpark(); }',
+      '        fn wake_by_ref(self: &Arc<Self>) { self.0.unpark(); }',
+      '    }',
+      '    let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));',
+      '    let mut cx = Context::from_waker(&waker);',
+      '    let mut fut = core::pin::pin!(fut);',
+      '    loop {',
+      '        match fut.as_mut().poll(&mut cx) {',
+      '            Poll::Ready(v) => return v,',
+      '            Poll::Pending => std::thread::park(),',
+      '        }',
+      '    }',
+      '}',
+      '',
+    );
   }
   lines.push(...emitRsNamedTypes(plans, externRules));
   for (const h of helpers.values()) {
@@ -183,6 +228,7 @@ export function emitRustExternsModule(
     return `<${plan.typeParams
       .map(tp => {
         const bounds = ['Clone'];
+        if (plan.isAsync) bounds.push('Send');
         if (ordParams.has(tp)) bounds.push('Ord');
         if (needsEq) bounds.push('PartialEq');
         return `${tp}: ${bounds.join(' + ')}`;
@@ -193,7 +239,11 @@ export function emitRustExternsModule(
   for (const { plan, guard } of guardPlans) {
     const tp = rsGenericParams(plan, guard);
     const params = ['&self', ...plan.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`)].join(', ');
-    lines.push(`    fn ${plan.ownerName}${tp}(${params}) -> ${rsTypeFor(plan.returnType)};`);
+    if (plan.isAsync) {
+      lines.push(`    fn ${plan.ownerName}${tp}(${params}) -> impl core::future::Future<Output = ${rsTypeFor(plan.returnType)}> + Send;`);
+    } else {
+      lines.push(`    fn ${plan.ownerName}${tp}(${params}) -> ${rsTypeFor(plan.returnType)};`);
+    }
   }
   lines.push('}', '');
   lines.push(`pub struct Guarded${tr}<_Impl: ${tr}> {`);
@@ -205,7 +255,9 @@ export function emitRustExternsModule(
     const tp = rsGenericParams(plan, g);
     const params = ['&self', ...plan.params.map(p => `${p.name}: ${rsTypeFor(p.type)}`)].join(', ');
     const ret = rsTypeFor(plan.returnType);
-    lines.push(`    pub fn ${plan.ownerName}${tp}(${params}) -> Result<${ret}, CanonExternContractError> {`);
+    const asyncKw = plan.isAsync ? 'async ' : '';
+    const awaitSuffix = plan.isAsync ? '.await' : '';
+    lines.push(`    pub ${asyncKw}fn ${plan.ownerName}${tp}(${params}) -> Result<${ret}, CanonExternContractError> {`);
     const rsErr = (m: string) => `return Err(CanonExternContractError { code: "E506", message: ${JSON.stringify(m)}.to_string() });`;
     for (const s of g.steps) {
       if (s.snapshotExpr !== undefined) lines.push(`        let ${s.callArg} = ${s.snapshotExpr};`);
@@ -230,7 +282,7 @@ export function emitRustExternsModule(
             return `${arg}.clone()`;
           })
         : g.callArgs;
-    lines.push(`        let _res = self.raw.${plan.ownerName}(${callArgs.join(', ')});`);
+    lines.push(`        let _res = self.raw.${plan.ownerName}(${callArgs.join(', ')})${awaitSuffix};`);
     for (const chk of [...g.returnChecks, ...g.ensuresChecks]) lines.push(`        if !(${chk.cond}) { ${rsErr(chk.msg)} }`);
     lines.push(g.returnSnapshotExpr !== undefined ? `        Ok(${g.returnSnapshotExpr})` : '        Ok(_res)');
     lines.push('    }');

@@ -234,7 +234,7 @@ export function runTaskInit(args: readonly string[]): number {
   ];
 
   const contract: TaskContractFile = {
-    version: { major: '0', minor: '9', span },
+    version: { major: '1', minor: '0', span },
     mode,
     ...(phase !== undefined ? { phase } : {}),
     ...(blindSpecReads ? { blindSpecReads: true } : {}),

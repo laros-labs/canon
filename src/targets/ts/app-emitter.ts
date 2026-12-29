@@ -264,6 +264,7 @@ export function generateTsAppCode(
     functionCase,
     allowedRules,
     includeStatefulPublic,
+    isFiltered ? pubSurface.pubTypes : undefined,
   );
   const typeSplit = splitOracleStatefulBlocks(rtOut.oracleTypeLines);
   const stateSplit = splitOracleStatefulBlocks(rtOut.statefulInternalLines);

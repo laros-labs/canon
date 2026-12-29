@@ -64,7 +64,7 @@ function resolveCodecsMode(cfg?: TsZodCodegenOptions): TsZodCodecsMode {
   return cfg?.wire_only === true ? 'none' : (cfg?.zod_codecs ?? 'inline');
 }
 
-function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers: readonly string[]): void {
+function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers: readonly string[], bodyText: string): void {
   if (state.usesUniqueItems) {
     lines.push(
       'function _canonKey(v: unknown): string {',
@@ -98,16 +98,31 @@ function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers
     );
   }
   if (state.usesBytesCodec) {
-    for (const blk of buildBytesHelperBlocks()) {
-      if (
+    const candidates = buildBytesHelperBlocks().filter(
+      blk =>
         blk.name === 'cmpBytes' ||
         blk.name === 'bytesToHex' ||
         blk.name === 'bytesHex' ||
         blk.name === 'encodeBytesWire' ||
-        blk.name === 'decodeBytesWire'
-      ) {
-        lines.push(...blk.lines.map(l => l.replace(/^export function /, 'function ')), '');
+        blk.name === 'decodeBytesWire',
+    );
+    const needed = new Set<string>();
+    let scanText = `${bodyText}\n${depthHelpers.join('\n')}`;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const blk of candidates) {
+        if (needed.has(blk.name)) continue;
+        if (new RegExp(`\\b${blk.name}\\b`).test(scanText)) {
+          needed.add(blk.name);
+          scanText += `\n${blk.lines.join('\n')}`;
+          changed = true;
+        }
       }
+    }
+    for (const blk of candidates) {
+      if (!needed.has(blk.name)) continue;
+      lines.push(...blk.lines.map(l => l.replace(/^export function /, 'function ')), '');
     }
   }
   if (depthHelpers.length > 0) lines.push(...depthHelpers, '');
@@ -161,7 +176,7 @@ function assembleModule(
     },
     bodyText,
   );
-  appendRuntimeHelpers(lines, state, depthHelpers);
+  appendRuntimeHelpers(lines, state, depthHelpers, bodyText);
   lines.push(...bodyLines);
   return lines.join('\n').trimEnd() + '\n';
 }

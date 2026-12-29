@@ -7,7 +7,15 @@
 import type { Expr, RuleDecl } from '../ast.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
+import {
+  CONTRACT_LOWERABLE_BUILTINS,
+  emitContractExtendedBuiltin,
+  emitContractMembershipExpr,
+  emitContractNoneLiteral,
+  resolveContractBytesEncoding,
+} from './contract-builtin-emit.ts';
 import { emitContractMatchExpr } from './contract-match-emit.ts';
+import { encodeExternBytesPure } from './extern-codec-plan.ts';
 import { inferSimpleExprType, isDecimalSemType, resolveContractCtorLiteral, tsEqShapeLiteral, unwrapRefinedAlias } from './extern-types.ts';
 export { buildExternParamGuardSteps, emitRefinementGuardChecks, type ExternParamGuardStep } from './contract-guard-plan.ts';
 
@@ -27,7 +35,13 @@ export interface ContractModeOptions {
   readonly resolveEnumMember?: (enumName: string, member: string) => string;
   readonly resolveFieldName?: (name: string, ownerType?: SemType) => string;
   readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  readonly resolveBytesEncoding?: (t: SemType) => 'raw' | 'hex' | 'base64' | 'base64url';
   readonly unionTagKey?: 'kind' | 'tag';
+}
+
+export interface ContractUnsupportedInfo {
+  expr?: Expr;
+  reason?: string;
 }
 
 export interface ContractPredicateOptions extends ContractModeOptions {
@@ -40,6 +54,7 @@ export interface ContractPredicateOptions extends ContractModeOptions {
   readonly visitingHelpers?: ReadonlySet<string>;
   readonly flags?: { usesDecimal: boolean; usesTypedEq: boolean };
   readonly boundExprs?: ReadonlyMap<string, string>;
+  readonly onUnsupported?: ContractUnsupportedInfo;
 }
 
 function decArgRust(expr: string): string {
@@ -121,6 +136,14 @@ function helperFnId(qualName: string): string {
   return `_canon_h_${qualName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`;
 }
 
+function resolveContractConst(segs: readonly string[], area: AreaEnv | undefined, program: ProgramEnv | undefined) {
+  if (segs.length >= 2) {
+    return program?.areas.get(segs[0]!)?.consts?.get(segs[segs.length - 1]!);
+  }
+  const nm = segs[0] ?? '';
+  return area?.consts?.get(nm) ?? area?.importedConsts?.get(nm);
+}
+
 /** Compiles a contract predicate AST expression to target guard syntax, or `null` if unsupported. */
 export function emitContractPredicateExpr(
   expr: Expr,
@@ -138,6 +161,13 @@ export function emitContractPredicateExpr(
   const visitingHelpers = options?.visitingHelpers ?? new Set<string>();
   const flags = options?.flags;
 
+  const fail = (node: Expr, reason: string): null => {
+    if (options?.onUnsupported !== undefined && options.onUnsupported.expr === undefined) {
+      options.onUnsupported.expr = node;
+      options.onUnsupported.reason = reason;
+    }
+    return null;
+  };
   const rec = (e: Expr, overrideOpts?: Partial<ContractPredicateOptions>): string | null =>
     emitContractPredicateExpr(e, dialect, resultVar, binderName, { ...options, ...overrideOpts });
   const inferType = (e: Expr): SemType | undefined => inferSimpleExprType(e, typeEnv, area, program, selfType);
@@ -146,7 +176,7 @@ export function emitContractPredicateExpr(
     case 'bool':
       return dialect === 'python' ? (expr.value ? 'True' : 'False') : String(expr.value);
     case 'none':
-      return dialect === 'ts' ? (options?.optionMode === 'undefined' || options?.optionMode === 'omit' ? 'undefined' : 'null') : 'None';
+      return emitContractNoneLiteral(dialect, options);
     case 'int':
       return dialect === 'ts' && options?.intMode !== 'number' ? `${expr.value}n` : expr.value;
     case 'string':
@@ -159,21 +189,61 @@ export function emitContractPredicateExpr(
           ? `${JSON.stringify(expr.raw)}.to_string()`
           : JSON.stringify(expr.raw);
     case 'self':
-      return selfExpr ?? null;
+      return selfExpr ?? fail(expr, 'unexpected "self" reference');
     case 'paren': {
       const inner = rec(expr.inner);
       return inner !== null ? `(${inner})` : null;
     }
     case 'ref': {
-      const nm = expr.name.segments[expr.name.segments.length - 1]?.name ?? '';
-      const boundExpr = options?.boundExprs?.get(nm);
-      if (boundExpr !== undefined) return boundExpr;
-      if (resultVar !== undefined && (nm === binderName || nm === 'result')) return resultVar;
+      const segs = expr.name.segments.map(s => s.name);
+      const isQualified = segs.length >= 2;
+      const nm = segs[segs.length - 1] ?? '';
+      if (!isQualified) {
+        const boundExpr = options?.boundExprs?.get(nm);
+        if (boundExpr !== undefined) return boundExpr;
+        if (resultVar !== undefined && (nm === binderName || nm === 'result')) return resultVar;
+      }
+      if (isQualified || !typeEnv?.has(nm)) {
+        const constInfo = resolveContractConst(segs, area, program);
+        if (constInfo !== undefined) {
+          if (constInfo.resolvedValue instanceof Uint8Array) {
+            const bytes = constInfo.resolvedValue;
+            if (dialect === 'ts') {
+              const enc = resolveContractBytesEncoding(constInfo.type, dialect, options);
+              return enc === 'raw' ? `new Uint8Array([${[...bytes].join(', ')}])` : JSON.stringify(encodeExternBytesPure(bytes, enc));
+            }
+            if (dialect === 'python') return `bytes([${[...bytes].join(', ')}])`;
+            return `vec![${[...bytes].map(b => `${b}u8`).join(', ')}]`;
+          }
+          const constKey = `const:${constInfo.area}::${constInfo.name}`;
+          if (visitingHelpers.has(constKey)) return fail(expr, `cyclic const "${constKey}"`);
+          const nextVisit = new Set(visitingHelpers);
+          nextVisit.add(constKey);
+          const ownerArea = program?.areas.get(constInfo.area) ?? area;
+          const compiled = emitContractPredicateExpr(constInfo.decl.value, dialect, undefined, undefined, {
+            ...options,
+            typeEnv: new Map(),
+            boundExprs: new Map(),
+            ...(ownerArea !== undefined ? { area: ownerArea } : {}),
+            visitingHelpers: nextVisit,
+          });
+          if (compiled !== null) {
+            return /[\s+\-*/%&|<>!=?:]/.test(compiled) && !compiled.startsWith('(') ? `(${compiled})` : compiled;
+          }
+          if (constInfo.intValue !== undefined) {
+            return dialect === 'ts' && options?.intMode !== 'number' ? `${constInfo.intValue}n` : String(constInfo.intValue);
+          }
+          return null;
+        }
+      }
+      if (!isQualified && nm === 'none') {
+        return emitContractNoneLiteral(dialect, options);
+      }
       const ctorLit = resolveContractCtorLiteral(nm, dialect, area, typeEnv, options?.resolveEnumMember, options?.unionTagKey);
       return ctorLit ?? nm;
     }
-    case 'match':
-      return emitContractMatchExpr({
+    case 'match': {
+      const mRes = emitContractMatchExpr({
         scrutinee: expr.scrutinee,
         arms: expr.arms,
         dialect,
@@ -191,6 +261,8 @@ export function emitContractPredicateExpr(
           });
         },
       });
+      return mRes ?? fail(expr, 'unsupported match expression');
+    }
     case 'field': {
       const tgt = rec(expr.target);
       if (tgt === null) return null;
@@ -210,8 +282,9 @@ export function emitContractPredicateExpr(
     }
     case 'binary': {
       const l = rec(expr.left);
+      if (l === null) return null;
       const r = rec(expr.right);
-      if (l === null || r === null) return null;
+      if (r === null) return null;
       if (expr.op === 'and') return `(${l} ${dialect === 'python' ? 'and' : '&&'} ${r})`;
       if (expr.op === 'or') return `(${l} ${dialect === 'python' ? 'or' : '||'} ${r})`;
       if (expr.op === 'implies') return `((${dialect === 'python' ? 'not ' : '!'}(${l})) ${dialect === 'python' ? 'or' : '||'} (${r}))`;
@@ -231,7 +304,7 @@ export function emitContractPredicateExpr(
           expr.op === '*' ||
           expr.op === 'div')
       ) {
-        return emitDecimalBinary(expr.op, l, r, dialect, flags);
+        return emitDecimalBinary(expr.op, l, r, dialect, flags) ?? fail(expr, `unsupported decimal operator "${expr.op}"`);
       }
       if (expr.op === '==' || expr.op === '!=') {
         if (dialect === 'ts') {
@@ -251,13 +324,16 @@ export function emitContractPredicateExpr(
       if (expr.op === '+' || expr.op === '-' || expr.op === '*') {
         return `(${l} ${expr.op} ${r})`;
       }
+      if (expr.op === 'in' || expr.op === 'not in') {
+        return emitContractMembershipExpr(expr.op, l, r, rt, dialect);
+      }
       if (expr.op === 'div') {
         return dialect === 'python' ? `(${l} // ${r})` : `(${l} / ${r})`;
       }
       if (expr.op === 'mod') {
         return `(${l} % ${r})`;
       }
-      return null;
+      return fail(expr, `unsupported binary operator "${expr.op}"`);
     }
     case 'if': {
       const c = rec(expr.cond);
@@ -294,25 +370,13 @@ export function emitContractPredicateExpr(
           : expr.callee.kind === 'ref' && expr.callee.name.segments.length === 1
             ? expr.callee.name.segments[0]!.name
             : null;
-      const isBuiltinName =
-        fnName !== null &&
-        (fnName === 'len' ||
-          fnName === 'byte_len' ||
-          fnName === 'is_empty' ||
-          fnName === 'trim' ||
-          fnName === 'lower' ||
-          fnName === 'upper' ||
-          fnName === 'abs' ||
-          fnName === 'min' ||
-          fnName === 'max' ||
-          fnName === 'is_ok' ||
-          fnName === 'is_err');
+      const isBuiltinName = fnName !== null && CONTRACT_LOWERABLE_BUILTINS.has(fnName);
       if (expr.kind === 'call' && !isBuiltinName) {
-        if (expr.callee.kind !== 'ref' || area === undefined) return null;
+        if (expr.callee.kind !== 'ref' || area === undefined) return fail(expr, 'unsupported dynamic call');
         const segs = expr.callee.name.segments.map(s => s.name);
         const found = findPureRuleDecl(area, program, segs);
-        if (found === null) return null;
-        if (visitingHelpers.has(found.qualName)) return null;
+        if (found === null) return fail(expr, `unsupported call "${segs.join('::')}"`);
+        if (visitingHelpers.has(found.qualName)) return fail(expr, `recursive helper call "${found.qualName}"`);
         const args = expr.args.map(a => rec(a));
         if (args.some(a => a === null)) return null;
         const entry = found.ownerArea.callables.get(found.decl.name.name);
@@ -370,25 +434,31 @@ export function emitContractPredicateExpr(
       const a1 = args[1];
       const t0 = expr.args[0] !== undefined ? inferType(expr.args[0]) : undefined;
       if (fnName === 'len' || fnName === 'byte_len') {
-        if (fnName === 'byte_len' && options?.bytesEncoding !== undefined && options.bytesEncoding !== 'raw') {
-          const enc = options.bytesEncoding;
-          const exprLen =
-            enc === 'hex'
-              ? dialect === 'ts'
-                ? `Math.floor(${a0}.length / 2)`
-                : dialect === 'python'
-                  ? `(${a0} // 2)`
-                  : `(${a0}.len() / 2)`
-              : dialect === 'ts'
-                ? `Math.floor((${a0}.replace(/=+$/, "").length * 3) / 4)`
-                : dialect === 'python'
-                  ? `((len(${a0}.rstrip("=")) * 3) // 4)`
-                  : `((${a0}.trim_end_matches('=').len() * 3) / 4)`;
-          if (dialect === 'ts') return options?.intMode === 'number' ? exprLen : `BigInt(${exprLen})`;
-          if (dialect === 'python') return enc === 'hex' ? `(len(${a0}) // 2)` : exprLen;
-          return `(${exprLen} as i64)`;
+        if (fnName === 'byte_len') {
+          const enc = resolveContractBytesEncoding(t0, dialect, options);
+          if (enc !== 'raw') {
+            const exprLen =
+              enc === 'hex'
+                ? dialect === 'ts'
+                  ? `Math.floor(${a0}.length / 2)`
+                  : dialect === 'python'
+                    ? `(len(${a0}) // 2)`
+                    : `(${a0}.len() / 2)`
+                : dialect === 'ts'
+                  ? `Math.floor((${a0}.replace(/=+$/, "").length * 3) / 4)`
+                  : dialect === 'python'
+                    ? `((len(${a0}.rstrip("=")) * 3) // 4)`
+                    : `((${a0}.trim_end_matches('=').len() * 3) / 4)`;
+            if (dialect === 'ts') return options?.intMode === 'number' ? exprLen : `BigInt(${exprLen})`;
+            if (dialect === 'python') return exprLen;
+            return `(${exprLen} as i64)`;
+          }
         }
-        if (dialect === 'ts') return options?.intMode === 'number' ? `${a0}.length` : `BigInt(${a0}.length)`;
+        if (dialect === 'ts') {
+          const u0 = t0 !== undefined ? unwrapRefinedAlias(t0) : undefined;
+          const prop = fnName === 'byte_len' || u0?.kind === 'bytes' ? 'byteLength' : 'length';
+          return options?.intMode === 'number' ? `${a0}.${prop}` : `BigInt(${a0}.${prop})`;
+        }
         if (dialect === 'python') return `len(${a0})`;
         return `(${a0}.len() as i64)`;
       }
@@ -434,9 +504,17 @@ export function emitContractPredicateExpr(
       if (fnName === 'is_err') {
         return dialect === 'ts' ? `(${a0}.ok === false)` : dialect === 'python' ? `(${a0}.get("ok") is False)` : `${a0}.is_err()`;
       }
-      return null;
+      const extOut = emitContractExtendedBuiltin(
+        fnName,
+        args as string[],
+        expr.args.map(a => inferType(a)),
+        dialect,
+        options,
+      );
+      if (extOut !== null) return extOut;
+      return fail(expr, `unsupported builtin "${fnName}"`);
     }
     default:
-      return null;
+      return fail(expr, `unsupported expression kind "${expr.kind}"`);
   }
 }

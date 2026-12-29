@@ -33,6 +33,18 @@ export function compileBuiltinCall(
       return `$isOk(${compileExpr(args[0]!, ctx)})`;
     case 'is_err':
       return `$isErr(${compileExpr(args[0]!, ctx)})`;
+    case 'is_some': {
+      const a0 = args[0]!;
+      const at = unwrapType(a0.type);
+      const boxed = at.kind === 'option' && needsBoxedOption(at.elem);
+      return boxed ? `(${compileExpr(a0, ctx, PREC_POSTFIX)}.tag === "some")` : `((${compileExpr(a0, ctx, PREC_LOWEST)}) !== null)`;
+    }
+    case 'is_none': {
+      const a0 = args[0]!;
+      const at = unwrapType(a0.type);
+      const boxed = at.kind === 'option' && needsBoxedOption(at.elem);
+      return boxed ? `(${compileExpr(a0, ctx, PREC_POSTFIX)}.tag === "none")` : `((${compileExpr(a0, ctx, PREC_LOWEST)}) === null)`;
+    }
     case 'bottom':
     case 'top': {
       const lt = args[0] !== undefined ? unwrapType(args[0].type) : undefined;

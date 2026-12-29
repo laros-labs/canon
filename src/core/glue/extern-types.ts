@@ -1,16 +1,12 @@
 /**
- * Pure type-analysis helpers for Host Glue Slice B codegen:
- * - Collects transitively referenced named `Enum`, `Record`, and `Union` types from extern signatures.
- * - Detects `Decimal` and `Set` types in expressions for exact numeric/set-equality lowering.
- * - Produces compact TS runtime equality shape descriptors for nested `Set` / `Decimal` values.
- *
+ * Pure type-analysis helpers for Host Glue codegen (`Enum`/`Record`/`Union` collection, `Decimal`/`Set` detection, TS eq descriptors).
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
 import type { Expr } from '../ast.ts';
-import { resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
-import { resolveExternBytesEncoding } from './extern-codec-plan.ts';
+import { resolveCodecBytesEncoding, resolveWireMemberName, type CodecOptions } from '../config-codec.ts';
 import { computeStrippedEnumVariants } from '../config-codegen.ts';
+import { snakeToPascal } from '../naming.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { SemType } from '../types.ts';
 import type { ContractSpecPlan, ExternTypeTable } from './contracts.ts';
@@ -124,6 +120,8 @@ export function inferSimpleExprType(
   switch (expr.kind) {
     case 'bool':
       return { kind: 'bool' };
+    case 'none':
+      return { kind: 'option', elem: { kind: 'never' } };
     case 'int':
       return { kind: 'int' };
     case 'decimal':
@@ -137,7 +135,8 @@ export function inferSimpleExprType(
     case 'ref': {
       const segs = expr.name.segments;
       const last = segs[segs.length - 1]?.name ?? '';
-      return typeEnv?.get(last);
+      if (segs.length >= 2) return program?.areas.get(segs[0]!.name)?.consts?.get(last)?.type;
+      return typeEnv?.get(last) ?? (area?.consts?.get(last) ?? area?.importedConsts?.get(last))?.type;
     }
     case 'field': {
       const targetT = inferSimpleExprType(expr.target, typeEnv, area, program, selfType);
@@ -407,19 +406,18 @@ export function buildRsDecimalHelpers(): readonly string[] {
   ];
 }
 
-/**
- * Resolves the canonical TypeScript `ExternTypeTable` for `extern fn` and `port` contracts honoring
- * `[codec] int` (`"bigint"` default, `"number"` opt-in), `[codec] option` (`"null"` default,
- * `"undefined"`/`"omit"`/`"nullish"`), `[codec] decimal`, `[codec] bytes_encoding`, named
- * `lattice` / `refined_alias`, and `CanonResult<T, E>` (`.value` on both `ok: true` and `ok: false`).
- */
+/** Resolves the TS `ExternTypeTable` for `extern fn`/`port` contracts honoring `[codec]` options and `CanonResult<T, E>`. */
 export function resolveExternTsCodecTable(
   codec?: CodecOptions,
-  options?: { readonly useCanonResult?: boolean; readonly useRefinedAliases?: boolean },
+  options?: {
+    readonly useCanonResult?: boolean;
+    readonly useRefinedAliases?: boolean;
+    readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
+  },
 ): ExternTypeTable {
   const intType = codec?.int === 'number' ? 'number' : 'bigint';
   const decimalType = codec?.decimal === 'number' ? 'number' : 'string';
-  const bytesType = resolveExternBytesEncoding(codec) === 'raw' ? 'Uint8Array' : 'string';
+  const bytesType = (options?.bytesEncoding ?? resolveCodecBytesEncoding(codec)) === 'raw' ? 'Uint8Array' : 'string';
   const optMode = codec?.option ?? 'null';
   const optType =
     optMode === 'undefined' || optMode === 'omit'
@@ -520,21 +518,26 @@ export function resolveContractCtorLiteral(
   const ctors = area.constructors.get(nm);
   if (ctors === undefined) return null;
   const enumCtor = ctors.find(c => c.kind === 'enum_member');
-  if (enumCtor !== undefined) return JSON.stringify(resolveEnumMember ? resolveEnumMember(enumCtor.enumName, nm) : nm);
+  if (enumCtor !== undefined)
+    return dialect === 'rust'
+      ? `${enumCtor.enumName}::${snakeToPascal(nm)}`
+      : JSON.stringify(resolveEnumMember ? resolveEnumMember(enumCtor.enumName, nm) : nm);
   const latCtor = ctors.find(c => c.kind === 'lattice_rung');
-  if (latCtor !== undefined) return JSON.stringify(resolveEnumMember ? resolveEnumMember(latCtor.latticeName, nm) : nm);
+  if (latCtor !== undefined)
+    return dialect === 'rust'
+      ? `${latCtor.latticeName}::${snakeToPascal(nm)}`
+      : JSON.stringify(resolveEnumMember ? resolveEnumMember(latCtor.latticeName, nm) : nm);
   const uCtor = ctors.find(c => c.kind === 'union_variant' && c.argTypes.length === 0);
-  if (uCtor !== undefined) {
-    if (dialect === 'ts') return `{ ${unionTagKey}: ${JSON.stringify(nm)} }`;
-    if (dialect === 'python') return `{${JSON.stringify(unionTagKey)}: ${JSON.stringify(nm)}}`;
-  }
+  if (uCtor !== undefined && uCtor.kind === 'union_variant')
+    return dialect === 'rust'
+      ? `${uCtor.unionName}::${snakeToPascal(nm)}`
+      : dialect === 'ts'
+        ? `{ ${unionTagKey}: ${JSON.stringify(nm)} }`
+        : `{${JSON.stringify(unionTagKey)}: ${JSON.stringify(nm)}}`;
   return null;
 }
 
-/**
- * Resolves a canonical enum/subset/lattice member identifier (e.g. `err_bad_input`) to its wire
- * Core's `computeStrippedEnumVariants` and `resolveWireMemberName`.
- */
+/** Resolves a canonical enum/subset/lattice member to its wire literal via `computeStrippedEnumVariants`. */
 export function buildExternEnumMemberResolver(
   area: AreaEnv | undefined,
   opts?: {

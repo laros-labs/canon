@@ -52,10 +52,6 @@ entity FmtTarget bound 3 {
   var written: Bool
 }
 
-pub rule single_file_loads_transitive_deps(has_config_file: Bool, used_explicit_files: Bool, has_use_or_reads: Bool) -> Bool
-  because "When canon.toml exists, single-file check and test invocations load transitive use and reads dependencies from specs_dir."
-  = has_config_file and used_explicit_files and has_use_or_reads
-
 pub grid should_test_area(in_requested_files: Bool, has_area_filter: Bool, matches_area_filter: Bool, has_adapter_filter: Bool, run_all_flag: Bool, area_declares_adapter: Bool) -> Bool
   because "canon test filters areas by explicit file/area selection and scopes --adapter runs to matching adapter areas unless --all is passed."
 {
@@ -287,41 +283,11 @@ example "single-file test loads transitive deps and --adapter scopes active area
   expect not should_test_area(true, true, false, false, false, false)
 }
 
-pub enum MemberFilterVerdict = member_included | member_excluded | member_unmatched
-
-pub enum WorkspaceValidationVerdict = ws_valid | ws_reject_empty_members | ws_reject_traversal | ws_reject_absolute_path | ws_reject_nested_workspace
-
-pub rule validate_workspace_config(has_members: Bool, has_traversal: Bool, has_absolute_path: Bool, member_has_nested_workspace: Bool) -> WorkspaceValidationVerdict
-  because "Workspace manifests require non-empty relative member paths with no parent traversal or absolute paths, and forbid nested [workspace] tables."
-  = if not has_members then ws_reject_empty_members else if has_traversal then ws_reject_traversal else if has_absolute_path then ws_reject_absolute_path else if member_has_nested_workspace then ws_reject_nested_workspace else ws_valid
-
-pub rule workspace_member_included(matched_members: Bool, matched_exclude: Bool) -> MemberFilterVerdict
-  because "Workspace exclude patterns mark unmatched members member_unmatched, excluded members member_excluded, and retained members member_included."
-  = if not matched_members then member_unmatched else if matched_exclude then member_excluded else member_included
-
-pub enum ExtendsSource = ext_absent | ext_false | ext_workspace_root | ext_relative_path
-
-pub enum MemberExtendsVerdict = ext_inherit | ext_opt_out | ext_reject_missing_target | ext_reject_cycle
-
-pub rule resolve_member_extends(source: ExtendsSource, target_exists: Bool, has_cycle: Bool) -> MemberExtendsVerdict
-  because "Absent or false extends opt out; workspace-root ('//') or relative-path extends rejects missing targets or cycles and inherits otherwise."
-  = if source == ext_absent or source == ext_false then ext_opt_out else if not target_exists then ext_reject_missing_target else if has_cycle then ext_reject_cycle else ext_inherit
-
 pub enum ConfigSectionKey = sec_codec | sec_hygiene | sec_governance | sec_boundaries | sec_verification | sec_hook | sec_targets | sec_dependencies | sec_specs_dir | sec_gen_dir | sec_codegen
 
 pub rule config_section_inherits(section: ConfigSectionKey) -> Bool
   because "Member extends inherits codec, hygiene, governance, boundaries, verification, hook, targets, and dependencies while keeping specs_dir, gen_dir, and codegen member-local."
   = section != sec_specs_dir and section != sec_gen_dir and section != sec_codegen
-
-pub enum MemberSelectVerdict = select_ok | select_all | select_reject_no_match
-
-pub rule select_workspace_members(has_filter: Bool, matches_rel_posix_path: Bool, matches_basename: Bool) -> MemberSelectVerdict
-  because "CLI -p/--member selects all members when omitted, matching members by relative POSIX path or basename, and rejects zero-match filters."
-  = if not has_filter then select_all else if matches_rel_posix_path or matches_basename then select_ok else select_reject_no_match
-
-pub rule multi_member_exit_code(selection_valid: Bool, all_members_passed: Bool, has_usage_error: Bool) -> Int
-  because "Multi-member runs exit 2 on invalid selection or usage error, 1 if any member fails, and 0 iff all selected members succeed."
-  = if not selection_valid or has_usage_error then 2 else if not all_members_passed then 1 else 0
 
 law member_extends_sound [pure]
   because "resolve_member_extends opts out iff source is absent or false, rejects cycles/missing targets, and inherits otherwise."

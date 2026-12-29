@@ -26,7 +26,7 @@ export function extractDecisionsFromDecl(decl: Decl): readonly string[] {
   return [...new Set(raw.filter(s => s.length > 0))];
 }
 
-export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly name: string } {
+export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly name: string; readonly isAsync?: boolean } {
   switch (decl.kind) {
     case 'LatticeDecl':
       return { kind: 'lattice', name: decl.name.name };
@@ -43,7 +43,7 @@ export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly na
     case 'ConstDecl':
       return { kind: 'const', name: decl.name.name };
     case 'ExternFnDecl':
-      return { kind: 'extern_fn', name: decl.name.name };
+      return { kind: 'extern_fn', name: decl.name.name, ...(decl.isAsync ? { isAsync: true } : {}) };
     case 'MixinDecl':
       return { kind: 'mixin', name: decl.name.name };
     case 'ViewDecl':

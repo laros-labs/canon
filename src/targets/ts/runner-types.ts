@@ -4,6 +4,8 @@ import type { CanonConfig } from '../../core/config.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CoverageReport, ObligationOutcome } from '../../core/law-obligations.ts';
+import type { V8CoveragePayload } from '../../core/coverage-summary.ts';
+import type { FuzzRunSummary } from '../../core/fuzz-corpus.ts';
 
 export interface LoadedBoundAdapter {
   readonly specName: string;
@@ -31,6 +33,10 @@ export interface AreaRunnerContext {
   readonly witnessCacheDir?: string;
   readonly disableWitnessCache?: boolean;
   readonly collectCoverage?: boolean;
+  readonly coverageGuided?: boolean;
+  readonly fuzzCorpusMax?: number;
+  readonly takeV8CoverageDelta?: () => Promise<V8CoveragePayload | null>;
+  readonly failFast?: boolean;
 }
 
 export interface SuiteRunSummary {
@@ -43,4 +49,5 @@ export interface SuiteRunSummary {
   readonly concurrencyTrials?: number;
   readonly obligationOutcomes?: readonly ObligationOutcome[];
   readonly coverageReport?: CoverageReport;
+  readonly fuzzSummary?: FuzzRunSummary;
 }

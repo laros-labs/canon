@@ -9,12 +9,22 @@ export function effectiveTaskDraft(contract_draft: boolean, cli_draft: boolean):
   return contract_draft || cli_draft;
 }
 export function evaluateGuardReproVerdict(witness_valid: boolean, base_guard_hit: boolean, base_failed: boolean, head_guard_hit: boolean, head_passed: boolean): ReproGuardOutcome {
-  return !witness_valid ? "repro_guard_invalid_witness" as const : !base_failed || !base_guard_hit ? "repro_guard_base_not_red" as const : !head_passed ? "repro_guard_head_still_red" as const : !head_guard_hit ? "repro_guard_lost" as const : "repro_guard_verified_red_to_green" as const;
+  if (witness_valid) {
+    if (base_guard_hit) {
+      if (base_failed) {
+        if (head_passed) { return head_guard_hit ? "repro_guard_verified_red_to_green" : "repro_guard_lost"; }
+        return "repro_guard_head_still_red";
+      }
+      return "repro_guard_base_not_red";
+    }
+    return "repro_guard_base_not_red";
+  }
+  return "repro_guard_invalid_witness";
 }
 export function taskReproWitnessDomainStatus(fingerprint_matches: boolean, args_in_domain: boolean, handles_live: boolean, target_matches: boolean): TaskReproDomainStatus { return fn_task_repro_witness_domain_status(fingerprint_matches, args_in_domain, handles_live, target_matches); }
 
 export function fn_task_repro_witness_domain_status(v_fingerprint_matches: boolean, v_args_in_domain: boolean, v_handles_live: boolean, v_target_matches: boolean): _O_TaskReproDomainStatus {
   void v_fingerprint_matches;
-  return v_args_in_domain && v_handles_live && v_target_matches ? "task_repro_domain_ok" as const : "task_repro_reject_e703" as const;
+  return v_args_in_domain && v_handles_live && v_target_matches ? "task_repro_domain_ok" : "task_repro_reject_e703";
 }
 
