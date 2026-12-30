@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript, JavaScript, Python, or Rust (Edition 2024) `SpecAdapter` bindings, running `canon check`/`test`/`codegen`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: '1.0.0'
+  version: '1.0.0-rc1'
 ---
 
 # Working with Canon (`@laros/canon`)
