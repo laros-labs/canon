@@ -62,6 +62,7 @@ export interface RsStoreCodegenOptions {
   readonly bigint_types?: readonly string[];
   readonly bigint_areas?: readonly string[];
   readonly acyclic_max_hops?: number;
+  readonly runtime_mod_path?: string;
 }
 
 export function readRsCodegenOpts<T extends object>(options?: Readonly<Record<string, unknown>>): T {
@@ -196,6 +197,7 @@ export interface StoreAreaPlan {
   readonly areaName: string;
   readonly modName: string;
   readonly pascal: string;
+  readonly runtimeModPath: string;
   readonly entities: readonly StoreEntityPlan[];
   readonly stateFields: readonly { readonly name: string; readonly rsName: string; readonly rsType: string; readonly type: SemType }[];
   readonly enums: readonly StoreEnumPlan[];
@@ -349,6 +351,7 @@ export function collectStoreAreaPlan(
     areaName: area.areaName,
     modName: rsModName(area.areaName),
     pascal: toPascal(area.areaName),
+    runtimeModPath: cfg?.runtime_mod_path ?? 'super::_runtime',
     entities,
     stateFields,
     enums,

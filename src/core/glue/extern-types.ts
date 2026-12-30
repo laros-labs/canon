@@ -18,6 +18,7 @@ export interface CollectedNamedTypes {
   readonly refinedAliases: readonly Extract<SemType, { kind: 'refined_alias' }>[];
   readonly records: readonly Extract<SemType, { kind: 'record' }>[];
   readonly unions: readonly Extract<SemType, { kind: 'union' }>[];
+  readonly opaques?: readonly Extract<SemType, { kind: 'opaque' }>[];
 }
 
 /** Collects all transitively referenced named types across `plans` (and optional `extraTypes`). */
@@ -31,6 +32,7 @@ export function collectExternReferencedNamedTypes(
   const refinedAliases = new Map<string, Extract<SemType, { kind: 'refined_alias' }>>();
   const records = new Map<string, Extract<SemType, { kind: 'record' }>>();
   const unions = new Map<string, Extract<SemType, { kind: 'union' }>>();
+  const opaques = new Map<string, Extract<SemType, { kind: 'opaque' }>>();
   const seen = new Set<SemType>();
 
   const walk = (t: SemType): void => {
@@ -77,6 +79,9 @@ export function collectExternReferencedNamedTypes(
         if (!refinedAliases.has(t.name)) refinedAliases.set(t.name, t);
         walk(t.base);
         return;
+      case 'opaque':
+        if (!opaques.has(t.name)) opaques.set(t.name, t);
+        return;
       default:
         return;
     }
@@ -95,6 +100,7 @@ export function collectExternReferencedNamedTypes(
     refinedAliases: [...refinedAliases.values()],
     records: [...records.values()],
     unions: [...unions.values()],
+    opaques: [...opaques.values()],
   };
 }
 
@@ -282,129 +288,7 @@ export function tsEqShapeLiteral(
   }
 }
 
-/** Shared helper returning the compact TS `Decimal` + `Set` runtime block (included when needed). */
-export function buildTsDecimalAndSetHelpers(): readonly string[] {
-  return [
-    'function _decParse(s: string): { m: bigint; s: number } {',
-    '  const t = s.trim();',
-    '  const neg = t.startsWith("-");',
-    '  const u = (neg || t.startsWith("+")) ? t.slice(1) : t;',
-    '  const dot = u.indexOf(".");',
-    '  const intPart = dot === -1 ? u : u.slice(0, dot);',
-    '  const fracPart = dot === -1 ? "" : u.slice(dot + 1);',
-    '  const digits = (intPart + fracPart) || "0";',
-    '  const m = BigInt(digits);',
-    '  return { m: neg ? -m : m, s: fracPart.length };',
-    '}',
-    'function _decFmt(m: bigint, s: number): string {',
-    '  const neg = m < 0n;',
-    '  const abs = neg ? -m : m;',
-    '  const raw = abs.toString().padStart(s + 1, "0");',
-    '  const out = s === 0 ? raw : `${raw.slice(0, raw.length - s)}.${raw.slice(raw.length - s)}`;',
-    '  return neg && abs !== 0n ? `-${out}` : out;',
-    '}',
-    'function _decAlign(a: string, b: string): [bigint, bigint, number] {',
-    '  const pa = _decParse(a); const pb = _decParse(b);',
-    '  const s = Math.max(pa.s, pb.s);',
-    '  return [pa.m * (10n ** BigInt(s - pa.s)), pb.m * (10n ** BigInt(s - pb.s)), s];',
-    '}',
-    'function _decCmp(a: string, b: string): number { const [x, y] = _decAlign(a, b); return x < y ? -1 : x > y ? 1 : 0; }',
-    'function _decAdd(a: string, b: string): string { const [x, y, s] = _decAlign(a, b); return _decFmt(x + y, s); }',
-    'function _decSub(a: string, b: string): string { const [x, y, s] = _decAlign(a, b); return _decFmt(x - y, s); }',
-    'function _decMul(a: string, b: string): string { const pa = _decParse(a); const pb = _decParse(b); return _decFmt(pa.m * pb.m, pa.s + pb.s); }',
-    'function _decDiv(a: string, b: string): string { const pa = _decParse(a); const pb = _decParse(b); const s = Math.max(pa.s, pb.s, 6); const num = pa.m * (10n ** BigInt(pb.s + s)); return _decFmt(num / pb.m, s); }',
-    'function _canonSetEq(a: unknown, b: unknown, elemShape: unknown = null): boolean {',
-    '  if (a instanceof Set && b instanceof Set) return _canonEq(a, b);',
-    '  if (!Array.isArray(a) || !Array.isArray(b)) return false;',
-    '  const eq = (x: unknown, y: unknown) => elemShape === null ? _canonEq(x, y) : _canonEqTyped(x, y, elemShape);',
-    '  const ua = a.filter((v, i) => a.findIndex(w => eq(v, w)) === i);',
-    '  const ub = b.filter((v, i) => b.findIndex(w => eq(v, w)) === i);',
-    '  return ua.length === ub.length && ua.every(x => ub.some(y => eq(x, y)));',
-    '}',
-    'function _canonEqTyped(a: unknown, b: unknown, shape: unknown): boolean {',
-    '  if (shape === null || shape === undefined) return _canonEq(a, b);',
-    '  if (shape === "set") return _canonSetEq(a, b, null);',
-    '  if (shape === "dec") return typeof a === "string" && typeof b === "string" && _decCmp(a, b) === 0;',
-    '  if (typeof shape === "object") {',
-    '    const sh = shape as Record<string, unknown>;',
-    '    if (sh.k === "set") return _canonSetEq(a, b, sh.e ?? null);',
-    '    if (sh.k === "opt") { const aN = a === null || a === undefined; const bN = b === null || b === undefined; return aN && bN ? true : !aN && !bN && _canonEqTyped(a, b, sh.e); }',
-    '    if (sh.k === "list") return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => _canonEqTyped(v, b[i], sh.e));',
-    '    if (sh.k === "tup") { const es = sh.es as unknown[]; return Array.isArray(a) && Array.isArray(b) && a.length === b.length && es.every((e, i) => _canonEqTyped(a[i], b[i], e)); }',
-    '    if (sh.k === "rec") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const fs = sh.fs as Record<string, unknown>; const ks = Object.keys(fs); return ks.every(k => _canonEqTyped((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], fs[k])); }',
-    '    if (sh.k === "res") { if (!a || !b || typeof a !== "object" || typeof b !== "object") return false; const ra = a as { ok: boolean; value?: unknown; error?: unknown }; const rb = b as { ok: boolean; value?: unknown; error?: unknown }; if (ra.ok !== rb.ok) return false; if (ra.ok) return _canonEqTyped(ra.value, rb.value, sh.ok); const ea = "value" in ra ? ra.value : ra.error; const eb = "value" in rb ? rb.value : rb.error; return _canonEqTyped(ea, eb, sh.err); }',
-    '    if (sh.k === "map") { if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false; const be = [...b.entries()]; return [...a.entries()].every(([ka, va]) => be.some(([kb, vb]) => _canonEqTyped(ka, kb, sh.ek) && _canonEqTyped(va, vb, sh.ev))); }',
-    '  }',
-    '  return _canonEq(a, b);',
-    '}',
-  ];
-}
-
-/** Shared helper returning the compact Python 80-digit `Decimal` arithmetic runtime block. */
-export function buildPyDecimalHelpers(): readonly string[] {
-  return [
-    'from decimal import localcontext as _canon_localcontext',
-    'def _canon_dec_add(a: Decimal, b: Decimal) -> Decimal:',
-    '    with _canon_localcontext() as _c:',
-    '        _c.prec = 80',
-    '        return a + b',
-    'def _canon_dec_sub(a: Decimal, b: Decimal) -> Decimal:',
-    '    with _canon_localcontext() as _c:',
-    '        _c.prec = 80',
-    '        return a - b',
-    'def _canon_dec_mul(a: Decimal, b: Decimal) -> Decimal:',
-    '    with _canon_localcontext() as _c:',
-    '        _c.prec = 80',
-    '        return a * b',
-    'def _canon_dec_div(a: Decimal, b: Decimal) -> Decimal:',
-    '    with _canon_localcontext() as _c:',
-    '        _c.prec = 80',
-    '        return a / b',
-  ];
-}
-
-/** Shared helper returning the compact Rust `Decimal` (exact `i128` scaled) runtime block. */
-export function buildRsDecimalHelpers(): readonly string[] {
-  return [
-    '#[allow(dead_code)]',
-    'fn _canon_dec_parse(s: &str) -> (i128, u32) {',
-    '    let t = s.trim();',
-    "    let (neg, u) = if let Some(r) = t.strip_prefix('-') { (true, r) } else if let Some(r) = t.strip_prefix('+') { (false, r) } else { (false, t) };",
-    '    let (ip, fp) = match u.split_once(\'.\') { Some((a, b)) => (a, b), None => (u, "") };',
-    '    let mut digits = String::with_capacity(ip.len() + fp.len());',
-    '    digits.push_str(ip);',
-    '    digits.push_str(fp);',
-    '    let m = if digits.is_empty() { 0i128 } else { digits.parse::<i128>().unwrap_or(0) };',
-    '    (if neg { -m } else { m }, fp.len() as u32)',
-    '}',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_fmt(m: i128, s: u32) -> String {',
-    '    let neg = m < 0;',
-    '    let mut raw = m.unsigned_abs().to_string();',
-    '    let su = s as usize;',
-    "    while raw.len() <= su { raw.insert(0, '0'); }",
-    '    let out = if su == 0 { raw } else { let split = raw.len() - su; format!("{}.{}", &raw[..split], &raw[split..]) };',
-    '    if neg && m != 0 { format!("-{}", out) } else { out }',
-    '}',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_align(a: &str, b: &str) -> (i128, i128, u32) {',
-    '    let (am, as_) = _canon_dec_parse(a);',
-    '    let (bm, bs) = _canon_dec_parse(b);',
-    '    let s = as_.max(bs);',
-    '    (am * 10i128.pow(s - as_), bm * 10i128.pow(s - bs), s)',
-    '}',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_cmp(a: &str, b: &str) -> std::cmp::Ordering { let (x, y, _) = _canon_dec_align(a, b); x.cmp(&y) }',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_add(a: &str, b: &str) -> String { let (x, y, s) = _canon_dec_align(a, b); _canon_dec_fmt(x + y, s) }',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_sub(a: &str, b: &str) -> String { let (x, y, s) = _canon_dec_align(a, b); _canon_dec_fmt(x - y, s) }',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_mul(a: &str, b: &str) -> String { let (am, as_) = _canon_dec_parse(a); let (bm, bs) = _canon_dec_parse(b); _canon_dec_fmt(am * bm, as_ + bs) }',
-    '#[allow(dead_code)]',
-    'fn _canon_dec_div(a: &str, b: &str) -> String { let (am, as_) = _canon_dec_parse(a); let (bm, bs) = _canon_dec_parse(b); let s = as_.max(bs).max(6); _canon_dec_fmt((am * 10i128.pow(bs + s)) / bm, s) }',
-  ];
-}
+export { buildPyDecimalHelpers, buildRsDecimalHelpers, buildTsDecimalAndSetHelpers } from './extern-runtime-helpers.ts';
 
 /** Resolves the TS `ExternTypeTable` for `extern fn`/`port` contracts honoring `[codec]` options and `CanonResult<T, E>`. */
 export function resolveExternTsCodecTable(
@@ -412,6 +296,7 @@ export function resolveExternTsCodecTable(
   options?: {
     readonly useCanonResult?: boolean;
     readonly useRefinedAliases?: boolean;
+    readonly useOpaques?: boolean;
     readonly bytesEncoding?: 'raw' | 'hex' | 'base64' | 'base64url';
   },
 ): ExternTypeTable {
@@ -448,6 +333,7 @@ export function resolveExternTsCodecTable(
     enum: name => name,
     lattice: name => name,
     ...(options?.useRefinedAliases === true ? { refinedAlias: (name: string) => name } : {}),
+    ...(options?.useOpaques === true ? { opaque: (name: string) => name } : {}),
   };
 }
 
@@ -496,10 +382,11 @@ export function planExternNamedTypeImports(
   const refinedAliases = named.refinedAliases.filter(ra => !tryImport(ra.name, ra.area));
   const records = named.records.filter(r => r.name === undefined || !tryImport(r.name, r.area));
   const unions = named.unions.filter(u => !tryImport(u.name, u.area));
+  const opaques = (named.opaques ?? []).filter(op => !tryImport(op.name, op.area));
   const importsByModule = [...byMod.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([from, names]) => ({ from, names: [...names].sort() }));
-  return { importedNames: [...importedSet], importsByModule, standalone: { enums, subsets, lattices, refinedAliases, records, unions } };
+  return { importedNames: [...importedSet], importsByModule, standalone: { enums, subsets, lattices, refinedAliases, records, unions, opaques } };
 }
 
 /**

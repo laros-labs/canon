@@ -71,7 +71,7 @@ mod _runtime;
 #[path = "empty_ops.rs"]
 mod empty_ops;
 fn main() {
-    assert!(empty_ops::fn_empty_checks());
+    assert!(empty_ops::empty_checks());
     println!("EMPTY_OPS_OK");
 }
 `,
@@ -122,7 +122,7 @@ pub workflow named_union_wf(id: String) -> Event
     expect(wfFile).toBeDefined();
     expect(wfFile!.content).toContain('use super::wf_edge::*;');
     expect(wfFile!.content).toContain('_wf_deps');
-    expect(wfFile!.content).toContain('_wf_input');
+    expect(wfFile!.content).not.toContain('struct UnitWfInput');
 
     const files: Record<string, string> = {};
     for (const f of emitted) files[f.path.replace('.canon.rs', '.rs')] = f.content;
@@ -138,7 +138,7 @@ mod wf_edge_workflows;
 
 struct Mock { hits: i64 }
 impl wf_edge_workflows::UnitWfDeps for Mock {
-    fn action_wf_edge_bump(&mut self, arg0: i64) { self.hits += arg0; }
+    fn action_wf_edge_bump(&mut self, n: i64) { self.hits += n; }
     fn query_wf_edge_get_hits(&mut self) -> i64 { self.hits }
 }
 impl wf_edge_workflows::NamedUnionWfDeps for Mock {}
@@ -146,20 +146,20 @@ impl wf_edge_workflows::NamedUnionWfDeps for Mock {}
 fn main() {
     let mut m = Mock { hits: 0 };
     assert_eq!(
-        wf_edge_workflows::run_unit_wf(&mut m, wf_edge_workflows::UnitWfInput { deps: 2, input: 1 }),
+        wf_edge_workflows::run_unit_wf(&mut m, 2, 1),
         wf_edge_workflows::WorkflowOutcome::Ok(())
     );
     assert_eq!(m.hits, 2);
     assert_eq!(
-        wf_edge_workflows::run_unit_wf(&mut m, wf_edge_workflows::UnitWfInput { deps: -1, input: 1 }),
+        wf_edge_workflows::run_unit_wf(&mut m, -1, 1),
         wf_edge_workflows::WorkflowOutcome::Refused("neg_deps".to_string())
     );
     assert_eq!(
-        wf_edge_workflows::run_unit_wf(&mut m, wf_edge_workflows::UnitWfInput { deps: 1, input: -1 }),
+        wf_edge_workflows::run_unit_wf(&mut m, 1, -1),
         wf_edge_workflows::WorkflowOutcome::Refused("42".to_string())
     );
     assert_eq!(
-        wf_edge_workflows::run_named_union_wf(&mut m, wf_edge_workflows::NamedUnionWfInput { id: "ev1".to_string() }),
+        wf_edge_workflows::run_named_union_wf(&mut m, "ev1"),
         wf_edge_workflows::WorkflowOutcome::Ok(wf_edge::Event::Created { id: "ev1".to_string(), count: 3 })
     );
     println!("WF_EDGE_OK");

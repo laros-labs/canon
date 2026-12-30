@@ -130,7 +130,7 @@ example "put and remove preserve immutability" because "Core ground truth for pu
 
     const { files, mods } = compileRustFiles({ 'map_str_demo.canon': spec }, ['app']);
     const appRs = files.find(f => f.path === 'map_str_demo.rs')!.content;
-    const rulesSection = appRs.slice(appRs.indexOf('pub fn fn_make_key'));
+    const rulesSection = appRs.slice(appRs.indexOf('pub fn make_key'));
     expect(rulesSection.split('pub fn step_')[0]!).not.toContain('WireValue::Null');
 
     const mainRs = `${mods.join('\n')}
@@ -139,12 +139,12 @@ use map_str_demo::*;
 
 fn main() {
   // concat_str
-  assert_eq!(fn_make_key("ui".into(), "theme".into()), "cfg:ui/theme");
-  assert_eq!(fn_make_key("".into(), "café".into()), "cfg:/café");
-  assert_eq!(fn_dup_concat("ab".into()), "abab");
+  assert_eq!(make_key("ui", "theme"), "cfg:ui/theme");
+  assert_eq!(make_key("", "café"), "cfg:/café");
+  assert_eq!(dup_concat("ab"), "abab");
 
   // map_empty + put
-  let built = fn_build_from_empty("alpha".into(), 42);
+  let built = build_from_empty("alpha", 42);
   assert_eq!(built, BTreeMap::from([("alpha".to_string(), 42i64)]));
 
   // put immutability & overwrite
@@ -153,25 +153,25 @@ fn main() {
     ("a".to_string(), 1i64),
     ("b".to_string(), 2i64),
   ]);
-  assert_eq!(fn_put_and_keep_original(m.clone(), "d".into(), 4), (3, 4, None, Some(4)));
-  assert_eq!(fn_put_and_keep_original(m.clone(), "a".into(), 9), (3, 3, Some(1), Some(9)));
+  assert_eq!(put_and_keep_original(&m, "d", 4), (3, 4, None, Some(4)));
+  assert_eq!(put_and_keep_original(&m, "a", 9), (3, 3, Some(1), Some(9)));
 
   // remove immutability & missing key
-  assert_eq!(fn_remove_and_keep_original(m.clone(), "a".into()), (3, 2, Some(1), None));
-  assert_eq!(fn_remove_and_keep_original(m.clone(), "missing".into()), (3, 3, None, None));
+  assert_eq!(remove_and_keep_original(&m, "a"), (3, 2, Some(1), None));
+  assert_eq!(remove_and_keep_original(&m, "missing"), (3, 3, None, None));
 
   // entries sorted by BTreeMap key order
   assert_eq!(
-    fn_sorted_entries(m.clone()),
+    sorted_entries(&m),
     vec![("a".to_string(), 1i64), ("b".to_string(), 2i64), ("c".to_string(), 2i64)],
   );
-  assert_eq!(fn_sorted_entries(BTreeMap::new()), Vec::<(String, i64)>::new());
+  assert_eq!(sorted_entries(&BTreeMap::new()), Vec::<(String, i64)>::new());
 
   // values returns deduplicated sorted BTreeSet
-  assert_eq!(fn_distinct_values(m.clone()), BTreeSet::from([1i64, 2i64]));
+  assert_eq!(distinct_values(&m), BTreeSet::from([1i64, 2i64]));
 
   // custom enum key + record value BTreeMap
-  let custom = fn_custom_map_roundtrip(Role::Editor, "ed".into());
+  let custom = custom_map_roundtrip(Role::Editor, "ed");
   assert_eq!(
     custom,
     vec![
@@ -181,7 +181,7 @@ fn main() {
   );
 
   // chained ops
-  let (es, ks, vs, empty) = fn_chained_ops(m, "b".into(), "d".into(), 2);
+  let (es, ks, vs, empty) = chained_ops(&m, "b", "d", 2);
   assert_eq!(es, vec![("a".to_string(), 1), ("c".to_string(), 2), ("d".to_string(), 2)]);
   assert_eq!(ks, BTreeSet::from(["a".to_string(), "c".to_string(), "d".to_string()]));
   assert_eq!(vs, BTreeSet::from([1, 2]));
@@ -325,30 +325,30 @@ use rust_review_fixes::*;
 fn main() {
   // HIGH #1: paren / if / match / let owned args
   let m0: BTreeMap<String, String> = BTreeMap::new();
-  let (m1, k, v) = fn_put_paren_reuse(m0.clone(), "k".into(), "v".into());
+  let (m1, k, v) = put_paren_reuse(&m0, "k", "v");
   assert_eq!(m1.get("k").map(String::as_str), Some("v"));
   assert_eq!((k.as_str(), v.as_str()), ("k", "v"));
 
-  let (m2, k1, k2, v1, v2) = fn_put_if_reuse(m0.clone(), true, "a".into(), "b".into(), "va".into(), "vb".into());
+  let (m2, k1, k2, v1, v2) = put_if_reuse(&m0, true, "a", "b", "va", "vb");
   assert_eq!(m2.get("a").map(String::as_str), Some("va"));
   assert_eq!((k1.as_str(), k2.as_str(), v1.as_str(), v2.as_str()), ("a", "b", "va", "vb"));
 
-  let (m3, opt, fb, vv) = fn_put_match_let_reuse(m0.clone(), Some("s".into()), "f".into(), "vv".into());
+  let (m3, opt, fb, vv) = put_match_let_reuse(&m0, &Some("s".into()), "f", "vv");
   assert_eq!(m3.get("s").map(String::as_str), Some("vv"));
   assert_eq!((opt, fb.as_str(), vv.as_str()), (Some("s".to_string()), "f", "vv"));
 
-  let (m4, opt2, fb2, vv2) = fn_put_match_let_reuse(m0, None, "f".into(), "vv".into());
+  let (m4, opt2, fb2, vv2) = put_match_let_reuse(&m0, &None, "f", "vv");
   assert_eq!(m4.get("f").map(String::as_str), Some("vv"));
   assert_eq!((opt2, fb2.as_str(), vv2.as_str()), (None, "f", "vv"));
 
   // HIGH #2: unconstrained map_empty ops
-  let (emp, sz, ksz, vsz, elen, es, ks, vs) = fn_unconstrained_empty_map_ops();
+  let (emp, sz, ksz, vsz, elen, es, ks, vs) = unconstrained_empty_map_ops();
   assert!(emp);
   assert_eq!((sz, ksz, vsz, elen), (0, 0, 0, 0));
   assert!(es.is_empty() && ks.is_empty() && vs.is_empty());
 
   // HIGH #3: List concat without moving operands
-  let (joined, a, b) = fn_list_concat_reuse(vec![1, 2], vec![3, 4]);
+  let (joined, a, b) = list_concat_reuse(&[1, 2], &[3, 4]);
   assert_eq!(joined, vec![1, 2, 3, 4]);
   assert_eq!((a, b), (vec![1, 2], vec![3, 4]));
 
@@ -360,7 +360,7 @@ fn main() {
     ("k2".to_string(), b1.clone()),
     ("k3".to_string(), b2.clone()),
   ]);
-  let (bvals, bentries) = fn_blob_map_values(bm);
+  let (bvals, bentries) = blob_map_values(&bm);
   assert_eq!(bvals, BTreeSet::from([b1.clone(), b2.clone()]));
   assert_eq!(bentries.len(), 3);
 
@@ -379,7 +379,7 @@ fn main() {
     const setArg = { kind: 'local' as const, name: 's', type: { kind: 'set' as const, elem: { kind: 'string' as const } }, span: dummySpan };
     const keyArg = { kind: 'local' as const, name: 'k', type: { kind: 'string' as const }, span: dummySpan };
     const emit = (e: { kind: string; name?: string }) => e.name ?? 'x';
-    expect(emitRustBuiltinCall('has', [mapArg, keyArg], emit as never, dummyCtx)).toBe('(m).contains_key(&(k))');
-    expect(emitRustBuiltinCall('has', [setArg, keyArg], emit as never, dummyCtx)).toBe('(s).contains(&(k))');
+    expect(emitRustBuiltinCall('has', [mapArg, keyArg], emit as never, dummyCtx)).toBe('m.contains_key(&k)');
+    expect(emitRustBuiltinCall('has', [setArg, keyArg], emit as never, dummyCtx)).toBe('s.contains(&k)');
   }, 60_000);
 });

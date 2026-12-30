@@ -92,7 +92,10 @@ function resolveNamedZodTypeRef(
     if (mode === 'wire') return state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
     return state.domainKeys?.has(k) ? `${n}Domain` : state.recursiveKeys.has(k) ? `${n}Wire` : `z.infer<typeof ${n}WireSchema>`;
   }
-  const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : state.recursiveKeys.has(k);
+  if (state.recursiveKeys.has(k)) {
+    return mode === 'domain' && state.domainKeys?.has(k) ? `${n}Domain` : `${n}Wire`;
+  }
+  const keepRef = mode === 'domain' ? state.domainKeys?.has(k) : false;
   return keepRef ? `${n}${sfx}` : null;
 }
 

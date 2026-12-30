@@ -1,6 +1,7 @@
 import type { WorkflowDecl, WorkflowStmt } from '../ast.ts';
 import type { CommentCursor } from './comments.ts';
 import { formatExpr, formatParams, formatTypeExpr } from './expr.ts';
+import { formatPattern } from './patterns.ts';
 
 function formatWorkflowStepTarget(stmt: Extract<WorkflowStmt, { readonly kind: 'wf_step' }>): string {
   const segs = stmt.target.segments.map(s => s.name);
@@ -34,6 +35,28 @@ function formatWorkflowStmts(stmts: readonly WorkflowStmt[], indent: string, cc:
         if (stmt.elseStmts.length > 0) {
           lines.push(`${indent}} else {`);
           lines.push(...formatWorkflowStmts(stmt.elseStmts, `${indent}  `, cc));
+        }
+        lines.push(`${indent}}`);
+        break;
+      }
+      case 'wf_step_sleep':
+        lines.push(`${indent}step sleep(${formatExpr(stmt.duration, indent, cc)})`);
+        break;
+      case 'wf_match': {
+        const bp = stmt.byPriority === true ? 'by priority ' : '';
+        lines.push(`${indent}match ${bp}${formatExpr(stmt.scrutinee, indent, cc)} {`);
+        for (const arm of stmt.arms) {
+          const pat = formatPattern(arm.pattern);
+          const single = arm.stmts.length === 1 ? arm.stmts[0]! : undefined;
+          const isBlock = single === undefined || single.kind === 'wf_if' || single.kind === 'wf_match';
+          if (!isBlock) {
+            const inner = formatWorkflowStmts([single], '', cc)[0]!.trim();
+            lines.push(`${indent}  | ${pat} => ${inner}`);
+          } else {
+            lines.push(`${indent}  | ${pat} => {`);
+            lines.push(...formatWorkflowStmts(arm.stmts, `${indent}    `, cc));
+            lines.push(`${indent}  }`);
+          }
         }
         lines.push(`${indent}}`);
         break;

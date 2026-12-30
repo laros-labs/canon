@@ -9,6 +9,8 @@ import {
   resolveWorkflowRulePlan,
   toSnakeCase,
   type AreaEnv,
+  type AppCodecMeta,
+  type CodecOptions,
   type IrRule,
   type ProgramEnv,
   type SemType,
@@ -111,7 +113,7 @@ function emitPyCasesBranch(
   if (br.outcome.kind !== 'expr') throw new Error(`Unsupported hole outcome in rule "${irRule.name}".`);
   if (br.patterns !== undefined && br.patterns.length > 0) {
     const checks = br.patterns.slice(0, irRule.params.length).map((pat, idx) =>
-      emitPyPatCheck(pat, safePyWfIdent(irRule.params[idx]!.name)),
+      emitPyPatCheck(pat, safePyWfIdent(irRule.params[idx]!.name), env),
     );
     const branchVars = new Map(vars);
     const assigns = checks.flatMap(chk =>
@@ -139,6 +141,7 @@ export function emitInlinedPyRule(
   stateFields: ReadonlyMap<string, WorkflowStateFieldRef>,
   helpers: PyWfHelperFlags,
   ruleCalls: ReadonlyMap<string, PyWfRuleCallTarget>,
+  codecEnv?: { readonly areaMeta?: AppCodecMeta; readonly codec?: CodecOptions },
 ): string {
   const vars = new Map<string, string>();
   const paramDecls = irRule.params.map(p => {
@@ -156,6 +159,8 @@ export function emitInlinedPyRule(
     stateRoot: '_wf_deps_state',
     ruleCalls,
     defaultArea: irRule.area,
+    ...(codecEnv?.areaMeta !== undefined ? { areaMeta: codecEnv.areaMeta } : {}),
+    ...(codecEnv?.codec !== undefined ? { codec: codecEnv.codec } : {}),
   };
   const retTy = pyWfType(irRule.returnType);
   if (irRule.body.kind === 'expr') {

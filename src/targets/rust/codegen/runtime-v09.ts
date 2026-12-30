@@ -134,8 +134,13 @@ export function emitRustRuntimeBlocks(lines: string[], requested: ReadonlySet<st
 
 /** Emits a standalone `_runtime.canon.rs` file. */
 export function generateRustRuntimeFile(requested?: ReadonlySet<string>, skipShake = true): string {
+  const bodyLines: string[] = [];
+  emitRustRuntimeBlocks(bodyLines, requested ?? new Set(), skipShake);
   const lines: string[] = [];
-  emitRustPreamble(lines, { title: 'Canon Rust shared std-only runtime (_runtime.canon.rs)' });
-  emitRustRuntimeBlocks(lines, requested ?? new Set(), skipShake);
+  emitRustPreamble(lines, {
+    title: 'Canon Rust shared std-only runtime (_runtime.canon.rs)',
+    bodyText: bodyLines.join('\n'),
+  });
+  lines.push(...bodyLines);
   return lines.join('\n');
 }

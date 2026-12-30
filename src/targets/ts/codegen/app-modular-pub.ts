@@ -1,12 +1,14 @@
 import { getDeclName } from '../../../core/ast.ts';
 import type { TsFamilyCodegenConfig, TsAppExportMode, TsAppSplitKind } from '../../../core/config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
+import { isExternalArea } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
 import { lowerExpr } from '../../../core/ir/lower-expr.ts';
 import { callableKey, type OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { createIrWalker, walkActionBody } from '../../../core/ir/name-walk.ts';
 import type { IrAction, IrArea } from '../../../core/ir/types.ts';
 import type { SemType } from '../../../core/types.ts';
+import { collectWorkflowDeps, collectWorkflowTypes } from '../../../core/workflow/types.ts';
 import { tsAppExportFilterActive } from '../canon_typescript.rules.canon.ts';
 import { isMappedExternalType, isPrivateOfMappedExternalArea } from './dep-external.ts';
 import { isLocallyEmittedModularType, type AreaModularEntry } from './app-modular-imports.ts';
@@ -18,6 +20,7 @@ export interface AreaPubSurface {
   readonly pubActions: ReadonlySet<string>;
   readonly pubQueries: ReadonlySet<string>;
   readonly pubTypes: ReadonlySet<string>;
+  readonly pubWorkflows: ReadonlySet<string>;
 }
 
 /** Collects `pub`-annotated declarations for a single Canon area. */
@@ -26,6 +29,7 @@ export function collectAreaPubSurface(area: AreaEnv): AreaPubSurface {
   const pubActions = new Set<string>();
   const pubQueries = new Set<string>();
   const pubTypes = new Set<string>();
+  const pubWorkflows = new Set<string>();
 
   for (const decl of area.spec.decls) {
     if (!('isPub' in decl) || decl.isPub !== true) continue;
@@ -40,6 +44,9 @@ export function collectAreaPubSurface(area: AreaEnv): AreaPubSurface {
         break;
       case 'QueryDecl':
         pubQueries.add(decl.name.name);
+        break;
+      case 'WorkflowDecl':
+        pubWorkflows.add(decl.name.name);
         break;
       case 'EnumDecl':
         pubTypes.add(decl.name.name);
@@ -63,11 +70,12 @@ export function collectAreaPubSurface(area: AreaEnv): AreaPubSurface {
   }
 
   return {
-    areaHasPub: pubRules.size > 0 || pubActions.size > 0 || pubQueries.size > 0 || pubTypes.size > 0,
+    areaHasPub: pubRules.size > 0 || pubActions.size > 0 || pubQueries.size > 0 || pubTypes.size > 0 || pubWorkflows.size > 0,
     pubRules,
     pubActions,
     pubQueries,
     pubTypes,
+    pubWorkflows,
   };
 }
 
@@ -202,6 +210,42 @@ function createTypeClosureTracker(program: ProgramEnv) {
   return { requiredTypeKeys, ensureType, enqueueRule, walkerRef, drainRules };
 }
 
+function walkWorkflowsSurface(
+  irArea: IrArea,
+  areaName: string,
+  allowedWorkflows: ReadonlySet<string> | undefined,
+  ensureType: (t: SemType) => void,
+  enqueueRule: (aName: string, rName: string) => void,
+  walkerRef: ReturnType<typeof createIrWalker>,
+): void {
+  const wfs = (irArea.workflows ?? []).filter(w => allowedWorkflows === undefined || allowedWorkflows.has(w.name));
+  if (wfs.length === 0) return;
+  for (const t of collectWorkflowTypes(wfs)) ensureType(t);
+  for (const wf of wfs) {
+    const deps = collectWorkflowDeps(wf, areaName);
+    for (const r of deps.rules.values()) enqueueRule(r.area || areaName, r.name);
+    for (const act of deps.actions.values()) {
+      for (const t of act.argTypes) ensureType(t);
+      ensureType(act.resultType);
+    }
+    for (const q of deps.queries.values()) {
+      for (const t of q.argTypes) ensureType(t);
+      ensureType(q.resultType);
+    }
+    for (const p of deps.ports.values()) {
+      for (const t of p.argTypes) ensureType(t);
+      ensureType(p.resultType);
+    }
+    for (const sf of deps.stateFields.values()) ensureType(sf.type);
+    for (const req of wf.requires) walkerRef.walkExpr(req, areaName);
+    for (const rf of wf.refuses) {
+      walkerRef.walkExpr(rf.cond, areaName);
+      walkerRef.walkExpr(rf.error, areaName);
+    }
+    for (const en of wf.ensures) walkerRef.walkExpr(en.pred, areaName);
+  }
+}
+
 /** Collects transitively required type keys for standalone (`runtime = "inline"`) `pub`-filtered areas. */
 export function collectInlineRequiredTypeKeys(
   area: AreaEnv,
@@ -224,8 +268,10 @@ export function collectInlineRequiredTypeKeys(
     }
     walkerRef.walkLocalArea(irArea, area);
     for (const r of tables.rulesToEmit) enqueueRule(r.irRule.area, r.irRule.name);
+    walkWorkflowsSurface(irArea, area.areaName, undefined, ensureType, enqueueRule, walkerRef);
   } else {
     for (const rName of pubSurface.pubRules) enqueueRule(area.areaName, rName);
+    walkWorkflowsSurface(irArea, area.areaName, pubSurface.pubWorkflows, ensureType, enqueueRule, walkerRef);
   }
   drainRules();
   return requiredTypeKeys;
@@ -276,6 +322,7 @@ export function applyCatalogPubVisibility(
       }
       walkerRef.walkLocalArea(entry.irArea, entry.area);
       for (const r of entry.tables.rulesToEmit) enqueueRule(r.irRule.area, r.irRule.name);
+      walkWorkflowsSurface(entry.irArea, entry.areaName, undefined, ensureType, enqueueRule, walkerRef);
     } else {
       for (const rName of localPureRules) enqueueRule(entry.areaName, rName);
       const walkedAct = new Set<string>();
@@ -285,6 +332,7 @@ export function applyCatalogPubVisibility(
         walkActionSurface(act, entry.areaName, ensureType, walkerRef.walkExpr, walkerRef.walkEffect);
       }
       for (const q of allowedContractQueries) walkerRef.walkQuery(q);
+      walkWorkflowsSurface(entry.irArea, entry.areaName, entry.pubSurface.pubWorkflows, ensureType, enqueueRule, walkerRef);
     }
 
     return {
@@ -300,6 +348,46 @@ export function applyCatalogPubVisibility(
       exportedRuleFnNames,
     };
   });
+
+  // When `--area <name>` filters `program.areaOrder`, still compute transitive public type closure
+  // across every non-external area in `program.areas` so emitted `.types.canon.ts` exports stay identical.
+  const entryAreas = new Set(entries.map(e => e.areaName));
+  for (const otherArea of program.areas.values()) {
+    if (isExternalArea(otherArea) || entryAreas.has(otherArea.areaName)) continue;
+    const otherPub = collectAreaPubSurface(otherArea);
+    const otherFiltered = resolveTsAppExportFilter(tsAppCfg?.exports, otherPub.areaHasPub);
+    const otherIr = getOrLowerArea(otherArea, program);
+    for (const tn of otherPub.pubTypes) {
+      requiredTypeKeys.add(typeKey(otherArea.areaName, tn));
+      const te = otherArea.types.get(tn);
+      if (te !== undefined) ensureType(te.semType);
+    }
+    if (!otherFiltered) {
+      for (const te of otherArea.types.values()) {
+        if (te.typeParams === undefined || te.typeParams.length === 0) ensureType(te.semType);
+      }
+      walkerRef.walkLocalArea(otherIr, otherArea);
+      for (const r of otherIr.rules) enqueueRule(r.area, r.name);
+      walkWorkflowsSurface(otherIr, otherArea.areaName, undefined, ensureType, enqueueRule, walkerRef);
+    } else {
+      for (const rName of otherPub.pubRules) enqueueRule(otherArea.areaName, rName);
+      for (const act of otherIr.actions) {
+        if (otherPub.pubActions.has(act.name)) {
+          walkActionSurface(act, otherArea.areaName, ensureType, walkerRef.walkExpr, walkerRef.walkEffect);
+        }
+      }
+      for (const q of otherIr.queries) {
+        if (otherPub.pubQueries.has(q.name)) walkerRef.walkQuery(q);
+      }
+      for (const v of otherIr.views ?? []) {
+        if (!otherPub.pubTypes.has(v.name)) continue;
+        ensureType(v.sourceType);
+        for (const p of v.params) ensureType(p.type);
+        for (const ft of v.outputFields.values()) ensureType(ft);
+      }
+      walkWorkflowsSurface(otherIr, otherArea.areaName, otherPub.pubWorkflows, ensureType, enqueueRule, walkerRef);
+    }
+  }
 
   drainRules();
 

@@ -4,6 +4,24 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc2] - 2026-12-30
+
+### Added
+
+- **Wave 3 Workflow Ergonomics & LCOV**: Added statement-level `match` (`wf_match`), built-in `step sleep(ms)` (`wf_step_sleep`, with virtual `elapsedMs` in Core, crash-stop boundary checks, `Duration` conversion, and optional `deps.sleep` fallback) across Core, TypeScript, JavaScript, Python, and Rust, `opaque type` passthrough in `port` and `workflow`, `[codec] field_case = "camel"` on TS/JS workflow `input` objects, and automatic pure re-export barrel exclusion (`isPureBarrelSource`) in Canon LCOV coverage summaries.
+
+### Changed
+
+- **Idiomatic Rust Edition 2024 Overhaul**: Replaced `if/else` grids with exhaustive `match` and explicit `skip when` panic arms, fixed `BTreeSet` subset ops, derived `Copy`/`Default`, dropped the `fn_` prefix (seeding reserved generated helper names), borrowed non-`Copy` read-only params, fused lazy iterators, emitted borrowing `Serde<T>Ref<'a>`, trimmed the preamble to `#![allow(dead_code)]`, added `Display`/`Error` (`Err: fmt::Debug`) on `StepOutcome` and `WorkflowOutcome`, dropped `*Input` workflow wrappers for direct borrowed/`Copy` params, and collapsed Rust workflow emitters onto the shared Wave 1 emitters.
+- **Docs & Embedded `canon docs`**: Refreshed `docs/reference/{workflows,grammar,cli-and-manifest}.md`, `docs/TESTING_AND_ADAPTERS.md`, `LLMS.md`, and `skills/canon/SKILL.md` for Wave 3 workflows, `exports = "auto" | "pub_only"`, workspace `--area` fan-out, and barrel LCOV exclusion.
+
+### Fixed
+
+- **TS/JS Validator & View Codegen**: Aligned `zod-emitter.ts` and `zod-modular.ts` with `resolveTsAppExportFilter` under `exports = "auto"`, fixed stack overflow on internal recursive types referenced by `pub` records (inline and split), skipped empty view-only split codec files, aligned view Zod vs TS optionality across `undefined`/`omit`/`null`/`nullish`, and widened `redact ... else <expr>` view Zod schemas with `z.union(...)`.
+- **TS/JS/Python Workflows & `E518`**: Matched modular TS/JS union shapes (`kind` + `args[i]` for positional unions, `tag` + wire field names for named-field unions) in `wf_match` and variant construction, honored `enum_strip_prefix`/`enum_prefixes`/`enum_variants`/`field_case`/`x in Subset`/`option = "undefined"` in TS/JS workflows, added `enum_strip_prefix`/`enum_prefixes` resolution in Python `wf_match`, omitted unused TS workflow param locals, preserved transitive `exports = "auto"` types under `--area`, credited `pub workflow` callers and `wfDeps` in `E518`, and scoped workspace `--area` fan-out to owning members.
+- **Core, Checker, Prose & Markdown**: Fixed `defaultPlaceholderValue` to handle `refined_alias` before `unwrapType`, tightened `wf_match` exhaustiveness (`in_subset` expansion, union payload catch-alls, primitive/tuple `E302`, `stmtsAlwaysReturn`), enabled `view` calls in `example` blocks and cross-area entity views, tracked `WorkflowDecl` call sites and `wf_step_port` in `W529`, resolved named invariants in `prose {}` (`E343` in `pub prose {}`), fixed `isPureBarrelSource` statement splitting, skipped literate `#` headings in `parseCanonAreaHeaderName`, and fixed Markdown `enum_strip_prefix` (`??` precedence and auto-stripping).
+- **Rust Edition 2024 `-D warnings` & Review Fixes**: Fixed `skip when` precedence, AST-driven unused binders (`x: _` instead of `_x`), `r#` keyword binder lookup, zero-alloc `List` `in` checks, `bytes` ordering, `__`/`_` hygiene attributes, bracket/brace/string-aware `stripOuterParens`, `wf_match` exit reachability, recursive `Box<Tree>` unboxing, read-only `let state`, unused inlined rule/query params, real standalone `WireValue` enum emission, empty-area serde import omission, union decode precedence, string-stripped `use super::<area>::*;` detection, and synced `tests/rust-self-dogfood.test.ts` to Canon 1.0 `TargetFeature` variants.
+
 ## [1.0.0-rc1] - 2026-12-30
 
 ### Added

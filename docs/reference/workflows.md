@@ -18,7 +18,9 @@ WorkflowDecl ::= ["pub"] "workflow" SnakeIdent "(" [ParamList] ")" "->" Type
 
 WorkflowStmt ::= "let" SnakeIdent [":" TypeExpr] "=" Expr
                | "step" [SnakeIdent "="] QualifiedName "(" [ArgList] ")"
+               | "step" "sleep" "(" Expr ")"
                | "if" Expr "{" {WorkflowStmt} "}" ["else" "{" {WorkflowStmt} "}"]
+               | "match" Expr "{" { "|" Pattern "=>" ("{" {WorkflowStmt} "}" | WorkflowStmt) } "}"
                | "return" Expr
 ```
 
@@ -95,11 +97,17 @@ The pure Core simulator (`src/core/workflow/eval.ts`) also returns `error` on co
 
 `src/core/workflow/` implements three pure verification entry points over Core IR (`IrWorkflow` / `IrWorkflowStmt`):
 
-- **`executeWorkflow`** (`src/core/workflow/eval.ts`): executes `requires`, `refuse when`, `wf_let`, `wf_step_action` (via `runRuntimeAction`), `wf_step_query` (via `stepRuntimeQuery`), `wf_step_port` (with deterministic `(port, op, args)` receipt tracking and `requires`/`ensures` checks), `wf_if`, `wf_return`, and final `ensures`.
+- **`executeWorkflow`** (`src/core/workflow/eval.ts`): executes `requires`, `refuse when`, `wf_let`, `wf_step_action` (via `runRuntimeAction`), `wf_step_query` (via `stepRuntimeQuery`), `wf_step_port` (with deterministic `(port, op, args)` receipt tracking and `requires`/`ensures` checks), `wf_step_sleep` (accumulating virtual `elapsedMs`), `wf_if`, `wf_match` (statement-level pattern matching where arms can run `step` and `return`), `wf_return`, and final `ensures`.
 - **`verifyWorkflowCrashStop`** (`src/core/workflow/interleave.ts`): pauses immediately after each `wf_step_port` returns (before subsequent `action` steps commit), checks all area `invariant`s at the crash boundary (`crash_invariant_violation`), and replays recovery with persisted receipts to catch unsafe re-execution of non-`@idempotent` / non-`@read_only` port operations (`non_idempotent_retry`), `recovery_ensures_violation`, and `recovery_error`.
 - **`verifyWorkflowStaleWorker`** (`src/core/workflow/interleave.ts`): pauses Worker A after each step (`query`, `action`, or `port`), runs Worker B to completion on the shared `RuntimeState`, resumes Worker A with its stale local bindings against Worker B's committed state, and reports `stale_invariant_violation`, `stale_ensures_violation`, or `stale_execution_error` with the minimal `A -> B -> A` interleaved trace.
 
 `runAreaWorkflowVerification` (`src/cli/workflow-runner.ts`) wraps all three with deterministic fake port handlers and emits `E506` diagnostics for any violation discovered.
+
+## Wave 3 Workflow Ergonomics
+
+- **Statement-level `match` (`wf_match`)**: branch directly on `Result`, `Option`, `enum`, or `union` step results without intermediate dummy `let` bindings; arms may run `step` calls and `return`.
+- **Built-in `step sleep(ms)` (`wf_step_sleep`)**: records virtual elapsed time (`elapsedMs`) in Core verification and invokes optional `deps.sleep(ms)` in generated TS/JS/Python/Rust runners (only required on `<WorkflowPascal>Deps` when a workflow uses `step sleep`).
+- **`opaque type` passthrough**: `opaque type` values pass through `port` operations and `workflow` signatures/results without inspection (typed as `unknown` / generic or imported host types).
 
 ## Multi-Target Codegen Emitters
 
@@ -110,9 +118,9 @@ Dedicated workflow emitters generate typed runners across four languages:
 | TypeScript         | `src/targets/ts/codegen/workflow-emit.ts`   | `<area>.workflows.canon.ts`: async `<WorkflowPascal>Deps` interface, `WorkflowOutcome<Ok, Err>`, `run<WorkflowPascal>(deps, input)`, imported area types & `CanonResult` |
 | JavaScript         | `src/targets/ts/js-emit-helper.ts`          | `<area>.workflows.canon.js`: ESM + JSDoc runner transpiled from the TS workflow output (`allowJs`/`checkJs` clean) |
 | Python 3.12+       | `src/targets/python/codegen/workflow-emit.ts` | `<area>_workflows_canon.py`: `Protocol` deps (`<WorkflowPascal>Deps`), outcome dataclasses, named types, `async def run_<workflow>(deps, ...)` |
-| Rust Edition 2024  | `src/targets/rust/codegen/workflow-emit.ts` | `<area>.workflows.canon.rs`: `#![forbid(unsafe_code)]` `std`-only `WorkflowOutcome<Ok, Err>`, `<WorkflowPascal>Deps` trait with tx hooks, `run_<workflow>` |
+| Rust Edition 2024  | `src/targets/rust/codegen/workflow-emit.ts` | `<area>.workflows.canon.rs`: `#![forbid(unsafe_code)]` `std`-only `WorkflowOutcome<Ok, Err>` (with `Display`/`Error`), `<WorkflowPascal>Deps` trait with tx hooks, `run_<workflow>` taking direct borrowed/`Copy` parameters |
 
-Generated runners enforce `requires` (`disabled`), `refuse when` (`refused`), step-by-step execution (wrapping `wf_step_action` in transaction hooks on Rust while keeping queries and ports outside transactions), and runtime `ensures` validation.
+Generated runners enforce `requires` (`disabled`), `refuse when` (`refused`), step-by-step execution (wrapping `wf_step_action` in transaction hooks on Rust while keeping queries and ports outside transactions), and runtime `ensures` validation. In TS and JS targets, `[codec] field_case = "camel"` applies to workflow `input` objects, and `pub workflow` callers (`run<PascalWf>`) plus their param/return/refuse types are recognized by `E518` (`unused_pub`).
 
 ## End-to-End Wiring
 

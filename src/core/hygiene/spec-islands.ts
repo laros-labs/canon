@@ -8,7 +8,7 @@
  * declarations). Pure module: zero `node:` / `bun:` / `typescript` imports.
  */
 
-import type { Decl, Expr } from '../ast.ts';
+import type { Decl, Expr, WorkflowStmt } from '../ast.ts';
 import type { TypeExpr } from '../ast-expr.ts';
 import { visitExpr } from '../ast-visit.ts';
 import { areaObligationsForOrigin } from '../canon_core.rules.canon.ts';
@@ -22,6 +22,7 @@ import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
 import { attachSpecHygieneRatchetKey } from '../hygiene-ratchet.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrLaw, IrPat, IrRule } from '../ir/types.ts';
+import type { IrWorkflowStmt } from '../ir/types-v010.ts';
 import { visitIrEffect, visitIrExpr, visitIrOutcome, visitIrPat } from '../ir/visit.ts';
 import { matchesGlobPattern, toPosixPath } from '../paths.ts';
 import { unwrapType, type SemType } from '../types.ts';
@@ -100,6 +101,39 @@ function collectRefsFromAstDecl(d: Decl, area: AreaEnv, out: Set<string>): void 
         if (cl.kind === 'compute') addTypeExprKeys(cl.type, area, out);
       }
       return;
+    case 'WorkflowDecl': {
+      for (const p of d.params) addTypeExprKeys(p.type, area, out);
+      addTypeExprKeys(d.returnType, area, out);
+      for (const r of d.requires) collectRefsFromAstExpr(r, area, out);
+      for (const rf of d.refuses) {
+        collectRefsFromAstExpr(rf.condition, area, out);
+        collectRefsFromAstExpr(rf.errorExpr, area, out);
+      }
+      for (const en of d.ensures) collectRefsFromAstExpr(en.expr, area, out);
+      const walkAstWf = (stmts: readonly WorkflowStmt[]): void => {
+        for (const s of stmts) {
+          if (s.kind === 'wf_let') {
+            addTypeExprKeys(s.type, area, out);
+            collectRefsFromAstExpr(s.value, area, out);
+          } else if (s.kind === 'wf_step') {
+            for (const a of s.args) collectRefsFromAstExpr(a, area, out);
+          } else if (s.kind === 'wf_if') {
+            collectRefsFromAstExpr(s.cond, area, out);
+            walkAstWf(s.thenStmts);
+            walkAstWf(s.elseStmts);
+          } else if (s.kind === 'wf_match') {
+            collectRefsFromAstExpr(s.scrutinee, area, out);
+            for (const arm of s.arms) walkAstWf(arm.stmts);
+          } else if (s.kind === 'wf_step_sleep') {
+            collectRefsFromAstExpr(s.duration, area, out);
+          } else if (s.kind === 'wf_return') {
+            collectRefsFromAstExpr(s.value, area, out);
+          }
+        }
+      };
+      walkAstWf(d.body);
+      return;
+    }
     case 'LawDecl':
       for (const q of d.quantifiers) {
         if (q.kind === 'vars' && q.domain.kind === 'type') addTypeExprKeys(q.domain.type, area, out);
@@ -213,6 +247,61 @@ function collectLiveRoots(area: AreaEnv, irArea: IrArea, out: Set<string>, seen:
   };
   for (const q of irArea.queries) walkCallableRoots(q);
   for (const a of irArea.actions) walkCallableRoots(a);
+  const walkIrWfStmts = (stmts: readonly IrWorkflowStmt[]): void => {
+    for (const s of stmts) {
+      switch (s.kind) {
+        case 'wf_let':
+          onType(s.type);
+          onExpr(s.value);
+          break;
+        case 'wf_step_action':
+          out.add(declKey(s.area, s.action));
+          onType(s.resultType);
+          for (const a of s.args) onExpr(a);
+          break;
+        case 'wf_step_query':
+          out.add(declKey(s.area, s.query));
+          onType(s.resultType);
+          for (const a of s.args) onExpr(a);
+          break;
+        case 'wf_step_port':
+          out.add(declKey(s.area, s.port));
+          onType(s.resultType);
+          for (const a of s.args) onExpr(a);
+          break;
+        case 'wf_if':
+          onExpr(s.cond);
+          walkIrWfStmts(s.thenStmts);
+          walkIrWfStmts(s.elseStmts);
+          break;
+        case 'wf_match':
+          onExpr(s.scrutinee);
+          for (const arm of s.arms) {
+            onType(arm.pattern.type);
+            walkIrWfStmts(arm.stmts);
+          }
+          break;
+        case 'wf_step_sleep':
+          onExpr(s.duration);
+          break;
+        case 'wf_return':
+          onExpr(s.value);
+          break;
+      }
+    }
+  };
+  for (const wf of irArea.workflows ?? []) {
+    if (wf.isPub) out.add(declKey(area.areaName, wf.name));
+    for (const p of wf.params) onType(p.type);
+    onType(wf.returnType);
+    for (const req of wf.requires) onExpr(req);
+    for (const ref of wf.refuses) {
+      onExpr(ref.cond);
+      onExpr(ref.error);
+    }
+    for (const ens of wf.ensures) onExpr(ens.pred);
+    walkIrWfStmts(wf.body);
+  }
   for (const clause of area.header.clauses) {
     if (clause.kind === 'binds_fn') {
       if (clause.sig !== undefined) {
@@ -240,8 +329,9 @@ function collectLiveRoots(area: AreaEnv, irArea: IrArea, out: Set<string>, seen:
       if (te) onType(te.semType);
       collectRefsFromAstDecl(d, area, out);
       for (const f of d.fields) if ('defaultValue' in f) collectRefsFromAstExpr(f.defaultValue, area, out);
-    } else if (d.kind === 'StateDecl' || d.kind === 'ActionDecl' || d.kind === 'QueryDecl') {
+    } else if (d.kind === 'StateDecl' || d.kind === 'ActionDecl' || d.kind === 'QueryDecl' || d.kind === 'WorkflowDecl') {
       collectRefsFromAstDecl(d, area, out);
+      if (d.kind === 'WorkflowDecl' && d.isPub === true) out.add(declKey(area.areaName, d.name.name));
     } else if (d.kind === 'AssumeDecl') {
       collectRefsFromAstExpr(d.expr, area, out);
     } else if ('isPub' in d && d.isPub === true && 'name' in d) {

@@ -10,6 +10,109 @@ import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { escapeRustIdent, type RsCompileContext } from './context.ts';
 import { compileRustPatAlts } from './patterns.ts';
+import { isCopyRsType } from './types-traits.ts';
+
+/** Strips balanced redundant outer parentheses from a rendered Rust expression (never strips tuple parens). */
+export function stripOuterParens(code: string): string {
+  let s = code.trim();
+  while (s.length >= 2 && s.startsWith('(') && s.endsWith(')')) {
+    let paren = 0;
+    let bracket = 0;
+    let brace = 0;
+    let quote: '"' | "'" | undefined;
+    let balanced = true;
+    let hasTopComma = false;
+    for (let i = 0; i < s.length - 1; i++) {
+      const ch = s[i]!;
+      if (quote !== undefined) {
+        if (ch === '\\') { i++; continue; }
+        if (ch === quote) quote = undefined;
+        continue;
+      }
+      if (ch === '"') { quote = '"'; continue; }
+      if (ch === "'") {
+        // Distinguish char literal `'x'` / `'\n'` from lifetime `'a`.
+        if (s[i + 1] === '\\' || (s[i + 2] === "'")) { quote = "'"; continue; }
+      }
+      if (ch === '(') paren++;
+      else if (ch === ')') {
+        paren--;
+        if (paren === 0) { balanced = false; break; }
+      } else if (ch === '[') bracket++;
+      else if (ch === ']') bracket--;
+      else if (ch === '{') brace++;
+      else if (ch === '}') brace--;
+      else if (ch === ',' && paren === 1 && bracket === 0 && brace === 0) {
+        hasTopComma = true;
+      }
+    }
+    if (!balanced || hasTopComma) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/** Returns `true` when `code` is a simple atomic/postfix Rust expression safe as a method receiver without parens. */
+export function isSimpleReceiver(code: string): boolean {
+  const s = code.trim();
+  if (/^(?:r#)?[A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+))*$/.test(s)) return true;
+  if (/^"(?:\\.|[^"\\])*"$/.test(s)) return true;
+  return false;
+}
+
+/** Wraps `code` in parens only when it is not a simple postfix/identifier receiver. */
+export function wrapReceiver(code: string): string {
+  const s = stripOuterParens(code);
+  return isSimpleReceiver(s) ? s : `(${s})`;
+}
+
+/** Returns the borrow mode of `expr` if it is a direct local reference to a borrowed parameter. */
+export function getBorrowedParamMode(
+  expr: IrExpr,
+  ctx: RsCompileContext,
+): 'str' | 'slice' | 'bytes_slice' | 'ref' | undefined {
+  const e = unwrapParensLabels(expr);
+  if (e.kind !== 'local' || !ctx.borrowedParams) return undefined;
+  const rsName = ctx.vars.get(e.name) ?? escapeRustIdent(e.name);
+  return ctx.borrowedParams.get(rsName);
+}
+
+/** Wraps an expression as a shared reference `&...` without double-referencing borrowed params. */
+export function emitRefRustExpr(
+  expr: IrExpr,
+  emit: (e: IrExpr, ctx: RsCompileContext) => string,
+  ctx: RsCompileContext,
+): string {
+  const e = unwrapParensLabels(expr);
+  if (e.kind === 'string') return emit(e, ctx).replace(/\.to_string\(\)$/, '');
+  const mode = getBorrowedParamMode(e, ctx);
+  if (mode !== undefined) return emit(e, ctx);
+  const rendered = stripOuterParens(emit(e, ctx));
+  return isSimpleReceiver(rendered) ? `&${rendered}` : `&(${rendered})`;
+}
+
+/** Emits a `local` expression as a dereferenced owned value when needed, else directly. */
+export function emitBorrowedArgForMode(
+  expr: IrExpr,
+  mode: 'val' | 'str' | 'slice' | 'bytes_slice' | 'ref',
+  emit: (e: IrExpr, ctx: RsCompileContext) => string,
+  ctx: RsCompileContext,
+): string {
+  if (mode === 'val') return emitOwnedRustExpr(expr, emit, ctx);
+  const e = unwrapParensLabels(expr);
+  if (mode === 'str' && e.kind === 'string') {
+    return emit(e, ctx).replace(/\.to_string\(\)$/, '');
+  }
+  const existing = getBorrowedParamMode(e, ctx);
+  if (existing !== undefined) {
+    // Borrowed `&str` / `&[T]` / `&[u8]` / `&T` passes directly to a matching borrowed parameter.
+    if (existing === mode) return emit(e, ctx);
+    // If passing `&String` where `&str` is expected, Rust auto-derefs `&x`; otherwise pass directly.
+    return emit(e, ctx);
+  }
+  const rendered = stripOuterParens(emit(e, ctx));
+  return isSimpleReceiver(rendered) ? `&${rendered}` : `&(${rendered})`;
+}
 
 /** Strips transparent `paren` and `labeled` wrappers. */
 export function unwrapParensLabels(expr: IrExpr): IrExpr {
@@ -146,6 +249,69 @@ export function isUnconstrainedEmptyOption(expr: IrExpr): boolean {
   return false;
 }
 
+/** Returns `true` when `expr` references the local variable `name` (conservatively true on unknown nodes). */
+export function irExprMentionsLocal(expr: IrExpr | undefined, name: string): boolean {
+  if (!expr) return false;
+  const target = new Set<object>();
+  const walk = (node: unknown): boolean => {
+    if (node === null || typeof node !== 'object') return false;
+    if (target.has(node as object)) return false;
+    target.add(node as object);
+    if (Array.isArray(node)) return node.some(walk);
+    const rec = node as Record<string, unknown>;
+    if (rec.kind === 'local' && rec.name === name) return true;
+    if ((rec.kind === 'assign_entity' || rec.kind === 'destroy') && rec.targetVar === name) return true;
+    for (const [k, v] of Object.entries(rec)) {
+      if (k === 'span' || k === 'type' || k === 'itemType' || k === 'elemType' || k === 'keyType' || k === 'accType') continue;
+      if (walk(v)) return true;
+    }
+    return false;
+  };
+  return walk(expr);
+}
+
+/** Runs `fn` with a single local binding (and optional borrow mode) temporarily scoped in `ctx`. */
+export function withRsScopedVar<T>(
+  ctx: RsCompileContext,
+  rawName: string,
+  rustName: string,
+  varType: SemType | undefined,
+  borrowMode: 'str' | 'slice' | 'bytes_slice' | 'ref' | undefined,
+  fn: () => T,
+): T {
+  const prevV = ctx.vars.get(rawName);
+  const prevT = ctx.varTypes.get(rawName);
+  const prevB = ctx.borrowedParams?.get(rustName);
+  ctx.vars.set(rawName, rustName);
+  if (varType !== undefined) ctx.varTypes.set(rawName, varType);
+  if (ctx.borrowedParams) {
+    const bm = ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>;
+    if (borrowMode !== undefined) bm.set(rustName, borrowMode);
+    else bm.delete(rustName);
+  }
+  try {
+    return fn();
+  } finally {
+    if (prevV === undefined) ctx.vars.delete(rawName);
+    else ctx.vars.set(rawName, prevV);
+    if (prevT === undefined) ctx.varTypes.delete(rawName);
+    else ctx.varTypes.set(rawName, prevT);
+    if (ctx.borrowedParams) {
+      const bm = ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>;
+      if (prevB === undefined) bm.delete(rustName);
+      else bm.set(rustName, prevB);
+    }
+  }
+}
+
+/** Formats a binding variable name, prefixing `_` when unused in `body`. */
+export function rsBinderForBody(rawName: string, body: IrExpr | undefined, body2?: IrExpr | undefined): string {
+  const ident = escapeRustIdent(rawName);
+  if (irExprMentionsLocal(body, rawName) || irExprMentionsLocal(body2, rawName)) return ident;
+  const bare = ident.startsWith('r#') ? ident.slice(2) : ident;
+  return bare.startsWith('_') ? bare : `_${bare}`;
+}
+
 /** Emits a `match` expression, expanding `any_of` alternatives that carry guards or unbox bindings. */
 export function emitRustMatchExpr(
   expr: Extract<IrExpr, { readonly kind: 'match' }>,
@@ -156,29 +322,44 @@ export function emitRustMatchExpr(
   const scrut = emitOwnedRustExpr(expr.scrutinee, emit, ctx);
   const arms: string[] = [];
   for (const arm of expr.arms) {
-    for (const compiled of compileRustPatAlts(arm.pattern, ctx)) {
+    const isUsed = (rawName: string): boolean => irExprMentionsLocal(arm.expr, rawName);
+    for (const compiled of compileRustPatAlts(arm.pattern, ctx, isUsed)) {
       const saved = new Map<string, string | undefined>();
-      for (const b of compiled.bindings) {
-        saved.set(b, ctx.vars.get(b));
-        ctx.vars.set(b, b);
+      const savedBorrowed = ctx.borrowedParams ? new Map(ctx.borrowedParams) : undefined;
+      for (let bi = 0; bi < compiled.bindings.length; bi++) {
+        const rustB = compiled.bindings[bi]!;
+        const rawB = compiled.rawBindings?.[bi] ?? (rustB.startsWith('r#') ? rustB.slice(2) : rustB);
+        saved.set(rawB, ctx.vars.get(rawB));
+        ctx.vars.set(rawB, rustB);
+        if (ctx.borrowedParams) (ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>).delete(rustB);
       }
-      const body = emitArmBody(arm.expr, ctx);
-      for (const [b, prev] of saved) {
-        if (prev === undefined) ctx.vars.delete(b);
-        else ctx.vars.set(b, prev);
+      const body = stripOuterParens(emitArmBody(arm.expr, ctx));
+      for (const [rawB, prev] of saved) {
+        if (prev === undefined) ctx.vars.delete(rawB);
+        else ctx.vars.set(rawB, prev);
       }
-      const unboxStmts = (compiled.unboxBindings ?? []).map(u => `let ${u.name} = (*${u.tmp}).clone();`).join(' ');
+      if (savedBorrowed && ctx.borrowedParams) {
+        const bm = ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>;
+        bm.clear();
+        for (const [k, v] of savedBorrowed) bm.set(k, v);
+      }
+      const unboxList = (compiled.unboxBindings ?? []).map(u => `let ${u.name} = (*${u.tmp}).clone();`);
       const guard = compiled.guard ? ` if ${compiled.guard}` : '';
-      arms.push(`${compiled.pattern}${guard} => { ${unboxStmts} ${body} },`);
+      if (unboxList.length > 0) {
+        arms.push(`    ${compiled.pattern}${guard} => { ${unboxList.join(' ')} ${body} },`);
+      } else {
+        arms.push(`    ${compiled.pattern}${guard} => ${body},`);
+      }
     }
   }
-  return `match ${scrut} { ${arms.join(' ')} }`;
+  return `match ${stripOuterParens(scrut)} {\n${arms.join('\n')}\n}`;
 }
 
 /**
- * Emits `expr` as an owned Rust value, cloning move-prone leaf references
- * (`local`, `state_field`, `self`, `tuple_proj`) and recursively unwrapping
- * `paren`, `labeled`, `if`, `let`, and `match`.
+ * Emits `expr` as an owned Rust value, omitting `.clone()` on `Copy` types,
+ * converting borrowed params (`&str` -> `.to_string()`, `&[T]` -> `.to_vec()`,
+ * `&T` -> `.clone()`), and recursively unwrapping `paren`, `labeled`, `if`,
+ * `let`, and `match`.
  */
 export function emitOwnedRustExpr(
   expr: IrExpr,
@@ -187,24 +368,41 @@ export function emitOwnedRustExpr(
 ): string {
   switch (expr.kind) {
     case 'paren':
-      return `(${emitOwnedRustExpr(expr.inner, emit, ctx)})`;
+      return emitOwnedRustExpr(expr.inner, emit, ctx);
     case 'labeled':
       return emitOwnedRustExpr(expr.expr, emit, ctx);
-    case 'local':
+    case 'local': {
+      const code = emit(expr, ctx);
+      const bMode = ctx.borrowedParams?.get(code);
+      if (bMode === 'str') return `${code}.to_string()`;
+      if (bMode === 'slice' || bMode === 'bytes_slice') return `${code}.to_vec()`;
+      if (bMode === 'ref') return `${code}.clone()`;
+      return isCopyRsType(expr.type, ctx) ? code : `${code}.clone()`;
+    }
     case 'state_field':
     case 'self':
-    case 'tuple_proj':
-      return `(${emit(expr, ctx)}).clone()`;
+    case 'tuple_proj': {
+      const code = emit(expr, ctx);
+      if (isCopyRsType(expr.type, ctx)) return code;
+      return `${wrapReceiver(code)}.clone()`;
+    }
     case 'if':
-      return `if ${emit(expr.cond, ctx)} { ${emitOwnedRustExpr(expr.thenExpr, emit, ctx)} } else { ${emitOwnedRustExpr(expr.elseExpr, emit, ctx)} }`;
+      return `if ${stripOuterParens(emit(expr.cond, ctx))} { ${emitOwnedRustExpr(expr.thenExpr, emit, ctx)} } else { ${emitOwnedRustExpr(expr.elseExpr, emit, ctx)} }`;
     case 'let': {
       const name = escapeRustIdent(expr.name);
       const val = emitOwnedRustExpr(expr.value, emit, ctx);
       const prev = ctx.vars.get(expr.name);
+      const prevB = ctx.borrowedParams?.get(name);
       ctx.vars.set(expr.name, name);
+      if (prevB !== undefined && ctx.borrowedParams) {
+        (ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>).delete(name);
+      }
       const body = emitOwnedRustExpr(expr.body, emit, ctx);
       if (prev === undefined) ctx.vars.delete(expr.name);
       else ctx.vars.set(expr.name, prev);
+      if (prevB !== undefined && ctx.borrowedParams) {
+        (ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>).set(name, prevB);
+      }
       return `{ let ${name} = ${val}; ${body} }`;
     }
     case 'match':

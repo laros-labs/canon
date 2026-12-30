@@ -128,6 +128,11 @@ export function collectWorkflowTypes(
         case 'wf_step_action': case 'wf_step_query': case 'wf_step_port':
           out.push(s.resultType); for (const a of s.args) walkExpr(a); break;
         case 'wf_if': walkExpr(s.cond); walkStmts(s.thenStmts); walkStmts(s.elseStmts); break;
+        case 'wf_match':
+          walkExpr(s.scrutinee);
+          for (const arm of s.arms) { out.push(arm.pattern.type); walkStmts(arm.stmts); }
+          break;
+        case 'wf_step_sleep': walkExpr(s.duration); break;
         case 'wf_return': walkExpr(s.value); break;
       }
     }
@@ -174,6 +179,7 @@ export interface WorkflowDepsPlan {
   readonly ports: Map<string, WorkflowStepSig>;
   readonly rules: Map<string, WorkflowRuleRef>;
   readonly stateFields: Map<string, WorkflowStateFieldRef>;
+  usesSleep?: boolean;
 }
 
 /** Walks an `IrExpr` collecting referenced rules (`rule`/`grid`/`binds_fn`) and `state_field` reads. */
@@ -260,6 +266,7 @@ export function collectWorkflowDeps(
     ports: new Map(),
     rules: new Map(),
     stateFields: new Map(),
+    usesSleep: false,
   };
   const walkStmts = (stmts: readonly IrWorkflowStmt[]): void => {
     for (const s of stmts) {
@@ -281,6 +288,12 @@ export function collectWorkflowDeps(
         collectWorkflowExprDeps(s.cond, out, defaultArea);
         walkStmts(s.thenStmts);
         walkStmts(s.elseStmts);
+      } else if (s.kind === 'wf_match') {
+        collectWorkflowExprDeps(s.scrutinee, out, defaultArea);
+        for (const arm of s.arms) walkStmts(arm.stmts);
+      } else if (s.kind === 'wf_step_sleep') {
+        out.usesSleep = true;
+        collectWorkflowExprDeps(s.duration, out, defaultArea);
       } else if (s.kind === 'wf_return') {
         collectWorkflowExprDeps(s.value, out, defaultArea);
       }

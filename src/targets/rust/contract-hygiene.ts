@@ -174,7 +174,7 @@ function collectCanonContractSigs(ctx: TargetAnalysisContext): {
       if (rEntry.kind !== 'rule' && rEntry.kind !== 'grid') continue;
       if ('isPub' in rEntry.decl && rEntry.decl.isPub === true) {
         const sp = declSpanOf(rEntry.decl);
-        const fnName = `fn_${toSnakeCase(rName)}`;
+        const fnName = toSnakeCase(rName);
         const depSet = new Set<string>();
         if ('params' in rEntry && Array.isArray(rEntry.params)) {
           for (const p of rEntry.params) collectSemTypeRefs((p as { semType?: unknown }).semType, depSet);
@@ -224,14 +224,8 @@ function collectUsedByArea(
         }
       } else if (item.kind === 'fn' && item.hasBody) {
         for (const ref of collectIdentRefs(item.bodyTokens)) {
-          if (
-            ref.path !== undefined ||
-            /^[A-Z]/.test(ref.name) ||
-            /^(?:fn_|project_|to_wire_|from_wire_|to_json_|from_json_|encode_|decode_)/.test(ref.name)
-          ) {
-            nonTestIdents.add(ref.name);
-            nonTestIdents.add(normName(ref.name));
-          }
+          nonTestIdents.add(ref.name);
+          nonTestIdents.add(normName(ref.name));
         }
       } else if (item.kind === 'const' || item.kind === 'static') {
         if (item.typeText) {

@@ -239,6 +239,7 @@ export function emitRustDepthGuardFn(
 ): string {
   const fnName = `_check_depth_${stem}`;
   const body = emitDepthChildStmts('w', u, targetKey, fnName, opts, meta, new Set([targetKey]), true);
+  if (stem.includes('__')) lines.push('#[allow(non_snake_case)]');
   lines.push(`fn ${fnName}(w: &WireValue, cur: usize, max: usize, path: &str) -> DecodeResult<()> {`);
   lines.push('    if cur > max { return Err(DecodeError::new(path, "max_depth_exceeded", format!("recursion depth {cur} exceeds max {max}"))); }');
   if (body !== null) {

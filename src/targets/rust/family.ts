@@ -274,7 +274,9 @@ function compileRustFromBundle(
 
   if (plan.emit_app) {
     const appCfg = pickAppConfig(resolved.codegen);
-    for (const area of areasByFeature.get('app')!) {
+    const appAreas = areasByFeature.get('app')!;
+    const emittedAppByArea = new Map<string, { readonly stem: string; readonly content: string }>();
+    for (const area of appAreas) {
       const out = generateRustAppFiles({
         area,
         program,
@@ -286,22 +288,38 @@ function compileRustFromBundle(
       });
       for (const h of out.usedRuntimeHelpers) allRuntimeHelpers.add(h);
       for (const f of out.files) pushUnique(f);
-
+      const stem = rsAreaFileStem(area.areaName);
+      const mainFile = out.files.find(f => f.path.endsWith(`/${stem}.canon.rs`) || f.path === `${stem}.canon.rs`);
+      emittedAppByArea.set(area.areaName, {
+        stem,
+        content: out.files.map(f => f.content).join('\n') || mainFile?.content || '',
+      });
+    }
+    for (const area of appAreas) {
       const irArea = bundle.ir.areas.get(area.areaName) ?? getOrLowerArea(area, program);
-      if (irArea.workflows !== undefined && irArea.workflows.length > 0) {
-        const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
-        const stem = rsAreaFileStem(area.areaName);
-        const wfOut = generateRustWorkflowModule(area.areaName, irArea.workflows, {
-          area,
-          program,
-          importTypesFrom: `super::${stem}`,
-        });
-        for (const h of wfOut.usedRuntimeHelpers) allRuntimeHelpers.add(h);
-        pushUnique({
-          path: joinDir(dir, `${stem}.workflows.canon.rs`),
-          content: wfOut.content,
-        });
-      }
+      if (irArea.workflows === undefined || irArea.workflows.length === 0) continue;
+      const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
+      const stem = rsAreaFileStem(area.areaName);
+      const wfOut = generateRustWorkflowModule(area.areaName, irArea.workflows, {
+        area,
+        program,
+        importTypesFrom: `super::${stem}`,
+        resolveCrossAreaModPath: ownerArea => {
+          const info = emittedAppByArea.get(ownerArea);
+          return info !== undefined ? `super::${info.stem}` : undefined;
+        },
+        isExportedFromArea: (ownerArea, ruleFnName) => {
+          const info = emittedAppByArea.get(ownerArea);
+          if (info === undefined) return false;
+          const bare = ruleFnName.startsWith('r#') ? ruleFnName.slice(2) : ruleFnName;
+          return new RegExp(`^pub fn (?:r#)?${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'm').test(info.content);
+        },
+      });
+      for (const h of wfOut.usedRuntimeHelpers) allRuntimeHelpers.add(h);
+      pushUnique({
+        path: joinDir(dir, `${stem}.workflows.canon.rs`),
+        content: wfOut.content,
+      });
     }
   }
 

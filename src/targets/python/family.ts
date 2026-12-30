@@ -281,6 +281,8 @@ function emitPythonFamilyFeatures(
                 area,
                 program: featureProgram,
                 ...(effectiveCodec !== undefined ? { codec: effectiveCodec as CodecOptions } : {}),
+                ...(opts.enum_strip_prefix !== undefined ? { enum_strip_prefix: opts.enum_strip_prefix } : {}),
+                ...(opts.enum_prefixes !== undefined ? { enum_prefixes: opts.enum_prefixes } : {}),
                 importTypesFrom: `${baseMod}${appModStem}`,
               }),
             });

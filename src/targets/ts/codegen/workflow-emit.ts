@@ -13,11 +13,13 @@ import {
   collectUnboundResultActionErrors,
   collectWorkflowTypes,
   groupWorkflowItemsBy as groupBy,
+  resolveWireFieldName,
   snakeToPascal,
   toCamelFunctionName,
   typeContainsResult,
   unwrapType,
   type CodecOptions,
+  type IrExpr,
   type IrParam,
   type IrWorkflow,
   type IrWorkflowStmt,
@@ -35,6 +37,7 @@ import {
   type TsGlueEmitOptions,
 } from './glue-shared.ts';
 import {
+  emitTsPatCheck,
   emitTsWfDecimalHelpers,
   emitTsWfExpr,
   emitTsWfSetHelpers,
@@ -49,6 +52,7 @@ import {
   resolveWorkflowRules,
   stateFieldsByAreaLines,
 } from './workflow-rules.ts';
+import type { WfCodecEnv } from './workflow-expr-helpers.ts';
 
 export type { IrParam, IrWorkflow, IrWorkflowStmt };
 export type WorkflowParam = IrParam;
@@ -63,7 +67,7 @@ export interface TsWorkflowEmitOptions extends TsGlueEmitOptions {
   readonly isExportedFromRules?: (ownerArea: string, ruleFnName: string) => boolean;
 }
 
-function emitTsDepsInterface(wfPascal: string, deps: WorkflowDepsPlan, tsType: (t: SemType) => string): string[] {
+function emitTsDepsInterface(wfPascal: string, deps: WorkflowDepsPlan, tsType: (t: SemType) => string, intMode: 'bigint' | 'number'): string[] {
   const sigLine = (s: WorkflowStepSig, ind: string): string =>
     `${ind}readonly ${safeTsWfIdent(toCamelFunctionName(s.name))}: (${s.argTypes.map((t, i) => `arg${i}: ${tsType(t)}`).join(', ')}) => Promise<${tsType(s.resultType)}> | ${tsType(s.resultType)};`;
   const lines: string[] = [`export interface ${wfPascal}Deps {`];
@@ -93,7 +97,95 @@ function emitTsDepsInterface(wfPascal: string, deps: WorkflowDepsPlan, tsType: (
   if (deps.stateFields.size > 0) {
     lines.push('  readonly state: {', ...stateFieldsByAreaLines(deps.stateFields, tsType, '    '), '  };');
   }
+  if (deps.usesSleep === true) {
+    lines.push(`  readonly sleep?: (ms: ${intMode === 'bigint' ? 'bigint' : 'number'}) => Promise<void> | void;`);
+  }
   lines.push('  readonly store?: WorkflowStoreHooks;', '}');
+  return lines;
+}
+
+function wfHasDurationSleep(stmts: readonly IrWorkflowStmt[]): boolean {
+  for (const s of stmts) {
+    if (s.kind === 'wf_step_sleep' && s.durationKind === 'duration') return true;
+    if (s.kind === 'wf_if' && (wfHasDurationSleep(s.thenStmts) || wfHasDurationSleep(s.elseStmts))) return true;
+    if (s.kind === 'wf_match' && s.arms.some(a => wfHasDurationSleep(a.stmts))) return true;
+  }
+  return false;
+}
+
+function collectUsedLocalsInWf(wf: IrWorkflow): Set<string> {
+  const used = new Set<string>();
+  const walkExpr = (e: IrExpr): void => {
+    if (e.kind === 'local') { used.add(e.name); return; }
+    for (const v of Object.values(e)) {
+      if (v && typeof v === 'object') {
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            if (item && typeof item === 'object' && 'kind' in item) walkExpr(item as IrExpr);
+            else if (item && typeof item === 'object' && 'expr' in item && item.expr && typeof item.expr === 'object' && 'kind' in item.expr) walkExpr(item.expr as IrExpr);
+            else if (item && typeof item === 'object' && 'value' in item && item.value && typeof item.value === 'object' && 'kind' in item.value) walkExpr(item.value as IrExpr);
+          }
+        } else if ('kind' in v) {
+          walkExpr(v as IrExpr);
+        }
+      }
+    }
+  };
+  const walkStmts = (stmts: readonly IrWorkflowStmt[]): void => {
+    for (const s of stmts) {
+      if (s.kind === 'wf_let' || s.kind === 'wf_return') walkExpr(s.value);
+      else if (s.kind === 'wf_step_sleep') walkExpr(s.duration);
+      else if (s.kind === 'wf_step_action' || s.kind === 'wf_step_query' || s.kind === 'wf_step_port') {
+        for (const a of s.args) walkExpr(a);
+      } else if (s.kind === 'wf_if') {
+        walkExpr(s.cond);
+        walkStmts(s.thenStmts);
+        walkStmts(s.elseStmts);
+      } else if (s.kind === 'wf_match') {
+        walkExpr(s.scrutinee);
+        for (const a of s.arms) walkStmts(a.stmts);
+      }
+    }
+  };
+  for (const r of wf.requires) walkExpr(r);
+  for (const rf of wf.refuses) { walkExpr(rf.cond); walkExpr(rf.error); }
+  for (const en of wf.ensures) walkExpr(en.pred);
+  walkStmts(wf.body);
+  return used;
+}
+
+function emitTsWfSleepHelpers(intMode: 'bigint' | 'number', needsDurToMs: boolean): string[] {
+  const msTy = intMode === 'bigint' ? 'bigint' : 'number';
+  const lines: string[] = [];
+  if (needsDurToMs) {
+    const convNum = intMode === 'bigint' ? 'BigInt(Math.trunc(n))' : 'n';
+    const convBig = intMode === 'bigint' ? 'b' : 'Number(b)';
+    lines.push(
+      `function _wfDurToMs(raw: unknown): ${msTy} {`,
+      `  if (typeof raw === 'number') { const n = raw; return ${convNum}; }`,
+      `  if (typeof raw === 'bigint') { const b = raw; return ${convBig}; }`,
+      `  if (raw !== null && typeof raw === 'object' && 'ticks' in raw) return _wfDurToMs((raw as { readonly ticks: unknown }).ticks);`,
+      `  if (typeof raw === 'string') {`,
+      `    const m = /^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+(?:\\.\\d+)?)S)?)?$/i.exec(raw.trim());`,
+      `    if (m) {`,
+      `      const sign = m[1] ? -1 : 1;`,
+      `      const ms = sign * (((Number(m[2] ?? 0) * 86400) + (Number(m[3] ?? 0) * 3600) + (Number(m[4] ?? 0) * 60) + Number(m[5] ?? 0)) * 1000);`,
+      `      const n = ms; return ${convNum};`,
+      `    }`,
+      `    const n = Number(raw); return Number.isFinite(n) ? ${convNum} : ${intMode === 'bigint' ? '0n' : '0'};`,
+      `  }`,
+      `  return ${intMode === 'bigint' ? '0n' : '0'};`,
+      `}`,
+      '',
+    );
+  }
+  lines.push(
+    `async function _wfSleep(fn: ((ms: ${msTy}) => Promise<void> | void) | undefined, ms: ${msTy}): Promise<void> {`,
+    `  if (fn !== undefined) { await fn(ms); return; }`,
+    `  await new Promise<void>(resolve => setTimeout(resolve, Number(ms)));`,
+    `}`,
+    '',
+  );
   return lines;
 }
 
@@ -156,6 +248,12 @@ function emitTsStmts(
         curEnv = { ...curEnv, vars: new Map(vars) };
         break;
       }
+      case 'wf_step_sleep': {
+        const rawDur = emitTsWfExpr(stmt.duration, curEnv);
+        const msExpr = stmt.durationKind === 'duration' ? `_wfDurToMs(${rawDur})` : rawDur;
+        out.push(`${indent}await _wfSleep(_wf_deps.sleep, ${msExpr});`);
+        break;
+      }
       case 'wf_if': {
         out.push(`${indent}if (${emitTsWfExpr(stmt.cond, curEnv)}) {`);
         const thenRet = emitTsStmts(stmt.thenStmts, curEnv, `${indent}  `, wrapReturn, out);
@@ -167,6 +265,41 @@ function emitTsStmts(
         } else {
           out.push(`${indent}}`);
         }
+        break;
+      }
+      case 'wf_match': {
+        env.tmpCounter.value += 1;
+        const scrVar = `_wf_m_${env.tmpCounter.value}`;
+        out.push(`${indent}const ${scrVar} = ${emitTsWfExpr(stmt.scrutinee, curEnv)};`);
+        let allRet = stmt.arms.length > 0;
+        let sawCatchAll = false;
+        for (let i = 0; i < stmt.arms.length; i++) {
+          const arm = stmt.arms[i]!;
+          const { cond, bindings } = emitTsPatCheck(arm.pattern, scrVar, curEnv);
+          const isCatchAll = cond === 'true';
+          const header =
+            i === 0 ? (isCatchAll ? '{' : `if (${cond}) {`) : isCatchAll ? '} else {' : `} else if (${cond}) {`;
+          out.push(`${indent}${header}`);
+          const armVars = new Map(vars);
+          for (const b of bindings) {
+            out.push(`${indent}  const ${b.name}: ${curEnv.tsType(b.type)} = ${b.expr};`);
+            armVars.set(b.raw, b.name);
+          }
+          const armRet = emitTsStmts(arm.stmts, { ...curEnv, vars: armVars }, `${indent}  `, wrapReturn, out);
+          if (!armRet) allRet = false;
+          if (isCatchAll) {
+            sawCatchAll = true;
+            break;
+          }
+        }
+        if (stmt.arms.length > 0) {
+          if (!sawCatchAll) {
+            out.push(`${indent}} else {`);
+            out.push(`${indent}  throw new Error('Non-exhaustive match in workflow');`);
+          }
+          out.push(`${indent}}`);
+        }
+        if (allRet) return true;
         break;
       }
       case 'wf_return': {
@@ -197,6 +330,7 @@ function emitSingleTsWorkflow(
   unionTagKey: 'tag' | 'kind',
   tsType: (t: SemType) => string,
   helpers: TsWfHelperFlags,
+  codecEnv?: WfCodecEnv,
 ): string {
   const wfPascal = snakeToPascal(wf.name);
   const okType = tsType(wf.returnType);
@@ -206,24 +340,33 @@ function emitSingleTsWorkflow(
   const errType = errTypes.length > 0 ? errTypes.join(' | ') : 'never';
 
   const lines: string[] = [];
+  const codec = codecEnv?.codec;
+  const paramWireKey = (pName: string): string => safeTsWfIdent(codec !== undefined ? resolveWireFieldName(pName, codec) : pName);
   if (wf.params.length > 0) {
     lines.push(`export interface ${wfPascal}Input {`);
-    for (const p of wf.params) lines.push(`  readonly ${safeTsWfIdent(p.name)}: ${tsType(p.type)};`);
+    for (const p of wf.params) lines.push(`  readonly ${paramWireKey(p.name)}: ${tsType(p.type)};`);
     lines.push('}', '');
   }
-  lines.push(...emitTsDepsInterface(wfPascal, deps, tsType), '');
+  lines.push(...emitTsDepsInterface(wfPascal, deps, tsType, intMode), '');
 
-  const hasDeps = deps.actions.size > 0 || deps.queries.size > 0 || deps.ports.size > 0 || deps.stateFields.size > 0;
+  const hasDeps =
+    deps.actions.size > 0 ||
+    deps.queries.size > 0 ||
+    deps.ports.size > 0 ||
+    deps.stateFields.size > 0 ||
+    deps.usesSleep === true;
   const sigInput = wf.params.length > 0 ? `, _wf_input: ${wfPascal}Input` : '';
   lines.push(`export async function run${wfPascal}(${hasDeps ? '_wf_deps' : '_deps'}: ${wfPascal}Deps${sigInput}): Promise<WorkflowOutcome<${okType}, ${errType}>> {`);
 
+  const usedLocals = collectUsedLocalsInWf(wf);
   const vars = new Map<string, string>();
   for (const p of wf.params) {
     const vName = safeTsWfIdent(p.name);
     vars.set(p.name, vName);
-    lines.push(`  const ${vName} = _wf_input.${vName};`);
+    if (usedLocals.has(p.name)) lines.push(`  const ${vName} = _wf_input.${paramWireKey(p.name)};`);
   }
   const baseEnv: TsWfExprEnv = {
+    ...codecEnv,
     vars,
     intMode,
     decimalMode,
@@ -278,6 +421,16 @@ function emitSingleTsWorkflow(
   return lines.join('\n');
 }
 
+function makeWfCodecEnv(eff: TsWorkflowEmitOptions, setup: ReturnType<typeof resolveTsGlueSetup>): WfCodecEnv {
+  return {
+    ...(eff.areaMeta !== undefined ? { areaMeta: eff.areaMeta } : {}),
+    ...(eff.codec !== undefined ? { codec: eff.codec } : {}),
+    optionMode: setup.optionMode,
+    ...(setup.resolveEnumMember !== undefined ? { resolveEnumMember: setup.resolveEnumMember } : {}),
+    resolveFieldName: setup.resolveFieldName,
+  };
+}
+
 /** Emits TypeScript code for a single `IrWorkflow` (without shared module header). */
 export function emitTsWorkflow(wf: IrWorkflow, options?: TsWorkflowEmitOptions): string {
   const eff = buildEffectiveOptions(options);
@@ -288,7 +441,12 @@ export function emitTsWorkflow(wf: IrWorkflow, options?: TsWorkflowEmitOptions):
   const areaName = eff.area?.areaName ?? '';
   const deps = collectWorkflowDeps(wf, areaName);
   const rules = resolveWorkflowRules(areaName, [deps], eff);
-  return emitSingleTsWorkflow(wf, deps, rules.ruleCalls, areaName, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers);
+  const codecEnv = makeWfCodecEnv(eff, setup);
+  const body = emitSingleTsWorkflow(wf, deps, rules.ruleCalls, areaName, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers, codecEnv);
+  if (deps.usesSleep === true) {
+    return `${emitTsWfSleepHelpers(setup.intMode, wfHasDurationSleep(wf.body)).join('\n')}\n${body}`;
+  }
+  return body;
 }
 
 /** Emits a TypeScript module containing `pub workflow` runners for `areaName`. */
@@ -308,15 +466,18 @@ export function emitTsWorkflowModule(
   const allTypes = [...collectWorkflowTypes(selected), ...rulePlan.extraTypes];
   const named = collectExternReferencedNamedTypes([], allTypes);
   const usesResult = allTypes.some(t => typeContainsResult(t));
+  const codecEnv = makeWfCodecEnv(eff, setup);
 
   const helpers: TsWfHelperFlags = { needsDeepEq: false, needsDecimalHelpers: false, usedSetHelpers: new Set() };
   const inlinedBlocks = rulePlan.inlineRules.map(ir =>
-    emitInlinedTsRule(ir.irRule, ir.ident, ir.stateFields, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers, rulePlan.ruleCalls),
+    emitInlinedTsRule(ir.irRule, ir.ident, ir.stateFields, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers, rulePlan.ruleCalls, codecEnv),
   );
   const bodyBlocks = selected.map((wf, idx) =>
-    emitSingleTsWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers),
+    emitSingleTsWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers, codecEnv),
   );
   const needsTxHelper = depsPerWf.some(d => d.actions.size > 0);
+  const needsSleepHelper = depsPerWf.some(d => d.usesSleep === true);
+  const needsDurToMs = selected.some(wf => wfHasDurationSleep(wf.body));
 
   const lines: string[] = [
     `// Generated by Canon — ${areaName} workflows (do not edit).`,
@@ -368,6 +529,7 @@ export function emitTsWorkflowModule(
     );
   }
   if (helpers.needsDeepEq) lines.push(...TS_CANON_EQ_LINES, '');
+  if (needsSleepHelper) lines.push(...emitTsWfSleepHelpers(setup.intMode, needsDurToMs));
   if (helpers.needsDecimalHelpers) lines.push(...emitTsWfDecimalHelpers(), '');
   const setHelperLines = emitTsWfSetHelpers(helpers.usedSetHelpers);
   if (setHelperLines.length > 0) lines.push(...setHelperLines, '');

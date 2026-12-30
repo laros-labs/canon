@@ -7,6 +7,7 @@
 
 import type { CodecOpts, Decl, SkipClause, StringNode } from '../ast.ts';
 import { getDeclName } from '../ast.ts';
+import type { CodecOptions } from '../config-codec.ts';
 import type { AreaEnv, CheckedFileInput } from '../env.ts';
 import { displayWidth } from '../formatter/comments.ts';
 import { formatExpr, formatTypeExpr } from '../formatter/expr.ts';
@@ -47,6 +48,9 @@ export interface MdPolicy {
   readonly targetLang?: DocTargetLangId;
   readonly isSurfaceVisible?: (isPubDecl: boolean, isGhostOrDropped: boolean) => boolean;
   readonly selectIdiom?: (flags: RuleIdiomFlags) => RuleIdiomKind;
+  readonly codec?: CodecOptions;
+  readonly enumStripPrefix?: boolean;
+  readonly enumPrefixes?: Readonly<Record<string, string>>;
 }
 
 export interface MdDecisionCitation {

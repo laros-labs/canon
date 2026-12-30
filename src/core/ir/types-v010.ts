@@ -8,7 +8,7 @@ import type { Span } from '../diagnostics.ts';
 import type { ParamInfo } from '../env.ts';
 import type { CodecOptions } from '../config-codec.ts';
 import type { SemType } from '../types.ts';
-import type { IrExpr } from './types.ts';
+import type { IrExpr, IrPat } from './types.ts';
 
 export type IrParam = ParamInfo;
 
@@ -103,6 +103,23 @@ export type IrWorkflowStmt =
       readonly cond: IrExpr;
       readonly thenStmts: readonly IrWorkflowStmt[];
       readonly elseStmts: readonly IrWorkflowStmt[];
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_match';
+      readonly byPriority?: boolean;
+      readonly scrutinee: IrExpr;
+      readonly arms: readonly {
+        readonly pattern: IrPat;
+        readonly stmts: readonly IrWorkflowStmt[];
+        readonly span: Span;
+      }[];
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_step_sleep';
+      readonly duration: IrExpr;
+      readonly durationKind: 'int_ms' | 'duration';
       readonly span: Span;
     }
   | { readonly kind: 'wf_return'; readonly value: IrExpr; readonly span: Span };

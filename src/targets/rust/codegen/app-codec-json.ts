@@ -21,10 +21,12 @@ export function emitRustJsonHelpers(
     const vis = visForEntry(td);
     const rsName = ctx.rsNameByKey.get(td.key) ?? escapeRustIdent(td.tsName);
     const stem = rsCodecStem(ctx, td.areaName, td.origName);
+    if (stem.includes('__')) lines.push('#[allow(non_snake_case)]');
     lines.push(`${vis}fn from_json_${stem}(input: &str) -> DecodeResult<${rsName}> {`);
     lines.push(`    let w = WireValue::parse_json(input)?;`);
     lines.push(`    from_wire_${stem}(&w, "$")`);
     lines.push('}');
+    if (stem.includes('__')) lines.push('#[allow(non_snake_case)]');
     lines.push(`${vis}fn to_json_${stem}(v: &${rsName}) -> String {`);
     lines.push(`    to_wire_${stem}(v).to_json_string()`);
     lines.push('}', '');

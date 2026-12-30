@@ -10,25 +10,22 @@ import { unwrapType, type SemType } from '../../../core/types.ts';
 import { escapeRustIdent, nextTmp, rsPascalName, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
 import {
   emitOwnedRustExpr,
+  emitRefRustExpr,
   isConcreteRsType,
   isUnconstrainedEmptyCollection,
   isUnconstrainedEmptyOption,
+  rsBinderForBody,
+  stripOuterParens,
+  withRsScopedVar as withVar,
+  wrapReceiver,
 } from './expr-ownership.ts';
-import { rsType } from './types-state.ts';
+import { isCopyRsType, rsType } from './types-state.ts';
 
-function withVar<T>(ctx: RsCompileContext, rawName: string, rustName: string, varType: SemType | undefined, fn: () => T): T {
-  const prevV = ctx.vars.get(rawName);
-  const prevT = ctx.varTypes.get(rawName);
-  ctx.vars.set(rawName, rustName);
-  if (varType !== undefined) ctx.varTypes.set(rawName, varType);
-  try {
-    return fn();
-  } finally {
-    if (prevV === undefined) ctx.vars.delete(rawName);
-    else ctx.vars.set(rawName, prevV);
-    if (prevT === undefined) ctx.varTypes.delete(rawName);
-    else ctx.varTypes.set(rawName, prevT);
-  }
+function lookupFieldType(targetTy: SemType, field: string): SemType | undefined {
+  if (targetTy.kind === 'record') return targetTy.fields.get(field);
+  if (targetTy.kind === 'entity') return targetTy.fields.get(field)?.type;
+  if (targetTy.kind === 'atom') return targetTy.fields.get(field);
+  return undefined;
 }
 
 /** Resolves the `_state.<table_field>` expression for a Canon entity type, if local. */
@@ -53,29 +50,32 @@ export function emitRustFieldAccess(
   const targetTy = unwrapType(target.type);
   const rsField = rsSnakeName(field);
   const tgtExpr = emit(target, ctx);
+  const fType = lookupFieldType(targetTy, field);
+  const suffix = fType !== undefined && isCopyRsType(fType, ctx) ? '' : '.clone()';
   if (tgtExpr === 'self_' && ctx.vars.get('self') === 'self_') {
-    return `self_.${rsField}.clone()`;
+    return `self_.${rsField}${suffix}`;
   }
   if (targetTy.kind === 'entity') {
     const tbl = entityTableExpr(targetTy.area, targetTy.name, ctx);
     if (tbl !== undefined) {
       const entKey = typeKey(targetTy.area, targetTy.name);
+      const tgtRef = emitRefRustExpr(target, emit, ctx);
       if (ctx.hasNextFallback && ctx.createdSnapEntities?.has(entKey)) {
         const found = ctx.entityTables?.get(entKey);
         const entField = found?.field ?? rsSnakeName(targetTy.name);
-        return `${tbl}.get(&(${tgtExpr})).or_else(|| _created_snap_${entField}.get(&(${tgtExpr}))).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}.clone()`;
+        return `${tbl}.get(${tgtRef}).or_else(|| _created_snap_${entField}.get(${tgtRef})).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}${suffix}`;
       }
-      return `${tbl}.get(&(${tgtExpr})).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}.clone()`;
+      return `${tbl}.get(${tgtRef}).expect(${rsStrLit(`live entity ${targetTy.name}`)}).${rsField}${suffix}`;
     }
   }
   if (targetTy.kind === 'atom' && targetTy.fields.size > 0) {
     const stateVar = ctx.stateVar ?? '_state';
     const found = ctx.atomFieldTables?.get(typeKey(targetTy.area, targetTy.name));
     if (found !== undefined) {
-      return `${stateVar}.${found.field}.get(&(${tgtExpr})).expect(${rsStrLit(`atom ${targetTy.name}`)}).${rsField}.clone()`;
+      return `${stateVar}.${found.field}.get(${emitRefRustExpr(target, emit, ctx)}).expect(${rsStrLit(`atom ${targetTy.name}`)}).${rsField}${suffix}`;
     }
   }
-  return `${tgtExpr}.${rsField}.clone()`;
+  return `${tgtExpr}.${rsField}${suffix}`;
 }
 
 /** Emits Rust expressions for quantifiers, comprehensions, traversals, and unit/option/result nodes. */
@@ -86,63 +86,74 @@ export function emitRustCollectionExpr(
 ): string | undefined {
   switch (expr.kind) {
     case 'quantified': {
-      const iterExpr = emit(expr.iter, ctx);
-      const itemRs = escapeRustIdent(expr.item);
-      const bodyExpr = withVar(ctx, expr.item, itemRs, expr.itemType, () => emit(expr.body, ctx));
+      const iterExpr = wrapReceiver(emit(expr.iter, ctx));
+      const itemRs = rsBinderForBody(expr.item, expr.body);
+      const isCopy = expr.itemType !== undefined && isCopyRsType(expr.itemType, ctx);
       const method = expr.quantifier === 'all' ? 'all' : 'any';
-      return `(${iterExpr}).iter().${method}(|${itemRs}| { let ${itemRs} = ${itemRs}.clone(); ${bodyExpr} })`;
+      const bodyExpr = withVar(ctx, expr.item, itemRs, expr.itemType, isCopy ? undefined : 'ref', () => emit(expr.body, ctx));
+      return isCopy
+        ? `${iterExpr}.iter().copied().${method}(|${itemRs}| ${bodyExpr})`
+        : `${iterExpr}.iter().${method}(|${itemRs}| ${bodyExpr})`;
     }
     case 'list_comp': {
-      const iterExpr = emit(expr.iter, ctx);
-      const itemRs = escapeRustIdent(expr.item);
+      const iterExpr = wrapReceiver(emit(expr.iter, ctx));
+      const itemRs = rsBinderForBody(expr.item, expr.expr, expr.where);
+      const isCopy = expr.itemType !== undefined && isCopyRsType(expr.itemType, ctx);
       const outTmp = nextTmp(ctx, '_lc');
-      return withVar(ctx, expr.item, itemRs, expr.itemType, () => {
+      return withVar(ctx, expr.item, itemRs, expr.itemType, isCopy ? undefined : 'ref', () => {
         const bodyExpr = emitOwnedRustExpr(expr.expr, emit, ctx);
-        const condExpr = expr.where ? `{ let ${itemRs} = ${itemRs}.clone(); ${emit(expr.where, ctx)} }` : undefined;
+        const condExpr = expr.where ? stripOuterParens(emit(expr.where, ctx)) : undefined;
         const pushStmt = condExpr ? `if ${condExpr} { ${outTmp}.push(${bodyExpr}); }` : `${outTmp}.push(${bodyExpr});`;
-        return `{ let mut ${outTmp} = Vec::new(); for ${itemRs} in (${iterExpr}).iter().cloned() { ${pushStmt} } ${outTmp} }`;
+        const iterCall = isCopy ? `${iterExpr}.iter().copied()` : `${iterExpr}.iter()`;
+        return `{ let mut ${outTmp} = Vec::new(); for ${itemRs} in ${iterCall} { ${pushStmt} } ${outTmp} }`;
       });
     }
     case 'set_comp': {
-      const iterExpr = emit(expr.iter, ctx);
-      const itemRs = escapeRustIdent(expr.item);
+      const iterExpr = wrapReceiver(emit(expr.iter, ctx));
+      const itemRs = rsBinderForBody(expr.item, expr.expr, expr.where);
+      const isCopy = expr.itemType !== undefined && isCopyRsType(expr.itemType, ctx);
       const outTmp = nextTmp(ctx, '_sc');
-      return withVar(ctx, expr.item, itemRs, expr.itemType, () => {
+      return withVar(ctx, expr.item, itemRs, expr.itemType, isCopy ? undefined : 'ref', () => {
         const bodyExpr = emitOwnedRustExpr(expr.expr, emit, ctx);
-        const condExpr = expr.where ? `{ let ${itemRs} = ${itemRs}.clone(); ${emit(expr.where, ctx)} }` : undefined;
+        const condExpr = expr.where ? stripOuterParens(emit(expr.where, ctx)) : undefined;
         const insStmt = condExpr ? `if ${condExpr} { ${outTmp}.insert(${bodyExpr}); }` : `${outTmp}.insert(${bodyExpr});`;
-        return `{ let mut ${outTmp} = BTreeSet::new(); for ${itemRs} in (${iterExpr}).iter().cloned() { ${insStmt} } ${outTmp} }`;
+        const iterCall = isCopy ? `${iterExpr}.iter().copied()` : `${iterExpr}.iter()`;
+        return `{ let mut ${outTmp} = BTreeSet::new(); for ${itemRs} in ${iterCall} { ${insStmt} } ${outTmp} }`;
       });
     }
     case 'map_of': {
       if (expr.comp === undefined) return undefined;
       const comp = expr.comp;
-      const iterExpr = emit(comp.iter, ctx);
-      const itemRs = escapeRustIdent(comp.item);
+      const iterExpr = wrapReceiver(emit(comp.iter, ctx));
+      const itemRs = rsBinderForBody(comp.item, comp.key, comp.value);
+      const isCopy = comp.itemType !== undefined && isCopyRsType(comp.itemType, ctx);
       const outTmp = nextTmp(ctx, '_mc');
-      return withVar(ctx, comp.item, itemRs, comp.itemType, () => {
+      return withVar(ctx, comp.item, itemRs, comp.itemType, isCopy ? undefined : 'ref', () => {
         const kExpr = emitOwnedRustExpr(comp.key, emit, ctx);
         const vExpr = emitOwnedRustExpr(comp.value, emit, ctx);
-        const condExpr = comp.where ? `{ let ${itemRs} = ${itemRs}.clone(); ${emit(comp.where, ctx)} }` : undefined;
+        const condExpr = comp.where ? stripOuterParens(emit(comp.where, ctx)) : undefined;
         const insStmt = condExpr ? `if ${condExpr} { ${outTmp}.insert(${kExpr}, ${vExpr}); }` : `${outTmp}.insert(${kExpr}, ${vExpr});`;
-        return `{ let mut ${outTmp} = BTreeMap::new(); for ${itemRs} in (${iterExpr}).iter().cloned() { ${insStmt} } ${outTmp} }`;
+        const iterCall = isCopy ? `${iterExpr}.iter().copied()` : `${iterExpr}.iter()`;
+        return `{ let mut ${outTmp} = BTreeMap::new(); for ${itemRs} in ${iterCall} { ${insStmt} } ${outTmp} }`;
       });
     }
     case 'join_over': {
-      const iterExpr = emit(expr.iter, ctx);
-      const itemRs = escapeRustIdent(expr.item);
+      const iterExpr = wrapReceiver(emit(expr.iter, ctx));
+      const itemRs = rsBinderForBody(expr.item, expr.body);
+      const isCopy = expr.itemType !== undefined && isCopyRsType(expr.itemType, ctx);
       const outTy = unwrapType(expr.type);
       const outTmp = nextTmp(ctx, '_jo');
-      return withVar(ctx, expr.item, itemRs, expr.itemType, () => {
+      const iterCall = isCopy ? `${iterExpr}.iter().copied()` : `${iterExpr}.iter()`;
+      return withVar(ctx, expr.item, itemRs, expr.itemType, isCopy ? undefined : 'ref', () => {
         const bodyExpr = emitOwnedRustExpr(expr.body, emit, ctx);
         if (outTy.kind === 'set') {
-          return `{ let mut ${outTmp} = BTreeSet::new(); for ${itemRs} in (${iterExpr}).iter().cloned() { ${outTmp}.extend(${bodyExpr}); } ${outTmp} }`;
+          return `{ let mut ${outTmp} = BTreeSet::new(); for ${itemRs} in ${iterCall} { ${outTmp}.extend(${bodyExpr}); } ${outTmp} }`;
         }
         if (outTy.kind === 'lattice' && outTy.members.length > 0) {
           const latRs = ctx.rsNameByKey.get(typeKey(outTy.area, outTy.name)) ?? rsPascalName(outTy.name);
-          return `{ let mut ${outTmp} = ${latRs}::BOTTOM; for ${itemRs} in (${iterExpr}).iter().cloned() { ${outTmp} = ${outTmp}.join(${bodyExpr}); } ${outTmp} }`;
+          return `{ let mut ${outTmp} = ${latRs}::BOTTOM; for ${itemRs} in ${iterCall} { ${outTmp} = ${outTmp}.join(${bodyExpr}); } ${outTmp} }`;
         }
-        return `{ let mut ${outTmp} = Vec::new(); for ${itemRs} in (${iterExpr}).iter().cloned() { ${outTmp}.extend(${bodyExpr}); } ${outTmp} }`;
+        return `{ let mut ${outTmp} = Vec::new(); for ${itemRs} in ${iterCall} { ${outTmp}.extend(${bodyExpr}); } ${outTmp} }`;
       });
     }
     case 'terminal': {
@@ -150,7 +161,7 @@ export function emitRustCollectionExpr(
       const itemRs = escapeRustIdent(expr.item);
       const curTmp = nextTmp(ctx, '_cur');
       const seenTmp = nextTmp(ctx, '_seen');
-      const stepExpr = withVar(ctx, expr.item, itemRs, expr.itemType, () => emit(expr.step, ctx));
+      const stepExpr = withVar(ctx, expr.item, itemRs, expr.itemType, undefined, () => emit(expr.step, ctx));
       return `{ let mut ${curTmp} = ${startExpr}; let mut ${seenTmp} = BTreeSet::new(); loop { if !${seenTmp}.insert(${curTmp}.clone()) { break None; } let ${itemRs} = ${curTmp}.clone(); match ${stepExpr} { Some(_next) => ${curTmp} = _next, None => break Some(${curTmp}), } } }`;
     }
     case 'closure': {
@@ -158,7 +169,7 @@ export function emitRustCollectionExpr(
       const itemRs = escapeRustIdent(expr.item);
       const resTmp = nextTmp(ctx, '_cl_res');
       const qTmp = nextTmp(ctx, '_cl_q');
-      const stepExpr = withVar(ctx, expr.item, itemRs, expr.itemType, () => emit(expr.step, ctx));
+      const stepExpr = withVar(ctx, expr.item, itemRs, expr.itemType, undefined, () => emit(expr.step, ctx));
       const seedLoop = expr.rootsIsSet
         ? expr.inclusive
           ? `for _r in (${rootsExpr}).iter().cloned() { if ${resTmp}.insert(_r.clone()) { ${qTmp}.push(_r); } }`
@@ -188,13 +199,13 @@ export function emitRustExtendedBuiltin(
   const owned = (i: number) => emitOwnedRustExpr(args[i]!, emit, ctx);
   switch (name) {
     case 'unwrap_or':
-      return `(${a(0)}).clone().unwrap_or_else(|| ${owned(1)})`;
+      return `${wrapReceiver(a(0))}.clone().unwrap_or_else(|| ${owned(1)})`;
     case 'is_some':
       if (isUnconstrainedEmptyOption(args[0]!)) return 'Option::<()>::None.is_some()';
-      return `(${a(0)}).is_some()`;
+      return `${wrapReceiver(a(0))}.is_some()`;
     case 'is_none':
       if (isUnconstrainedEmptyOption(args[0]!)) return 'Option::<()>::None.is_none()';
-      return `(${a(0)}).is_none()`;
+      return `${wrapReceiver(a(0))}.is_none()`;
     case 'first':
     case 'last': {
       if (isUnconstrainedEmptyCollection(args[0]!) === 'vec') {
@@ -203,54 +214,54 @@ export function emitRustExtendedBuiltin(
           ? `Option::<${rsType(resU.elem, ctx)}>::None`
           : 'None';
       }
-      return `(${a(0)}).${name}().cloned()`;
+      return `${wrapReceiver(a(0))}.${name}().cloned()`;
     }
     case 'max_of': {
-      const iter = a(0);
+      const iter = wrapReceiver(a(0));
       const def = args.length > 1 ? owned(1) : 'Default::default()';
-      return `(${iter}).iter().cloned().max().unwrap_or_else(|| ${def})`;
+      return `${iter}.iter().cloned().max().unwrap_or_else(|| ${def})`;
     }
     case 'min_of': {
-      const iter = a(0);
+      const iter = wrapReceiver(a(0));
       const def = args.length > 1 ? owned(1) : 'Default::default()';
-      return `(${iter}).iter().cloned().min().unwrap_or_else(|| ${def})`;
+      return `${iter}.iter().cloned().min().unwrap_or_else(|| ${def})`;
     }
     case 'join_of': {
-      const iter = a(0);
+      const iter = wrapReceiver(a(0));
       const def = args.length > 1 ? owned(1) : 'Default::default()';
       const elemTy = unwrapType(args[0]!.type);
       const inner = elemTy.kind === 'list' || elemTy.kind === 'set' ? unwrapType(elemTy.elem) : undefined;
       if (inner && inner.kind === 'lattice') {
         const rsName = ctx.rsNameByKey.get(typeKey(inner.area, inner.name)) ?? rsPascalName(inner.name);
-        return `(${iter}).iter().cloned().fold(${args.length > 1 ? def : `${rsName}::BOTTOM`}, |_a, _b| _a.join(_b))`;
+        return `${iter}.iter().cloned().fold(${args.length > 1 ? def : `${rsName}::BOTTOM`}, |_a, _b| _a.join(_b))`;
       }
-      return `(${iter}).iter().cloned().max().unwrap_or_else(|| ${def})`;
+      return `${iter}.iter().cloned().max().unwrap_or_else(|| ${def})`;
     }
     case 'meet_of': {
-      const iter = a(0);
+      const iter = wrapReceiver(a(0));
       const def = args.length > 1 ? owned(1) : 'Default::default()';
       const elemTy = unwrapType(args[0]!.type);
       const inner = elemTy.kind === 'list' || elemTy.kind === 'set' ? unwrapType(elemTy.elem) : undefined;
       if (inner && inner.kind === 'lattice') {
         const rsName = ctx.rsNameByKey.get(typeKey(inner.area, inner.name)) ?? rsPascalName(inner.name);
-        return `(${iter}).iter().cloned().fold(${args.length > 1 ? def : `${rsName}::TOP`}, |_a, _b| _a.meet(_b))`;
+        return `${iter}.iter().cloned().fold(${args.length > 1 ? def : `${rsName}::TOP`}, |_a, _b| _a.meet(_b))`;
       }
-      return `(${iter}).iter().cloned().min().unwrap_or_else(|| ${def})`;
+      return `${iter}.iter().cloned().min().unwrap_or_else(|| ${def})`;
     }
     case 'leq':
-      return `(${a(0)}).leq(${owned(1)})`;
+      return `${wrapReceiver(a(0))}.leq(${owned(1)})`;
     case 'join':
-      return `(${a(0)}).join(${owned(1)})`;
+      return `${wrapReceiver(a(0))}.join(${owned(1)})`;
     case 'meet':
-      return `(${a(0)}).meet(${owned(1)})`;
+      return `${wrapReceiver(a(0))}.meet(${owned(1)})`;
     case 'inter':
-      return `(${a(0)}).intersection(&(${a(1)})).cloned().collect::<BTreeSet<_>>()`;
+      return `${wrapReceiver(a(0))}.intersection(${emitRefRustExpr(args[1]!, emit, ctx)}).cloned().collect::<BTreeSet<_>>()`;
     case 'to_set':
-      return `(${a(0)}).iter().cloned().collect::<BTreeSet<_>>()`;
+      return `${wrapReceiver(a(0))}.iter().cloned().collect::<BTreeSet<_>>()`;
     case 'to_list':
-      return `(${a(0)}).iter().cloned().collect::<Vec<_>>()`;
+      return `${wrapReceiver(a(0))}.iter().cloned().collect::<Vec<_>>()`;
     case 'value_of':
-      return `(${a(0)}).value_of()`;
+      return `${wrapReceiver(a(0))}.value_of()`;
     case 'instances': {
       const arg0 = args[0];
       if (arg0 && arg0.kind === 'type_ref') {

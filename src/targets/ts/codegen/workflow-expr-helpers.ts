@@ -1,7 +1,134 @@
 /**
  * Emitted TypeScript runtime helpers for workflow `Set` operations and exact
- * scaled-BigInt `Decimal` arithmetic/comparison (zero binary float conversion).
+ * scaled-BigInt `Decimal` arithmetic/comparison (zero binary float conversion),
+ * plus wire-codec resolvers shared by `workflow-expr.ts` and `workflow-rules.ts`.
  */
+
+import { codecForType, resolveUnionTagMeta, type AppCodecMeta } from '../../../core/app-codec.ts';
+import { resolveWireFieldName, resolveWireMemberName, type CodecOptions } from '../../../core/config-codec.ts';
+import { unwrapType, type SemType } from '../../../core/types.ts';
+
+export type WfOptionMode = 'null' | 'undefined' | 'omit' | 'nullish';
+
+export interface WfCodecEnv {
+  readonly areaMeta?: AppCodecMeta;
+  readonly codec?: CodecOptions;
+  readonly optionMode?: WfOptionMode;
+  readonly resolveEnumMember?: (enumName: string, member: string) => string;
+  readonly resolveFieldName?: (canonField: string, ownerType?: SemType) => string;
+}
+
+/** Resolves a Canon enum/subset/lattice member to its wire literal string (or int literal). */
+export function resolveWfEnumLit(type: SemType, member: string, env: WfCodecEnv): string {
+  const u = unwrapType(type);
+  if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+    if (u.intValues !== undefined && u.intValues.has(member)) return String(u.intValues.get(member)!);
+    if (env.areaMeta !== undefined) {
+      return JSON.stringify(resolveWireMemberName(member, codecForType(u, env.areaMeta, env.codec)));
+    }
+    if (env.resolveEnumMember !== undefined) return JSON.stringify(env.resolveEnumMember(u.name, member));
+    if (env.codec !== undefined) return JSON.stringify(resolveWireMemberName(member, env.codec));
+  }
+  return JSON.stringify(member);
+}
+
+/** Resolves a Canon enum/subset/lattice type to a wire-literal JS array expression. */
+export function resolveWfEnumMemberArray(type: SemType, env: WfCodecEnv): string {
+  const u = unwrapType(type);
+  if (u.kind === 'enum' || u.kind === 'lattice' || u.kind === 'subset') {
+    return `[${u.members.map(m => resolveWfEnumLit(u, m, env)).join(', ')}]`;
+  }
+  return '[]';
+}
+
+/** Resolves a Canon record/union/entity field name to its wire identifier. */
+export function resolveWfFieldIdent(
+  canonField: string,
+  ownerType: SemType | undefined,
+  env: WfCodecEnv,
+  safeIdent: (s: string) => string,
+): string {
+  if (env.resolveFieldName !== undefined) return safeIdent(env.resolveFieldName(canonField, ownerType));
+  if (env.areaMeta !== undefined && ownerType !== undefined) {
+    return safeIdent(resolveWireFieldName(canonField, codecForType(ownerType, env.areaMeta, env.codec)));
+  }
+  if (env.codec !== undefined) return safeIdent(resolveWireFieldName(canonField, env.codec));
+  return safeIdent(canonField);
+}
+
+/** Resolves a named union variant field honoring per-variant `field_map` and `field_case`. */
+export function resolveWfVariantFieldIdent(
+  variantName: string,
+  canonField: string,
+  unionType: SemType | undefined,
+  env: WfCodecEnv,
+  safeIdent: (s: string) => string,
+): string {
+  if (env.areaMeta !== undefined && unionType !== undefined) {
+    const uCodec = codecForType(unionType, env.areaMeta, env.codec);
+    const vMap = uCodec.variants?.[variantName]?.field_map;
+    if (vMap !== undefined && Object.hasOwn(vMap, canonField)) return safeIdent(vMap[canonField]!);
+    return safeIdent(resolveWireFieldName(canonField, uCodec));
+  }
+  const vMap = env.codec?.variants?.[variantName]?.field_map;
+  if (vMap !== undefined && Object.hasOwn(vMap, canonField)) return safeIdent(vMap[canonField]!);
+  return resolveWfFieldIdent(canonField, unionType, env, safeIdent);
+}
+
+/** Resolves union tag property, wire tag value, and positional payload key matching `app-codec-decls.ts` in modular mode. */
+export function resolveWfUnionShape(
+  unionType: SemType,
+  variantName: string,
+  unionTagKey: 'tag' | 'kind' | undefined,
+  env: WfCodecEnv,
+  safeIdent: (s: string) => string,
+): {
+  readonly tagField: string;
+  readonly tagProp: string;
+  readonly wireTagLit: string;
+  readonly contentKey: string;
+  readonly isModular: boolean;
+} {
+  const u = unwrapType(unionType);
+  const isModular = unionTagKey === 'kind';
+  const hasNamed = u.kind === 'union' && u.namedVariants !== undefined && u.namedVariants.size > 0;
+  if (isModular) {
+    const uCodec = env.areaMeta !== undefined && u.kind === 'union' ? codecForType(u, env.areaMeta, env.codec) : (env.codec ?? {});
+    const { tagField, wireTag } = resolveUnionTagMeta(variantName, hasNamed, uCodec);
+    return {
+      tagField,
+      tagProp: safeIdent(tagField),
+      wireTagLit: typeof wireTag === 'boolean' ? (wireTag ? 'true' : 'false') : JSON.stringify(wireTag),
+      contentKey: safeIdent(uCodec.content_field ?? 'args'),
+      isModular: true,
+    };
+  }
+  const tagField = unionTagKey ?? 'tag';
+  return {
+    tagField,
+    tagProp: safeIdent(tagField),
+    wireTagLit: JSON.stringify(variantName),
+    contentKey: 'args',
+    isModular: false,
+  };
+}
+
+/** Returns `'undefined'` for `undefined`/`omit` option modes and `'null'` otherwise. */
+export function wfNoneLit(optionMode: WfOptionMode | undefined): string {
+  return optionMode === 'undefined' || optionMode === 'omit' ? 'undefined' : 'null';
+}
+
+export function wfIsNoneCheck(target: string, optionMode: WfOptionMode | undefined): string {
+  if (optionMode === 'undefined' || optionMode === 'omit') return `(${target} === undefined)`;
+  if (optionMode === 'null') return `(${target} === null)`;
+  return `(${target} === null || ${target} === undefined)`;
+}
+
+export function wfIsSomeCheck(target: string, optionMode: WfOptionMode | undefined): string {
+  if (optionMode === 'undefined' || optionMode === 'omit') return `(${target} !== undefined)`;
+  if (optionMode === 'null') return `(${target} !== null)`;
+  return `(${target} !== null && ${target} !== undefined)`;
+}
 
 export function emitTsWfDecimalHelpers(): string[] {
   return [

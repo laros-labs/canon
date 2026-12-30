@@ -261,9 +261,9 @@ function runPyIsoSuite(): Record<PyIsolationCase, boolean> {
   const program = compileSpec(ISOLATION_SPEC);
   const codec = { field_case: 'preserve', option: 'null', int: 'bigint', temporal: 'iso_string' } as const;
   const appOnly = compilePythonFamily(program, { features: ['app'], codec });
-  const pydOnly = compilePythonFamily(program, { features: ['pydantic'], codec });
-  const appPyd = compilePythonFamily(program, { features: ['app', 'pydantic'], codec });
-  const pydApp = compilePythonFamily(program, { features: ['pydantic', 'app'], codec });
+  const pydOnly = compilePythonFamily(program, { features: ['validator'], codec });
+  const appPyd = compilePythonFamily(program, { features: ['app', 'validator'], codec });
+  const pydApp = compilePythonFamily(program, { features: ['validator', 'app'], codec });
   const appStore = compilePythonFamily(program, { features: ['app', 'store'], codec });
 
   const appHasNoExternalImports = appOnly.every(

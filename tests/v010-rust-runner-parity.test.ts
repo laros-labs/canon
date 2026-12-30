@@ -474,10 +474,15 @@ fn main() {
       );
       const vArea = vProg.areas.get('vw')!;
       const vApp = generateRustAppFiles({ area: vArea, program: vProg, runtimeModPath: 'super::_runtime' }).files[0]!.content;
-      const vAppLeaked = vApp.replace(
-        'secret_val: if is_admin { Some(self_.secret_val.clone()) } else { Option::<String>::None },',
-        'secret_val: Some(self_.secret_val.clone()),',
-      );
+      const vAppLeaked = vApp
+        .replace(
+          'pub fn project_item_view(self_: &Item, is_admin: bool)',
+          'pub fn project_item_view(self_: &Item, _is_admin: bool)',
+        )
+        .replace(
+          'secret_val: if is_admin { Some(self_.secret_val.clone()) } else { Option::<String>::None },',
+          'secret_val: Some(self_.secret_val.clone()),',
+        );
       expect(vAppLeaked).not.toBe(vApp);
       const vSerde = generateRustSerdeCode({ area: vArea, program: vProg });
       expect(vSerde).toContain('struct SerdeItemView');
@@ -522,7 +527,7 @@ fn main() {
         ],
         parseJson: true,
       });
-      expect(pRun.ok).toBe(true);
+      expect(pRun.ok, `${pRun.phase}: ${pRun.error}\n${pRun.stderr}`).toBe(true);
       expect(pRun.json).toEqual({ ok: true });
     });
   });
@@ -581,7 +586,7 @@ fn main() {
       const latArea = latProg.areas.get('g2_lat')!;
       const latApp = generateRustAppFiles({ area: latArea, program: latProg, runtimeModPath: 'super::_runtime' }).files[0]!.content;
       expect(latApp).toContain('Cap::BOTTOM');
-      expect(latApp).toContain('.iter().cloned()');
+      expect(latApp).toContain('.iter().copied()');
       const runLat = compileAndRunRustStandalone({
         files: [
           { path: '_runtime.rs', content: rtRs },
@@ -595,7 +600,7 @@ fn main() {
               '    let mut s = BTreeSet::new();',
               '    s.insert(g2_lat::Cap::CRead);',
               '    s.insert(g2_lat::Cap::CAll);',
-              '    assert!(g2_lat::fn_all_and_many(s));',
+              '    assert!(g2_lat::all_and_many(&s));',
               '    println!("{{\\"ok\\":true}}");',
               '}',
             ].join('\n'),

@@ -17,6 +17,8 @@ export interface CompiledRustPat {
   readonly pattern: string;
   readonly guard?: string;
   readonly bindings: readonly string[];
+  /** Raw (unescaped) Canon binder names aligned with `bindings`. */
+  readonly rawBindings?: readonly string[];
   readonly unboxBindings?: readonly UnboxBinding[];
   /** `true` when the Rust pattern itself always matches (e.g. `_`, binder, set-pattern temp). */
   readonly irrefutable?: boolean;
@@ -65,67 +67,87 @@ function mergeUnbox(lists: readonly (readonly UnboxBinding[] | undefined)[]): re
  * Compiles an `IrPat` into one or more valid Rust pattern alternatives.
  * Preserves per-alternative `guard` and `unboxBindings` when `any_of` branches
  * carry guards, set patterns, or boxed recursive bindings (avoiding `E0408`).
+ * When `isBinderUsed` is provided, unused binders are emitted directly as `_`
+ * (or `field: _` in struct/named-variant patterns, avoiding `E0026`).
  */
-export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledRustPat[] {
+export function compileRustPatAlts(
+  pat: IrPat,
+  ctx: RsCompileContext,
+  isBinderUsed?: (rawName: string) => boolean,
+): CompiledRustPat[] {
   switch (pat.kind) {
     case 'wildcard':
-      return [{ pattern: '_', bindings: [], irrefutable: true }];
+      return [{ pattern: '_', bindings: [], rawBindings: [], irrefutable: true }];
     case 'bool':
-      return [{ pattern: pat.value ? 'true' : 'false', bindings: [], irrefutable: false }];
+      return [{ pattern: pat.value ? 'true' : 'false', bindings: [], rawBindings: [], irrefutable: false }];
     case 'none':
-      return [{ pattern: 'None', bindings: [], irrefutable: false }];
+      return [{ pattern: 'None', bindings: [], rawBindings: [], irrefutable: false }];
     case 'binder': {
       const b = escapeRustIdent(pat.name);
+      const used = isBinderUsed ? isBinderUsed(pat.name) : true;
       if (pat.subset) {
         const sub = unwrapType(pat.subset);
         if (sub.kind === 'subset') {
           const enumName = ctx.rsNameByKey.get(typeKey(sub.parentEnum.area, sub.parentEnum.name)) ?? rsPascalName(sub.parentEnum.name);
           const alts = sub.members.map(v => `${enumName}::${rsLookupVariantName(ctx, sub.parentEnum.area, sub.parentEnum.name, v)}`);
-          if (alts.length === 0) return [{ pattern: b, guard: 'false', bindings: [b], irrefutable: true }];
-          return [{ pattern: `${b} @ (${alts.join(' | ')})`, bindings: [b], irrefutable: false }];
+          if (alts.length === 0) {
+            return used
+              ? [{ pattern: b, guard: 'false', bindings: [b], rawBindings: [pat.name], irrefutable: true }]
+              : [{ pattern: '_', guard: 'false', bindings: [], rawBindings: [], irrefutable: true }];
+          }
+          const joined = alts.join(' | ');
+          return used
+            ? [{ pattern: `${b} @ (${joined})`, bindings: [b], rawBindings: [pat.name], irrefutable: false }]
+            : [{ pattern: joined, bindings: [], rawBindings: [], irrefutable: false }];
         }
       }
-      return [{ pattern: b, bindings: [b], irrefutable: true }];
+      return used
+        ? [{ pattern: b, bindings: [b], rawBindings: [pat.name], irrefutable: true }]
+        : [{ pattern: '_', bindings: [], rawBindings: [], irrefutable: true }];
     }
     case 'in_subset': {
       const sub = unwrapType(pat.subset);
       if (sub.kind === 'subset') {
         const enumName = ctx.rsNameByKey.get(typeKey(sub.parentEnum.area, sub.parentEnum.name)) ?? rsPascalName(sub.parentEnum.name);
         const alts = sub.members.map(v => `${enumName}::${rsLookupVariantName(ctx, sub.parentEnum.area, sub.parentEnum.name, v)}`);
-        return [{ pattern: alts.length > 0 ? alts.join(' | ') : '_', bindings: [], irrefutable: alts.length === 0 }];
+        return [{ pattern: alts.length > 0 ? alts.join(' | ') : '_', bindings: [], rawBindings: [], irrefutable: alts.length === 0 }];
       }
-      return [{ pattern: '_', bindings: [], irrefutable: true }];
+      return [{ pattern: '_', bindings: [], rawBindings: [], irrefutable: true }];
     }
     case 'some':
-      return compileRustPatAlts(pat.inner, ctx).map(inner => ({
+      return compileRustPatAlts(pat.inner, ctx, isBinderUsed).map(inner => ({
         pattern: `Some(${inner.pattern})`,
         guard: inner.guard,
         bindings: inner.bindings,
+        rawBindings: inner.rawBindings,
         unboxBindings: inner.unboxBindings,
         irrefutable: false,
       }));
     case 'ok':
-      return compileRustPatAlts(pat.inner, ctx).map(inner => ({
+      return compileRustPatAlts(pat.inner, ctx, isBinderUsed).map(inner => ({
         pattern: `Ok(${inner.pattern})`,
         guard: inner.guard,
         bindings: inner.bindings,
+        rawBindings: inner.rawBindings,
         unboxBindings: inner.unboxBindings,
         irrefutable: false,
       }));
     case 'err':
-      return compileRustPatAlts(pat.inner, ctx).map(inner => ({
+      return compileRustPatAlts(pat.inner, ctx, isBinderUsed).map(inner => ({
         pattern: `Err(${inner.pattern})`,
         guard: inner.guard,
         bindings: inner.bindings,
+        rawBindings: inner.rawBindings,
         unboxBindings: inner.unboxBindings,
         irrefutable: false,
       }));
     case 'tuple': {
-      const groups = pat.elements.map(e => compileRustPatAlts(e, ctx));
+      const groups = pat.elements.map(e => compileRustPatAlts(e, ctx, isBinderUsed));
       return combineAlts(groups, combo => ({
         pattern: `(${combo.map(c => c.pattern).join(', ')})`,
         guard: mergeGuards(combo.map(c => c.guard)),
         bindings: combo.flatMap(c => c.bindings),
+        rawBindings: combo.flatMap(c => c.rawBindings ?? c.bindings),
         unboxBindings: mergeUnbox(combo.map(c => c.unboxBindings)),
         irrefutable: combo.every(c => c.irrefutable === true),
       }));
@@ -141,18 +163,20 @@ export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledR
       const rsEnum = ctx.rsNameByKey.get(ownerKey) ?? rsPascalName(tName);
       const rv = rsLookupVariantName(ctx, area, tName, pat.variantName);
       if (pat.args.length === 0) {
-        return [{ pattern: `${rsEnum}::${rv}`, bindings: [], irrefutable: false }];
+        return [{ pattern: `${rsEnum}::${rv}`, bindings: [], rawBindings: [], irrefutable: false }];
       }
       const named = ty.kind === 'union' ? ty.namedVariants?.get(pat.variantName) : undefined;
       const posTypes = ty.kind === 'union' ? ty.variants.get(pat.variantName) : undefined;
       const argGroups = pat.args.map((a, i) => {
         const fieldType = named?.[i]?.type ?? posTypes?.[i];
         if (fieldType !== undefined && needsBoxForEdge(ctx, ownerKey, fieldType) && a.kind === 'binder') {
+          const used = isBinderUsed ? isBinderUsed(a.name) : true;
+          if (!used) return [{ pattern: '_', bindings: [], rawBindings: [], irrefutable: true }];
           const tmp = nextTmp(ctx, '_bx');
           const bName = escapeRustIdent(a.name);
-          return [{ pattern: tmp, bindings: [bName], unboxBindings: [{ tmp, name: bName }], irrefutable: true }];
+          return [{ pattern: tmp, bindings: [bName], rawBindings: [a.name], unboxBindings: [{ tmp, name: bName }], irrefutable: true }];
         }
-        return compileRustPatAlts(a, ctx);
+        return compileRustPatAlts(a, ctx, isBinderUsed);
       });
       return combineAlts(argGroups, combo => {
         const unboxBindings = mergeUnbox(combo.map(c => c.unboxBindings));
@@ -167,6 +191,7 @@ export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledR
             pattern: `${rsEnum}::${rv} { ${pairs.join(', ')} }`,
             guard,
             bindings: combo.flatMap(c => c.bindings),
+            rawBindings: combo.flatMap(c => c.rawBindings ?? c.bindings),
             ...(unboxBindings ? { unboxBindings } : {}),
             irrefutable: false,
           };
@@ -175,6 +200,7 @@ export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledR
           pattern: `${rsEnum}::${rv}(${combo.map(c => c.pattern).join(', ')})`,
           guard,
           bindings: combo.flatMap(c => c.bindings),
+          rawBindings: combo.flatMap(c => c.rawBindings ?? c.bindings),
           ...(unboxBindings ? { unboxBindings } : {}),
           irrefutable: false,
         };
@@ -185,7 +211,7 @@ export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledR
       const tName = pat.typeName ?? (ty.kind === 'record' ? ty.name ?? '' : '');
       const area = ty.kind === 'record' ? ty.area ?? ctx.areaName : ctx.areaName;
       const rsRec = ctx.rsNameByKey.get(typeKey(area, tName)) ?? rsPascalName(tName);
-      const fieldGroups = pat.fieldPats.map(fp => compileRustPatAlts(fp.pattern, ctx));
+      const fieldGroups = pat.fieldPats.map(fp => compileRustPatAlts(fp.pattern, ctx, isBinderUsed));
       return combineAlts(fieldGroups, combo => {
         const fields: string[] = [];
         for (let i = 0; i < pat.fieldPats.length; i++) {
@@ -198,25 +224,27 @@ export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledR
           pattern: `${rsRec} { ${fields.join(', ')}${fields.length > 0 ? ', ..' : '..'} }`,
           guard: mergeGuards(combo.map(c => c.guard)),
           bindings: combo.flatMap(c => c.bindings),
+          rawBindings: combo.flatMap(c => c.rawBindings ?? c.bindings),
           ...(unboxBindings ? { unboxBindings } : {}),
           irrefutable: combo.every(c => c.irrefutable === true),
         };
       });
     }
     case 'any_of': {
-      const expanded = pat.items.flatMap(it => toAlts(compileRustPat(it, ctx)));
+      const expanded = pat.items.flatMap(it => toAlts(compileRustPat(it, ctx, isBinderUsed)));
       const hasComplex = expanded.some(c => c.guard !== undefined || (c.unboxBindings && c.unboxBindings.length > 0));
       if (!hasComplex) {
         return [{
           pattern: expanded.map(c => c.pattern).join(' | '),
           bindings: expanded[0]?.bindings ?? [],
+          rawBindings: expanded[0]?.rawBindings ?? [],
           irrefutable: expanded.every(c => c.irrefutable === true),
         }];
       }
       return expanded;
     }
     case 'paren':
-      return compileRustPatAlts(pat.inner, ctx);
+      return compileRustPatAlts(pat.inner, ctx, isBinderUsed);
     case 'set': {
       const tmp = nextTmp(ctx, '_set_pat');
       if (pat.items.length === 0) {
@@ -247,8 +275,12 @@ export function compileRustPatAlts(pat: IrPat, ctx: RsCompileContext): CompiledR
 }
 
 /** Compiles an `IrPat` into a single `CompiledRustPat` (carrying `orAlts` when expansion is needed). */
-export function compileRustPat(pat: IrPat, ctx: RsCompileContext): CompiledRustPat {
-  const alts = compileRustPatAlts(pat, ctx);
+export function compileRustPat(
+  pat: IrPat,
+  ctx: RsCompileContext,
+  isBinderUsed?: (rawName: string) => boolean,
+): CompiledRustPat {
+  const alts = compileRustPatAlts(pat, ctx, isBinderUsed);
   if (alts.length === 1) return alts[0]!;
   const guards = alts.flatMap(a => (a.guard ? [`(${a.guard})`] : []));
   const unboxBindings = mergeUnbox(alts.map(a => a.unboxBindings));
@@ -256,6 +288,7 @@ export function compileRustPat(pat: IrPat, ctx: RsCompileContext): CompiledRustP
     pattern: alts.map(a => a.pattern).join(' | '),
     ...(guards.length > 0 ? { guard: guards.join(' || ') } : {}),
     bindings: alts[0]?.bindings ?? [],
+    rawBindings: alts[0]?.rawBindings ?? [],
     ...(unboxBindings ? { unboxBindings } : {}),
     irrefutable: alts.every(a => a.irrefutable === true),
     orAlts: alts,

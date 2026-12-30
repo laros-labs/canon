@@ -130,14 +130,16 @@ export function emitRustRefinementValidators(
   for (const td of orderedTypes) {
     if (skipTypeKeys?.has(td.key)) continue;
     if (!typeHasRustWfValidator(td)) continue;
-    const fnName = `wf_${rsCodecStem(ctx, td.areaName, td.origName)}`;
+    const stem = rsCodecStem(ctx, td.areaName, td.origName);
+    const fnName = `wf_${stem}`;
     const atFnName = `${fnName}_at`;
+    const ns = stem.includes('__') ? ['#[allow(non_snake_case)]'] : [];
     const rsName = ctx.rsNameByKey.get(td.key) ?? escapeRustIdent(td.tsName);
 
     if (td.semType.kind === 'refined_alias') {
       const baseU = unwrapType(td.semType.base);
       const valTy = rsType(td.semType.base, ctx, td.key);
-      lines.push(`fn ${atFnName}(v: &${valTy}, path: &str) -> DecodeResult<()> {`);
+      lines.push(...ns, `fn ${atFnName}(v: &${valTy}, path: &str) -> DecodeResult<()> {`);
       if (baseU.kind === 'refined' && baseU.base === 'int') {
         if (Number.isFinite(baseU.min)) {
           lines.push(`    if *v < ${baseU.min}${ctx.intType} { return Err(DecodeError::new(path, "range_min", format!("value {v} < min ${baseU.min}"))); }`);
@@ -177,13 +179,13 @@ export function emitRustRefinementValidators(
       lines.push('    let self_ = v.clone();');
       lines.push(`    if !(${predExpr}) { return Err(DecodeError::new(path, "where_failed", ${rsStrLit(`where predicate failed on ${td.origName}`)})); }`);
       lines.push('    Ok(())', '}');
-      lines.push(`pub fn ${fnName}(v: &${valTy}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
+      lines.push(...ns, `pub fn ${fnName}(v: &${valTy}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
       continue;
     }
 
     const u = unwrapType(td.semType);
     if (u.kind === 'refined' && u.base === 'int') {
-      lines.push(`fn ${atFnName}(v: &${rsName}, path: &str) -> DecodeResult<()> {`);
+      lines.push(...ns, `fn ${atFnName}(v: &${rsName}, path: &str) -> DecodeResult<()> {`);
       if (Number.isFinite(u.min)) {
         lines.push(`    if *v < ${u.min}${ctx.intType} { return Err(DecodeError::new(path, "range_min", format!("value {v} < min ${u.min}"))); }`);
       }
@@ -191,26 +193,26 @@ export function emitRustRefinementValidators(
         lines.push(`    if *v > ${u.max}${ctx.intType} { return Err(DecodeError::new(path, "range_max", format!("value {v} > max ${u.max}"))); }`);
       }
       lines.push('    Ok(())', '}');
-      lines.push(`pub fn ${fnName}(v: &${rsName}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
+      lines.push(...ns, `pub fn ${fnName}(v: &${rsName}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
     } else if (u.kind === 'refined' && u.base === 'string') {
-      lines.push(`fn ${atFnName}(v: &str, path: &str) -> DecodeResult<()> {`);
+      lines.push(...ns, `fn ${atFnName}(v: &str, path: &str) -> DecodeResult<()> {`);
       for (const stmt of buildRustStringRefinementChecks(u, 'v', 'path')) {
         lines.push(`    ${stmt}`);
       }
       lines.push('    Ok(())', '}');
-      lines.push(`pub fn ${fnName}(v: &str) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
+      lines.push(...ns, `pub fn ${fnName}(v: &str) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
     } else if (u.kind === 'interval') {
       const ty = rsType(td.semType, ctx, td.key);
-      lines.push(`fn ${atFnName}(v: &${ty}, path: &str) -> DecodeResult<()> {`);
+      lines.push(...ns, `fn ${atFnName}(v: &${ty}, path: &str) -> DecodeResult<()> {`);
       lines.push('    if v.lo > v.hi { return Err(DecodeError::new(path, "invalid_interval", "interval requires lo <= hi")); }');
       lines.push('    Ok(())', '}');
-      lines.push(`pub fn ${fnName}(v: &${ty}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
+      lines.push(...ns, `pub fn ${fnName}(v: &${ty}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
     } else if (u.kind === 'decimal') {
       useRuntime(ctx, 'CanonDecimal');
-      lines.push(`fn ${atFnName}(v: &CanonDecimal, path: &str) -> DecodeResult<()> {`);
+      lines.push(...ns, `fn ${atFnName}(v: &CanonDecimal, path: &str) -> DecodeResult<()> {`);
       lines.push(`    v.checked_precision(${u.precision}u8, ${u.scale}u8).map(|_| ()).map_err(|e| DecodeError::new(path, e.code, format!(${rsStrLit(`invalid ${td.origName}: {}`)}, e.message)))`);
       lines.push('}');
-      lines.push(`pub fn ${fnName}(v: &CanonDecimal) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
+      lines.push(...ns, `pub fn ${fnName}(v: &CanonDecimal) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
     } else if (u.kind === 'record' && u.where !== undefined) {
       const lowerCtx: LowerContext = {
         area: ctx.area,
@@ -221,7 +223,7 @@ export function emitRustRefinementValidators(
       };
       const irWhere = lowerExpr(u.where, lowerCtx, { kind: 'bool' });
       const predExpr = emitRustExpr(irWhere, ctx);
-      lines.push(`fn ${atFnName}(v: &${rsName}, path: &str) -> DecodeResult<()> {`);
+      lines.push(...ns, `fn ${atFnName}(v: &${rsName}, path: &str) -> DecodeResult<()> {`);
       for (const [fname, ftype] of u.fields) {
         const rustF = rsSnakeName(fname);
         const nested = emitNestedWfCheck(`&v.${rustF}`, ftype, `&format!("{path}.${fname}")`, wfKeys, ctx);
@@ -230,7 +232,7 @@ export function emitRustRefinementValidators(
       lines.push('    let self_ = v.clone();');
       lines.push(`    if !(${predExpr}) { return Err(DecodeError::new(path, "where_failed", ${rsStrLit(`where predicate failed on ${td.origName}`)})); }`);
       lines.push('    Ok(())', '}');
-      lines.push(`pub fn ${fnName}(v: &${rsName}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
+      lines.push(...ns, `pub fn ${fnName}(v: &${rsName}) -> DecodeResult<()> { ${atFnName}(v, "$") }`, '');
     }
   }
 }

@@ -1,16 +1,21 @@
 /**
- * Rust Edition 2024 workflow type system, recursive `recordShapeKey`, expression,
- * pattern-match, comprehension, and `list_*` combinator emitter (100% `std`-only).
+ * Rust Edition 2024 workflow type system and expression lowering delegating
+ * directly to Wave 1's `emitRustExpr`, `emitOwnedRustExpr`, `compileRustPatAlts`,
+ * and `isCopyRsType` so workflows share identical semantics and clean output.
  */
 
+import { callableKey } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type IrExpr, type IrPat, type SemType } from '../../../core/emitter-sdk.ts';
-import { escapeRustIdent, rsPascalName, rsSnakeName } from './context.ts';
-import { isConcreteRsType } from './expr-ownership.ts';
-
-type IrCombinatorExpr = Extract<IrExpr, { kind: 'combinator' }>;
+import { escapeRustIdent, rsPascalName, rsSnakeName, type RsCompileContext } from './context.ts';
+import { emitRustExpr } from './expr.ts';
+import { emitOwnedRustExpr, emitBorrowedArgForMode, stripOuterParens } from './expr-ownership.ts';
+import { compileRustPatAlts } from './patterns.ts';
+import { anonRecordKey } from './types-anon.ts';
+import { isCopyRsType, type RsParamMode } from './types-traits.ts';
 
 export interface RustWfRecordDef {
   readonly name: string;
+  readonly ownerKey?: string;
   readonly fields: readonly { readonly name: string; readonly type: SemType }[];
 }
 
@@ -21,6 +26,7 @@ export interface RustWfEnumDef {
 
 export interface RustWfUnionDef {
   readonly name: string;
+  readonly ownerKey?: string;
   readonly variants: readonly {
     readonly name: string;
     readonly args: readonly SemType[];
@@ -32,15 +38,19 @@ export interface RustWfRuleCallTarget {
   readonly ident: string;
   readonly needsState: boolean;
   readonly stateKeys: readonly string[];
+  readonly paramModes?: readonly RsParamMode[];
 }
 
 export interface RustWfCtx {
   readonly wfPascal: string;
   readonly vars: ReadonlyMap<string, string>;
   readonly varTypes: ReadonlyMap<string, SemType>;
+  readonly rsCtx: RsCompileContext;
   readonly importTypesFrom?: string;
   readonly defaultArea?: string;
   readonly stateFields?: ReadonlyMap<string, string>;
+  readonly stateVarRoot?: string;
+  readonly areaStateExprs?: ReadonlyMap<string, string>;
   readonly ruleCalls?: ReadonlyMap<string, RustWfRuleCallTarget>;
   readonly recordByKey: Map<string, RustWfRecordDef>;
   readonly records: RustWfRecordDef[];
@@ -89,24 +99,15 @@ function semTypeKey(t: SemType, seen: Set<SemType>): string {
   }
 }
 
-export function isRsWfCopyType(t: SemType): boolean {
-  const u = unwrapType(t);
-  return (
-    u.kind === 'bool' ||
-    u.kind === 'int' ||
-    u.kind === 'unit' ||
-    u.kind === 'decimal' ||
-    u.kind === 'enum' ||
-    u.kind === 'subset' ||
-    u.kind === 'lattice'
-  );
-}
-
 export function rsWfType(t: SemType, ctx: RustWfCtx): string {
   const u = unwrapType(t);
   switch (u.kind) {
     case 'bool': return 'bool';
     case 'int': return 'i64';
+    case 'refined': return u.base === 'int' ? 'i64' : 'String';
+    case 'refined_alias':
+      if (ctx.importTypesFrom !== undefined && u.name) return rsPascalName(u.name);
+      return rsWfType(u.base, ctx);
     case 'decimal':
       ctx.usesDecimal = true;
       return 'CanonDecimal';
@@ -120,6 +121,9 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
       ctx.usesInterval = true;
       return `CanonInterval<${rsWfType(u.elem, ctx)}>`;
     case 'opaque':
+      if (ctx.importTypesFrom !== undefined && u.name) {
+        return rsPascalName(u.name);
+      }
       ctx.usesWireValue = true;
       return 'WireValue';
     case 'string': case 'atom': case 'entity': return 'String';
@@ -157,7 +161,8 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
             args,
             ...(u.namedVariants?.get(vn) ? { namedFields: u.namedVariants.get(vn)! } : {}),
           }));
-          const def: RustWfUnionDef = { name, variants };
+          const ownerKey = `${u.area ?? ctx.defaultArea ?? ''}::${u.name}`;
+          const def: RustWfUnionDef = { name, ownerKey, variants };
           ctx.unionByKey.set(key, def);
           for (const v of variants) {
             for (const a of v.args) rsWfType(a, ctx);
@@ -172,16 +177,21 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
       if (u.name !== undefined && ctx.importTypesFrom !== undefined) {
         return rsPascalName(u.name);
       }
-      const key = u.name !== undefined ? `named:${u.area ?? ''}::${u.name}` : `anon:${recordShapeKey(u)}`;
+      const key = u.name !== undefined ? `named:${u.area ?? ''}::${u.name}` : `anon:${anonRecordKey(u)}`;
       let def = ctx.recordByKey.get(key);
       if (!def) {
         ctx.nextRecId += 1;
         const name = u.name !== undefined ? rsPascalName(u.name) : `${ctx.wfPascal}Record${ctx.nextRecId}`;
         const fields = [...u.fields.entries()].map(([fn, ft]) => ({ name: fn, type: ft }));
-        def = { name, fields };
+        const ownerKey = u.name !== undefined ? `${u.area ?? ctx.defaultArea ?? ''}::${u.name}` : undefined;
+        def = { name, ...(ownerKey !== undefined ? { ownerKey } : {}), fields };
         ctx.recordByKey.set(key, def);
         for (const f of fields) rsWfType(f.type, ctx);
         ctx.records.push(def);
+        (ctx.rsCtx.rsNameByKey as Map<string, string>).set(
+          u.name !== undefined ? `${u.area ?? ''}::${u.name}` : `anon::${def.name}`,
+          def.name,
+        );
       }
       return def.name;
     }
@@ -189,410 +199,278 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
   }
 }
 
-function emitRsWfLocal(name: string, t: SemType, ctx: RustWfCtx, owned: boolean): string {
-  const ident = ctx.vars.get(name) ?? escapeRustIdent(rsSnakeName(name));
-  return owned && !isRsWfCopyType(t) ? `${ident}.clone()` : ident;
-}
+const UNSUPPORTED_WF_KINDS = new Set(['hole', 'unchanged_all', 'closure', 'terminal', 'join_over']);
 
-export function emitRsWfPat(pat: IrPat, ctx: RustWfCtx, binds: Map<string, string>, bindTypes: Map<string, SemType>): string {
-  switch (pat.kind) {
-    case 'wildcard': return '_';
-    case 'bool': return pat.value ? 'true' : 'false';
-    case 'none': return 'None';
-    case 'paren': return emitRsWfPat(pat.inner, ctx, binds, bindTypes);
-    case 'binder': {
-      const id = escapeRustIdent(rsSnakeName(pat.name));
-      binds.set(pat.name, id);
-      bindTypes.set(pat.name, pat.type);
-      return id;
-    }
-    case 'some': return `Some(${emitRsWfPat(pat.inner, ctx, binds, bindTypes)})`;
-    case 'ok': return `Ok(${emitRsWfPat(pat.inner, ctx, binds, bindTypes)})`;
-    case 'err': return `Err(${emitRsWfPat(pat.inner, ctx, binds, bindTypes)})`;
-    case 'tuple': {
-      if (pat.elements.length === 0) return '()';
-      const els = pat.elements.map(e => emitRsWfPat(e, ctx, binds, bindTypes));
-      return pat.elements.length === 1 ? `(${els[0]},)` : `(${els.join(', ')})`;
-    }
-    case 'record': {
-      const tName = rsWfType(pat.type, ctx);
-      const fps = pat.fieldPats.map(fp => `${escapeRustIdent(rsSnakeName(fp.name))}: ${emitRsWfPat(fp.pattern, ctx, binds, bindTypes)}`);
-      return `${tName} { ${fps.join(', ')}, .. }`;
-    }
-    case 'variant': {
-      const ty = unwrapType(pat.type);
-      const tName =
-        pat.typeName !== undefined
-          ? rsPascalName(pat.typeName)
-          : ty.kind === 'enum' || ty.kind === 'union' || ty.kind === 'lattice'
-            ? rsWfType(ty, ctx)
-            : 'String';
-      const vName = rsPascalName(pat.variantName);
-      if (pat.args.length === 0) return `${tName}::${vName}`;
-      return `${tName}::${vName}(${pat.args.map(a => emitRsWfPat(a, ctx, binds, bindTypes)).join(', ')})`;
-    }
-    case 'any_of': return pat.items.map(it => emitRsWfPat(it, ctx, binds, bindTypes)).join(' | ');
-    default: return '_';
+function assertWorkflowExprSupported(expr: IrExpr, ctx: RustWfCtx): void {
+  if (UNSUPPORTED_WF_KINDS.has(expr.kind)) {
+    throw new Error(`Unsupported workflow expression kind "${expr.kind}" in Rust workflow codegen.`);
   }
-}
-
-function emitRsWfMatch(expr: Extract<IrExpr, { kind: 'match' }>, ctx: RustWfCtx, owned: boolean): string {
-  const scrut = emitRsWfExpr(expr.scrutinee, ctx, true);
-  const arms = expr.arms.map(arm => {
-    const subVars = new Map(ctx.vars);
-    const subTypes = new Map(ctx.varTypes);
-    const patCode = emitRsWfPat(arm.pattern, ctx, subVars, subTypes);
-    const bodyCode = emitRsWfExpr(arm.expr, { ...ctx, vars: subVars, varTypes: subTypes }, owned);
-    return `${patCode} => ${bodyCode}`;
-  });
-  return `match ${scrut} { ${arms.join(', ')} }`;
-}
-
-function emitRsWfCombinator(expr: IrCombinatorExpr, ctx: RustWfCtx): string {
-  const xs = emitRsWfExpr(expr.list, ctx, false);
-  const itemVar = escapeRustIdent(rsSnakeName(expr.itemParam));
-  const subVars = new Map(ctx.vars);
-  subVars.set(expr.itemParam, itemVar);
-  const subTypes = new Map(ctx.varTypes);
-  subTypes.set(expr.itemParam, expr.elemType);
-  if (expr.combinator === 'list_fold') {
-    const accVar = escapeRustIdent(rsSnakeName(expr.accParam ?? '_acc'));
-    subVars.set(expr.accParam ?? '_acc', accVar);
-    subTypes.set(expr.accParam ?? '_acc', expr.accType ?? expr.init?.type ?? { kind: 'int' });
-    const init = emitRsWfExpr(expr.init!, ctx, true);
-    const body = emitRsWfExpr(expr.body, { ...ctx, vars: subVars, varTypes: subTypes }, true);
-    return `(${xs}).iter().cloned().fold(${init}, |${accVar}, ${itemVar}| ${body})`;
-  }
-  const subCtx: RustWfCtx = { ...ctx, vars: subVars, varTypes: subTypes };
-  switch (expr.combinator) {
-    case 'list_map':
-      return `(${xs}).iter().map(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${emitRsWfExpr(expr.body, subCtx, true)} }).collect::<Vec<_>>()`;
-    case 'list_filter':
-      return `(${xs}).iter().filter(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.body, subCtx, false)} }).cloned().collect::<Vec<_>>()`;
-    case 'list_flat_map':
-      return `(${xs}).iter().flat_map(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${emitRsWfExpr(expr.body, subCtx, true)} }).collect::<Vec<_>>()`;
-    case 'list_any':
-      return `(${xs}).iter().any(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${emitRsWfExpr(expr.body, subCtx, false)} })`;
-    case 'list_all':
-      return `(${xs}).iter().all(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${emitRsWfExpr(expr.body, subCtx, false)} })`;
-    case 'list_count':
-      return `((${xs}).iter().filter(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.body, subCtx, false)} }).count() as i64)`;
-    case 'list_find':
-      return `(${xs}).iter().find(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.body, subCtx, false)} }).cloned()`;
-    case 'list_partition':
-      return `(${xs}).iter().cloned().partition::<Vec<_>, _>(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${emitRsWfExpr(expr.body, subCtx, false)} })`;
-    case 'list_dedup_by': {
-      const kCode = emitRsWfExpr(expr.body, subCtx, true);
-      return `{ let mut _seen = BTreeSet::new(); (${xs}).iter().filter(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); _seen.insert(${kCode}) }).cloned().collect::<Vec<_>>() }`;
-    }
-    case 'list_group_by': {
-      const kCode = emitRsWfExpr(expr.body, subCtx, true);
-      return `{ let mut _g = BTreeMap::new(); for ${itemVar} in (${xs}).iter().cloned() { let _k = ${kCode}; _g.entry(_k).or_insert_with(Vec::new).push(${itemVar}); } _g }`;
-    }
-    case 'list_min_by':
-      return `(${xs}).iter().min_by_key(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.body, subCtx, true)} }).cloned()`;
-    case 'list_max_by':
-      return `(${xs}).iter().max_by_key(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.body, subCtx, true)} }).cloned()`;
-    case 'list_sort_by': {
-      const sortKeys = expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span }];
-      const cmps = sortKeys.map(sk => {
-        const keA = emitRsWfExpr(sk.expr, { ...subCtx, vars: new Map(subVars).set(expr.itemParam, '_a') }, true);
-        const keB = emitRsWfExpr(sk.expr, { ...subCtx, vars: new Map(subVars).set(expr.itemParam, '_b') }, true);
-        const pair = sk.direction === 'desc' ? `(${keB}).cmp(&(${keA}))` : `(${keA}).cmp(&(${keB}))`;
-        return `.then_with(|| ${pair})`;
-      });
-      return `{ let mut _s = (${xs}).clone(); _s.sort_by(|_a, _b| std::cmp::Ordering::Equal${cmps.join('')}); _s }`;
-    }
-  }
-}
-
-function emitRsWfBuiltin(name: string, args: readonly IrExpr[], ctx: RustWfCtx, resultType?: SemType): string {
-  const a = args.map(x => emitRsWfExpr(x, ctx, false));
-  const ao = args.map(x => emitRsWfExpr(x, ctx, true));
-  const arg0U = args[0] ? unwrapType(args[0].type) : undefined;
-  switch (name) {
-    case 'is_ok': return `(${a[0]}).is_ok()`;
-    case 'is_err': return `(${a[0]}).is_err()`;
-    case 'unwrap': return `(${ao[0]}).unwrap()`;
-    case 'unwrap_or': return `(${ao[0]}).unwrap_or(${ao[1]})`;
-    case 'is_some': return `(${a[0]}).is_some()`;
-    case 'is_none': return `(${a[0]}).is_none()`;
-    case 'ok': return `Ok(${ao[0]})`;
-    case 'err': return `Err(${ao[0]})`;
-    case 'some': return `Some(${ao[0]})`;
-    case 'none': {
-      const ru = resultType ? unwrapType(resultType) : undefined;
-      if (ru?.kind === 'option' && isConcreteRsType(ru.elem)) {
-        return `Option::<${rsWfType(ru.elem, ctx)}>::None`;
-      }
-      return 'None';
-    }
-    case 'len':
-    case 'size':
-      if (arg0U?.kind === 'string' || (arg0U?.kind === 'refined' && arg0U.base === 'string') || arg0U?.kind === 'atom' || arg0U?.kind === 'entity') {
-        return `((${a[0]}).chars().count() as i64)`;
-      }
-      return `((${a[0]}).len() as i64)`;
-    case 'is_empty': return `(${a[0]}).is_empty()`;
-    case 'contains':
-    case 'has':
-      if (arg0U?.kind === 'map') return `(${a[0]}).contains_key(&(${ao[1]}))`;
-      if (arg0U?.kind === 'string') return `(${a[0]}).contains((${ao[1]}).as_str())`;
-      return `(${a[0]}).contains(&(${ao[1]}))`;
-    case 'get': return `(${a[0]}).get(&(${ao[1]})).cloned()`;
-    case 'keys': return `(${a[0]}).keys().cloned().collect::<BTreeSet<_>>()`;
-    case 'values': return `(${a[0]}).values().cloned().collect::<BTreeSet<_>>()`;
-    case 'entries': return `(${a[0]}).iter().map(|(_k, _v)| (_k.clone(), _v.clone())).collect::<Vec<_>>()`;
-    case 'to_set': return `(${a[0]}).iter().cloned().collect::<BTreeSet<_>>()`;
-    case 'to_list': return `(${a[0]}).iter().cloned().collect::<Vec<_>>()`;
-    case 'first': return `(${a[0]}).first().cloned()`;
-    case 'last': return `(${a[0]}).last().cloned()`;
-    case 'starts_with': return `(${a[0]}).starts_with((${ao[1]}).as_str())`;
-    case 'ends_with': return `(${a[0]}).ends_with((${ao[1]}).as_str())`;
-    case 'lower_ascii': return `(${a[0]}).to_ascii_lowercase()`;
-    case 'upper_ascii': return `(${a[0]}).to_ascii_uppercase()`;
-    case 'trim': return `(${a[0]}).trim().to_string()`;
-    case 'concat_str': return `format!("${args.map(() => '{}').join('')}", ${a.join(', ')})`;
-    case 'min': return `(${ao[0]}).min(${ao[1]})`;
-    case 'max': return `(${ao[0]}).max(${ao[1]})`;
-    case 'abs_decimal':
-    case 'abs':
-      if (name === 'abs_decimal' || (args[0] && unwrapType(args[0].type).kind === 'decimal')) {
-        ctx.usesDecimal = true;
-        return `{ let _wf_d = ${ao[0]}; CanonDecimal { mantissa: _wf_d.mantissa.abs(), scale: _wf_d.scale } }`;
-      }
-      return `(${ao[0]}).abs()`;
-    case 'not': return `!(${a[0]})`;
-    default: return `${escapeRustIdent(rsSnakeName(name))}(${ao.join(', ')})`;
-  }
-}
-
-/** Emits a Rust Edition 2024 expression for an `IrExpr` inside a workflow. */
-export function emitRsWfExpr(expr: IrExpr, ctx: RustWfCtx, owned = true): string {
   switch (expr.kind) {
-    case 'unit': return '()';
-    case 'bool': return expr.value ? 'true' : 'false';
-    case 'int': return `${expr.value}_i64`;
-    case 'decimal':
-      ctx.usesDecimal = true;
-      return `CanonDecimal { mantissa: ${expr.mantissa}_i128, scale: ${expr.scale}_u8 }`;
+    case 'paren': assertWorkflowExprSupported(expr.inner, ctx); return;
+    case 'labeled': assertWorkflowExprSupported(expr.expr, ctx); return;
+    case 'field': case 'tuple_proj': assertWorkflowExprSupported(expr.target, ctx); return;
+    case 'unary': assertWorkflowExprSupported(expr.operand, ctx); return;
+    case 'binary': assertWorkflowExprSupported(expr.left, ctx); assertWorkflowExprSupported(expr.right, ctx); return;
+    case 'if': assertWorkflowExprSupported(expr.cond, ctx); assertWorkflowExprSupported(expr.thenExpr, ctx); assertWorkflowExprSupported(expr.elseExpr, ctx); return;
+    case 'let': assertWorkflowExprSupported(expr.value, ctx); assertWorkflowExprSupported(expr.body, ctx); return;
+    case 'quantified': assertWorkflowExprSupported(expr.iter, ctx); assertWorkflowExprSupported(expr.body, ctx); return;
+    case 'record_lit':
+      rsWfType(expr.type, ctx);
+      for (const f of expr.fields) assertWorkflowExprSupported(f.value, ctx);
+      return;
+    case 'record_update':
+      rsWfType(expr.type, ctx);
+      assertWorkflowExprSupported(expr.target, ctx);
+      for (const f of expr.fields) assertWorkflowExprSupported(f.value, ctx);
+      return;
+    case 'list_lit': case 'set_lit': case 'tuple_lit':
+      for (const el of expr.elements) assertWorkflowExprSupported(el, ctx);
+      return;
+    case 'map_of':
+      for (const en of expr.entries) { assertWorkflowExprSupported(en.key, ctx); assertWorkflowExprSupported(en.value, ctx); }
+      if (expr.comp) {
+        assertWorkflowExprSupported(expr.comp.iter, ctx);
+        assertWorkflowExprSupported(expr.comp.key, ctx);
+        assertWorkflowExprSupported(expr.comp.value, ctx);
+        if (expr.comp.where) assertWorkflowExprSupported(expr.comp.where, ctx);
+      }
+      return;
+    case 'list_comp': case 'set_comp':
+      assertWorkflowExprSupported(expr.iter, ctx);
+      assertWorkflowExprSupported(expr.expr, ctx);
+      if (expr.where) assertWorkflowExprSupported(expr.where, ctx);
+      return;
+    case 'match':
+      assertWorkflowExprSupported(expr.scrutinee, ctx);
+      for (const a of expr.arms) assertWorkflowExprSupported(a.expr, ctx);
+      return;
+    case 'combinator':
+      assertWorkflowExprSupported(expr.list, ctx);
+      if (expr.init) assertWorkflowExprSupported(expr.init, ctx);
+      assertWorkflowExprSupported(expr.body, ctx);
+      if (expr.sortKeys) for (const sk of expr.sortKeys) assertWorkflowExprSupported(sk.expr, ctx);
+      return;
+    case 'builtin':
+      for (const a of expr.args) assertWorkflowExprSupported(a, ctx);
+      return;
+    case 'call':
+      for (const a of expr.args) assertWorkflowExprSupported(a, ctx);
+      return;
     case 'state_field': {
-      const sfKey = `${expr.area}::${expr.field}`;
-      const mapped = ctx.stateFields?.get(sfKey);
-      if (mapped !== undefined) {
-        return owned && !isRsWfCopyType(expr.type) ? `${mapped}.clone()` : mapped;
+      const k = `${expr.area}::${expr.field}`;
+      if (!ctx.stateFields?.has(k)) {
+        throw new Error(`Unresolved workflow state_field read "${k}" in Rust workflow codegen.`);
       }
-      throw new Error(`Unresolved workflow state_field read "${sfKey}" in Rust workflow codegen.`);
-    }
-    case 'string': return owned ? `${JSON.stringify(expr.value)}.to_string()` : JSON.stringify(expr.value);
-    case 'none': {
-      const u = unwrapType(expr.type);
-      if (u.kind === 'option' && isConcreteRsType(u.elem)) {
-        return `Option::<${rsWfType(u.elem, ctx)}>::None`;
-      }
-      return 'None';
-    }
-    case 'local': return emitRsWfLocal(expr.name, expr.type, ctx, owned);
-    case 'self': return emitRsWfLocal('self', expr.type, ctx, owned);
-    case 'paren': return `(${emitRsWfExpr(expr.inner, ctx, owned)})`;
-    case 'labeled': return emitRsWfExpr(expr.expr, ctx, owned);
-    case 'field': {
-      const base = emitRsWfExpr(expr.target, ctx, false);
-      const fld = escapeRustIdent(rsSnakeName(expr.field));
-      return owned && !isRsWfCopyType(expr.type) ? `${base}.${fld}.clone()` : `${base}.${fld}`;
-    }
-    case 'tuple_proj': {
-      const base = emitRsWfExpr(expr.target, ctx, false);
-      return owned && !isRsWfCopyType(expr.type) ? `${base}.${expr.index}.clone()` : `${base}.${expr.index}`;
-    }
-    case 'record_lit': {
-      const tName = rsWfType(expr.type, ctx);
-      const inits = expr.fields.map(f => `${escapeRustIdent(rsSnakeName(f.name))}: ${emitRsWfExpr(f.value, ctx, true)}`);
-      return `${tName} { ${inits.join(', ')} }`;
-    }
-    case 'record_update': {
-      const tName = rsWfType(expr.type, ctx);
-      const base = emitRsWfExpr(expr.target, ctx, true);
-      const inits = expr.fields.map(f => `${escapeRustIdent(rsSnakeName(f.name))}: ${emitRsWfExpr(f.value, ctx, true)}`);
-      return `${tName} { ${inits.join(', ')}, ..${base} }`;
-    }
-    case 'list_lit': {
-      if (expr.elements.length === 0) {
-        const u = unwrapType(expr.type);
-        return u.kind === 'list' && isConcreteRsType(u.elem) ? `Vec::<${rsWfType(u.elem, ctx)}>::new()` : 'Vec::new()';
-      }
-      return `vec![${expr.elements.map(e => emitRsWfExpr(e, ctx, true)).join(', ')}]`;
-    }
-    case 'set_lit': {
-      if (expr.elements.length === 0) {
-        const u = unwrapType(expr.type);
-        return u.kind === 'set' && isConcreteRsType(u.elem) ? `BTreeSet::<${rsWfType(u.elem, ctx)}>::new()` : 'BTreeSet::new()';
-      }
-      return `BTreeSet::from([${expr.elements.map(e => emitRsWfExpr(e, ctx, true)).join(', ')}])`;
-    }
-    case 'map_of': {
-      const kTy = isConcreteRsType(expr.keyType) ? rsWfType(expr.keyType, ctx) : undefined;
-      const vTy = isConcreteRsType(expr.valType) ? rsWfType(expr.valType, ctx) : undefined;
-      const mapNew = kTy && vTy ? `BTreeMap::<${kTy}, ${vTy}>::new()` : 'BTreeMap::new()';
-      if (expr.comp !== undefined) {
-        const c = expr.comp;
-        const itemVar = escapeRustIdent(rsSnakeName(c.item));
-        const subVars = new Map(ctx.vars);
-        subVars.set(c.item, itemVar);
-        const subTypes = new Map(ctx.varTypes);
-        subTypes.set(c.item, c.itemType);
-        const subCtx: RustWfCtx = { ...ctx, vars: subVars, varTypes: subTypes };
-        const iter = emitRsWfExpr(c.iter, ctx, false);
-        const ins = `_mp.insert(${emitRsWfExpr(c.key, subCtx, true)}, ${emitRsWfExpr(c.value, subCtx, true)});`;
-        const body = c.where !== undefined ? `if ${emitRsWfExpr(c.where, subCtx, false)} { ${ins} }` : ins;
-        return `{ let mut _mp = ${mapNew}; for _wf_it in (${iter}).iter() { let ${itemVar} = _wf_it.clone(); ${body} } _mp }`;
-      }
-      if (expr.entries.length === 0) return mapNew;
-      const pairs = expr.entries.map(e => `(${emitRsWfExpr(e.key, ctx, true)}, ${emitRsWfExpr(e.value, ctx, true)})`).join(', ');
-      return `BTreeMap::from([${pairs}])`;
-    }
-    case 'list_comp': {
-      const itemVar = escapeRustIdent(rsSnakeName(expr.item));
-      const subVars = new Map(ctx.vars);
-      subVars.set(expr.item, itemVar);
-      const subTypes = new Map(ctx.varTypes);
-      subTypes.set(expr.item, expr.itemType);
-      const subCtx: RustWfCtx = { ...ctx, vars: subVars, varTypes: subTypes };
-      const iter = emitRsWfExpr(expr.iter, ctx, false);
-      const body = emitRsWfExpr(expr.expr, subCtx, true);
-      if (expr.where !== undefined) {
-        return `(${iter}).iter().filter(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.where, subCtx, false)} }).map(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${body} }).collect::<Vec<_>>()`;
-      }
-      return `(${iter}).iter().map(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${body} }).collect::<Vec<_>>()`;
-    }
-    case 'set_comp': {
-      const itemVar = escapeRustIdent(rsSnakeName(expr.item));
-      const subVars = new Map(ctx.vars);
-      subVars.set(expr.item, itemVar);
-      const subTypes = new Map(ctx.varTypes);
-      subTypes.set(expr.item, expr.itemType);
-      const subCtx: RustWfCtx = { ...ctx, vars: subVars, varTypes: subTypes };
-      const iter = emitRsWfExpr(expr.iter, ctx, false);
-      const body = emitRsWfExpr(expr.expr, subCtx, true);
-      if (expr.where !== undefined) {
-        return `(${iter}).iter().filter(|_wf_it| { let ${itemVar} = (*_wf_it).clone(); ${emitRsWfExpr(expr.where, subCtx, false)} }).map(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${body} }).collect::<BTreeSet<_>>()`;
-      }
-      return `(${iter}).iter().map(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${body} }).collect::<BTreeSet<_>>()`;
-    }
-    case 'tuple_lit': {
-      if (expr.elements.length === 0) return '()';
-      const els = expr.elements.map(e => emitRsWfExpr(e, ctx, true));
-      return expr.elements.length === 1 ? `(${els[0]},)` : `(${els.join(', ')})`;
-    }
-    case 'ctor_ref': {
-      const ty = unwrapType(expr.type);
-      if (ty.kind === 'enum' || ty.kind === 'subset' || ty.kind === 'lattice' || ty.kind === 'union') {
-        const tName = rsWfType(ty.kind === 'subset' ? { kind: 'enum', name: ty.parentEnum.name, area: ty.parentEnum.area, members: ty.members } : ty, ctx);
-        return `${tName}::${rsPascalName(expr.memberOrVariant)}`;
-      }
-      return owned ? `${JSON.stringify(expr.memberOrVariant)}.to_string()` : JSON.stringify(expr.memberOrVariant);
-    }
-    case 'unary': {
-      if (expr.op === '-' && unwrapType(expr.type).kind === 'decimal') {
-        ctx.usesDecimal = true;
-        return `{ let _wf_d = ${emitRsWfExpr(expr.operand, ctx, true)}; CanonDecimal { mantissa: -_wf_d.mantissa, scale: _wf_d.scale } }`;
-      }
-      return expr.op === 'not' ? `!(${emitRsWfExpr(expr.operand, ctx, true)})` : `-(${emitRsWfExpr(expr.operand, ctx, true)})`;
-    }
-    case 'binary': {
-      const l = emitRsWfExpr(expr.left, ctx, false);
-      const r = emitRsWfExpr(expr.right, ctx, false);
-      const resU = unwrapType(expr.type);
-      if (resU.kind === 'decimal' && (expr.op === '+' || expr.op === '-' || expr.op === '*')) {
-        ctx.usesDecimal = true;
-        if (expr.op === '+') return `(${l}).add_dec(${r}, ${resU.precision}u8, ${resU.scale}u8).expect("decimal add overflow")`;
-        if (expr.op === '-') return `(${l}).sub_dec(${r}, ${resU.precision}u8, ${resU.scale}u8).expect("decimal sub overflow")`;
-        ctx.usesRoundingMode = true;
-        return `(${l}).mul_dec(${r}, ${resU.precision}u8, ${resU.scale}u8, CanonRoundingMode::HalfEven).expect("decimal mul overflow")`;
-      }
-      switch (expr.op) {
-        case 'and': return `(${l} && ${r})`;
-        case 'or': return `(${l} || ${r})`;
-        case 'implies': return `(!(${l}) || (${r}))`;
-        case 'div': return `(${l} / ${r})`;
-        case 'mod': return `(${l} % ${r})`;
-        case 'in': {
-          const ru = unwrapType(expr.rightType);
-          return ru.kind === 'map'
-            ? `(${r}).contains_key(&(${emitRsWfExpr(expr.left, ctx, true)}))`
-            : `(${r}).contains(&(${emitRsWfExpr(expr.left, ctx, true)}))`;
-        }
-        case 'not in': {
-          const ru = unwrapType(expr.rightType);
-          return ru.kind === 'map'
-            ? `!(${r}).contains_key(&(${emitRsWfExpr(expr.left, ctx, true)}))`
-            : `!(${r}).contains(&(${emitRsWfExpr(expr.left, ctx, true)}))`;
-        }
-        case 'union': return `(${l}).union(&(${r})).cloned().collect::<BTreeSet<_>>()`;
-        case 'inter': return `(${l}).intersection(&(${r})).cloned().collect::<BTreeSet<_>>()`;
-        case 'diff': return `(${l}).difference(&(${r})).cloned().collect::<BTreeSet<_>>()`;
-        default: return `(${l} ${expr.op} ${r})`;
-      }
-    }
-    case 'if':
-      return `if ${emitRsWfExpr(expr.cond, ctx, false)} { ${emitRsWfExpr(expr.thenExpr, ctx, owned)} } else { ${emitRsWfExpr(expr.elseExpr, ctx, owned)} }`;
-    case 'let': {
-      const vName = escapeRustIdent(rsSnakeName(expr.name));
-      const subVars = new Map(ctx.vars);
-      subVars.set(expr.name, vName);
-      const subTypes = new Map(ctx.varTypes);
-      subTypes.set(expr.name, expr.value.type);
-      return `{ let ${vName} = ${emitRsWfExpr(expr.value, ctx, true)}; ${emitRsWfExpr(expr.body, { ...ctx, vars: subVars, varTypes: subTypes }, owned)} }`;
-    }
-    case 'quantified': {
-      const itemVar = escapeRustIdent(rsSnakeName(expr.item));
-      const subVars = new Map(ctx.vars);
-      subVars.set(expr.item, itemVar);
-      const subTypes = new Map(ctx.varTypes);
-      subTypes.set(expr.item, expr.itemType);
-      const m = expr.quantifier === 'all' ? 'all' : 'any';
-      return `(${emitRsWfExpr(expr.iter, ctx, false)}).iter().${m}(|_wf_it| { let ${itemVar} = _wf_it.clone(); ${emitRsWfExpr(expr.body, { ...ctx, vars: subVars, varTypes: subTypes }, false)} })`;
-    }
-    case 'match': return emitRsWfMatch(expr, ctx, owned);
-    case 'combinator': return emitRsWfCombinator(expr, ctx);
-    case 'builtin': return emitRsWfBuiltin(expr.name, expr.args, ctx, expr.type);
-    case 'call': {
-      if (expr.target.kind === 'builtin') return emitRsWfBuiltin(expr.target.name, expr.args, ctx, expr.type);
-      if (expr.target.kind === 'union_variant') {
-        const ty = unwrapType(expr.type);
-        const uName = expr.target.typeName ? rsPascalName(expr.target.typeName) : ty.kind === 'union' ? rsWfType(ty, ctx) : 'String';
-        const vName = rsPascalName(expr.target.name);
-        if (ty.kind === 'union') {
-          const namedFields = ty.namedVariants?.get(expr.target.name);
-          if (namedFields && namedFields.length > 0) {
-            const inits = namedFields.map((nf, i) => `${escapeRustIdent(rsSnakeName(nf.name))}: ${emitRsWfExpr(expr.args[i]!, ctx, true)}`);
-            return `${uName}::${vName} { ${inits.join(', ')} }`;
-          }
-        }
-        if (expr.args.length === 0) return `${uName}::${vName}`;
-        return `${uName}::${vName}(${expr.args.map(a => emitRsWfExpr(a, ctx, true)).join(', ')})`;
-      }
-      if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
-        const ownerArea = expr.target.area ?? ctx.defaultArea ?? '';
-        const key = `${ownerArea}::${expr.target.name}`;
-        const resolvedRule = ctx.ruleCalls?.get(key);
-        if (resolvedRule !== undefined) {
-          const callArgs = expr.args.map(a => emitRsWfExpr(a, ctx, true));
-          if (resolvedRule.needsState) {
-            for (const sk of resolvedRule.stateKeys) {
-              const sfExpr = ctx.stateFields?.get(sk);
-              if (sfExpr === undefined) {
-                throw new Error(`Missing state snapshot binding for "${sk}" calling "${key}".`);
-              }
-              callArgs.push(`&${sfExpr}`);
-            }
-          }
-          return `${resolvedRule.ident}(${callArgs.join(', ')})`;
-        }
-      }
-      return `${escapeRustIdent(rsSnakeName(expr.target.name))}(${expr.args.map(a => emitRsWfExpr(a, ctx, true)).join(', ')})`;
+      return;
     }
     default:
-      throw new Error(`Unsupported workflow expression kind "${expr.kind}" in Rust workflow codegen.`);
+      // Register referenced named/anon types for standalone emission.
+      rsWfType(expr.type, ctx);
   }
+}
+
+function syncRsRuntimeFlags(ctx: RustWfCtx, rsCtx: RsCompileContext): void {
+  for (const h of rsCtx.usedRuntimeHelpers) {
+    if (h === 'CanonDecimal') ctx.usesDecimal = true;
+    if (h === 'CanonRoundingMode') ctx.usesRoundingMode = true;
+    if (h === 'CanonTimestamp') ctx.usesTimestamp = true;
+    if (h === 'CanonDuration') ctx.usesDuration = true;
+    if (h === 'CanonInterval') ctx.usesInterval = true;
+    if (h === 'WireValue') ctx.usesWireValue = true;
+  }
+}
+
+function syncNamedTypesIntoRsCtx(expr: IrExpr, ctx: RustWfCtx): void {
+  rsWfType(expr.type, ctx);
+  const rsMap = ctx.rsCtx.rsNameByKey as Map<string, string>;
+  const anonMap = (ctx.rsCtx.anonRecords as Map<string, { key: string; name: string; fields: readonly { name: string; type: SemType }[] }> | undefined) ?? new Map();
+  let addedAnon = false;
+  for (const [k, def] of ctx.recordByKey) {
+    if (k.startsWith('named:')) {
+      const raw = k.slice('named:'.length);
+      rsMap.set(raw, def.name);
+    } else if (k.startsWith('anon:')) {
+      const shape = k.slice('anon:'.length);
+      anonMap.set(shape, { key: shape, name: def.name, fields: def.fields });
+      addedAnon = true;
+    }
+  }
+  if (addedAnon) (ctx.rsCtx as { anonRecords?: unknown }).anonRecords = anonMap;
+}
+
+function buildActiveRsCtx(ctx: RustWfCtx): RsCompileContext {
+  const ruleFnByKey = new Map(ctx.rsCtx.ruleFnByKey);
+  const ruleBorrowedParams = new Map(ctx.rsCtx.ruleBorrowedParams ?? []);
+  const isReaderByKey = new Map(ctx.rsCtx.isReaderByKey);
+  for (const [k, rc] of ctx.ruleCalls ?? []) {
+    ruleFnByKey.set(k, rc.ident);
+    if (rc.paramModes !== undefined) ruleBorrowedParams.set(k, rc.paramModes);
+    isReaderByKey.set(k, rc.needsState);
+  }
+  const singleArea = ctx.defaultArea ?? ctx.rsCtx.areaName;
+  const stateVar =
+    ctx.areaStateExprs?.get(singleArea) ??
+    (ctx.stateVarRoot !== undefined ? `${ctx.stateVarRoot}.${escapeRustIdent(rsSnakeName(singleArea))}` : 'state');
+  return {
+    ...ctx.rsCtx,
+    areaName: singleArea,
+    vars: new Map(ctx.vars),
+    varTypes: new Map(ctx.varTypes),
+    ruleFnByKey,
+    ruleBorrowedParams,
+    isReaderByKey,
+    stateVar,
+    stateIsRef: false,
+  };
+}
+
+/** Compiles an `IrPat` via Wave 1's `compileRustPatAlts` (handles `in_subset`, `set`, `any_of`). */
+export function emitRsWfPat(pat: IrPat, ctx: RustWfCtx): string {
+  const rsCtx = buildActiveRsCtx(ctx);
+  const alts = compileRustPatAlts(pat, rsCtx);
+  return alts.map(a => a.pattern).join(' | ');
+}
+
+function collectPatBinderTypes(pat: IrPat, out: Map<string, SemType>): void {
+  switch (pat.kind) {
+    case 'binder':
+      out.set(escapeRustIdent(pat.name), pat.type);
+      out.set(pat.name, pat.type);
+      return;
+    case 'some':
+    case 'ok':
+    case 'err':
+    case 'paren':
+      collectPatBinderTypes(pat.inner, out);
+      return;
+    case 'tuple':
+      for (const el of pat.elements) collectPatBinderTypes(el, out);
+      return;
+    case 'variant':
+      for (const a of pat.args) collectPatBinderTypes(a, out);
+      return;
+    case 'record':
+      for (const fp of pat.fieldPats) collectPatBinderTypes(fp.pattern, out);
+      return;
+    case 'any_of':
+      for (const it of pat.items) collectPatBinderTypes(it, out);
+      return;
+    default:
+      return;
+  }
+}
+
+export interface CompiledWfMatchArm {
+  readonly patternText: string;
+  readonly guard?: string;
+  readonly irrefutable: boolean;
+  readonly unboxStmts: readonly string[];
+  readonly usedBindings: readonly { readonly raw: string; readonly rust: string; readonly type?: SemType }[];
+}
+
+/** Compiles a `wf_match` arm pattern directly via Wave 1 `compileRustPatAlts` with `isBinderUsed`. */
+export function compileRsWfMatchArmAlts(
+  pat: IrPat,
+  ctx: RustWfCtx,
+  isBinderUsed: (rawName: string) => boolean,
+): readonly CompiledWfMatchArm[] {
+  const binderTypes = new Map<string, SemType>();
+  collectPatBinderTypes(pat, binderTypes);
+  rsWfType(pat.type, ctx);
+  const rsCtx = buildActiveRsCtx(ctx);
+  const rsMap = rsCtx.rsNameByKey as Map<string, string>;
+  for (const [k, def] of ctx.recordByKey) {
+    if (k.startsWith('named:')) rsMap.set(k.slice('named:'.length), def.name);
+  }
+  const alts = compileRustPatAlts(pat, rsCtx, isBinderUsed);
+  return alts.map(compiled => {
+    const usedBindings: { readonly raw: string; readonly rust: string; readonly type?: SemType }[] = [];
+    for (let bi = 0; bi < compiled.bindings.length; bi++) {
+      const rustB = compiled.bindings[bi]!;
+      const rawB = compiled.rawBindings?.[bi] ?? (rustB.startsWith('r#') ? rustB.slice(2) : rustB);
+      const bType = binderTypes.get(rawB) ?? binderTypes.get(rustB);
+      usedBindings.push({ raw: rawB, rust: rustB, ...(bType !== undefined ? { type: bType } : {}) });
+    }
+    const unboxStmts = (compiled.unboxBindings ?? []).map(ub => `let ${ub.name} = (*${ub.tmp}).clone();`);
+    return {
+      patternText: compiled.pattern,
+      ...(compiled.guard !== undefined ? { guard: compiled.guard } : {}),
+      irrefutable: compiled.irrefutable === true,
+      unboxStmts,
+      usedBindings,
+    };
+  });
+}
+
+/** Compiles an `IrPat` into full `CompiledRustPat` alternatives for statement-level `wf_match`. */
+export function compileRsWfPatAlts(pat: IrPat, ctx: RustWfCtx) {
+  rsWfType(pat.type, ctx);
+  const rsCtx = buildActiveRsCtx(ctx);
+  const rsMap = rsCtx.rsNameByKey as Map<string, string>;
+  for (const [k, def] of ctx.recordByKey) {
+    if (k.startsWith('named:')) rsMap.set(k.slice('named:'.length), def.name);
+  }
+  return compileRustPatAlts(pat, rsCtx);
+}
+
+/** Emits a Rust Edition 2024 expression via Wave 1's `emitRustExpr` / `emitOwnedRustExpr`. */
+export function emitRsWfExpr(expr: IrExpr, ctx: RustWfCtx, owned = true): string {
+  assertWorkflowExprSupported(expr, ctx);
+  syncNamedTypesIntoRsCtx(expr, ctx);
+
+  // Direct intercept for `state_field` (multi-area snapshot path) and `record_lit`/`record_update` anon structs.
+  if (expr.kind === 'state_field') {
+    const sfKey = `${expr.area}::${expr.field}`;
+    const mapped = ctx.stateFields!.get(sfKey)!;
+    return owned && !isCopyRsType(expr.type, ctx.rsCtx) ? `${mapped}.clone()` : mapped;
+  }
+  if (expr.kind === 'call' && (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query')) {
+    const ownerArea = expr.target.area ?? ctx.defaultArea ?? ctx.rsCtx.areaName;
+    const key = callableKey(ownerArea, expr.target.name);
+    const resolvedRule = ctx.ruleCalls?.get(key);
+    if (resolvedRule !== undefined) {
+      const rsCtx = buildActiveRsCtx(ctx);
+      const args = expr.args.map((a, idx) => {
+        const mode = resolvedRule.paramModes?.[idx];
+        return stripOuterParens(
+          mode ? emitBorrowedArgForMode(a, mode, emitRustExpr, rsCtx) : emitOwnedRustExpr(a, emitRustExpr, rsCtx),
+        );
+      });
+      if (resolvedRule.needsState) {
+        const areaStateExpr = ctx.areaStateExprs?.get(ownerArea) ?? `${ctx.stateVarRoot ?? 'state'}.${escapeRustIdent(rsSnakeName(ownerArea))}`;
+        args.unshift(`&${areaStateExpr}`);
+      }
+      syncRsRuntimeFlags(ctx, rsCtx);
+      return `${resolvedRule.ident}(${args.join(', ')})`;
+    }
+  }
+  if (expr.kind === 'record_lit') {
+    const tName = rsWfType(expr.type, ctx);
+    const rsCtx = buildActiveRsCtx(ctx);
+    const inits = expr.fields.map(f => `${escapeRustIdent(rsSnakeName(f.name))}: ${stripOuterParens(emitOwnedRustExpr(f.value, emitRustExpr, rsCtx))}`);
+    syncRsRuntimeFlags(ctx, rsCtx);
+    return `${tName} { ${inits.join(', ')} }`;
+  }
+  if (expr.kind === 'record_update') {
+    const tName = rsWfType(expr.type, ctx);
+    const rsCtx = buildActiveRsCtx(ctx);
+    const base = stripOuterParens(emitOwnedRustExpr(expr.target, emitRustExpr, rsCtx));
+    const inits = expr.fields.map(f => `${escapeRustIdent(rsSnakeName(f.name))}: ${stripOuterParens(emitOwnedRustExpr(f.value, emitRustExpr, rsCtx))}`);
+    syncRsRuntimeFlags(ctx, rsCtx);
+    return `${tName} { ${inits.join(', ')}, ..${base} }`;
+  }
+
+  if (expr.kind === 'binary' && (expr.op === '==' || expr.op === '!=') && (expr.left.kind === 'unit' || expr.right.kind === 'unit')) {
+    const rsCtx = buildActiveRsCtx(ctx);
+    const l = emitRustExpr(expr.left, rsCtx);
+    const r = emitRustExpr(expr.right, rsCtx);
+    syncRsRuntimeFlags(ctx, rsCtx);
+    return `${l} ${expr.op} ${r}`;
+  }
+  const rsCtx = buildActiveRsCtx(ctx);
+  const code = owned
+    ? emitOwnedRustExpr(expr, emitRustExpr, rsCtx)
+    : emitRustExpr(expr, rsCtx);
+  syncRsRuntimeFlags(ctx, rsCtx);
+  return code;
 }

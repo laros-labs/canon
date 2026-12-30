@@ -193,31 +193,32 @@ export function emitRustWireCodecs(
     const vis = visForEntry(td);
     const rsName = ctx.rsNameByKey.get(td.key) ?? escapeRustIdent(td.tsName);
     const stem = rsCodecStem(ctx, td.areaName, td.origName);
+    const ns = stem.includes('__') ? ['#[allow(non_snake_case)]'] : [];
     const opts = codecForTypeEntry(td.areaName, td.origName, meta);
     const u = unwrapType(td.semType);
     const maxDepth = maxDepthByKey.get(td.key) ?? ((u.kind === 'record' || u.kind === 'union') ? u.maxDepth : undefined);
 
     if (td.isAlias && td.semType.kind === 'refined_alias') {
       const hasWf = typeHasRustWfValidator(td);
-      lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+      lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
       lines.push(`    let _val = ${emitDecodeExpr(td.semType.base, 'w', 'path', ctx, opts, td.key)};`);
       if (hasWf) lines.push(`    wf_${stem}_at(&_val, path)?;`);
       lines.push('    Ok(_val)', '}');
-      lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { ${emitEncodeExpr(td.semType.base, 'v', ctx, opts)} }`, '');
+      lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { ${emitEncodeExpr(td.semType.base, 'v', ctx, opts)} }`, '');
       continue;
     }
 
     if (u.kind === 'atom' || u.kind === 'entity') {
-      lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+      lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
       lines.push('    match w { WireValue::Str(s) if !s.is_empty() => Ok(s.clone()), WireValue::Str(_) => Err(DecodeError::new(path, "min_len", "handle string must be non-empty")), _ => Err(DecodeError::new(path, "expected_string", "expected handle string")) }');
       lines.push('}');
-      lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.clone()) }`, '');
+      lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.clone()) }`, '');
       continue;
     }
 
     if (u.kind === 'opaque') {
-      lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, _path: &str) -> DecodeResult<${rsName}> { Ok(w.clone()) }`);
-      lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { v.clone() }`, '');
+      lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, _path: &str) -> DecodeResult<${rsName}> { Ok(w.clone()) }`);
+      lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { v.clone() }`, '');
       continue;
     }
 
@@ -225,30 +226,30 @@ export function emitRustWireCodecs(
       const parentRsName = ctx.rsNameByKey.get(typeKey(u.parentEnum.area, u.parentEnum.name)) ?? rsPascalName(u.parentEnum.name);
       const upper = rsCodecStem(ctx, td.areaName, td.origName).toUpperCase();
       if (u.intValues !== undefined) {
-        lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+        lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
         lines.push(`    match w { WireValue::Int(n) => ${ctx.intType}::try_from(*n).ok().and_then(${parentRsName}::try_from_int).filter(|_v| ${upper}_MEMBERS.contains(_v)).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("value {n} is not in subset ${td.origName}"))), _ => Err(DecodeError::new(path, "expected_int", "expected strict integer for enum subset")) }`);
         lines.push('}');
-        lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Int(v.value_of() as i128) }`, '');
+        lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Int(v.value_of() as i128) }`, '');
       } else {
-        lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+        lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
         lines.push(`    match w { WireValue::Str(s) => ${parentRsName}::from_wire_str(s).filter(|_v| ${upper}_MEMBERS.contains(_v)).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("variant {s} is not in subset ${td.origName}"))), _ => Err(DecodeError::new(path, "expected_string", "expected string for enum subset")) }`);
         lines.push('}');
-        lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.as_wire_str().to_string()) }`, '');
+        lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.as_wire_str().to_string()) }`, '');
       }
       continue;
     }
 
     if (u.kind === 'enum' || u.kind === 'lattice') {
       if (u.kind === 'enum' && u.intValues !== undefined) {
-        lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+        lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
         lines.push(`    match w { WireValue::Int(n) => ${ctx.intType}::try_from(*n).ok().and_then(${rsName}::try_from_int).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("unknown int enum value {n}"))), _ => Err(DecodeError::new(path, "expected_int", "expected strict integer for int enum")) }`);
         lines.push('}');
-        lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Int(v.value_of() as i128) }`, '');
+        lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Int(v.value_of() as i128) }`, '');
       } else {
-        lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+        lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
         lines.push(`    match w { WireValue::Str(s) => ${rsName}::from_wire_str(s).ok_or_else(|| DecodeError::new(path, "invalid_enum", format!("unknown enum variant {s}"))), _ => Err(DecodeError::new(path, "expected_string", "expected string for enum")) }`);
         lines.push('}');
-        lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.as_wire_str().to_string()) }`, '');
+        lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { WireValue::Str(v.as_wire_str().to_string()) }`, '');
       }
       continue;
     }
@@ -259,7 +260,7 @@ export function emitRustWireCodecs(
       const strictExtra = (opts.extra_keys ?? 'reject') === 'reject' && u.restField === undefined;
       const fields = [...u.fields.entries()].filter(([fn]) => u.restField === undefined || fn !== u.restField.name);
       const fixedWireKeys = new Set(fields.map(([fn]) => resolveWireFieldName(fn, opts)));
-      lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+      lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
       if (depthGuardFn !== undefined && maxDepth !== undefined) {
         lines.push(`    ${depthGuardFn}(w, 1, ${maxDepth}, path)?;`);
       }
@@ -336,7 +337,7 @@ export function emitRustWireCodecs(
         lines.push(`    wf_${stem}_at(&_rec, path)?;`);
       }
       lines.push('    Ok(_rec)', '}');
-      lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue {`);
+      lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue {`);
       lines.push('    let mut _entries: Vec<(String, WireValue)> = Vec::new();');
       for (const [fname, ftype] of fields) {
         const rustF = rsSnakeName(fname);
@@ -370,11 +371,11 @@ export function emitRustWireCodecs(
 
     if (td.isAlias) {
       const hasWf = typeHasRustWfValidator(td);
-      lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
+      lines.push(...ns, `${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
       lines.push(`    let _val = ${emitDecodeExpr(td.semType, 'w', 'path', ctx, opts, td.key)};`);
       if (hasWf) lines.push(`    wf_${stem}_at(&_val, path)?;`);
       lines.push('    Ok(_val)', '}');
-      lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { ${emitEncodeExpr(td.semType, 'v', ctx, opts)} }`, '');
+      lines.push(...ns, `${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue { ${emitEncodeExpr(td.semType, 'v', ctx, opts)} }`, '');
     }
   }
 }

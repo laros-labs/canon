@@ -430,6 +430,7 @@ export function propagateAndCollectExternDeps(
 export interface ExternTypeTable {
   readonly bool: string;
   readonly int: string;
+  readonly duration?: string;
   readonly decimal: string;
   readonly string: string;
   readonly bytes: string;
@@ -447,6 +448,7 @@ export interface ExternTypeTable {
   readonly enum?: (name: string) => string;
   readonly lattice?: (name: string) => string;
   readonly refinedAlias?: (name: string) => string;
+  readonly opaque?: (name: string) => string;
 }
 
 /** Shared target-type formatter reused by TS, Python, and Rust extern emitters. */
@@ -456,6 +458,8 @@ export function formatExternTargetType(t: SemType, table: ExternTypeTable): stri
       return table.bool;
     case 'int':
       return table.int;
+    case 'duration':
+      return table.duration !== undefined ? table.duration : table.int;
     case 'decimal':
       return table.decimal;
     case 'string':
@@ -496,6 +500,8 @@ export function formatExternTargetType(t: SemType, table: ExternTypeTable): stri
       return t.base === 'string' ? table.string : table.int;
     case 'refined_alias':
       return table.refinedAlias !== undefined ? table.refinedAlias(t.name) : formatExternTargetType(t.base, table);
+    case 'opaque':
+      return table.opaque !== undefined ? table.opaque(t.name) : table.fallback;
     case 'type_param':
       return t.name;
     default:

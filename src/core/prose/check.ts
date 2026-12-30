@@ -131,6 +131,9 @@ function classifySymbolInArea(name: string, area: AreaEnv): ProseRefTargetKind |
   const wf = area.workflows?.get(name);
   if (wf !== undefined) return wf.isPub === true ? 'pref_pub_symbol' : 'pref_private_symbol';
 
+  const inv = area.spec.decls.find(d => d.kind === 'InvariantDecl' && d.name.name === name);
+  if (inv !== undefined) return 'pref_private_symbol';
+
   if (name === 'state' && area.stateFields.size > 0) return 'pref_private_symbol';
 
   return undefined;

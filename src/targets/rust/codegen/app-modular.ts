@@ -37,7 +37,8 @@ export function emitRustModularFiles(
   ): void => {
     if (!wanted.has(part)) return;
     const lines: string[] = [];
-    emitRustPreamble(lines, { title: `${stem} ${title}`, runtimeModPath, ...(extraUses ? { extraUses } : {}) });
+    const bodyText = [...(leadLines ?? []), ...bodyLines].join('\n');
+    emitRustPreamble(lines, { title: `${stem} ${title}`, runtimeModPath, bodyText, ...(extraUses ? { extraUses } : {}) });
     if (leadLines && leadLines.length > 0) lines.push(...leadLines, '');
     lines.push(...bodyLines);
     files.push({ path: joinDir(dir, partSuffix(part)), content: lines.join('\n') });

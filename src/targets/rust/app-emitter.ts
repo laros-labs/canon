@@ -12,6 +12,7 @@ import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
 import { lowerExecution } from '../../core/ir/plan-execution.ts';
+import { callableKey } from '../../core/ir/name-tables.ts';
 import type { WirePlan } from '../../core/ir/plan-types.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
 import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
@@ -38,7 +39,8 @@ import { emitRustRefinementValidators } from './codegen/refinements.ts';
 import { emitRustQueries, emitRustRules } from './codegen/rules.ts';
 import { emitRustRuntimeBlocks } from './codegen/runtime-v09.ts';
 import { collectAnonRecords, emitAnonRecordDecls } from './codegen/types-anon.ts';
-import { emitRustTypeDecls, findRecursiveTypes, rsType, typeSupportsOrd } from './codegen/types-state.ts';
+import { emitRustTypeDecls, findRecursiveTypes, isCopyRsType, rsType, typeSupportsDefault, typeSupportsOrd } from './codegen/types-state.ts';
+import { buildRustRuleFnByKey, classifyRsParamMode, collectGeneratedRsFnNames } from './codegen/types-traits.ts';
 import { emitRustConsts, emitRustViews } from './codegen/v010-emit.ts';
 
 export interface RustAppEmitOptions {
@@ -104,6 +106,17 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
 
   const rsNameByKey = new Map<string, string>(disambig.nameByKey);
   const codecStemByKey = buildRsCodecStemMap(orderedTypes, rsNameByKey, area.areaName);
+  const generatedFnReserved = collectGeneratedRsFnNames(
+    stem,
+    codecStemByKey.values(),
+    (irArea.views ?? []).map(v => v.name),
+  );
+  const rustRuleFnByKey = buildRustRuleFnByKey(
+    tables.rulesToEmit,
+    tables.queriesToEmit,
+    area.areaName,
+    new Set<string>([...RUST_APP_RESERVED, `${areaPascal}State`, ...generatedFnReserved]),
+  );
   const depPlan = buildRsMappedDepPlan(
     area,
     program,
@@ -113,6 +126,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     tables.rulesToEmit,
     tables.queriesToEmit,
     cfg.imports,
+    rustRuleFnByKey,
   );
 
   const areaImportPaths = new Map<string, string>();
@@ -188,7 +202,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     rsNameByKey,
     variantNameByKey,
     codecStemByKey,
-    ruleFnByKey: tables.ruleFnByKey,
+    ruleFnByKey: rustRuleFnByKey,
     isReaderByKey: tables.isReaderByKey,
     recursiveTypes,
     recursiveEdgeKeys,
@@ -203,6 +217,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     entityTables,
     atomFieldTables,
     entityTypes,
+    borrowedParams: new Map(),
   };
 
   const areaHasPub = tables.orderedTypes.some(td => td.exported);
@@ -276,6 +291,21 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
         ? 'pub '
         : 'pub(crate) ';
 
+  const ruleBorrowedParams = new Map<string, readonly ('val' | 'str' | 'slice' | 'bytes_slice' | 'ref')[]>();
+  for (const r of tables.rulesToEmit) {
+    ruleBorrowedParams.set(
+      callableKey(r.irRule.area, r.irRule.name),
+      r.irRule.params.map(p => classifyRsParamMode(p.type, ctx)),
+    );
+  }
+  for (const q of tables.queriesToEmit) {
+    ruleBorrowedParams.set(
+      callableKey(q.irQuery.area, q.irQuery.name),
+      q.irQuery.params.map(p => classifyRsParamMode(p.type, ctx)),
+    );
+  }
+  (ctx as { ruleBorrowedParams?: typeof ruleBorrowedParams }).ruleBorrowedParams = ruleBorrowedParams;
+
   const typesLines: string[] = [];
   for (const td of orderedTypes) {
     if (depPlan.externalTypeKeys.has(td.key)) {
@@ -284,7 +314,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
   }
   emitRustConsts(typesLines, irArea, ctx);
   emitRustTypeDecls(typesLines, orderedTypes, ctx, execPlan.enumOrders, meta, visForEntry, depPlan.externalTypeKeys);
-  emitAnonRecordDecls(typesLines, anonRecords, ctx, rsType, typeSupportsOrd);
+  emitAnonRecordDecls(typesLines, anonRecords, ctx, rsType, typeSupportsOrd, isCopyRsType, typeSupportsDefault);
   emitRustRefinementValidators(typesLines, orderedTypes, ctx, depPlan.externalTypeKeys);
   emitRustWireCodecs(typesLines, orderedTypes, ctx, meta, wirePlan.resolvedDefaults, visForEntry, depPlan.externalTypeKeys);
   emitRustJsonHelpers(typesLines, orderedTypes, ctx, visForEntry, depPlan.externalTypeKeys);
@@ -323,17 +353,20 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
     };
   }
 
+  const bodyLines: string[] = [];
+  if (depPlan.useLines.length > 0) bodyLines.push(...depPlan.useLines, '');
+  if (isInlineRuntime) {
+    emitRustRuntimeBlocks(bodyLines, ctx.usedRuntimeHelpers, opts.skipRuntimeShake === true);
+  }
+  bodyLines.push(...typesLines, ...rulesLines, ...transitionsLines);
   const lines: string[] = [];
   emitRustPreamble(lines, {
     title: `Canon Rust app contract for area \`${area.areaName}\``,
     runtimeModPath,
     includeRuntimeInline: isInlineRuntime,
+    bodyText: bodyLines.join('\n'),
   });
-  if (depPlan.useLines.length > 0) lines.push(...depPlan.useLines, '');
-  if (isInlineRuntime) {
-    emitRustRuntimeBlocks(lines, ctx.usedRuntimeHelpers, opts.skipRuntimeShake === true);
-  }
-  lines.push(...typesLines, ...rulesLines, ...transitionsLines);
+  lines.push(...bodyLines);
 
   return {
     files: [{ path: joinDir(outDir, `${stem}${fileSuffix}`), content: lines.join('\n') }],

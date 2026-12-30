@@ -279,39 +279,39 @@ use audit_demo::*;
 
 fn main() {
     // CRITICAL #1
-    assert_eq!(fn_str_len("café".to_string()), 4);
-    assert_eq!(fn_str_len("🚀a".to_string()), 2);
-    assert_eq!(fn_refined_str_len("café".to_string()), 4);
-    assert_eq!(fn_list_len(vec![1, 2, 3]), 3);
-    assert_eq!(fn_bytes_len(vec![0xaa, 0xbb]), 2);
+    assert_eq!(str_len("café"), 4);
+    assert_eq!(str_len("🚀a"), 2);
+    assert_eq!(refined_str_len("café"), 4);
+    assert_eq!(list_len(&[1, 2, 3]), 3);
+    assert_eq!(bytes_len(&[0xaa, 0xbb]), 2);
 
     // CRITICAL #2
-    assert_eq!(fn_set_grid(BTreeSet::new()), 0);
-    assert_eq!(fn_set_grid(BTreeSet::from([Role::Admin])), 1);
-    assert_eq!(fn_set_grid(BTreeSet::from([Role::Editor, Role::Viewer])), 2);
-    assert_eq!(fn_set_grid(BTreeSet::from([Role::Viewer])), 3);
-    assert_eq!(fn_pair_set_grid(BTreeSet::from([Role::Admin]), BTreeSet::from([Perm::Read, Perm::Write])), 10);
-    assert_eq!(fn_pair_set_grid(BTreeSet::from([Role::Editor]), BTreeSet::from([Perm::Read])), 20);
-    assert_eq!(fn_pair_set_grid(BTreeSet::from([Role::Viewer]), BTreeSet::from([Perm::Exec])), 30);
-    assert_eq!(fn_role_bool_set_grid(BTreeSet::new()), 0);
-    assert_eq!(fn_role_bool_set_grid(BTreeSet::from([TinyRole::Ra])), 1);
-    assert_eq!(fn_role_bool_set_grid(BTreeSet::from([TinyRole::Rb])), 2);
-    assert_eq!(fn_role_bool_set_grid(BTreeSet::from([TinyRole::Ra, TinyRole::Rb])), 3);
+    assert_eq!(set_grid(&BTreeSet::new()), 0);
+    assert_eq!(set_grid(&BTreeSet::from([Role::Admin])), 1);
+    assert_eq!(set_grid(&BTreeSet::from([Role::Editor, Role::Viewer])), 2);
+    assert_eq!(set_grid(&BTreeSet::from([Role::Viewer])), 3);
+    assert_eq!(pair_set_grid(&BTreeSet::from([Role::Admin]), &BTreeSet::from([Perm::Read, Perm::Write])), 10);
+    assert_eq!(pair_set_grid(&BTreeSet::from([Role::Editor]), &BTreeSet::from([Perm::Read])), 20);
+    assert_eq!(pair_set_grid(&BTreeSet::from([Role::Viewer]), &BTreeSet::from([Perm::Exec])), 30);
+    assert_eq!(role_bool_set_grid(&BTreeSet::new()), 0);
+    assert_eq!(role_bool_set_grid(&BTreeSet::from([TinyRole::Ra])), 1);
+    assert_eq!(role_bool_set_grid(&BTreeSet::from([TinyRole::Rb])), 2);
+    assert_eq!(role_bool_set_grid(&BTreeSet::from([TinyRole::Ra, TinyRole::Rb])), 3);
 
     // MEDIUM #7
-    assert!(fn_any_of_sets(BTreeSet::from([Role::Admin])));
-    assert!(fn_any_of_sets(BTreeSet::from([Role::Editor])));
-    assert!(!fn_any_of_sets(BTreeSet::from([Role::Viewer])));
-    assert!(!fn_any_of_sets(BTreeSet::new()));
+    assert!(any_of_sets(&BTreeSet::from([Role::Admin])));
+    assert!(any_of_sets(&BTreeSet::from([Role::Editor])));
+    assert!(!any_of_sets(&BTreeSet::from([Role::Viewer])));
+    assert!(!any_of_sets(&BTreeSet::new()));
 
     // HIGH #3
-    let comb = fn_combinator_reuse(vec!["a".into(), "ab".into(), "a".into()], "z".into());
+    let comb = combinator_reuse(&["a".into(), "ab".into(), "a".into()], "z");
     assert_eq!(comb.0, 6);
     assert_eq!(comb.5, 2);
     assert_eq!(comb.6, 2);
     assert_eq!(comb.12, "zaaba");
 
-    let coll = fn_collection_reuse(vec!["hi".into(), "there".into()], Some("hello".into()), _runtime::CanonInterval::new(1, 5).unwrap());
+    let coll = collection_reuse(&["hi".into(), "there".into()], &Some("hello".into()), &_runtime::CanonInterval::new(1, 5).unwrap());
     assert_eq!(coll.0, 4);
     assert!(coll.4 && !coll.5 && coll.6 && coll.7 && coll.8);
 
@@ -326,27 +326,27 @@ fn main() {
     }
 
     // HIGH #4
-    assert_eq!(fn_empty_literals(), (0, 0, true, 0, true, true));
+    assert_eq!(empty_literals(), (0, 0, true, 0, true, true));
 
     // HIGH #5
-    assert_eq!(fn_str_case("AbC".into()), ("abc".into(), "ABC".into()));
-    assert_eq!(fn_result_checks(Ok(1)), (true, false));
-    assert_eq!(fn_result_checks(Err("e".into())), (false, true));
-    assert_eq!(fn_list_ops(vec![10, 20, 30], vec![vec![1, 2], vec![3]]), (Some(20), None, vec![20, 30], vec![], vec![1, 2, 3]));
+    assert_eq!(str_case("AbC"), ("abc".into(), "ABC".into()));
+    assert_eq!(result_checks(&Ok(1)), (true, false));
+    assert_eq!(result_checks(&Err("e".into())), (false, true));
+    assert_eq!(list_ops(&[10, 20, 30], &[vec![1, 2], vec![3]]), (Some(20), None, vec![20, 30], vec![], vec![1, 2, 3]));
     assert_eq!(
-        fn_set_ops(BTreeSet::from([1, 2]), BTreeSet::from([1, 2, 3]), vec![BTreeSet::from([1]), BTreeSet::from([2, 3])]),
+        set_ops(&BTreeSet::from([1, 2]), &BTreeSet::from([1, 2, 3]), &[BTreeSet::from([1]), BTreeSet::from([2, 3])]),
         (true, false, BTreeSet::from([1, 2, 3]))
     );
-    assert_eq!(fn_lattice_bounds(), (Level::Low, Level::High));
+    assert_eq!(lattice_bounds(), (Level::Low, Level::High));
 
     // HIGH #6
-    let ai = fn_anon_ints();
-    let astr = fn_anon_strs();
+    let ai = anon_ints();
+    let astr = anon_strs();
     assert_eq!((ai.x, ai.y), (1, 2));
     assert_eq!((astr.x.as_str(), astr.y.as_str()), ("a", "b"));
     let mut wm = BTreeMap::new();
     wm.insert("k".into(), WithAnon { inner: ai });
-    assert_eq!(fn_values_of_with_anon(wm).len(), 1);
+    assert_eq!(values_of_with_anon(&wm).len(), 1);
 
     // MEDIUM #8: View struct derives Eq, PartialOrd, Ord, Hash
     let item_row = ItemRow { label: "lbl".into(), secret: "sec".into() };
@@ -409,18 +409,18 @@ fn main() {
     });
     const emit = (e: IrExpr) => (e.kind === 'local' ? e.name : 'x');
 
-    // LOW: outer parens around receivers and arguments
-    expect(emitRustBuiltinCall('is_empty', [mkLocal('s', 'set')], emit, ctx)).toBe('(s).is_empty()');
-    expect(emitRustBuiltinCall('abs', [mkLocal('n', 'int')], emit, ctx)).toBe('(n).abs()');
-    expect(emitRustBuiltinCall('contains', [mkLocal('a'), mkLocal('b')], emit, ctx)).toBe('(a).contains(&(b))');
-    expect(emitRustBuiltinCall('starts_with', [mkLocal('a'), mkLocal('b')], emit, ctx)).toBe('(a).starts_with((b).as_str())');
-    expect(emitRustBuiltinCall('ends_with', [mkLocal('a'), mkLocal('b')], emit, ctx)).toBe('(a).ends_with((b).as_str())');
-    expect(emitRustBuiltinCall('lower_ascii', [mkLocal('a')], emit, ctx)).toBe('(a).to_ascii_lowercase()');
-    expect(emitRustBuiltinCall('upper_ascii', [mkLocal('a')], emit, ctx)).toBe('(a).to_ascii_uppercase()');
-    expect(emitRustBuiltinCall('trim', [mkLocal('a')], emit, ctx)).toBe('(a).trim().to_string()');
-    expect(emitRustBuiltinCall('union', [mkLocal('a', 'set'), mkLocal('b', 'set')], emit, ctx)).toBe('(a).union(&(b)).cloned().collect::<BTreeSet<_>>()');
-    expect(emitRustBuiltinCall('intersect', [mkLocal('a', 'set'), mkLocal('b', 'set')], emit, ctx)).toBe('(a).intersection(&(b)).cloned().collect::<BTreeSet<_>>()');
-    expect(emitRustBuiltinCall('diff', [mkLocal('a', 'set'), mkLocal('b', 'set')], emit, ctx)).toBe('(a).difference(&(b)).cloned().collect::<BTreeSet<_>>()');
+    // LOW: clean receivers and arguments without noisy outer parens
+    expect(emitRustBuiltinCall('is_empty', [mkLocal('s', 'set')], emit, ctx)).toBe('s.is_empty()');
+    expect(emitRustBuiltinCall('abs', [mkLocal('n', 'int')], emit, ctx)).toBe('n.abs()');
+    expect(emitRustBuiltinCall('contains', [mkLocal('a'), mkLocal('b')], emit, ctx)).toBe('a.contains(&b)');
+    expect(emitRustBuiltinCall('starts_with', [mkLocal('a'), mkLocal('b')], emit, ctx)).toBe('a.starts_with(&b)');
+    expect(emitRustBuiltinCall('ends_with', [mkLocal('a'), mkLocal('b')], emit, ctx)).toBe('a.ends_with(&b)');
+    expect(emitRustBuiltinCall('lower_ascii', [mkLocal('a')], emit, ctx)).toBe('a.to_ascii_lowercase()');
+    expect(emitRustBuiltinCall('upper_ascii', [mkLocal('a')], emit, ctx)).toBe('a.to_ascii_uppercase()');
+    expect(emitRustBuiltinCall('trim', [mkLocal('a')], emit, ctx)).toBe('a.trim().to_string()');
+    expect(emitRustBuiltinCall('union', [mkLocal('a', 'set'), mkLocal('b', 'set')], emit, ctx)).toBe('a.union(&b).cloned().collect::<BTreeSet<_>>()');
+    expect(emitRustBuiltinCall('intersect', [mkLocal('a', 'set'), mkLocal('b', 'set')], emit, ctx)).toBe('a.intersection(&b).cloned().collect::<BTreeSet<_>>()');
+    expect(emitRustBuiltinCall('diff', [mkLocal('a', 'set'), mkLocal('b', 'set')], emit, ctx)).toBe('a.difference(&b).cloned().collect::<BTreeSet<_>>()');
     expect(emitRustBuiltinCall('fst', [mkLocal('p', 'tuple')], emit, ctx)).toBe('(p).0.clone()');
     expect(emitRustBuiltinCall('snd', [mkLocal('p', 'tuple')], emit, ctx)).toBe('(p).1.clone()');
     expect(emitRustBuiltinCall('__unwrap_some', [mkLocal('o', 'option')], emit, ctx)).toContain('(o).clone().expect(');

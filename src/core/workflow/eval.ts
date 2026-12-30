@@ -6,19 +6,17 @@
  * Zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
-import type { PortOpDecl } from '../ast.ts';
-import { ensureAreaPortPlans } from '../checker/port-check.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
+import { matchIrPattern } from '../eval/patterns.ts';
 import { evalIrExpr, formatCanonValue, type CanonValue, type StateReaderHooks } from '../evaluator.ts';
-import type { PortOpPlan } from '../glue/port-plan.ts';
-import { lowerExpr } from '../ir/lower-expr.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import type { IrParam, IrWorkflow, IrWorkflowStmt } from '../ir/types-v010.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../runtime/step.ts';
 import { makeStateReaderHooks, type RuntimeState } from '../runtime/types.ts';
+import { resolvePortContract, type WorkflowPortOpContract } from './eval-contracts.ts';
 
-export type { IrParam, IrWorkflow, IrWorkflowStmt };
+export type { IrParam, IrWorkflow, IrWorkflowStmt, WorkflowPortOpContract };
 export type IrWorkflowParam = IrParam;
 
 export interface WorkflowPortReceipt {
@@ -28,12 +26,6 @@ export interface WorkflowPortReceipt {
   readonly args: readonly CanonValue[];
   readonly response: CanonValue;
   readonly tags: readonly ('read_only' | 'idempotent')[];
-}
-
-export interface WorkflowPortOpContract {
-  readonly tags: readonly ('read_only' | 'idempotent')[];
-  readonly requires?: readonly ((args: readonly CanonValue[]) => boolean)[];
-  readonly ensures?: readonly ((result: CanonValue, args: readonly CanonValue[]) => boolean)[];
 }
 
 export interface WorkflowPortCallContext {
@@ -51,11 +43,12 @@ export type WorkflowPortHandler = (ctx: WorkflowPortCallContext) => CanonValue;
 
 export interface WorkflowStepEvent {
   readonly stepIndex: number;
-  readonly kind: 'action' | 'query' | 'port';
+  readonly kind: 'action' | 'query' | 'port' | 'sleep';
   readonly area: string;
   readonly target: string;
   readonly port?: string;
   readonly op?: string;
+  readonly ms?: bigint;
   readonly args: readonly CanonValue[];
   readonly result: CanonValue;
   readonly tags?: readonly ('read_only' | 'idempotent')[];
@@ -73,6 +66,7 @@ export interface WorkflowResumeSnapshot {
   readonly env: ReadonlyMap<string, CanonValue>;
   readonly frames: readonly WorkflowPauseFrame[];
   readonly stepCount: number;
+  readonly elapsedMs: bigint;
   readonly events: readonly WorkflowStepEvent[];
   readonly receipts: readonly WorkflowPortReceipt[];
 }
@@ -84,6 +78,7 @@ export type WorkflowOutcome =
       readonly state: RuntimeState;
       readonly events: readonly WorkflowStepEvent[];
       readonly receipts: readonly WorkflowPortReceipt[];
+      readonly elapsedMs: bigint;
     }
   | {
       readonly status: 'disabled';
@@ -91,6 +86,7 @@ export type WorkflowOutcome =
       readonly state: RuntimeState;
       readonly events: readonly WorkflowStepEvent[];
       readonly receipts: readonly WorkflowPortReceipt[];
+      readonly elapsedMs: bigint;
     }
   | {
       readonly status: 'refused';
@@ -98,6 +94,7 @@ export type WorkflowOutcome =
       readonly state: RuntimeState;
       readonly events: readonly WorkflowStepEvent[];
       readonly receipts: readonly WorkflowPortReceipt[];
+      readonly elapsedMs: bigint;
     }
   | {
       readonly status: 'ensures_violation';
@@ -106,6 +103,7 @@ export type WorkflowOutcome =
       readonly state: RuntimeState;
       readonly events: readonly WorkflowStepEvent[];
       readonly receipts: readonly WorkflowPortReceipt[];
+      readonly elapsedMs: bigint;
     }
   | {
       readonly status: 'error';
@@ -113,6 +111,7 @@ export type WorkflowOutcome =
       readonly state: RuntimeState;
       readonly events: readonly WorkflowStepEvent[];
       readonly receipts: readonly WorkflowPortReceipt[];
+      readonly elapsedMs: bigint;
     }
   | {
       readonly status: 'paused';
@@ -120,6 +119,7 @@ export type WorkflowOutcome =
       readonly snapshot: WorkflowResumeSnapshot;
       readonly events: readonly WorkflowStepEvent[];
       readonly receipts: readonly WorkflowPortReceipt[];
+      readonly elapsedMs: bigint;
     };
 
 export interface ExecuteWorkflowOptions {
@@ -151,102 +151,6 @@ export function checkAreaInvariants(state: RuntimeState, area: AreaEnv, program:
   return violated;
 }
 
-function lookupPortOpDecl(area: AreaEnv, portName: string, opName: string): PortOpDecl | undefined {
-  for (const decl of area.spec.decls) {
-    if (decl.kind !== 'PortDecl' || decl.name.name !== portName) continue;
-    return decl.ops.find(op => op.name.name === opName);
-  }
-  return undefined;
-}
-
-interface LoweredPortOpContracts {
-  readonly params: readonly string[];
-  readonly requires: readonly IrExpr[];
-  readonly ensures: readonly { readonly binder: string; readonly expr: IrExpr }[];
-}
-
-const loweredPortContractCache = new WeakMap<PortOpPlan, LoweredPortOpContracts>();
-
-function getLoweredPortContracts(opPlan: PortOpPlan, ownerArea: AreaEnv, program: ProgramEnv): LoweredPortOpContracts {
-  const cached = loweredPortContractCache.get(opPlan);
-  if (cached !== undefined) return cached;
-  const paramVars = new Map(opPlan.contract.params.map(p => [p.name, p.type]));
-  const requires = opPlan.contract.requires.map(req =>
-    lowerExpr(req.expr, { area: ownerArea, program, vars: paramVars }, { kind: 'bool' }),
-  );
-  const ensures = opPlan.contract.ensures.map(ens => {
-    const binder = ens.binder || 'result';
-    const ensVars = new Map(paramVars);
-    ensVars.set(binder, opPlan.contract.returnType);
-    return {
-      binder,
-      expr: lowerExpr(ens.expr, { area: ownerArea, program, vars: ensVars }, { kind: 'bool' }),
-    };
-  });
-  const lowered: LoweredPortOpContracts = {
-    params: opPlan.contract.params.map(p => p.name),
-    requires,
-    ensures,
-  };
-  loweredPortContractCache.set(opPlan, lowered);
-  return lowered;
-}
-
-function resolvePortContract(
-  ownerArea: AreaEnv,
-  program: ProgramEnv,
-  port: string,
-  op: string,
-  state: RuntimeState,
-  callExternalFn: StateReaderHooks['callExternalFn'],
-  overrides: ReadonlyMap<string, WorkflowPortOpContract> | undefined,
-): WorkflowPortOpContract {
-  const key = `${ownerArea.areaName}::${port}.${op}`;
-  const found = overrides?.get(key) ?? overrides?.get(`${port}.${op}`);
-  const opPlan = ensureAreaPortPlans(ownerArea, program).get(port)?.ops.find(o => o.opName === op);
-  const opDecl = opPlan === undefined ? lookupPortOpDecl(ownerArea, port, op) : undefined;
-  const tags = found?.tags ?? opPlan?.tags ?? opDecl?.tags ?? [];
-  const declaredReq: ((args: readonly CanonValue[]) => boolean)[] = [];
-  const declaredEns: ((result: CanonValue, args: readonly CanonValue[]) => boolean)[] = [];
-  if (opPlan !== undefined && (opPlan.contract.requires.length > 0 || opPlan.contract.ensures.length > 0)) {
-    const lowered = getLoweredPortContracts(opPlan, ownerArea, program);
-    const ownerIrArea = getOrLowerArea(ownerArea, program);
-    const hooks = makeStateReaderHooks(state, ownerArea, undefined, callExternalFn);
-    for (const reqExpr of lowered.requires) {
-      declaredReq.push(args => {
-        if (args.length !== lowered.params.length) return false;
-        const pEnv = new Map<string, CanonValue>();
-        for (let i = 0; i < lowered.params.length; i++) pEnv.set(lowered.params[i]!, args[i]!);
-        try {
-          const v = evalIrExpr(reqExpr, pEnv, ownerIrArea, ownerArea, program, undefined, 0, hooks, { kind: 'bool' });
-          return v.kind === 'bool' && v.value;
-        } catch {
-          return false;
-        }
-      });
-    }
-    for (const ensItem of lowered.ensures) {
-      declaredEns.push((result, args) => {
-        if (args.length !== lowered.params.length) return false;
-        const eEnv = new Map<string, CanonValue>();
-        for (let i = 0; i < lowered.params.length; i++) eEnv.set(lowered.params[i]!, args[i]!);
-        eEnv.set(ensItem.binder, result);
-        try {
-          const v = evalIrExpr(ensItem.expr, eEnv, ownerIrArea, ownerArea, program, undefined, 0, hooks, { kind: 'bool' });
-          return v.kind === 'bool' && v.value;
-        } catch {
-          return false;
-        }
-      });
-    }
-  }
-  return {
-    tags,
-    requires: [...declaredReq, ...(found?.requires ?? [])],
-    ensures: [...declaredEns, ...(found?.ensures ?? [])],
-  };
-}
-
 function evalArgs(
   argExprs: readonly IrExpr[],
   env: ReadonlyMap<string, CanonValue>,
@@ -270,6 +174,7 @@ function checkWorkflowEnsures(
   state: RuntimeState,
   events: readonly WorkflowStepEvent[],
   receipts: readonly WorkflowPortReceipt[],
+  elapsedMs: bigint,
   callExternalFn: StateReaderHooks['callExternalFn'],
 ): WorkflowOutcome {
   const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
@@ -286,6 +191,7 @@ function checkWorkflowEnsures(
           state,
           events,
           receipts,
+          elapsedMs,
         };
       }
     } catch (err) {
@@ -296,10 +202,11 @@ function checkWorkflowEnsures(
         state,
         events,
         receipts,
+        elapsedMs,
       };
     }
   }
-  return { status: 'ok', value: retVal, state, events, receipts };
+  return { status: 'ok', value: retVal, state, events, receipts, elapsedMs };
 }
 
 /**
@@ -330,6 +237,7 @@ export function executeWorkflow(
   const env = new Map<string, CanonValue>();
   let frames: WorkflowPauseFrame[];
   let stepCount = opts?.resumeFrom?.stepCount ?? 0;
+  let elapsedMs = opts?.resumeFrom?.elapsedMs ?? 0n;
 
   if (opts?.resumeFrom !== undefined) {
     for (const [k, v] of opts.resumeFrom.env) env.set(k, v);
@@ -346,6 +254,7 @@ export function executeWorkflow(
         state,
         events,
         receipts,
+        elapsedMs,
       };
     }
     for (let i = 0; i < wf.params.length; i++) env.set(wf.params[i]!.name, args[i]!);
@@ -355,24 +264,24 @@ export function executeWorkflow(
       for (const req of wf.requires) {
         const res = evalIrExpr(req, env, irArea, area, program, undefined, 0, hooksPre, { kind: 'bool' });
         if (res.kind !== 'bool') {
-          return { status: 'error', message: `Workflow "${wf.name}" requires did not evaluate to Bool.`, state, events, receipts };
+          return { status: 'error', message: `Workflow "${wf.name}" requires did not evaluate to Bool.`, state, events, receipts, elapsedMs };
         }
         if (!res.value) {
-          return { status: 'disabled', reason: `Precondition failed in workflow "${wf.name}".`, state, events, receipts };
+          return { status: 'disabled', reason: `Precondition failed in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
         }
       }
       for (const ref of wf.refuses) {
         const cond = evalIrExpr(ref.cond, env, irArea, area, program, undefined, 0, hooksPre, { kind: 'bool' });
         if (cond.kind !== 'bool') {
-          return { status: 'error', message: `Workflow "${wf.name}" refuse guard did not evaluate to Bool.`, state, events, receipts };
+          return { status: 'error', message: `Workflow "${wf.name}" refuse guard did not evaluate to Bool.`, state, events, receipts, elapsedMs };
         }
         if (cond.value) {
           const errVal = evalIrExpr(ref.error, env, irArea, area, program, undefined, 0, hooksPre);
-          return { status: 'refused', error: errVal, state, events, receipts };
+          return { status: 'refused', error: errVal, state, events, receipts, elapsedMs };
         }
       }
     } catch (err) {
-      return { status: 'error', message: err instanceof Error ? err.message : String(err), state, events, receipts };
+      return { status: 'error', message: err instanceof Error ? err.message : String(err), state, events, receipts, elapsedMs };
     }
     frames = [{ stmts: wf.body, nextIndex: 0 }];
   }
@@ -403,9 +312,10 @@ export function executeWorkflow(
       return {
         status: 'paused',
         state,
-        snapshot: { env: new Map(env), frames: snapshotFrames(), stepCount, events: [...events], receipts: [...receipts] },
+        snapshot: { env: new Map(env), frames: snapshotFrames(), stepCount, elapsedMs, events: [...events], receipts: [...receipts] },
         events,
         receipts,
+        elapsedMs,
       };
     }
     return null;
@@ -421,6 +331,7 @@ export function executeWorkflow(
       state,
       events,
       receipts,
+      elapsedMs,
     };
   };
 
@@ -452,28 +363,67 @@ export function executeWorkflow(
           const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
           const cond = evalIrExpr(stmt.cond, env, irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
           if (cond.kind !== 'bool') {
-            return { status: 'error', message: `Workflow "${wf.name}" if condition did not evaluate to Bool.`, state, events, receipts };
+            return { status: 'error', message: `Workflow "${wf.name}" if condition did not evaluate to Bool.`, state, events, receipts, elapsedMs };
           }
           const branch = cond.value ? stmt.thenStmts : stmt.elseStmts;
           if (branch.length > 0) frames.push({ stmts: branch, nextIndex: 0, restoreEnv: new Map(env) });
+          break;
+        }
+        case 'wf_match': {
+          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
+          const scrVal = evalIrExpr(stmt.scrutinee, env, irArea, area, program, undefined, 0, hooks);
+          let matched = false;
+          for (const arm of stmt.arms) {
+            const bindings = matchIrPattern(arm.pattern, scrVal);
+            if (bindings === null) continue;
+            matched = true;
+            if (arm.stmts.length > 0) {
+              const restoreEnv = new Map(env);
+              for (const [k, v] of bindings) env.set(k, v);
+              frames.push({ stmts: arm.stmts, nextIndex: 0, restoreEnv });
+            }
+            break;
+          }
+          if (!matched) {
+            return { status: 'error', message: `Non-exhaustive match in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
+          }
+          break;
+        }
+        case 'wf_step_sleep': {
+          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
+          const durVal = evalIrExpr(stmt.duration, env, irArea, area, program, undefined, 0, hooks);
+          let ms: bigint;
+          if (durVal.kind === 'int') {
+            ms = durVal.value;
+          } else if (durVal.kind === 'duration') {
+            ms = durVal.ticks;
+          } else {
+            return { status: 'error', message: `Workflow "${wf.name}" step sleep expects Int or Duration.`, state, events, receipts, elapsedMs };
+          }
+          if (ms < 0n) {
+            return { status: 'error', message: `Workflow "${wf.name}" step sleep received negative duration ${ms.toString()}.`, state, events, receipts, elapsedMs };
+          }
+          elapsedMs += ms;
+          const paused = recordStepAndMaybePause({ kind: 'sleep', area: area.areaName, target: 'sleep', ms, args: [durVal], result: { kind: 'unit' } }, undefined, { kind: 'unit' });
+          if (paused !== null) return paused;
           break;
         }
         case 'wf_step_action': {
           const ownerArea = program.areas.get(stmt.area) ?? area;
           const entry = ownerArea.callables.get(stmt.action);
           if (entry === undefined || entry.kind !== 'action') {
-            return { status: 'error', message: `Unknown action "${stmt.area}::${stmt.action}" in workflow "${wf.name}".`, state, events, receipts };
+            return { status: 'error', message: `Unknown action "${stmt.area}::${stmt.action}" in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
           }
           const targetState = resolveStepAreaState(stmt.area);
           if ('status' in targetState) return targetState;
           const stepArgs = evalArgs(stmt.args, env, irArea, area, program, state, callExternalFn);
           const res = runRuntimeAction(entry, stepArgs, targetState, ownerArea, program, undefined, callExternalFn);
-          if (res.status === 'disabled') return { status: 'disabled', reason: res.detail, state, events, receipts };
-          if (res.status === 'error') return { status: 'error', message: res.message, state, events, receipts };
+          if (res.status === 'disabled') return { status: 'disabled', reason: res.detail, state, events, receipts, elapsedMs };
+          if (res.status === 'error') return { status: 'error', message: res.message, state, events, receipts, elapsedMs };
           const nextRoot = withUpdatedAreaState(stmt.area, res.nextState);
           if (res.status === 'refused') {
             if (entry.errorType.kind === 'never' || stmt.bind === undefined) {
-              return { status: 'refused', error: res.error, state: nextRoot, events, receipts };
+              return { status: 'refused', error: res.error, state: nextRoot, events, receipts, elapsedMs };
             }
             state = nextRoot;
             const errResult: CanonValue = { kind: 'result', ok: false, value: res.error };
@@ -492,17 +442,17 @@ export function executeWorkflow(
           const ownerArea = program.areas.get(stmt.area) ?? area;
           const entry = ownerArea.callables.get(stmt.query);
           if (entry === undefined || entry.kind !== 'query') {
-            return { status: 'error', message: `Unknown query "${stmt.area}::${stmt.query}" in workflow "${wf.name}".`, state, events, receipts };
+            return { status: 'error', message: `Unknown query "${stmt.area}::${stmt.query}" in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
           }
           const targetState = resolveStepAreaState(stmt.area);
           if ('status' in targetState) return targetState;
           const stepArgs = evalArgs(stmt.args, env, irArea, area, program, state, callExternalFn);
           const res = stepRuntimeQuery(entry, stepArgs, targetState, ownerArea, program, callExternalFn);
-          if (res.status === 'disabled') return { status: 'disabled', reason: res.detail, state, events, receipts };
-          if (res.status === 'error') return { status: 'error', message: res.message, state, events, receipts };
+          if (res.status === 'disabled') return { status: 'disabled', reason: res.detail, state, events, receipts, elapsedMs };
+          if (res.status === 'error') return { status: 'error', message: res.message, state, events, receipts, elapsedMs };
           if (res.status === 'refused') {
             if (entry.errorType.kind === 'never') {
-              return { status: 'refused', error: res.error, state, events, receipts };
+              return { status: 'refused', error: res.error, state, events, receipts, elapsedMs };
             }
             const errResult: CanonValue = { kind: 'result', ok: false, value: res.error };
             const paused = recordStepAndMaybePause({ kind: 'query', area: stmt.area, target: stmt.query, args: stepArgs, result: errResult }, stmt.bind, errResult);
@@ -521,7 +471,7 @@ export function executeWorkflow(
           const contract = resolvePortContract(ownerArea, program, stmt.port, stmt.op, state, callExternalFn, opts?.portContracts);
           for (const reqCheck of contract.requires ?? []) {
             if (!reqCheck(stepArgs)) {
-              return { status: 'error', message: `Port contract requires failed for ${stmt.port}.${stmt.op}.`, state, events, receipts };
+              return { status: 'error', message: `Port contract requires failed for ${stmt.port}.${stmt.op}.`, state, events, receipts, elapsedMs };
             }
           }
           const key = portReceiptKey(stmt.port, stmt.op, stepArgs);
@@ -543,7 +493,7 @@ export function executeWorkflow(
                 });
           for (const ensCheck of contract.ensures ?? []) {
             if (!ensCheck(result, stepArgs)) {
-              return { status: 'error', message: `Port contract ensures failed for ${stmt.port}.${stmt.op}.`, state, events, receipts };
+              return { status: 'error', message: `Port contract ensures failed for ${stmt.port}.${stmt.op}.`, state, events, receipts, elapsedMs };
             }
           }
           const receipt: WorkflowPortReceipt = { port: stmt.port, op: stmt.op, key, args: stepArgs, response: result, tags: contract.tags };
@@ -567,20 +517,20 @@ export function executeWorkflow(
             isRetry,
           });
           if (opts?.pauseAfterStep === idx) {
-            return { status: 'paused', state, snapshot: { env: new Map(env), frames: snapshotFrames(), stepCount, events: [...events], receipts: [...receipts] }, events, receipts };
+            return { status: 'paused', state, snapshot: { env: new Map(env), frames: snapshotFrames(), stepCount, elapsedMs, events: [...events], receipts: [...receipts] }, events, receipts, elapsedMs };
           }
           break;
         }
         case 'wf_return': {
           const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
           const retVal = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks);
-          return checkWorkflowEnsures(wf, retVal, env, irArea, area, program, state, events, receipts, callExternalFn);
+          return checkWorkflowEnsures(wf, retVal, env, irArea, area, program, state, events, receipts, elapsedMs, callExternalFn);
         }
       }
     }
 
-    return checkWorkflowEnsures(wf, { kind: 'unit' }, env, irArea, area, program, state, events, receipts, callExternalFn);
+    return checkWorkflowEnsures(wf, { kind: 'unit' }, env, irArea, area, program, state, events, receipts, elapsedMs, callExternalFn);
   } catch (err) {
-    return { status: 'error', message: err instanceof Error ? err.message : String(err), state, events, receipts };
+    return { status: 'error', message: err instanceof Error ? err.message : String(err), state, events, receipts, elapsedMs };
   }
 }

@@ -21,6 +21,14 @@ import type {
   TypeDecl,
   TypeExpr,
 } from '../ast.ts';
+import {
+  DEFAULT_CODEC_CONFIG,
+  extractRawCodecOpts,
+  mergeCodecOptions,
+  parseAstCodecOpts,
+  resolveWireMemberName,
+} from '../config-codec.ts';
+import { computeStrippedEnumVariants } from '../config-codegen.ts';
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import { formatExpr, formatTypeExpr } from '../formatter/expr.ts';
 import { formatTypeRef } from '../formatter/patterns.ts';
@@ -111,6 +119,42 @@ export function buildViewSourceDecls(area: AreaEnv, program: ProgramEnv): Map<st
   return map;
 }
 
+/** Builds a map of canonical enum member names to stripped/wire display names for an area. */
+function buildEnumMemberDisplayMap(area: AreaEnv, program: ProgramEnv, policy: MdPolicy): Map<string, string> {
+  const map = new Map<string, string>();
+  const manifestCodec = policy.codec ?? DEFAULT_CODEC_CONFIG;
+  const collectFromArea = (targetArea: AreaEnv): void => {
+    const areaCodecClause = targetArea.header.clauses.find(c => c.kind === 'codec');
+    const areaCodec = mergeCodecOptions(manifestCodec, parseAstCodecOpts(extractRawCodecOpts(areaCodecClause)));
+    for (const d of targetArea.spec.decls) {
+      if (d.kind !== 'EnumDecl') continue;
+      const declCodec = mergeCodecOptions(areaCodec, parseAstCodecOpts(d.codecOpts));
+      const members = d.variants.map(v => v.name);
+      const qualKey = `${targetArea.areaName}::${d.name.name}`;
+      const explicitPrefix =
+        policy.enumPrefixes !== undefined && Object.hasOwn(policy.enumPrefixes, qualKey)
+          ? policy.enumPrefixes[qualKey]
+          : policy.enumPrefixes !== undefined && Object.hasOwn(policy.enumPrefixes, d.name.name)
+            ? policy.enumPrefixes[d.name.name]
+            : undefined;
+      const stripped = computeStrippedEnumVariants(members, explicitPrefix, policy.enumStripPrefix === true);
+      for (const m of members) {
+        const hasExplicit = declCodec.enum_variants !== undefined && Object.hasOwn(declCodec.enum_variants, m);
+        const finalName = hasExplicit ? resolveWireMemberName(m, declCodec) : (stripped[m] ?? m);
+        if (finalName !== m) {
+          map.set(`${d.name.name}.${m}`, finalName);
+          if (!map.has(m)) map.set(m, finalName);
+        }
+      }
+    }
+  };
+  collectFromArea(area);
+  for (const [otherName, otherArea] of program.areas) {
+    if (otherName !== area.areaName) collectFromArea(otherArea);
+  }
+  return map;
+}
+
 /** Builds a shared {@link MdRenderContext} for a checked area and policy. */
 export function createMdRenderContext(
   area: AreaEnv,
@@ -121,9 +165,11 @@ export function createMdRenderContext(
   const audience: EnglishAudience = policy.audience ?? 'dev';
   const targetLang: DocTargetLangId = policy.targetLang ?? 'ts';
   const constValues = buildProgramConstValues(area, program, docs.orderedDecls);
+  const enumMemberNames = buildEnumMemberDisplayMap(area, program, policy);
   const englishCtx: EnglishContext = {
     audience,
     constValues,
+    ...(enumMemberNames.size > 0 ? { enumMemberNames } : {}),
     ...(policy.selectIdiom !== undefined ? { selectIdiom: policy.selectIdiom } : {}),
   };
   return {
@@ -214,13 +260,20 @@ export function declDisplayTitle(decl: Decl, audience: EnglishAudience): string 
 }
 
 /** Renders a non-technical type label for `user` mode tables (zero code syntax). */
-export function friendlyUserType(te: TypeExpr): string {
+export function friendlyUserType(te: TypeExpr, enumMemberNames?: ReadonlyMap<string, string>): string {
   const wrapOpt = (base: string): string => (te.optional ? `optional ${base}` : base);
-  if (te.kind === 'tuple') return wrapOpt(`pair/tuple of ${te.elems.map(friendlyUserType).join(', ')}`);
+  if (te.kind === 'tuple') return wrapOpt(`pair/tuple of ${te.elems.map(el => friendlyUserType(el, enumMemberNames)).join(', ')}`);
   if (te.kind === 'inline_record') return wrapOpt(`group (${te.fields.map(f => humanizeIdent(f.name.name)).join(', ')})`);
-  if (te.kind === 'inline_subset') return wrapOpt(te.members.map(m => humanizeIdent(m.name)).join(' or '));
+  if (te.kind === 'inline_subset') {
+    const enumName = te.enumRef.name.name;
+    return wrapOpt(
+      te.members
+        .map(m => humanizeIdent(enumMemberNames?.get(`${enumName}.${m.name}`) ?? enumMemberNames?.get(m.name) ?? m.name))
+        .join(' or '),
+    );
+  }
   const ref = formatTypeRef(te.ref);
-  const args = te.typeArgs.map(friendlyUserType);
+  const args = te.typeArgs.map(a => friendlyUserType(a, enumMemberNames));
   switch (ref) {
     case 'Int': return wrapOpt('whole number');
     case 'Bool': return wrapOpt('yes/no');
@@ -437,14 +490,16 @@ export function renderTypeCardBlock(
       ]);
     }
     if (decl.kind === 'EnumDecl') {
+      const enumNames = ctx.englishCtx.enumMemberNames;
+      const memberLabel = (m: string): string => humanizeIdent(enumNames?.get(`${decl.name.name}.${m}`) ?? enumNames?.get(m) ?? m);
       if (decl.backingType === 'Int') {
         const rows = decl.variants.map((v, i) => [
-          humanizeIdent(v.name),
+          memberLabel(v.name),
           decl.variantValues?.[i] !== undefined ? String(decl.variantValues[i]) : '—',
         ]);
         return joinBlocks([mdHeading(level, title), doc, mdTable(['Option', 'Value'], rows)]);
       }
-      const vals = decl.variants.map(v => `**${humanizeIdent(v.name)}**`).join(', ');
+      const vals = decl.variants.map(v => `**${memberLabel(v.name)}**`).join(', ');
       return joinBlocks([mdHeading(level, title), doc, `Allowed values: ${vals}.`]);
     }
     if (decl.kind === 'LatticeDecl') {
@@ -486,7 +541,7 @@ export function renderTypeCardBlock(
       const details = namedParts.length > 0
         ? namedParts.join(', ')
         : v.payload.length > 0
-          ? v.payload.map(friendlyUserType).join(', ')
+          ? v.payload.map(p => friendlyUserType(p, ctx.englishCtx.enumMemberNames)).join(', ')
           : '—';
       return [humanizeIdent(v.name.name), details];
     });

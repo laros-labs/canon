@@ -11,7 +11,7 @@ import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../../core/env
 import type { IrProgram } from '../../../core/ir/types.ts';
 import type { OrderedTypeEntry } from '../../../core/ir/name-tables.ts';
 import { emitGroupedImportLines, resolveCrossAreaImport } from './app-modular-imports.ts';
-import { collectAreaPubSurface } from './app-modular-pub.ts';
+import { collectAreaPubSurface, resolveTsAppExportFilter } from './app-modular-pub.ts';
 import { hasImportMappingForArea } from './dep-external.ts';
 import { buildNameTables, typeKey } from './names.ts';
 import { wireDiffersFromDomain } from './zod-codec.ts';
@@ -92,7 +92,7 @@ export function buildZodPeerCatalog(
     const pub = collectAreaPubSurface(area);
     const pubNames = pub.pubTypes;
     const isExt = isExternalArea(area);
-    const filterByPub = opts.pubOnly || (isExt && pub.areaHasPub);
+    const filterByPub = resolveTsAppExportFilter(opts.pubOnly ? 'pub_only' : 'auto', pub.areaHasPub);
     const exportedKeys = new Set<string>();
     const domainKeys = new Set<string>();
     for (const td of sorted) {

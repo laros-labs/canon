@@ -66,8 +66,11 @@ WorkflowDecl    ::= "pub"? "workflow" SnakeIdent "(" ParamList? ")" "->" TypeExp
                     "{" WorkflowStmt* "}"
 WorkflowStmt    ::= "let" SnakeIdent (":" TypeExpr)? "=" Expr
                   | "step" (SnakeIdent "=")? QualifiedName "(" ArgList? ")"
+                  | "step" "sleep" "(" Expr ")"
                   | "if" Expr "{" WorkflowStmt* "}" ("else" "{" WorkflowStmt* "}")?
+                  | "match" Expr "{" MatchWorkflowArm+ "}"
                   | "return" Expr
+MatchWorkflowArm ::= "|" Pattern "=>" ("{" WorkflowStmt* "}" | WorkflowStmt)
 
 Because         ::= "because" StringLit ("[" StringLit ("," StringLit)* ","? "]")?
 

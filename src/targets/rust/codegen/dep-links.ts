@@ -24,8 +24,9 @@ import {
   type RuleToEmit,
 } from '../../../core/ir/name-tables.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { escapeRustIdent, rsSnakeName, RUST_KEYWORDS } from './context.ts';
+import { escapeRustIdent, rsAreaFileStem, rsSnakeName, RUST_KEYWORDS } from './context.ts';
 import { typeHasRustWfValidator } from './refinements.ts';
+import { buildRustRuleFnByKey, collectGeneratedRsFnNames } from './types-traits.ts';
 
 const RUST_APP_RESERVED = [
   'DecodeError',
@@ -117,10 +118,21 @@ function computeDepRsExportNames(depArea: AreaEnv, program: ProgramEnv): RsDepEx
         tables.orderedTypes,
         new Set<string>([...RUST_APP_RESERVED, `${ctx.areaPascal}State`]),
       );
+      const codecStemByKey = buildRsCodecStemMap(disambig.orderedTypes, disambig.nameByKey, ctx.depArea.areaName);
+      const reservedFn = collectGeneratedRsFnNames(
+        rsAreaFileStem(ctx.depArea.areaName),
+        codecStemByKey.values(),
+        (ctx.irArea.views ?? []).map(v => v.name),
+      );
       return {
         rsNameByKey: disambig.nameByKey,
-        codecStemByKey: buildRsCodecStemMap(disambig.orderedTypes, disambig.nameByKey, ctx.depArea.areaName),
-        ruleFnByKey: tables.ruleFnByKey,
+        codecStemByKey,
+        ruleFnByKey: buildRustRuleFnByKey(
+          tables.rulesToEmit,
+          tables.queriesToEmit,
+          ctx.depArea.areaName,
+          new Set<string>([...RUST_APP_RESERVED, `${ctx.areaPascal}State`, ...reservedFn]),
+        ),
       };
     },
   );
@@ -143,6 +155,7 @@ export function buildRsMappedDepPlan(
   rulesToEmit: readonly RuleToEmit[],
   queriesToEmit: readonly QueryToEmit[],
   imports: Readonly<Record<string, string>> | undefined,
+  localRuleFnByKey?: ReadonlyMap<string, string>,
 ): RsMappedDepPlan {
   const getDep = createDepAreaExportLookup(program, computeDepRsExportNames);
   const useLines: string[] = [];
@@ -246,12 +259,14 @@ export function buildRsMappedDepPlan(
       },
       onExternalRule: (r, link, depExp, externalRuleKeys) => {
         if (link.importPath) {
-          pushCallableUse(r.irRule.area, r.irRule.name, r.fnName, link.importPath, depExp, externalRuleKeys);
+          const localFn = localRuleFnByKey?.get(callableKey(r.irRule.area, r.irRule.name)) ?? r.fnName;
+          pushCallableUse(r.irRule.area, r.irRule.name, localFn, link.importPath, depExp, externalRuleKeys);
         }
       },
       onExternalQuery: (q, link, depExp, externalQueryKeys) => {
         if (link.importPath) {
-          pushCallableUse(q.irQuery.area, q.irQuery.name, q.fnName, link.importPath, depExp, externalQueryKeys);
+          const localFn = localRuleFnByKey?.get(callableKey(q.irQuery.area, q.irQuery.name)) ?? q.fnName;
+          pushCallableUse(q.irQuery.area, q.irQuery.name, localFn, link.importPath, depExp, externalQueryKeys);
         }
       },
     },

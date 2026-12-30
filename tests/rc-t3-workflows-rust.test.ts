@@ -138,28 +138,28 @@ impl pay_rc03_wf::CheckoutBoundDeps for Mock {
 fn main() {
     let mut m = Mock { refuse: true, port_calls: 0, begins: 0, commits: 0, rollbacks: 0 };
     assert_eq!(
-        pay_rc03_wf::run_checkout_unbound(&mut m, pay_rc03_wf::CheckoutUnboundInput { amount: 100 }),
+        pay_rc03_wf::run_checkout_unbound(&mut m, 100),
         pay_rc03_wf::WorkflowOutcome::Refused("limit_exceeded".to_string())
     );
     assert_eq!((m.begins, m.commits, m.rollbacks, m.port_calls), (1, 0, 1, 0));
 
     let mut m2 = Mock { refuse: false, port_calls: 0, begins: 0, commits: 0, rollbacks: 0 };
     assert_eq!(
-        pay_rc03_wf::run_checkout_unbound(&mut m2, pay_rc03_wf::CheckoutUnboundInput { amount: 10 }),
+        pay_rc03_wf::run_checkout_unbound(&mut m2, 10),
         pay_rc03_wf::WorkflowOutcome::Ok(10)
     );
     assert_eq!((m2.begins, m2.commits, m2.rollbacks, m2.port_calls), (1, 1, 0, 1));
 
     let mut m3 = Mock { refuse: false, port_calls: 0, begins: 0, commits: 0, rollbacks: 0 };
     assert_eq!(
-        pay_rc03_wf::run_checkout_unbound(&mut m3, pay_rc03_wf::CheckoutUnboundInput { amount: 0 }),
+        pay_rc03_wf::run_checkout_unbound(&mut m3, 0),
         pay_rc03_wf::WorkflowOutcome::Disabled
     );
     assert_eq!((m3.begins, m3.port_calls), (0, 0));
 
     let mut m4 = Mock { refuse: true, port_calls: 0, begins: 0, commits: 0, rollbacks: 0 };
     assert_eq!(
-        pay_rc03_wf::run_checkout_bound(&mut m4, pay_rc03_wf::CheckoutBoundInput { amount: 100 }),
+        pay_rc03_wf::run_checkout_bound(&mut m4, 100),
         pay_rc03_wf::WorkflowOutcome::Ok(false)
     );
     assert_eq!((m4.rollbacks, m4.port_calls), (1, 0));
@@ -208,30 +208,24 @@ fn main() {
     let mut m = Mock;
     let r = dec_rc05_wf::run_sum_exact(
         &mut m,
-        dec_rc05_wf::SumExactInput {
-            a: CanonDecimal { mantissa: 150, scale: 2 },
-            b: CanonDecimal { mantissa: 200, scale: 2 },
-        },
+        CanonDecimal { mantissa: 150, scale: 2 },
+        CanonDecimal { mantissa: 200, scale: 2 },
     );
     assert_eq!(r, dec_rc05_wf::WorkflowOutcome::Ok(CanonDecimal { mantissa: 351, scale: 2 }));
 
     // Carry across cents boundary: 0.99 + 0.02 + 0.01 == 1.02
     let r_carry = dec_rc05_wf::run_sum_exact(
         &mut m,
-        dec_rc05_wf::SumExactInput {
-            a: CanonDecimal { mantissa: 99, scale: 2 },
-            b: CanonDecimal { mantissa: 2, scale: 2 },
-        },
+        CanonDecimal { mantissa: 99, scale: 2 },
+        CanonDecimal { mantissa: 2, scale: 2 },
     );
     assert_eq!(r_carry, dec_rc05_wf::WorkflowOutcome::Ok(CanonDecimal { mantissa: 102, scale: 2 }));
 
     // Signed negative sum exercises abs_decimal(total - (-0.01)) = abs(-1.50 + 0.01) = 1.49
     let r_neg = dec_rc05_wf::run_sum_exact(
         &mut m,
-        dec_rc05_wf::SumExactInput {
-            a: CanonDecimal { mantissa: -250, scale: 2 },
-            b: CanonDecimal { mantissa: 100, scale: 2 },
-        },
+        CanonDecimal { mantissa: -250, scale: 2 },
+        CanonDecimal { mantissa: 100, scale: 2 },
     );
     assert_eq!(r_neg, dec_rc05_wf::WorkflowOutcome::Ok(CanonDecimal { mantissa: 149, scale: 2 }));
 
@@ -311,7 +305,7 @@ impl orders_rc06_wf::SettleWithStateDeps for Mock {
     fn action_orders_rc06_deduct(&mut self, amt: i64) { self.balance -= amt; }
     fn state(&self) -> orders_rc06_wf::SettleWithStateStateSnapshot {
         orders_rc06_wf::SettleWithStateStateSnapshot {
-            orders_rc06: orders_rc06_wf::SettleWithStateOrdersRc06State {
+            orders_rc06: orders_rc06_wf::OrdersRc06State {
                 balance: self.balance,
                 bonus: self.bonus,
             },
@@ -325,14 +319,14 @@ fn main() {
     // after deduct(20): balance = 80
     // return 127 + 80 = 207
     assert_eq!(
-        orders_rc06_wf::run_settle_with_state(&mut m, orders_rc06_wf::SettleWithStateInput { amt: 20 }),
+        orders_rc06_wf::run_settle_with_state(&mut m, 20),
         orders_rc06_wf::WorkflowOutcome::Ok(207)
     );
     assert_eq!(m.balance, 80);
 
     // Requires fails when state.balance (80) < amt (90)
     assert_eq!(
-        orders_rc06_wf::run_settle_with_state(&mut m, orders_rc06_wf::SettleWithStateInput { amt: 90 }),
+        orders_rc06_wf::run_settle_with_state(&mut m, 90),
         orders_rc06_wf::WorkflowOutcome::Disabled
     );
     println!("RC06A_RS_OK");
@@ -381,15 +375,120 @@ struct Mock;
 impl wf::AddDecDeps for Mock {}
 fn main() {
     let mut m = Mock;
-    let res = wf::run_add_dec(&mut m, wf::AddDecInput {
-        a: wf::CanonDecimal { mantissa: 150, scale: 2 },
-        b: wf::CanonDecimal { mantissa: 200, scale: 2 },
-    });
+    let res = wf::run_add_dec(
+        &mut m,
+        wf::CanonDecimal { mantissa: 150, scale: 2 },
+        wf::CanonDecimal { mantissa: 200, scale: 2 },
+    );
     assert_eq!(res, wf::WorkflowOutcome::Ok(wf::CanonDecimal { mantissa: 350, scale: 2 }));
+    // Verify canonical HalfEven rounding in mul_dec (0.5 * 0.5 = 0.25 -> 0.2 under HalfEven, NOT 0.25/trunc)
+    let rounded = wf::CanonDecimal { mantissa: 5, scale: 1 }
+        .mul_dec(wf::CanonDecimal { mantissa: 5, scale: 1 }, 4, 1, wf::CanonRoundingMode::HalfEven)
+        .expect("mul_dec ok");
+    assert_eq!(rounded, wf::CanonDecimal { mantissa: 2, scale: 1 });
+    let rounded_up = wf::CanonDecimal { mantissa: 5, scale: 1 }
+        .mul_dec(wf::CanonDecimal { mantissa: 5, scale: 1 }, 4, 1, wf::CanonRoundingMode::HalfUp)
+        .expect("mul_dec up ok");
+    assert_eq!(rounded_up, wf::CanonDecimal { mantissa: 3, scale: 1 });
     println!("SA_DEC_OK");
 }
 `,
     );
     expect(saOut).toBe('SA_DEC_OK');
+  });
+
+  test('Wave 2 P0 regressions: in_subset pattern, skip when + guarded condition on inlined rules, and Display/Error on WorkflowOutcome', () => {
+    const spec = parseOk(`canon 1.0
+area wave2_regs
+
+enum JobState =
+  | js_queued
+  | js_running
+  | js_done
+  subset ActiveJob = js_queued | js_running
+
+rule classify_active(s: JobState, priority: Int) -> Int by priority
+  because "Private helper exercising in_subset, skip when, and guarded when conditions."
+{
+  skip when priority < 0 because "Negative priority is invalid."
+  when s in ActiveJob and priority >= 10 => 2
+  when s in ActiveJob => 1
+  otherwise => 0
+}
+
+pub workflow check_job(s: JobState, priority: Int) -> Int
+  because "Call inlined rule exercising in_subset, skip when, and guarded when."
+{
+  return classify_active(s, priority)
+}
+`, 'wave2_regs.canon');
+
+    const checked = checkOk([spec]);
+    const bundle = buildEmitterProgramBundle(checked.program, undefined, 'rust');
+    // 1. Under default auto exports, workflow reuses super::wave2_regs::classify_active directly (zero duplicate)
+    const emittedAuto = rustFamilyEmitter.emitProgram!({ bundle, options: { features: ['app'], out_dir: '' } });
+    const wfAuto = emittedAuto.find(f => f.path === 'wave2_regs.workflows.canon.rs')!;
+    expect(wfAuto).toBeDefined();
+    expect(wfAuto.content).toContain('#![allow(dead_code)]');
+    expect(wfAuto.content).not.toContain('unused_parens');
+    expect(wfAuto.content).toContain('super::wave2_regs::classify_active(s, priority)');
+    expect(wfAuto.content).not.toContain('struct CheckJobInput');
+
+    // 2. Standalone / inlined mode (no super::wave2_regs export) exercises emitRustRuleBody: skip when, in_subset, guarded when
+    const irArea = getOrLowerArea(checked.program.areas.get('wave2_regs')!, checked.program);
+    const inlinedWfCode = emitRustWorkflowModule('wave2_regs', irArea.workflows!, {
+      area: checked.program.areas.get('wave2_regs')!,
+      program: checked.program,
+    });
+    expect(inlinedWfCode).toContain('skipped condition');
+    expect(inlinedWfCode).toContain('matches!(s, JobState::JsQueued | JobState::JsRunning)');
+    expect(inlinedWfCode).not.toContain('unused_parens');
+
+    const files: Record<string, string> = {};
+    for (const f of emittedAuto) files[f.path.replace('.canon.rs', '.rs')] = f.content;
+    const out = compileAndRunRust(
+      files,
+      `
+#[path = "_runtime.rs"]
+mod _runtime;
+#[path = "wave2_regs.rs"]
+mod wave2_regs;
+#[path = "wave2_regs.workflows.rs"]
+mod wf;
+
+struct Mock;
+impl wf::CheckJobDeps for Mock {}
+
+fn main() {
+    let mut m = Mock;
+    assert_eq!(wf::run_check_job(&mut m, wave2_regs::JobState::JsQueued, 10), wf::WorkflowOutcome::Ok(2));
+    assert_eq!(wf::run_check_job(&mut m, wave2_regs::JobState::JsRunning, 5), wf::WorkflowOutcome::Ok(1));
+    assert_eq!(wf::run_check_job(&mut m, wave2_regs::JobState::JsDone, 20), wf::WorkflowOutcome::Ok(0));
+    let outcome: wf::WorkflowOutcome<i64, String> = wf::WorkflowOutcome::Refused("bad".to_string());
+    assert_eq!(format!("{outcome}"), "refused: bad");
+    println!("WAVE2_REGS_OK");
+}
+`,
+    );
+    expect(out).toBe('WAVE2_REGS_OK');
+
+    // Also compile and run the standalone inlined workflow module with -D warnings
+    const inlinedOut = compileAndRunRust(
+      { 'inlined.rs': inlinedWfCode },
+      `
+#[path = "inlined.rs"]
+mod wf;
+struct Mock;
+impl wf::CheckJobDeps for Mock {}
+fn main() {
+    let mut m = Mock;
+    assert_eq!(wf::run_check_job(&mut m, wf::JobState::JsQueued, 10), wf::WorkflowOutcome::Ok(2));
+    assert_eq!(wf::run_check_job(&mut m, wf::JobState::JsRunning, 5), wf::WorkflowOutcome::Ok(1));
+    assert_eq!(wf::run_check_job(&mut m, wf::JobState::JsDone, 20), wf::WorkflowOutcome::Ok(0));
+    println!("WAVE2_INLINED_OK");
+}
+`,
+    );
+    expect(inlinedOut).toBe('WAVE2_INLINED_OK');
   });
 });

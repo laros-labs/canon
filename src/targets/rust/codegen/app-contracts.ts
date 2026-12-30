@@ -152,59 +152,74 @@ function emitInputDecoder(
   lines.push('}', '');
 }
 
-/** Emits the standard contract enums and WireValue decoders for an area. */
+/** Emits the standard contract enums and WireValue decoders for an area (omitting empty ones). */
 export function emitRustAppContracts(
   lines: string[],
   actions: readonly IrAction[],
   queries: readonly IrQuery[],
   ctx: RsCompileContext,
 ): void {
+  if (actions.length === 0 && queries.length === 0) return;
   useRuntime(ctx, 'DecodeError', 'DecodeResult', 'WireValue');
 
-  lines.push('#[derive(Debug, Clone, PartialEq)]');
-  lines.push('pub enum StepOutcome<S, O> {');
-  lines.push('    Ok { state: S, outcome: O },');
-  lines.push('    Disabled,');
-  lines.push('}', '');
+  if (actions.length > 0) {
+    lines.push('#[derive(Debug, Clone, PartialEq)]');
+    lines.push('pub enum StepOutcome<S, O> {');
+    lines.push('    Ok { state: S, outcome: O },');
+    lines.push('    Disabled,');
+    lines.push('}');
+    lines.push('impl<S: fmt::Debug, O: fmt::Debug> fmt::Display for StepOutcome<S, O> {');
+    lines.push('    fn fmt(&self, f: &mut fmt::Formatter<\'_>) -> fmt::Result {');
+    lines.push('        match self {');
+    lines.push('            Self::Ok { outcome, .. } => write!(f, "ok({outcome:?})"),');
+    lines.push('            Self::Disabled => f.write_str("disabled"),');
+    lines.push('        }');
+    lines.push('    }');
+    lines.push('}');
+    lines.push('impl<S: fmt::Debug, O: fmt::Debug> std::error::Error for StepOutcome<S, O> {}', '');
 
-  lines.push('#[derive(Debug, Clone, PartialEq)]');
-  lines.push('pub enum ActionInput {');
-  for (const act of actions) {
-    const v = rsPascalName(act.name);
-    if (act.params.length === 0) {
-      lines.push(`    ${v},`);
-    } else {
-      lines.push(`    ${v} { ${act.params.map(p => `${rsSnakeName(p.name)}: ${rsType(p.type, ctx)}`).join(', ')} },`);
+    lines.push('#[derive(Debug, Clone, PartialEq)]');
+    lines.push('pub enum ActionInput {');
+    for (const act of actions) {
+      const v = rsPascalName(act.name);
+      if (act.params.length === 0) {
+        lines.push(`    ${v},`);
+      } else {
+        lines.push(`    ${v} { ${act.params.map(p => `${rsSnakeName(p.name)}: ${rsType(p.type, ctx)}`).join(', ')} },`);
+      }
     }
-  }
-  lines.push('}', '');
+    lines.push('}', '');
 
-  lines.push('#[derive(Debug, Clone, PartialEq)]');
-  lines.push('pub enum ActionOutcome {');
-  for (const act of actions) {
-    lines.push(`    ${rsPascalName(act.name)}(${outTypeForCallable(act.returnType, act.errorType, ctx)}),`);
-  }
-  lines.push('}', '');
-
-  lines.push('#[derive(Debug, Clone, PartialEq)]');
-  lines.push('pub enum QueryInput {');
-  for (const q of queries) {
-    const v = rsPascalName(q.name);
-    if (q.params.length === 0) {
-      lines.push(`    ${v},`);
-    } else {
-      lines.push(`    ${v} { ${q.params.map(p => `${rsSnakeName(p.name)}: ${rsType(p.type, ctx)}`).join(', ')} },`);
+    lines.push('#[derive(Debug, Clone, PartialEq)]');
+    lines.push('pub enum ActionOutcome {');
+    for (const act of actions) {
+      lines.push(`    ${rsPascalName(act.name)}(${outTypeForCallable(act.returnType, act.errorType, ctx)}),`);
     }
-  }
-  lines.push('}', '');
+    lines.push('}', '');
 
-  lines.push('#[derive(Debug, Clone, PartialEq)]');
-  lines.push('pub enum QueryOutcome {');
-  for (const q of queries) {
-    lines.push(`    ${rsPascalName(q.name)}(${outTypeForCallable(q.returnType, q.errorType, ctx)}),`);
+    emitInputDecoder(lines, 'decode_action_input', 'ActionInput', ['action', 'kind'], actions, 'unsupported_action', ctx);
   }
-  lines.push('}', '');
 
-  emitInputDecoder(lines, 'decode_action_input', 'ActionInput', ['action', 'kind'], actions, 'unsupported_action', ctx);
-  emitInputDecoder(lines, 'decode_query_input', 'QueryInput', ['query', 'kind'], queries, 'unsupported_query', ctx);
+  if (queries.length > 0) {
+    lines.push('#[derive(Debug, Clone, PartialEq)]');
+    lines.push('pub enum QueryInput {');
+    for (const q of queries) {
+      const v = rsPascalName(q.name);
+      if (q.params.length === 0) {
+        lines.push(`    ${v},`);
+      } else {
+        lines.push(`    ${v} { ${q.params.map(p => `${rsSnakeName(p.name)}: ${rsType(p.type, ctx)}`).join(', ')} },`);
+      }
+    }
+    lines.push('}', '');
+
+    lines.push('#[derive(Debug, Clone, PartialEq)]');
+    lines.push('pub enum QueryOutcome {');
+    for (const q of queries) {
+      lines.push(`    ${rsPascalName(q.name)}(${outTypeForCallable(q.returnType, q.errorType, ctx)}),`);
+    }
+    lines.push('}', '');
+
+    emitInputDecoder(lines, 'decode_query_input', 'QueryInput', ['query', 'kind'], queries, 'unsupported_query', ctx);
+  }
 }

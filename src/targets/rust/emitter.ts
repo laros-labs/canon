@@ -11,7 +11,7 @@ import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
-import { buildNameTables } from '../../core/ir/name-tables.ts';
+import { buildNameTables, callableKey } from '../../core/ir/name-tables.ts';
 import type { IrArea } from '../../core/ir/types.ts';
 import { analyzeLawAntecedent } from '../../core/law-coverage.ts';
 import { extractAreaLawObligations } from '../../core/law-obligations.ts';
@@ -23,6 +23,7 @@ import { emitRustRules } from './codegen/rules.ts';
 import { emitRustOracleStrategies } from './codegen/laws-strategies.ts';
 import { emitRustOracleWorlds } from './codegen/laws-worlds.ts';
 import { rsModName } from './codegen/store-context.ts';
+import { buildRustRuleFnByKey, classifyRsParamMode } from './codegen/types-traits.ts';
 
 export const DEFAULT_RS_ORACLE_FILE_SUFFIX = '.oracle.canon.rs';
 
@@ -79,6 +80,7 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
   lines.push(...emitRustViewSafetyProbes(irArea));
 
   const nameTables = buildNameTables(area, program, irArea);
+  const rustRuleFnByKey = buildRustRuleFnByKey(nameTables.rulesToEmit, nameTables.queriesToEmit, area.areaName);
   const exprCtx: RsCompileContext = {
     program,
     area,
@@ -96,7 +98,7 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
     usedRuntimeHelpers: new Set(),
     escapedIdents: new Map(),
     rsNameByKey: nameTables.tsNameByKey,
-    ruleFnByKey: new Map(),
+    ruleFnByKey: rustRuleFnByKey,
     isReaderByKey: new Map(),
     recursiveTypes: new Set(),
     recursiveEdgeKeys: new Set(),
@@ -108,6 +110,11 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
     intType: 'i64',
     usedNames: new Set(),
   };
+  const oracleBorrowed = new Map<string, readonly ('val' | 'str' | 'slice' | 'bytes_slice' | 'ref')[]>();
+  for (const r of irArea.rules) {
+    oracleBorrowed.set(callableKey(r.area, r.name), r.params.map(p => classifyRsParamMode(p.type, exprCtx)));
+  }
+  (exprCtx as { ruleBorrowedParams?: typeof oracleBorrowed }).ruleBorrowedParams = oracleBorrowed;
 
   const oracleEnums = new Map<string, { readonly rsName: string; readonly members: readonly string[] }>();
   const usedPureRules = new Set<string>();

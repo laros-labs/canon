@@ -28,6 +28,7 @@ export interface RuleIdiomFlags {
 export interface EnglishContext {
   readonly audience: EnglishAudience;
   readonly constValues: ReadonlyMap<string, string>;
+  readonly enumMemberNames?: ReadonlyMap<string, string>;
   readonly selectIdiom?: (flags: RuleIdiomFlags) => EnglishIdiomKind;
   readonly substitutions?: ReadonlyMap<string, Expr>;
   readonly selfKind?: SelfKind;
@@ -131,7 +132,8 @@ export function formatIdent(name: string, ctx: EnglishContext, capitalize = fals
     return ctx.audience === 'dev' ? `${mdInlineCode(name)} (${mdInlineCode(rendered)})` : rendered;
   }
   if (ctx.audience === 'dev') return mdInlineCode(name);
-  return capitalize ? humanizeIdent(name) : humanizeInline(name);
+  const displayName = ctx.enumMemberNames?.get(name) ?? ctx.enumMemberNames?.get(leaf) ?? name;
+  return capitalize ? humanizeIdent(displayName) : humanizeInline(displayName);
 }
 
 /** Formats a table boolean or wildcard cell for `dev` or `user` audiences. */

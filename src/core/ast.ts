@@ -14,6 +14,7 @@ import type {
   LawTarget,
   Outcome,
   Param,
+  Pattern,
   PreEffectStmt,
   QualifiedName,
   QuantItem,
@@ -536,38 +537,19 @@ export interface WorkflowRefuseClause {
 }
 
 export type WorkflowStmt =
+  | { readonly kind: 'wf_let'; readonly name: IdentNode; readonly type?: TypeExpr; readonly value: Expr; readonly span: Span }
+  | { readonly kind: 'wf_step'; readonly bind?: IdentNode; readonly target: QualifiedName; readonly portOpDot?: boolean; readonly args: readonly Expr[]; readonly span: Span }
+  | { readonly kind: 'wf_if'; readonly cond: Expr; readonly thenStmts: readonly WorkflowStmt[]; readonly elseStmts: readonly WorkflowStmt[]; readonly span: Span }
   | {
-      readonly kind: 'wf_let';
-      readonly name: IdentNode;
-      readonly type?: TypeExpr;
-      readonly value: Expr;
+      readonly kind: 'wf_match';
+      readonly byPriority?: boolean;
+      readonly scrutinee: Expr;
+      readonly arms: readonly { readonly pattern: Pattern; readonly stmts: readonly WorkflowStmt[]; readonly span: Span }[];
       readonly span: Span;
     }
-  | {
-      readonly kind: 'wf_step';
-      readonly bind?: IdentNode;
-      readonly target: QualifiedName;
-      readonly portOpDot?: boolean;
-      readonly args: readonly Expr[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'wf_if';
-      readonly cond: Expr;
-      readonly thenStmts: readonly WorkflowStmt[];
-      readonly elseStmts: readonly WorkflowStmt[];
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'wf_return';
-      readonly value: Expr;
-      readonly span: Span;
-    }
-  | {
-      readonly kind: 'wf_invalid_mutation';
-      readonly detail: string;
-      readonly span: Span;
-    };
+  | { readonly kind: 'wf_step_sleep'; readonly duration: Expr; readonly span: Span }
+  | { readonly kind: 'wf_return'; readonly value: Expr; readonly span: Span }
+  | { readonly kind: 'wf_invalid_mutation'; readonly detail: string; readonly span: Span };
 
 export interface WorkflowDecl {
   readonly kind: 'WorkflowDecl';

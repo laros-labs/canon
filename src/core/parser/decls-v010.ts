@@ -29,6 +29,7 @@ import { parseCreateExpr } from './decls-actions.ts';
 import { parseMixinSpread } from './decls-types-entities.ts';
 import { parseCodecOpts } from './header.ts';
 import { parseArgList, parseExpr } from './expr.ts';
+import { parsePattern } from './patterns.ts';
 import type { ParserCursor } from './state.ts';
 import { parseParamList, parseQualifiedName, parseTypeExpr, parseTypeRef } from './types.ts';
 
@@ -344,12 +345,50 @@ function parseWorkflowStmt(p: ParserCursor): WorkflowStmt {
     p.expectPunct('(');
     const args = p.atPunct(')') ? [] : parseArgList(p);
     const end = p.expectPunct(')').span.end;
+    if (bind === undefined && !portOpDot && target.segments.length === 1 && target.segments[0]!.name === 'sleep') {
+      const duration: Expr = args[0] ?? { kind: 'int', raw: '0', value: '0', span: makeSpan(start, end) };
+      if (args.length !== 1) {
+        p.errorAt('E204', makeSpan(start, end), `Built-in "step sleep(...)" expects exactly 1 argument, got ${args.length}.`);
+      }
+      return { kind: 'wf_step_sleep', duration, span: makeSpan(start, end) };
+    }
     return {
       kind: 'wf_step',
       ...(bind !== undefined ? { bind } : {}),
       target,
       ...(portOpDot ? { portOpDot: true } : {}),
       args,
+      span: makeSpan(start, end),
+    };
+  }
+
+  if (p.matchKw('match')) {
+    let byPriority = false;
+    if (p.matchKw('by')) {
+      p.expectKw('priority');
+      byPriority = true;
+    }
+    const scrutinee = parseExpr(p, false);
+    p.expectPunct('{');
+    const arms: { readonly pattern: ReturnType<typeof parsePattern>; readonly stmts: readonly WorkflowStmt[]; readonly span: ReturnType<typeof makeSpan> }[] = [];
+    while (!p.atPunct('}') && !p.atEof()) {
+      const before = p.pos;
+      const armStart = p.peek().span.start;
+      p.matchPunct('|');
+      const pattern = parsePattern(p, false);
+      p.expectPunct('=>');
+      const stmts = p.atPunct('{') ? parseWorkflowBlock(p) : [parseWorkflowStmt(p)];
+      const armEnd = p.prev().span.end;
+      arms.push({ pattern, stmts, span: makeSpan(armStart, armEnd) });
+      p.matchPunct(',');
+      if (p.pos === before && !p.atPunct('}') && !p.atEof()) p.advance();
+    }
+    const end = p.expectPunct('}').span.end;
+    return {
+      kind: 'wf_match',
+      ...(byPriority ? { byPriority: true } : {}),
+      scrutinee,
+      arms,
       span: makeSpan(start, end),
     };
   }

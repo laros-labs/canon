@@ -16,6 +16,7 @@ import { unwrapType, type SemType } from '../../../core/types.ts';
 import { emitDecodeExpr, emitEncodeExpr } from './app-codec-expr.ts';
 import { escapeRustIdent, rsPascalName, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
+import { stripOuterParens } from './expr-ownership.ts';
 import { rsType, typeSupportsOrd } from './types-state.ts';
 
 function isScalarConstType(t: SemType): boolean {
@@ -247,12 +248,6 @@ function emitSingleRustView(
     info => `${info.paramName}: &BTreeMap<String, ${info.rowType}>`,
   );
   // 2. Pure projector `project_<view>(self_: &SrcOrRow, ...params[, ..._rows]) -> <ViewName>`.
-  const paramSigs = view.params.map(p => `${escapeRustIdent(rsSnakeName(p.name))}: ${rsType(p.type, ctx)}`);
-  const allParams = [`self_: &${srcTy}`, ...paramSigs, ...extraRowSigs].join(', ');
-  lines.push('#[must_use]');
-  lines.push(`${vis}fn project_${snake}(${allParams}) -> ${structName} {`);
-
-  // For entity-sourced views, project directly from `&<Entity>Row` instead of undefined `_state`.
   const viewVars = new Map(ctx.vars);
   const viewVarTypes = new Map(ctx.varTypes);
   viewVars.set('self', 'self_');
@@ -285,16 +280,28 @@ function emitSingleRustView(
       assigns.push(`        ${fRs}: self_.${fRs}.clone(),`);
     } else if (clause.kind === 'redact') {
       const fRs = escapeRustIdent(rsSnakeName(clause.field));
-      const guardRs = emitRustExpr(clause.whenExpr, viewCtx);
-      const thenRs = emitRustExpr(clause.thenExpr, viewCtx);
-      const elseRs = emitRustExpr(clause.elseExpr, viewCtx);
+      const guardRs = stripOuterParens(emitRustExpr(clause.whenExpr, viewCtx));
+      const thenRs = stripOuterParens(emitRustExpr(clause.thenExpr, viewCtx));
+      const elseRs = stripOuterParens(emitRustExpr(clause.elseExpr, viewCtx));
       assigns.push(`        ${fRs}: if ${guardRs} { ${thenRs} } else { ${elseRs} },`);
     } else if (clause.kind === 'compute') {
       const fRs = escapeRustIdent(rsSnakeName(clause.name));
-      const exprRs = emitRustExpr(clause.expr, viewCtx);
+      const exprRs = stripOuterParens(emitRustExpr(clause.expr, viewCtx));
       assigns.push(`        ${fRs}: ${exprRs},`);
     }
   }
+
+  const assignBody = assigns.join('\n');
+  const paramSigs = view.params.map(p => {
+    const pn = escapeRustIdent(rsSnakeName(p.name));
+    const bare = pn.startsWith('r#') ? pn.slice(2) : pn;
+    const used = new RegExp(`(?<![A-Za-z0-9_.])${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`).test(assignBody);
+    const display = used || bare.startsWith('_') ? pn : `_${bare}`;
+    return `${display}: ${rsType(p.type, ctx)}`;
+  });
+  const allParams = [`self_: &${srcTy}`, ...paramSigs, ...extraRowSigs].join(', ');
+  lines.push('#[must_use]');
+  lines.push(`${vis}fn project_${snake}(${allParams}) -> ${structName} {`);
 
   lines.push(`    ${structName} {`);
   lines.push(...assigns);
@@ -502,12 +509,15 @@ function emitRealView2SafetyFn(
   for (const c of view.clauses) {
     if (c.kind === 'redact') {
       const guardExpr = emitRustExpr(c.whenExpr, viewCtx);
-      redactGuards.set(c.field, `{ let self_ = &_w1; ${guardExpr} }`);
+      const selfBind = /\bself_\b/.test(guardExpr) ? 'let self_ = &_w1; ' : '';
+      redactGuards.set(c.field, selfBind ? `{ ${selfBind}${guardExpr} }` : guardExpr);
     }
   }
   const declassChecks = (view.declassifyExprs ?? []).map(d => {
     const dcExpr = emitRustExpr(d.expr, viewCtx);
-    return `        if ({ let self_ = &_w1; ${dcExpr} }) != ({ let self_ = &_w2; ${dcExpr} }) { continue; }`;
+    const self1 = /\bself_\b/.test(dcExpr) ? `{ let self_ = &_w1; ${dcExpr} }` : dcExpr;
+    const self2 = /\bself_\b/.test(dcExpr) ? `{ let self_ = &_w2; ${dcExpr} }` : dcExpr;
+    return `        if ${self1} != ${self2} { continue; }`;
   });
   useRuntime(ctx, 'CanonRng', 'WireValue');
   lines.push(
@@ -525,7 +535,7 @@ function emitRealView2SafetyFn(
       if (droppedSet.has(f.fn)) return `            ${f.rs}: ${f.gen},`;
       const rg = redactGuards.get(f.fn);
       if (rg !== undefined) {
-        return `            ${f.rs}: if (${rg}) { _w1.${f.rs}.clone() } else { ${f.gen} },`;
+        return `            ${f.rs}: if ${stripOuterParens(rg)} { _w1.${f.rs}.clone() } else { ${f.gen} },`;
       }
       return `            ${f.rs}: _w1.${f.rs}.clone(),`;
     }),

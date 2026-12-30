@@ -73,14 +73,17 @@ export function generateRustSerdeCode(opts: RustSerdeEmitOptions): string {
     rsWireItemExported(wireOnly, pubOnlyActive, areaHasPub, td.exported, true) ? 'pub ' : 'pub(crate) ';
 
   const lines: string[] = [];
-  emitSerdePreamble(lines, area.areaName, runtimeModPath, appModPath);
+  const viewTypeKeys = new Set((irArea.views ?? []).map(v => `${v.area}::${v.name}`));
+  const hasEmittedTypeCodecs =
+    disambig.orderedTypes.some(td => !depPlan.externalTypeKeys.has(td.key) && !viewTypeKeys.has(td.key)) ||
+    (irArea.views?.length ?? 0) > 0;
+  emitSerdePreamble(lines, area.areaName, runtimeModPath, appModPath, hasEmittedTypeCodecs);
   if (depPlan.serdeUseLines.length > 0) lines.push(...depPlan.serdeUseLines, '');
   if (wirePlan.resolvedDefaults.length > 0) {
     lines.push(`/// Count of Core-evaluated closed defaults enforced by this module (G7/F15).`);
     lines.push(`pub const CLOSED_DEFAULT_COUNT: usize = ${wirePlan.resolvedDefaults.length};`, '');
   }
   emitSerdeWireBridge(lines);
-  const viewTypeKeys = new Set((irArea.views ?? []).map(v => `${v.area}::${v.name}`));
   emitSerdeTypeCodecs(lines, disambig.orderedTypes, rsNameByKey, visForEntry, codecStemByKey, depPlan.externalTypeKeys, viewTypeKeys);
   // Full serde Serialize/Deserialize + Serde<ViewName> wrappers delegating to to_wire_<view>/from_wire_<view>.
   for (const view of irArea.views ?? []) {
@@ -88,15 +91,20 @@ export function generateRustSerdeCode(opts: RustSerdeEmitOptions): string {
     const vStruct = rsNameByKey.get(`${view.area}::${view.name}`) ?? rsPascalName(view.name);
     const vSnake = rsSnakeName(view.name);
     const vWrapper = `Serde${vStruct.replace(/^r#/, '')}`;
+    const vNc = vWrapper.includes('_') ? ['#[allow(non_camel_case_types)]'] : [];
+    const vNs = vSnake.includes('__') ? ['#[allow(non_snake_case)]'] : [];
     lines.push(
+      ...vNs,
       `${vVis}fn serialize_${vSnake}<S: Serializer>(v: &${vStruct}, s: S) -> Result<S::Ok, S::Error> {`,
       `    let w = to_wire_${vSnake}(v);`,
       '    _serialize_wire(&w, s)',
       '}',
+      ...vNs,
       `${vVis}fn deserialize_${vSnake}<'de, D: Deserializer<'de>>(d: D) -> Result<${vStruct}, D::Error> {`,
       '    let w = deserialize_wire_value(d)?;',
       `    from_wire_${vSnake}(&w, "$").map_err(de::Error::custom)`,
       '}',
+      ...vNc,
       '#[derive(Debug, Clone, PartialEq)]',
       `${vVis}struct ${vWrapper}(pub ${vStruct});`,
       `impl Serialize for ${vWrapper} {`,
@@ -105,9 +113,11 @@ export function generateRustSerdeCode(opts: RustSerdeEmitOptions): string {
       `impl<'de> Deserialize<'de> for ${vWrapper} {`,
       `    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> { deserialize_${vSnake}(d).map(Self) }`,
       '}',
+      ...vNs,
       `${vVis}fn to_serde_json_${vSnake}(v: &${vStruct}) -> Result<String, serde_json::Error> {`,
       `    Ok(to_json_${vSnake}(v))`,
       '}',
+      ...vNs,
       `${vVis}fn from_serde_json_${vSnake}(input: &str) -> Result<${vStruct}, serde_json::Error> {`,
       `    serde_json::from_str::<${vWrapper}>(input).map(|w| w.0)`,
       '}',

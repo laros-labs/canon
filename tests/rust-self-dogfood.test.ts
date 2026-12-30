@@ -129,27 +129,27 @@ fn main() {
     // 1. canon_core::target_feature_allowed (3 x 7 = 21)
     let fams = [
         ("fam_ts", canon_core::TargetFamily::FamTs),
+        ("fam_js", canon_core::TargetFamily::FamJs),
         ("fam_python", canon_core::TargetFamily::FamPython),
         ("fam_rust", canon_core::TargetFamily::FamRust),
     ];
     let feats = [
         ("feat_app", canon_core::TargetFeature::FeatApp),
-        ("feat_zod", canon_core::TargetFeature::FeatZod),
-        ("feat_pydantic", canon_core::TargetFeature::FeatPydantic),
+        ("feat_validator", canon_core::TargetFeature::FeatValidator),
         ("feat_store", canon_core::TargetFeature::FeatStore),
+        ("feat_port", canon_core::TargetFeature::FeatPort),
         ("feat_oracle", canon_core::TargetFeature::FeatOracle),
         ("feat_adapter", canon_core::TargetFeature::FeatAdapter),
-        ("feat_serde", canon_core::TargetFeature::FeatSerde),
     ];
     for (fn_s, f) in fams {
         for (ft_s, ft) in feats {
-            lines.push(format!("tfa|{fn_s}|{ft_s}|{}", canon_core::fn_target_feature_allowed(f, ft)));
+            lines.push(format!("tfa|{fn_s}|{ft_s}|{}", canon_core::target_feature_allowed(f, ft)));
         }
     }
     // 2. canon_core::plan_validation_outcome (16)
     for m in 0..16u8 {
         let (a, b, c, d) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0);
-        lines.push(format!("pvo|{a}|{b}|{c}|{d}|{}", canon_core::fn_plan_validation_outcome(a, b, c, d).as_wire_str()));
+        lines.push(format!("pvo|{a}|{b}|{c}|{d}|{}", canon_core::plan_validation_outcome(a, b, c, d).as_wire_str()));
     }
     // 3. canon_core::clause_matches_target_policy (12)
     let quals = [
@@ -165,7 +165,7 @@ fn main() {
     ];
     for (qs, q) in quals {
         for (as_, a) in acts {
-            lines.push(format!("cmt|{qs}|{as_}|{}", canon_core::fn_clause_matches_target_policy(q, a)));
+            lines.push(format!("cmt|{qs}|{as_}|{}", canon_core::clause_matches_target_policy(q, a)));
         }
     }
     // 4. canon_registry quantifiers & list comprehensions
@@ -177,27 +177,27 @@ fn main() {
     ];
     for (p, segs, drv) in path_cases {
         let s: Vec<String> = segs.into_iter().map(|x| x.to_string()).collect();
-        lines.push(format!("epo|{p}|{}", canon_registry::fn_emitted_path_ok(p.to_string(), s, drv)));
+        lines.push(format!("epo|{p}|{}", canon_registry::emitted_path_ok(p, &s, drv)));
     }
     for (id, ps) in [("u1", vec!["a.rs", "b.rs"]), ("u2", vec!["a.rs", "a.rs"]), ("u3", vec![])] {
         let v: Vec<String> = ps.into_iter().map(|x| x.to_string()).collect();
-        lines.push(format!("epu|{id}|{}", canon_registry::fn_emitted_paths_unique(v)));
+        lines.push(format!("epu|{id}|{}", canon_registry::emitted_paths_unique(&v)));
     }
     // 5. canon_cli rules (resolve_target_name, codegen_output_dir, check_exit_code, fmt_exit_code, diff_exit_code, feature_selection_valid, witness_cache_cli_mode)
-    for m in 0..8u8 {
-        let (a, b, c) = (m & 1 != 0, m & 2 != 0, m & 4 != 0);
-        let rs = match canon_cli::fn_resolve_target_name(a, b, c) {
+    for m in 0..16u8 {
+        let (a, j, b, c) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0);
+        let rs = match canon_cli::resolve_target_name(a, j, b, c) {
             Ok(v) => format!("ok:{}", v.as_wire_str()),
             Err(e) => format!("err:{}", e.as_wire_str()),
         };
-        lines.push(format!("rtn|{a}|{b}|{c}|{rs}"));
+        lines.push(format!("rtn|{a}|{j}|{b}|{c}|{rs}"));
     }
     for (id, ex, cfg) in [
         ("c1", Some("out"), Some("gen")),
         ("c2", None, Some("gen")),
         ("c3", None, None),
     ] {
-        lines.push(format!("cod|{id}|{}", canon_cli::fn_codegen_output_dir(ex.map(|s| s.to_string()), cfg.map(|s| s.to_string()))));
+        lines.push(format!("cod|{id}|{}", canon_cli::codegen_output_dir(&ex.map(|s| s.to_string()), &cfg.map(|s| s.to_string()))));
     }
     let outs = [
         ("clean", canon_cli::canon_core__CheckOutcome::Clean),
@@ -207,40 +207,40 @@ fn main() {
     for rv in [false, true] {
         for (os, o) in outs {
             for gf in [false, true] {
-                lines.push(format!("cec|{rv}|{os}|{gf}|{}", canon_cli::fn_check_exit_code(rv, o, gf).as_wire_str()));
+                lines.push(format!("cec|{rv}|{os}|{gf}|{}", canon_cli::check_exit_code(rv, o, gf).as_wire_str()));
             }
         }
     }
     for m in 0..16u8 {
         let (a, b, c, d) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0);
-        lines.push(format!("fec|{m}|{}", canon_cli::fn_fmt_exit_code(a, b, c, d).as_wire_str()));
+        lines.push(format!("fec|{m}|{}", canon_cli::fmt_exit_code(a, b, c, d).as_wire_str()));
     }
     for m in 0..8u8 {
         let (a, b, c) = (m & 1 != 0, m & 2 != 0, m & 4 != 0);
-        lines.push(format!("dec|{m}|{}", canon_cli::fn_diff_exit_code(a, b, c).as_wire_str()));
+        lines.push(format!("dec|{m}|{}", canon_cli::diff_exit_code(a, b, c).as_wire_str()));
     }
     for a in [false, true] {
         for b in [false, true] {
-            lines.push(format!("wcm|{a}|{b}|{}", canon_cli::fn_witness_cache_cli_mode(a, b).as_wire_str()));
+            lines.push(format!("wcm|{a}|{b}|{}", canon_cli::witness_cache_cli_mode(a, b).as_wire_str()));
         }
     }
     let cfams = [
         ("fam_ts", canon_cli::canon_core__TargetFamily::FamTs),
+        ("fam_js", canon_cli::canon_core__TargetFamily::FamJs),
         ("fam_python", canon_cli::canon_core__TargetFamily::FamPython),
         ("fam_rust", canon_cli::canon_core__TargetFamily::FamRust),
     ];
     let cfeats = [
         ("feat_app", canon_cli::canon_core__TargetFeature::FeatApp),
-        ("feat_zod", canon_cli::canon_core__TargetFeature::FeatZod),
-        ("feat_pydantic", canon_cli::canon_core__TargetFeature::FeatPydantic),
+        ("feat_validator", canon_cli::canon_core__TargetFeature::FeatValidator),
         ("feat_store", canon_cli::canon_core__TargetFeature::FeatStore),
+        ("feat_port", canon_cli::canon_core__TargetFeature::FeatPort),
         ("feat_oracle", canon_cli::canon_core__TargetFeature::FeatOracle),
         ("feat_adapter", canon_cli::canon_core__TargetFeature::FeatAdapter),
-        ("feat_serde", canon_cli::canon_core__TargetFeature::FeatSerde),
     ];
     for (fs, f) in cfams {
         for (fts, ft) in cfeats {
-            lines.push(format!("fsv|{fs}|{fts}|{}", canon_cli::fn_feature_selection_valid(f, ft)));
+            lines.push(format!("fsv|{fs}|{fts}|{}", canon_cli::feature_selection_valid(f, ft)));
         }
     }
     // 6. canon_targets pub rules (effective_fc_seed, json_schema_residual_action, resolve_json_schema_recursion)
@@ -250,25 +250,25 @@ fn main() {
         ("s3", None, None, Some(30i64)),
         ("s4", None, None, None),
     ] {
-        lines.push(format!("efs|{id}|{}", canon_targets::fn_effective_fc_seed(a, b, c)));
+        lines.push(format!("efs|{id}|{}", canon_targets::effective_fc_seed(a, b, c)));
     }
     for (ms, m) in [
         ("js_mode_best_effort", canon_targets::JsonSchemaStrictMode::JsModeBestEffort),
         ("js_mode_strict", canon_targets::JsonSchemaStrictMode::JsModeStrict),
     ] {
         for hr in [false, true] {
-            lines.push(format!("jsra|{ms}|{hr}|{}", canon_targets::fn_json_schema_residual_action(m, hr).as_wire_str()));
+            lines.push(format!("jsra|{ms}|{hr}|{}", canon_targets::json_schema_residual_action(m, hr).as_wire_str()));
         }
     }
     for ec in [false, true] {
         for d in [0i64, 4i64, 8i64, 9i64] {
-            lines.push(format!("rjsr|{ec}|{d}|{}", canon_targets::fn_resolve_json_schema_recursion(ec, d).as_wire_str()));
+            lines.push(format!("rjsr|{ec}|{d}|{}", canon_targets::resolve_json_schema_recursion(ec, d).as_wire_str()));
         }
     }
     // 7. canon_rust grids (incl. record return plan_rs_feature_emission)
     for m in 0..32u8 {
         let (a, b, c, d, e) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0, m & 16 != 0);
-        let p = canon_rust::fn_plan_rs_feature_emission(a, b, c, d, e);
+        let p = canon_rust::plan_rs_feature_emission(a, b, c, d, e);
         lines.push(format!(
             "pfe|{m}|{}|{}|{}|{}|{}|{}",
             p.emit_app, p.emit_serde, p.emit_store, p.emit_oracle, p.emit_adapter, p.requires_serde_crate
@@ -287,22 +287,22 @@ fn main() {
     for (cs, c) in ics {
         for (rs, r) in irs {
             for col in [false, true] {
-                lines.push(format!("iep|{cs}|{rs}|{col}|{}", canon_rust::fn_rs_ident_escape_policy(c, r, col).as_wire_str()));
+                lines.push(format!("iep|{cs}|{rs}|{col}|{}", canon_rust::rs_ident_escape_policy(c, r, col).as_wire_str()));
             }
         }
     }
     for m in 0..8u8 {
         let (a, b, c) = (m & 1 != 0, m & 2 != 0, m & 4 != 0);
-        lines.push(format!("irp|{a}|{b}|{c}|{}", canon_rust::fn_rs_int_repr_policy(a, b, c).as_wire_str()));
+        lines.push(format!("irp|{a}|{b}|{c}|{}", canon_rust::rs_int_repr_policy(a, b, c).as_wire_str()));
     }
     for a in [false, true] {
         for b in [false, true] {
-            lines.push(format!("stam|{a}|{b}|{}", canon_rust::fn_rs_store_trait_access_mode(a, b).as_wire_str()));
+            lines.push(format!("stam|{a}|{b}|{}", canon_rust::rs_store_trait_access_mode(a, b).as_wire_str()));
         }
     }
     for m in 0..32u8 {
         let (a, b, c, d, e) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0, m & 16 != 0);
-        lines.push(format!("asv|{m}|{}", canon_rust::fn_rs_adapter_step_verdict(a, b, c, d, e).as_wire_str()));
+        lines.push(format!("asv|{m}|{}", canon_rust::rs_adapter_step_verdict(a, b, c, d, e).as_wire_str()));
     }
     for l in lines { println!("{l}"); }
 }
@@ -448,8 +448,8 @@ fn main() {
         `import ${pyModFor('canon_rust')} as canon_rust`,
         'def b(v): return "true" if v else "false"',
         'lines = []',
-        'fams = ["fam_ts", "fam_python", "fam_rust"]',
-        'feats = ["feat_app", "feat_zod", "feat_pydantic", "feat_store", "feat_oracle", "feat_adapter", "feat_serde"]',
+        'fams = ["fam_ts", "fam_js", "fam_python", "fam_rust"]',
+        'feats = ["feat_app", "feat_validator", "feat_store", "feat_port", "feat_oracle", "feat_adapter"]',
         'for f in fams:',
         '    for ft in feats:',
         '        lines.append(f"tfa|{f}|{ft}|{b(canon_core.target_feature_allowed(f, ft))}")',
@@ -463,10 +463,10 @@ fn main() {
         '    lines.append(f"epo|{p}|{b(canon_registry.emitted_path_ok(p, segs, drv))}")',
         'for mid, ps in [("u1", ["a.rs", "b.rs"]), ("u2", ["a.rs", "a.rs"]), ("u3", [])]:',
         '    lines.append(f"epu|{mid}|{b(canon_registry.emitted_paths_unique(ps))}")',
-        'for m in range(8):',
-        '    a, bb, c = (m & 1 != 0, m & 2 != 0, m & 4 != 0)',
-        '    r = canon_cli.resolve_target_name(a, bb, c)',
-        '    lines.append(f"rtn|{b(a)}|{b(bb)}|{b(c)}|ok:{r.value}" if r.ok else f"rtn|{b(a)}|{b(bb)}|{b(c)}|err:{r.value}")',
+        'for m in range(16):',
+        '    a, j, bb, c = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0)',
+        '    r = canon_cli.resolve_target_name(a, j, bb, c)',
+        '    lines.append(f"rtn|{b(a)}|{b(j)}|{b(bb)}|{b(c)}|ok:{r.value}" if r.ok else f"rtn|{b(a)}|{b(j)}|{b(bb)}|{b(c)}|err:{r.value}")',
         'for cid, ex, cfg in [("c1", "out", "gen"), ("c2", None, "gen"), ("c3", None, None)]:',
         '    lines.append(f"cod|{cid}|{canon_cli.codegen_output_dir(ex, cfg)}")',
         'for rv in [False, True]:',

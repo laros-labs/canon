@@ -28,8 +28,9 @@ import {
 } from './context.ts';
 import { anonRecordStructName } from './types-anon.ts';
 import { findRecursiveTypes, needsBoxForEdge, typeSupportsOrd } from './types-scc.ts';
+import { isCopyRsType, typeSupportsDefault } from './types-traits.ts';
 
-export { findRecursiveTypes, needsBoxForEdge, typeSupportsOrd };
+export { findRecursiveTypes, isCopyRsType, needsBoxForEdge, typeSupportsDefault, typeSupportsOrd };
 
 /** Resolves `'i64' | 'i128'` using the generated `rsIntReprPolicy` rule. */
 export function resolveRsIntType(codec: CodecOptions | undefined, typeInBigintTypes = false, areaInBigintAreas = false): 'i64' | 'i128' {
@@ -172,17 +173,22 @@ export function emitRustTypeDecls(
     const autoStrip = ctx.config.enum_strip_prefix === true;
 
     if (td.isAlias && td.semType.kind === 'refined_alias') {
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}type ${rsName} = ${rsType(td.semType.base, ctx, td.key, typeCodec)};`, '');
       continue;
     }
 
     if (u.kind === 'atom') {
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}type ${rsName} = String;`);
       if (u.fields.size > 0) {
         const atomFields = [...u.fields.entries()];
         const canOrd = atomFields.every(([, ft]) => typeSupportsOrd(ft));
-        lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
+        const canDefault = atomFields.every(([, ft]) => typeSupportsDefault(ft, ctx));
+        const derives = ['Debug', 'Clone', 'PartialEq', ...(canOrd ? ['Eq', 'PartialOrd', 'Ord', 'Hash'] : []), ...(canDefault ? ['Default'] : [])];
+        lines.push(`#[derive(${derives.join(', ')})]`);
         const rowType = ctx.atomFieldTables?.get(td.key)?.rowType ?? `${rsName}Row`;
+        if (rowType.includes('_')) lines.push('#[allow(non_camel_case_types)]');
         lines.push(`${vis}struct ${rowType} {`);
         for (const [fname, ftype] of atomFields) {
           lines.push(`    pub ${rsSnakeName(fname)}: ${rsType(ftype, ctx, td.key, typeCodec)},`);
@@ -195,17 +201,22 @@ export function emitRustTypeDecls(
 
     if (u.kind === 'opaque') {
       useRuntime(ctx, 'WireValue');
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}type ${rsName} = WireValue;`, '');
       continue;
     }
 
     if (u.kind === 'entity') {
       if (ctx.stripGhost && (u as { readonly isGhost?: boolean }).isGhost === true) continue;
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}type ${rsName} = String;`);
       const visibleFields = [...u.fields.entries()].filter(([, finfo]) => !(ctx.stripGhost && finfo.isGhost));
       const canOrd = visibleFields.every(([, f]) => typeSupportsOrd(f.type));
-      lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
+      const canDefault = visibleFields.every(([, f]) => typeSupportsDefault(f.type, ctx));
+      const derives = ['Debug', 'Clone', 'PartialEq', ...(canOrd ? ['Eq', 'PartialOrd', 'Ord', 'Hash'] : []), ...(canDefault ? ['Default'] : [])];
+      lines.push(`#[derive(${derives.join(', ')})]`);
       const rowType = ctx.entityTables?.get(td.key)?.rowType ?? `${rsName}Row`;
+      if (rowType.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}struct ${rowType} {`);
       for (const [fname, finfo] of visibleFields) {
         lines.push(`    pub ${rsSnakeName(fname)}: ${rsType(finfo.type, ctx, td.key, typeCodec)},`);
@@ -222,6 +233,7 @@ export function emitRustTypeDecls(
       const varMap = rsBuildVariantMap(pMembers, u.intValues);
       const subMembers = [...u.members];
       const upper = rsCodecStem(ctx, td.areaName, td.origName).toUpperCase();
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}type ${rsName} = ${parentRsName};`);
       lines.push(`${vis}const ${upper}_MEMBERS: &'static [${parentRsName}] = &[${subMembers.map(m => `${parentRsName}::${ctx.variantNameByKey?.get(parentKey)?.get(m) ?? varMap.get(m) ?? rsLookupVariantName(ctx, u.parentEnum.area, u.parentEnum.name, m)}`).join(', ')}];`, '');
       continue;
@@ -239,6 +251,7 @@ export function emitRustTypeDecls(
 
       if (isIntEnum && u.kind === 'enum' && u.intValues !== undefined) {
         const sorted = [...members].sort((a, b) => (u.intValues!.get(a) ?? 0) - (u.intValues!.get(b) ?? 0));
+        if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
         lines.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]');
         lines.push(`${vis}enum ${rsName} {`, ...sorted.map(m => `    ${varMap.get(m)!},`), '}', '');
         lines.push(`${vis}const ${upper}_MEMBERS: &'static [${rsName}] = &[${sorted.map(m => `${rsName}::${varMap.get(m)!}`).join(', ')}];`);
@@ -251,6 +264,7 @@ export function emitRustTypeDecls(
         lines.push(`impl Ord for ${rsName} { fn cmp(&self, o: &Self) -> std::cmp::Ordering { self.value_of().cmp(&o.value_of()) } }`);
         lines.push(`impl fmt::Display for ${rsName} { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", self.value_of()) } }`, '');
       } else {
+        if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
         lines.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]');
         lines.push(`${vis}enum ${rsName} {`, ...members.map(m => `    ${varMap.get(m)!},`), '}', '');
         lines.push(`${vis}const ${upper}_MEMBERS: &'static [${rsName}] = &[${members.map(m => `${rsName}::${varMap.get(m)!}`).join(', ')}];`);
@@ -271,7 +285,18 @@ export function emitRustTypeDecls(
       const canOrd =
         [...u.fields.values()].every(ft => typeSupportsOrd(ft)) &&
         (u.restField === undefined || typeSupportsOrd(u.restField.valueType));
-      lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
+      const canCopy = isCopyRsType(td.semType, ctx);
+      const canDefault = typeSupportsDefault(td.semType, ctx);
+      const derives = [
+        'Debug',
+        'Clone',
+        ...(canCopy ? ['Copy'] : []),
+        'PartialEq',
+        ...(canOrd ? ['Eq', 'PartialOrd', 'Ord', 'Hash'] : []),
+        ...(canDefault ? ['Default'] : []),
+      ];
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
+      lines.push(`#[derive(${derives.join(', ')})]`);
       lines.push(`${vis}struct ${rsName} {`);
       const usedFields = new Set<string>();
       for (const [fname, ftype] of u.fields) {
@@ -294,7 +319,16 @@ export function emitRustTypeDecls(
       let canOrd = true;
       for (const args of u.variants.values()) if (args.some(a => !typeSupportsOrd(a))) canOrd = false;
       if (u.namedVariants) for (const fields of u.namedVariants.values()) if (fields.some(f => !typeSupportsOrd(f.type))) canOrd = false;
-      lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
+      const canCopy = isCopyRsType(td.semType, ctx);
+      const derives = [
+        'Debug',
+        'Clone',
+        ...(canCopy ? ['Copy'] : []),
+        'PartialEq',
+        ...(canOrd ? ['Eq', 'PartialOrd', 'Ord', 'Hash'] : []),
+      ];
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
+      lines.push(`#[derive(${derives.join(', ')})]`);
       lines.push(`${vis}enum ${rsName} {`);
       for (const [vname, args] of u.variants) {
         const rv = rsVariantName(vname, usedVars);
@@ -312,6 +346,7 @@ export function emitRustTypeDecls(
     }
 
     if (td.isAlias) {
+      if (rsName.includes('_')) lines.push('#[allow(non_camel_case_types)]');
       lines.push(`${vis}type ${rsName} = ${rsType(td.semType, ctx, td.key, typeCodec)};`, '');
     }
   }

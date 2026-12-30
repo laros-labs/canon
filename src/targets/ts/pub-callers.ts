@@ -11,12 +11,14 @@ import {
 import { resolvePresetUnusedPubMode } from '../../core/config-hygiene.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
+import { collectUnboundResultActionErrors, collectWorkflowDeps, collectWorkflowTypes, snakeToPascal } from '../../core/emitter-sdk.ts';
 import { formatPortSymbols } from '../../core/glue/port-codegen-plan.ts';
 import { collectAreaPubDeclsAndMixinEdges, collectTransitiveViewTypeKeys, getViewProjectionSymbols } from '../../core/pub-inventory.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { matchesFolderPrefix, matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import { getSpanFile } from '../../core/span-files.ts';
 import type { TargetAnalysisContext } from '../../core/target.ts';
+import { forEachSemType, type SemType } from '../../core/types.ts';
 import { tsAppUnusedPubPolicy, tsAppUnusedPubSubject } from './canon_typescript.rules.canon.ts';
 import type { PubSurfaceKind } from './canon_typescript.types.canon.ts';
 import { buildReservedPublicNamesWithCompanions } from './codegen/app-modular-catalog.ts';
@@ -29,7 +31,7 @@ import { SHARED_RUNTIME_TYPES, SHARED_RUNTIME_VALUES } from './codegen/app-share
 import { buildNameTables, sanitizeIdent, typeKey } from './codegen/names.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
 import { buildGeneratedModuleRegex, buildZodModuleRegexes, isTypeDirectlyImported, recordSpecImports } from './pub-caller-imports.ts';
-import { computeReachableUsedTypes, type UsedPubSeed } from '../../core/pub-reach.ts';
+import { collectTypeExprRefs, computeReachableUsedTypes, type UsedPubSeed } from '../../core/pub-reach.ts';
 import type { TsFamilyTargetFlavor } from './target-match.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
 
@@ -42,11 +44,41 @@ function resolveUnusedPubVerdict(
   return tsAppUnusedPubPolicy(mapped, areaIgnored, hasCaller);
 }
 
+function collectSemTypeKeys(t: SemType, out: Set<string>): void {
+  forEachSemType(
+    t,
+    node => {
+      if (node.kind === 'subset') {
+        out.add(typeKey(node.area, node.name));
+        out.add(typeKey(node.parentEnum.area, node.parentEnum.name));
+        return;
+      }
+      if (node.kind === 'record') {
+        if (node.area !== undefined && node.name !== undefined) out.add(typeKey(node.area, node.name));
+        return;
+      }
+      if (
+        node.kind === 'enum' ||
+        node.kind === 'lattice' ||
+        node.kind === 'opaque' ||
+        node.kind === 'atom' ||
+        node.kind === 'union' ||
+        node.kind === 'entity' ||
+        node.kind === 'refined_alias'
+      ) {
+        out.add(typeKey(node.area, node.name));
+      }
+    },
+    { enterNamedRecord: true, enterUnion: true, enterEntity: true },
+  );
+}
+
 interface AreaCallerState extends UsedPubSeed {
   readonly areaIgnored: boolean;
   readonly exportedRuleNames: ReadonlyMap<string, string>;
   readonly imported: ReadonlySet<string> | undefined;
   readonly hasRuleWildcard: boolean;
+  readonly hasWorkflowWildcard: boolean;
   readonly hasTypeWildcard: boolean;
   readonly hasQueryCaller: boolean;
   readonly localTypeTsNames: ReadonlyMap<string, string>;
@@ -139,6 +171,7 @@ export function analyzeUnusedPubCallers(
     const imported = importedByArea.get(area.areaName);
     const typeImported = typeImportedByArea.get(area.areaName);
     const hasRuleWildcard = wildcardKeys.has(`${area.areaName}:rules`) || wildcardKeys.has(`${area.areaName}:contract`);
+    const hasWorkflowWildcard = wildcardKeys.has(`${area.areaName}:workflows`) || wildcardKeys.has(`${area.areaName}:contract`);
     const hasActionWildcard =
       wildcardKeys.has(`${area.areaName}:transitions`) ||
       wildcardKeys.has(`${area.areaName}:machine`) ||
@@ -167,6 +200,7 @@ export function analyzeUnusedPubCallers(
     const usedQueries = new Set<string>();
     const usedPorts = new Set<string>();
     const usedExterns = new Set<string>();
+    const directTypeKeys = new Set<string>();
     for (const decl of area.spec.decls) {
       const declName = getDeclName(decl);
       if (declName === undefined) continue;
@@ -195,6 +229,45 @@ export function analyzeUnusedPubCallers(
         const expName =
           exportedRuleNames.get(declName) ?? (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
         if (hasRuleWildcard || (imported?.has(expName) ?? false)) usedRules.add(declName);
+      } else if (decl.kind === 'WorkflowDecl') {
+        const runnerName = `run${snakeToPascal(declName)}`;
+        if (hasWorkflowWildcard || (imported?.has(runnerName) ?? false)) {
+          const enqueueDirect = (k: string): void => {
+            directTypeKeys.add(k);
+          };
+          for (const p of decl.params) collectTypeExprRefs(p.type, area, enqueueDirect);
+          collectTypeExprRefs(decl.returnType, area, enqueueDirect);
+          const irWf = irArea.workflows?.find(w => w.name === declName);
+          if (irWf !== undefined) {
+            const wfTypes: SemType[] = [
+              ...collectWorkflowTypes([irWf]),
+              ...irWf.params.map(p => p.type),
+              irWf.returnType,
+              ...irWf.refuses.map(r => r.error.type),
+            ];
+            collectUnboundResultActionErrors(irWf.body, wfTypes);
+            const wfDeps = collectWorkflowDeps(irWf, area.areaName);
+            for (const r of wfDeps.rules.values()) {
+              if (r.area === area.areaName) usedRules.add(r.name);
+            }
+            for (const a of wfDeps.actions.values()) {
+              if (a.area === area.areaName) usedActions.add(a.name);
+            }
+            for (const q of wfDeps.queries.values()) {
+              if (q.area === area.areaName) usedQueries.add(q.name);
+            }
+            for (const p of wfDeps.ports.values()) {
+              if (p.area === area.areaName && p.port !== undefined) usedPorts.add(p.port);
+            }
+            for (const bucket of [wfDeps.actions, wfDeps.queries, wfDeps.ports]) {
+              for (const sig of bucket.values()) {
+                wfTypes.push(...sig.argTypes, sig.resultType);
+              }
+            }
+            for (const sf of wfDeps.stateFields.values()) wfTypes.push(sf.type);
+            for (const t of wfTypes) collectSemTypeKeys(t, directTypeKeys);
+          }
+        }
       } else if (decl.kind === 'ActionDecl') {
         const irAct = irArea.actions.find(a => a.name === declName);
         const isRow = irAct !== undefined && analyzeRowLevelAction(irAct, area, ctx.program).eligible;
@@ -205,7 +278,6 @@ export function analyzeUnusedPubCallers(
       }
     }
 
-    const directTypeKeys = new Set<string>();
     const localTypeTsNames = new Map<string, string>();
     for (const td of disambigTables.orderedTypes) {
       const k = typeKey(td.areaName, td.origName);
@@ -268,6 +340,7 @@ export function analyzeUnusedPubCallers(
       exportedRuleNames,
       imported,
       hasRuleWildcard,
+      hasWorkflowWildcard,
       hasTypeWildcard,
       hasMachineCaller,
       hasQueryCaller,
@@ -291,9 +364,13 @@ export function analyzeUnusedPubCallers(
       exportedRuleNames,
       imported,
       hasRuleWildcard,
+      hasWorkflowWildcard,
       hasTypeWildcard,
       hasMachineCaller,
       hasQueryCaller,
+      usedRules,
+      usedActions,
+      usedQueries,
       localTypeTsNames,
     } = state;
     const areaPascal = pascalAreaName(area.areaName);
@@ -306,7 +383,7 @@ export function analyzeUnusedPubCallers(
       const subjectKind: PubSurfaceKind =
         decl.kind === 'GridDecl'
           ? 'pub_grid_kind'
-          : decl.kind === 'RuleDecl'
+          : decl.kind === 'RuleDecl' || decl.kind === 'WorkflowDecl'
             ? 'pub_rule_kind'
             : decl.kind === 'ActionDecl'
               ? 'pub_action_kind'
@@ -322,17 +399,21 @@ export function analyzeUnusedPubCallers(
         if (irRule?.purity === 'state_reader') continue;
         const expName =
           exportedRuleNames.get(declName) ?? (fnCase === 'camel' ? toCamelFunctionName(sanitizeIdent(declName)) : sanitizeIdent(declName));
-        hasCaller = hasRuleWildcard || (imported?.has(expName) ?? false);
+        hasCaller = hasRuleWildcard || usedRules.has(declName) || (imported?.has(expName) ?? false);
         const label = `${decl.kind === 'GridDecl' ? 'grid' : 'rule'} "${declName}" (exported as "${expName}")`;
         msg = `Public ${label} in area "${area.areaName}" has no callers under [${rootList}].`;
+      } else if (decl.kind === 'WorkflowDecl') {
+        const runnerName = `run${snakeToPascal(declName)}`;
+        hasCaller = hasWorkflowWildcard || (imported?.has(runnerName) ?? false);
+        msg = `Public workflow "${declName}" (exported as "${runnerName}") in area "${area.areaName}" has no callers under [${rootList}].`;
       } else if (decl.kind === 'ActionDecl') {
         const irAct = irArea.actions.find(a => a.name === declName);
         const isRow = irAct !== undefined && analyzeRowLevelAction(irAct, area, ctx.program).eligible;
         const trName = fnCase === 'camel' ? toCamelFunctionName(`transition_${declName}`) : `transition_${sanitizeIdent(declName)}`;
-        hasCaller = hasMachineCaller || (isRow && (imported?.has(trName) ?? false));
+        hasCaller = hasMachineCaller || usedActions.has(declName) || (isRow && (imported?.has(trName) ?? false));
         msg = `Public action "${declName}" in area "${area.areaName}" has no callers under [${rootList}].`;
       } else if (decl.kind === 'QueryDecl') {
-        hasCaller = hasQueryCaller;
+        hasCaller = hasQueryCaller || usedQueries.has(declName);
         msg = `Public query "${declName}" in area "${area.areaName}" has no callers under [${rootList}]; call run${areaPascal}Query or remove pub from the declaration.`;
       } else {
         const expName = localTypeTsNames.get(declName) ?? sanitizeIdent(declName);

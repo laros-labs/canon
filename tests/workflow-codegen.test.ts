@@ -367,27 +367,27 @@ impl CheckoutOrderDeps for MockDeps {
 fn main() {
     let mut d = MockDeps { balance: 0, trace: Vec::new() };
     assert_eq!(
-        run_checkout_order(&mut d, CheckoutOrderInput { order_id: "o1".into(), amount: 0, limit: 100 }),
+        run_checkout_order(&mut d, "o1", 0, 100),
         WorkflowOutcome::Disabled
     );
     assert_eq!(
-        run_checkout_order(&mut d, CheckoutOrderInput { order_id: "o2".into(), amount: 150, limit: 100 }),
+        run_checkout_order(&mut d, "o2", 150, 100),
         WorkflowOutcome::Refused("over_limit".to_string())
     );
     d.trace.clear();
     assert_eq!(
-        run_checkout_order(&mut d, CheckoutOrderInput { order_id: "o3".into(), amount: 100, limit: 100 }),
+        run_checkout_order(&mut d, "o3", 100, 100),
         WorkflowOutcome::Ok(CheckoutOrderRecord1 { charged: 100, receipt_id: "rcpt_rs".to_string() })
     );
     assert_eq!(d.trace, vec!["query", "port:100", "begin_tx", "action:100", "commit_tx"]);
     d.balance = 40;
-    match run_checkout_order(&mut d, CheckoutOrderInput { order_id: "o4".into(), amount: 100, limit: 100 }) {
+    match run_checkout_order(&mut d, "o4", 100, 100) {
         WorkflowOutcome::EnsuresViolation(msg) => assert!(msg.contains("checkout_order")),
         other => panic!("expected EnsuresViolation, got {other:?}"),
     }
     d.balance = 120;
     assert_eq!(
-        run_checkout_order(&mut d, CheckoutOrderInput { order_id: "o5".into(), amount: 100, limit: 100 }),
+        run_checkout_order(&mut d, "o5", 100, 100),
         WorkflowOutcome::Ok(CheckoutOrderRecord1 { charged: 100, receipt_id: "prepaid".to_string() })
     );
     println!("RUST_WF_OK");
@@ -791,12 +791,13 @@ impl AuditRs1bDeps for NoDeps {}
 
 fn main() {
     let mut d = NoDeps;
-    let out = run_audit_rs_1b(&mut d, AuditRs1bInput {
-        a: AuditRs1bRecord1 { items: vec![1, 2] },
-        b: AuditRs1bRecord2 { items: vec!["x".to_string()] },
-        st: OrderStatus::Paid,
-        label: "café".to_string(),
-    });
+    let out = run_audit_rs_1b(
+        &mut d,
+        &AuditRs1bRecord1 { items: vec![1, 2] },
+        &AuditRs1bRecord2 { items: vec!["x".to_string()] },
+        OrderStatus::Paid,
+        "café",
+    );
     // len("café") = 4 (UTF-8 chars, not 5 bytes) + paid(5) + has_k(1) + is_none(10) = 20
     assert_eq!(out, WorkflowOutcome::Ok((20_i64,)));
     println!("RUST_1B_OK");

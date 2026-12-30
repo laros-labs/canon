@@ -647,7 +647,7 @@ rule rank_windows(ws: List<Window>) -> List<Window>
 canon 1.0
 area metior_demo
 
-type Money = Decimal(12, 2)
+pub type Money = Decimal(12, 2)
 
 pub rule calc(a: Money, b: Money) -> (Money, Money, Money, Money)
   because "exercise Metior native and bridged rounding"
@@ -664,7 +664,7 @@ pub rule calc(a: Money, b: Money) -> (Money, Money, Money, Money)
 canon 1.0
 area metior_demo
 
-type Money = Decimal(12, 2)
+pub type Money = Decimal(12, 2)
 
 pub rule calc(a: Money, b: Money) -> (Decimal(13, 2), Decimal(23, 2), Decimal(23, 2), Decimal(23, 2), Decimal(15, 2))
   because "exercise Metior native and bridged rounding"
@@ -823,16 +823,16 @@ type Window = Interval<Int>
 canon 1.0
 area rev_ts
 
-enum Tier = z_first | a_second
+pub enum Tier = z_first | a_second
 
-type Money = Decimal(10, 2)
-type Tiny = Decimal(10, 7)
-type IntIv = Interval<Int>
-type DecIv = Interval<Money>
-type TierIv = Interval<Tier>
-type TsIv = Interval<Timestamp>
-type SignedMoney = Decimal(10, 2) where self >= -1.00
-type SumCheck = Decimal(10, 2) where self + 1.00 >= 0.00
+pub type Money = Decimal(10, 2)
+pub type Tiny = Decimal(10, 7)
+pub type IntIv = Interval<Int>
+pub type DecIv = Interval<Money>
+pub type TierIv = Interval<Tier>
+pub type TsIv = Interval<Timestamp>
+pub type SignedMoney = Decimal(10, 2) where self >= -1.00
+pub type SumCheck = Decimal(10, 2) where self + 1.00 >= 0.00
 
 pub rule id_money(m: Money) -> Money because "number decimal round-trip" = m
 pub rule id_tiny(t: Tiny) -> Tiny because "sci notation round-trip" = t

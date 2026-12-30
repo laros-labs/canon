@@ -59,6 +59,7 @@ export function resolveTsGlueSetup(options?: TsGlueEmitOptions): TsGlueSetup {
   const baseTypeTable = resolveExternTsCodecTable(gctx.codec, {
     useCanonResult: true,
     useRefinedAliases: true,
+    useOpaques: true,
     bytesEncoding: gctx.bytesEncoding,
   });
   const typeTable: ExternTypeTable = { ...baseTypeTable, bytesForType: t => (resolveBytesEncoding(t) === 'raw' ? 'Uint8Array' : 'string') };
@@ -117,6 +118,9 @@ export function emitTsNamedTypeDefs(
   }
   for (const ra of named.refinedAliases) {
     out.push(`export type ${ra.name} = ${fmt(ra.base)};`);
+  }
+  for (const op of named.opaques ?? []) {
+    out.push(`export type ${op.name} = unknown;`);
   }
   for (const r of named.records) {
     if (r.name === undefined) continue;

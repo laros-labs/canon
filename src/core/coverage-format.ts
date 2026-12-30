@@ -497,3 +497,93 @@ export function evaluateCoverageFloorRatchet(
   }
   return diags;
 }
+
+function splitTopLevelBarrelStmts(stripped: string): readonly string[] {
+  const rawStmts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let quote: '"' | "'" | '`' | null = null;
+  const pushSlice = (end: number): void => {
+    const s = stripped.slice(start, end).trim();
+    if (s.length > 0) rawStmts.push(s);
+    start = end;
+  };
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i]!;
+    if (quote !== null) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{' || ch === '(' || ch === '[') {
+      depth++;
+      continue;
+    }
+    if (ch === '}' || ch === ')' || ch === ']') {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0 && ch === '}') {
+        const rest = stripped.slice(i + 1).trimStart();
+        if (rest.length > 0 && !rest.startsWith(';') && !rest.startsWith('from') && !/^[|&?.,]/.test(rest)) {
+          const curHead = stripped.slice(start, i + 1).trimStart();
+          if (/^export\s+interface\b/.test(curHead)) {
+            pushSlice(i + 1);
+          }
+        }
+      }
+      continue;
+    }
+    if (depth === 0 && ch === ';') {
+      pushSlice(i);
+      start = i + 1;
+      continue;
+    }
+    if (depth === 0 && ch === '\n') {
+      const prev = stripped.slice(start, i).trim();
+      const next = stripped.slice(i + 1).trimStart();
+      if (
+        prev.length > 0 &&
+        next.length > 0 &&
+        !/[=|&,<?:\-+({[]$/.test(prev) &&
+        !/\b(?:extends|from|as|type|interface|export|import)$/.test(prev) &&
+        !/^[|&?:,})\].>]/.test(next) &&
+        !/^(?:extends|from)\b/.test(next)
+      ) {
+        pushSlice(i);
+        start = i + 1;
+      }
+    }
+  }
+  pushSlice(stripped.length);
+  return rawStmts;
+}
+
+/** Returns `true` when `source` consists solely of comments, directives, and re-export/type-export statements (no runtime logic). */
+export function isPureBarrelSource(source: string): boolean {
+  const stripped = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/[^\r\n]*/g, '$1')
+    .replace(/^\s*['"]use strict['"]\s*;?\s*/gm, '')
+    .trim();
+  if (stripped.length === 0) return false;
+  const stmts = splitTopLevelBarrelStmts(stripped);
+  if (stmts.length === 0) return false;
+  let sawReExport = false;
+  for (const stmt of stmts) {
+    if (/^export\s+(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[\s\S]*?\})\s+from\s+['"][^'"]+['"]$/.test(stmt)) {
+      sawReExport = true;
+      continue;
+    }
+    if (/^export\s+type\s+[A-Za-z_$][\w$]*(?:<[\s\S]*>)?\s*=\s*[\s\S]+$/.test(stmt)) continue;
+    if (/^export\s+interface\s+[A-Za-z_$][\w$]*(?:<[\s\S]*>)?(?:\s+extends\s+[\s\S]+?)?\s*\{[\s\S]*\}$/.test(stmt)) continue;
+    if (/^import\s+type\s+[\s\S]+?\s+from\s+['"][^'"]+['"]$/.test(stmt)) continue;
+    return false;
+  }
+  return sawReExport;
+}

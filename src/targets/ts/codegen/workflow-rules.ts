@@ -23,6 +23,7 @@ import {
   type TsWfHelperFlags,
   type TsWfRuleCallTarget,
 } from './workflow-expr.ts';
+import type { WfCodecEnv } from './workflow-expr-helpers.ts';
 
 export interface TsWorkflowRuleResolveOptions {
   readonly area?: AreaEnv;
@@ -102,6 +103,7 @@ export function emitInlinedTsRule(
   tsType: (t: SemType) => string,
   helpers: TsWfHelperFlags,
   ruleCalls: ReadonlyMap<string, TsWfRuleCallTarget>,
+  codecEnv?: WfCodecEnv,
 ): string {
   const vars = new Map<string, string>();
   const paramDecls = irRule.params.map(p => {
@@ -114,6 +116,7 @@ export function emitInlinedTsRule(
     paramDecls.push(`_wf_deps_state: { ${sfLines} }`);
   }
   const env: TsWfExprEnv = {
+    ...codecEnv,
     vars,
     intMode,
     decimalMode,

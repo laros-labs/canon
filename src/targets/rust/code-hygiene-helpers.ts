@@ -225,8 +225,7 @@ export function classifyRustUseImport(
   const hasRulesSeg = segs.some(s => areaCanonModules.has(s) || s === 'canon_rules' || s.endsWith('_canon') || s.endsWith('_rules_canon'));
   const isRules =
     fullPath.includes('.canon') ||
-    hasRulesSeg ||
-    (name !== undefined && name.startsWith('fn_'));
+    hasRulesSeg;
   return { isOracle, isRules };
 }
 

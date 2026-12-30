@@ -5,7 +5,8 @@
 import { lookupCallable, resolveConstructor, type AreaEnv, type CallableEntry, type ProgramEnv } from '../env.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrArea, IrExpr, IrRule } from '../ir/types.ts';
-import { BUILTIN_FUNCTION_NAMES, type SemType } from '../types.ts';
+import type { IrView } from '../ir/types-v010.ts';
+import { BUILTIN_FUNCTION_NAMES, unwrapType, type SemType } from '../types.ts';
 import { evalIrBuiltin } from './builtins.ts';
 import { evalIrQueryExprCall } from './ir-query.ts';
 import { EvalAbortError, type CanonValue, type StateReaderHooks } from './values.ts';
@@ -32,7 +33,81 @@ export type EvalIrRuleFn = (
   stateReader?: StateReaderHooks,
 ) => CanonValue;
 
-/** Dispatches a lowered `call` IR expression to builtins, constructors, rules, queries, or external binds. */
+function resolveViewTargetForCall(
+  segs: readonly string[],
+  area: AreaEnv,
+  program: ProgramEnv,
+): { readonly view: IrView; readonly ownerArea: AreaEnv; readonly ownerIrArea: IrArea } | null {
+  if (segs.length !== 1 && segs.length !== 2) return null;
+  const rawName = segs[segs.length - 1]!;
+  const viewName = rawName.startsWith('project_') ? rawName.slice('project_'.length) : rawName;
+  let ownerArea: AreaEnv | undefined;
+  if (segs.length === 2) {
+    ownerArea = program.areas.get(segs[0]!);
+  } else if (area.views?.has(viewName) || area.views?.has(rawName)) {
+    ownerArea = area;
+  } else {
+    const imp = area.importedTypes.get(viewName) ?? area.importedTypes.get(rawName);
+    if (imp !== undefined) ownerArea = program.areas.get(imp.area);
+  }
+  if (ownerArea === undefined) return null;
+  const ownerIrArea = getOrLowerArea(ownerArea, program);
+  const view = ownerIrArea.views?.find(v => v.name === viewName || v.name === rawName);
+  return view !== undefined ? { view, ownerArea, ownerIrArea } : null;
+}
+
+function evalIrViewProjection(
+  view: IrView,
+  ownerArea: AreaEnv,
+  ownerIrArea: IrArea,
+  argVals: readonly CanonValue[],
+  program: ProgramEnv,
+  depth: number,
+  stateReader: StateReaderHooks | undefined,
+  evalIrExpr: EvalIrExprFn,
+): CanonValue {
+  if (depth > 256) throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
+  if (argVals.length !== 1 + view.params.length) {
+    throw new EvalAbortError(`View "${view.name}" expects ${1 + view.params.length} argument(s), got ${argVals.length}.`);
+  }
+  const sourceVal = argVals[0]!;
+  const viewEnv = new Map<string, CanonValue>();
+  for (let i = 0; i < view.params.length; i++) viewEnv.set(view.params[i]!.name, argVals[i + 1]!);
+
+  const readSourceField = (fieldName: string): CanonValue => {
+    if (sourceVal.kind === 'record') {
+      const f = sourceVal.fields.find(entry => entry.name === fieldName);
+      if (f === undefined) throw new EvalAbortError(`Field "${fieldName}" missing on source record for view "${view.name}".`);
+      return f.value;
+    }
+    if (sourceVal.kind === 'handle' && stateReader !== undefined) {
+      const sourceU = unwrapType(view.sourceType);
+      const entityArea = sourceU.kind === 'entity' ? sourceU.area : ownerArea.areaName;
+      return stateReader.readEntityField(sourceVal, fieldName, entityArea);
+    }
+    throw new EvalAbortError(`View "${view.name}" source must be a record or live entity handle (got ${sourceVal.kind}).`);
+  };
+
+  const outFields: { readonly name: string; readonly value: CanonValue }[] = [];
+  for (const cl of view.clauses) {
+    if (cl.kind === 'drop') continue;
+    if (cl.kind === 'keep') {
+      outFields.push({ name: cl.field, value: readSourceField(cl.field) });
+    } else if (cl.kind === 'redact') {
+      const gVal = evalIrExpr(cl.whenExpr, viewEnv, ownerIrArea, ownerArea, program, sourceVal, depth + 1, stateReader, { kind: 'bool' });
+      if (gVal.kind !== 'bool') throw new EvalAbortError(`View "${view.name}" redact guard for "${cl.field}" did not evaluate to Bool.`);
+      const chosen = gVal.value ? cl.thenExpr : cl.elseExpr;
+      const val = evalIrExpr(chosen, viewEnv, ownerIrArea, ownerArea, program, sourceVal, depth + 1, stateReader, cl.outType);
+      outFields.push({ name: cl.field, value: val });
+    } else {
+      const val = evalIrExpr(cl.expr, viewEnv, ownerIrArea, ownerArea, program, sourceVal, depth + 1, stateReader, cl.type);
+      outFields.push({ name: cl.name, value: val });
+    }
+  }
+  return { kind: 'record', typeName: view.name, fields: outFields };
+}
+
+/** Dispatches a lowered `call` IR expression to builtins, constructors, views, rules, queries, or external binds. */
 export function evalIrCall(
   expr: Extract<IrExpr, { kind: 'call' }>,
   env: ReadonlyMap<string, CanonValue>,
@@ -104,6 +179,21 @@ export function evalIrCall(
     };
     const cl: CallableEntry | undefined = lookupCallable(area, program, qname).entry;
     if (cl !== undefined) throw new EvalAbortError(`Callable "${cl.name}" is not a pure Canon rule/grid.`);
+    const viewTarget = resolveViewTargetForCall(segs, area, program);
+    if (viewTarget !== null) {
+      const argHints: readonly (SemType | undefined)[] = [viewTarget.view.sourceType, ...viewTarget.view.params.map(p => p.type)];
+      const argVals = expr.args.map((a, i) => ev(a, argHints[i]));
+      return evalIrViewProjection(
+        viewTarget.view,
+        viewTarget.ownerArea,
+        viewTarget.ownerIrArea,
+        argVals,
+        program,
+        depth,
+        stateReader,
+        evalIrExpr,
+      );
+    }
     const ctor = resolveConstructor(area, program, qname, expectedHint);
     if (ctor.entry?.kind === 'union_variant') {
       const c = ctor.entry;

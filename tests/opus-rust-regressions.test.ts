@@ -240,7 +240,7 @@ fn main() {
   assert!(matches!(env_dup::step_env_dup_action(&st1, env_dup::ActionInput::DupAlias { a: it.clone(), b: it }), env_dup::StepOutcome::Disabled));
 
   // 6. Cross-area pub rule compiled with zero private_interfaces warnings
-  let tok = env_dup::fn_echo_tok(env_dup::ext_types__Token { val: "ok".into() });
+  let tok = env_dup::echo_tok(&env_dup::ext_types__Token { val: "ok".into() });
   assert_eq!(tok.val, "ok");
 
   println!("\\"RUST_NITS_OK\\"");

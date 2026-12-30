@@ -314,6 +314,31 @@ export function emitTsAppProgram(
   ensureCanonResultForRoots?: ReadonlySet<string>,
   targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): readonly EmittedFile[] {
+  const orderedLocal = new Set(program.areaOrder.filter(a => !isExternalArea(a)).map(a => a.areaName));
+  const hasUnselectedLocalAreas = [...program.areas.values()].some(a => !isExternalArea(a) && !orderedLocal.has(a.areaName));
+  if (hasUnselectedLocalAreas) {
+    const fullProgram: ProgramEnv = { ...program, areaOrder: [...program.areas.values()] };
+    const fullFiles = emitTsAppProgram(fullProgram, manifestCodec, tsAppCfg, fallbackOutDir, skipRuntimeShake, ensureCanonResultForRoots, targetFlavor);
+    const { catalog: fullCatalog } = resolveTsAppCatalog(fullProgram, manifestCodec, tsAppCfg, fallbackOutDir, targetFlavor);
+    const keepPaths = new Set<string>();
+    for (const entry of fullCatalog.values()) {
+      if (!orderedLocal.has(entry.areaName)) continue;
+      let hasAny = false;
+      for (const [enabled, kind] of [
+        [entry.hasTypesFile, 'types'],
+        [entry.hasRulesFile, 'rules'],
+        [entry.hasTransitionsFile, 'transitions'],
+        [entry.hasMachineFile, 'machine'],
+      ] as const) {
+        if (!enabled) continue;
+        keepPaths.add(joinDirFile(entry.outDir, `${entry.areaName}.${kind}${entry.fileSuffix}`));
+        hasAny = true;
+      }
+      if (hasAny) keepPaths.add(joinDirFile(entry.runtimeDir, `_runtime${entry.fileSuffix}`));
+    }
+    return fullFiles.filter(f => keepPaths.has(f.path));
+  }
+
   const { catalog } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir, targetFlavor);
   const fnCase = tsAppCfg?.function_case ?? 'snake';
   const importsCfg = tsAppCfg?.imports ?? {};

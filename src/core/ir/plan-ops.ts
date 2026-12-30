@@ -205,6 +205,13 @@ export function detectGhostLeak(irArea: IrArea, ghostSymbols?: GhostSymbols, uns
           stmt.thenStmts.some(s => hasWorkflowStmtLeak(s, erased)) ||
           stmt.elseStmts.some(s => hasWorkflowStmtLeak(s, erased))
         );
+      case 'wf_match':
+        return (
+          exprRefsGhost(stmt.scrutinee, areaName, symbols, erased) ||
+          stmt.arms.some(a => a.stmts.some(s => hasWorkflowStmtLeak(s, erased)))
+        );
+      case 'wf_step_sleep':
+        return exprRefsGhost(stmt.duration, areaName, symbols, erased);
       case 'wf_return':
         return exprRefsGhost(stmt.value, areaName, symbols, erased);
     }
@@ -363,6 +370,13 @@ export function collectUsedOps(
         visitIrExpr(stmt.cond, v);
         for (const s of stmt.thenStmts) scanWorkflowStmt(s, src);
         for (const s of stmt.elseStmts) scanWorkflowStmt(s, src);
+        break;
+      case 'wf_match':
+        visitIrExpr(stmt.scrutinee, v);
+        for (const a of stmt.arms) for (const s of a.stmts) scanWorkflowStmt(s, src);
+        break;
+      case 'wf_step_sleep':
+        visitIrExpr(stmt.duration, v);
         break;
       case 'wf_return':
         visitIrExpr(stmt.value, v);

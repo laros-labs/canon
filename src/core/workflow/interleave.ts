@@ -55,10 +55,10 @@ export function verifyWorkflowCrashStop(params: VerifyCrashStopParams): CrashSto
   const baseline = executeWorkflow(workflow, args, cloneRuntimeState(initialState, false, true), area, program, portHandler, {
     ...(portContracts !== undefined ? { portContracts } : {}),
   });
-  const portSteps = baseline.events.filter(e => e.kind === 'port');
+  const crashSteps = baseline.events.filter(e => e.kind === 'port' || e.kind === 'sleep');
   const findings: CrashStopFinding[] = [];
 
-  for (const pStep of portSteps) {
+  for (const pStep of crashSteps) {
     const crashed = executeWorkflow(workflow, args, cloneRuntimeState(initialState, false, true), area, program, portHandler, {
       pauseAfterStep: pStep.stepIndex,
       ...(portContracts !== undefined ? { portContracts } : {}),
@@ -115,7 +115,7 @@ export function verifyWorkflowCrashStop(params: VerifyCrashStopParams): CrashSto
     }
   }
 
-  return { ok: findings.length === 0, checkedCrashPoints: portSteps.length, findings };
+  return { ok: findings.length === 0, checkedCrashPoints: crashSteps.length, findings };
 }
 
 export interface StaleWorkerTraceEntry {

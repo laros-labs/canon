@@ -13,6 +13,7 @@ import {
   collectV8UncoveredFunctions,
   extractExecutableLineNumbers,
   extractNamedFunctionsFromSource,
+  isPureBarrelSource,
   type UncoveredFunctionEntry,
 } from './coverage-format.ts';
 import { isExternalArea, type ProgramEnv } from './env.ts';
@@ -355,6 +356,7 @@ export function aggregateV8CodeCoverage(params: {
     const mappedStats =
       withMap !== undefined ? computeLineHitsFromSourceMap(withMap.generatedCode!, withMap.sourceMap!, merged.ranges) : null;
     const source = params.fileSources.get(rel);
+    if (source !== undefined && isPureBarrelSource(source)) continue;
     const execLines = source !== undefined ? extractExecutableLineNumbers(source, rel) : undefined;
     if (execLines !== undefined && execLines.length === 0) continue;
     const rawLineStats =
@@ -434,6 +436,7 @@ export function aggregateV8CodeCoverage(params: {
     const acc = seenDirect.get(rel)!;
     const directSrc = params.allOwnedFiles?.get(rel) ?? params.fileSources.get(rel);
     if (directSrc !== undefined) {
+      if (isPureBarrelSource(directSrc)) continue;
       const execLines = extractExecutableLineNumbers(directSrc, rel);
       if (execLines.length === 0) continue;
       if (rel.endsWith('.py')) {
@@ -488,6 +491,7 @@ export function aggregateV8CodeCoverage(params: {
       );
       if (areas.length === 0) continue;
       const src = params.allOwnedFiles.get(rel)!;
+      if (isPureBarrelSource(src)) continue;
       const execLines = extractExecutableLineNumbers(src, rel);
       if (execLines.length === 0) continue;
       const zeroHits: Record<number, number> = {};
@@ -568,5 +572,6 @@ export {
   extractExecutableLineNumbers,
   formatCodeCoverageHuman,
   formatCodeCoverageLcov,
+  isPureBarrelSource,
   type UncoveredFunctionEntry,
 } from './coverage-format.ts';

@@ -13,9 +13,11 @@ import {
   collectWorkflowTypes,
   groupWorkflowItemsBy as groupBy,
   planExternNamedTypeImports,
+  resolveAreaAppCodec,
   snakeToPascal,
   toSnakeCase,
   unwrapType,
+  type AppCodecMeta,
   type AreaEnv,
   type CodecOptions,
   type IrParam,
@@ -23,10 +25,12 @@ import {
   type IrWorkflowStmt,
   type ProgramEnv,
   type SemType,
+  type TsFamilyCodegenConfig,
   type WorkflowDepsPlan,
   type WorkflowStepSig,
 } from '../../../core/emitter-sdk.ts';
 import {
+  emitPyPatCheck,
   emitPyWfDecimalHelpers,
   emitPyWfExpr,
   emitPyWfNamedTypeDefs,
@@ -50,11 +54,39 @@ export interface PyWorkflowEmitOptions {
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
   readonly codec?: CodecOptions;
+  readonly enum_strip_prefix?: boolean;
+  readonly enum_prefixes?: Readonly<Record<string, string>>;
   readonly importTypesFrom?: string;
   readonly includePrivate?: boolean;
   readonly importRulesFrom?: string;
   readonly resolveCrossAreaRulesFrom?: (ownerArea: string) => string | undefined;
   readonly isExportedFromRules?: (ownerArea: string, ruleFnName: string) => boolean;
+}
+
+function buildPyWorkflowCodecEnv(options?: PyWorkflowEmitOptions): {
+  readonly areaMeta?: AppCodecMeta;
+  readonly codec?: CodecOptions;
+} {
+  const codecCfg: TsFamilyCodegenConfig | undefined =
+    options?.enum_strip_prefix !== undefined || options?.enum_prefixes !== undefined
+      ? {
+          runtime_roots: [],
+          areas: {},
+          imports: {},
+          bigint_types: [],
+          bigint_areas: [],
+          ...(options.enum_strip_prefix !== undefined ? { enum_strip_prefix: options.enum_strip_prefix } : {}),
+          enum_prefixes: options.enum_prefixes ?? {},
+        }
+      : undefined;
+  const areaMeta =
+    options?.area !== undefined
+      ? resolveAreaAppCodec(options.area, options.codec, 'python', options.program, codecCfg)
+      : undefined;
+  return {
+    ...(areaMeta !== undefined ? { areaMeta } : {}),
+    ...(options?.codec !== undefined ? { codec: options.codec } : {}),
+  };
 }
 
 function emitPyMethodProtocol(clsName: string, methods: Iterable<WorkflowStepSig>, lines: string[]): void {
@@ -114,6 +146,9 @@ function emitPyDepsProtocols(wfPascal: string, deps: WorkflowDepsPlan): string[]
     depsFields.push(`ports: _${wfPascal}Ports`);
   }
   emitPyStateFieldsProtocol(wfPascal, deps.stateFields, lines, depsFields);
+  if (deps.usesSleep === true) {
+    depsFields.push('def sleep(self, ms: int) -> Awaitable[None] | None: ...');
+  }
   lines.push(`class ${wfPascal}Deps(Protocol):`);
   for (const f of depsFields) lines.push(`    ${f}`);
   if (depsFields.length === 0) lines.push('    pass');
@@ -145,6 +180,47 @@ function emitPyActionStep(
     };
   }
   return { lines: [`${indent}${call}`] };
+}
+
+function emitPyMatchStmt(
+  stmt: Extract<IrWorkflowStmt, { kind: 'wf_match' }>,
+  curEnv: PyWfExprEnv,
+  indent: string,
+  wrapReturn: (exprCode: string) => string,
+  tmpCounter: { value: number },
+  out: string[],
+): boolean {
+  tmpCounter.value += 1;
+  const scrVar = `_wf_m_${tmpCounter.value}`;
+  out.push(`${indent}${scrVar} = ${emitPyWfExpr(stmt.scrutinee, curEnv)}`);
+  let allRet = stmt.arms.length > 0;
+  let sawCatchAll = false;
+  for (let i = 0; i < stmt.arms.length; i++) {
+    const arm = stmt.arms[i]!;
+    const { cond, bindings } = emitPyPatCheck(arm.pattern, scrVar, curEnv);
+    const isCatchAll = cond === 'True';
+    const header = i === 0 ? (isCatchAll ? 'if True:' : `if ${cond}:`) : isCatchAll ? 'else:' : `elif ${cond}:`;
+    out.push(`${indent}${header}`);
+    const armVars = new Map(curEnv.vars);
+    for (const b of bindings) {
+      out.push(`${indent}    ${b.name} = ${b.expr}`);
+      armVars.set(b.raw, b.name);
+    }
+    const armRet =
+      arm.stmts.length > 0
+        ? emitPyStmts(arm.stmts, { ...curEnv, vars: armVars }, `${indent}    `, wrapReturn, tmpCounter, out)
+        : (out.push(`${indent}    pass`), false);
+    if (!armRet) allRet = false;
+    if (isCatchAll) {
+      sawCatchAll = true;
+      break;
+    }
+  }
+  if (stmt.arms.length > 0 && !sawCatchAll) {
+    out.push(`${indent}else:`);
+    out.push(`${indent}    raise RuntimeError("Non-exhaustive match in workflow")`);
+  }
+  return allRet;
 }
 
 function emitPyStmts(
@@ -182,6 +258,22 @@ function emitPyStmts(
       const emitted = emitPyActionStep(stmt, curEnv, indent, tmpCounter);
       out.push(...emitted.lines);
       if (emitted.bind !== undefined) bindLocal(emitted.bind[0], emitted.bind[1]);
+      continue;
+    }
+    if (stmt.kind === 'wf_match') {
+      if (emitPyMatchStmt(stmt, curEnv, indent, wrapReturn, tmpCounter, out)) return true;
+      continue;
+    }
+    if (stmt.kind === 'wf_step_sleep') {
+      const durExpr = emitPyWfExpr(stmt.duration, curEnv);
+      if (unwrapType(stmt.duration.type).kind === 'duration') {
+        tmpCounter.value += 1;
+        const dVar = `_wf_dur_${tmpCounter.value}`;
+        out.push(`${indent}${dVar} = ${durExpr}`);
+        out.push(`${indent}await _wf_maybe_await(_wf_deps.sleep(int(getattr(${dVar}, "ticks", ${dVar}))))`);
+      } else {
+        out.push(`${indent}await _wf_maybe_await(_wf_deps.sleep(${durExpr}))`);
+      }
       continue;
     }
     const rawBind = stmt.kind === 'wf_let' ? stmt.name : stmt.bind;
@@ -225,6 +317,7 @@ function emitSinglePyWorkflow(
   ruleCalls: ReadonlyMap<string, PyWfRuleCallTarget>,
   defaultArea: string,
   helpers: PyWfHelperFlags,
+  codecEnv: { readonly areaMeta?: AppCodecMeta; readonly codec?: CodecOptions },
 ): string {
   const wfPascal = snakeToPascal(wf.name);
   const okType = pyWfType(wf.returnType);
@@ -247,6 +340,8 @@ function emitSinglePyWorkflow(
     stateRoot: '_wf_deps.state',
     ruleCalls,
     defaultArea,
+    ...(codecEnv.areaMeta !== undefined ? { areaMeta: codecEnv.areaMeta } : {}),
+    ...(codecEnv.codec !== undefined ? { codec: codecEnv.codec } : {}),
   };
 
   for (const req of wf.requires) {
@@ -279,7 +374,7 @@ export function emitPythonWorkflow(wf: IrWorkflow, options?: PyWorkflowEmitOptio
   const deps = collectWorkflowDeps(wf, areaName);
   const rules = resolvePyWorkflowRules(areaName, [deps], options ?? {});
   const helpers: PyWfHelperFlags = { needsDecimalHelpers: false };
-  return emitSinglePyWorkflow(wf, deps, rules.ruleCalls, areaName, helpers);
+  return emitSinglePyWorkflow(wf, deps, rules.ruleCalls, areaName, helpers, buildPyWorkflowCodecEnv(options));
 }
 
 /** Emits a Python 3.12+ module containing `pub workflow` runners for `areaName`. */
@@ -299,12 +394,13 @@ export function emitPythonWorkflowModule(
     options?.importTypesFrom,
   );
 
+  const codecEnv = buildPyWorkflowCodecEnv(options);
   const helpers: PyWfHelperFlags = { needsDecimalHelpers: false };
   const inlinedBlocks = rulePlan.inlineRules.map(ir =>
-    emitInlinedPyRule(ir.irRule, ir.ident, ir.stateFields, helpers, rulePlan.ruleCalls),
+    emitInlinedPyRule(ir.irRule, ir.ident, ir.stateFields, helpers, rulePlan.ruleCalls, codecEnv),
   );
   const bodyBlocks = selected.map((wf, idx) =>
-    emitSinglePyWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, helpers),
+    emitSinglePyWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, helpers, codecEnv),
   );
 
   const lines: string[] = [
@@ -323,7 +419,7 @@ export function emitPythonWorkflowModule(
     lines.push(`from ${mod} import ${specs.join(', ')}`);
   }
   if (importsByModule.length > 0 || rulePlan.importsByModule.size > 0) lines.push('');
-  lines.push(...emitPyWfNamedTypeDefs(standalone));
+  lines.push(...emitPyWfNamedTypeDefs(standalone, codecEnv));
   lines.push(
     '_T = TypeVar("_T")',
     '_E = TypeVar("_E")',

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, relative, resolve } from 'node:path';
 import { format, parseArgs } from 'node:util';
 import { toPosixPath } from '../core/paths.ts';
@@ -121,6 +121,128 @@ export function extractMemberFlags(args: readonly string[]): ExtractedMemberFlag
   if (flagError !== undefined) return { ok: false, error: flagError };
   const restArgs = args.filter((_, idx) => !skipIndexes.has(idx));
   return { ok: true, members, restArgs, positionals: extractTruePositionals(restArgs) };
+}
+
+const AREA_DISPATCH_COMMANDS: ReadonlySet<WorkspaceDispatchCommand> = new Set(['check', 'codegen', 'test']);
+
+type ExtractedAreaFlags =
+  | { readonly ok: true; readonly areas: readonly string[]; readonly restArgs: readonly string[] }
+  | { readonly ok: false; readonly error: string };
+
+/** Extracts repeatable/comma-separated `--area` flags while preserving all other arguments. */
+function extractAreaFlags(args: readonly string[]): ExtractedAreaFlags {
+  const areas: string[] = [];
+  const skipIndexes = new Set<number>();
+  let flagError: string | undefined;
+
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      options: { area: { type: 'string', multiple: true } },
+      strict: false,
+      allowPositionals: true,
+      tokens: true,
+    });
+    for (const tok of parsed.tokens) {
+      if (tok.kind !== 'option' || tok.name !== 'area') continue;
+      skipIndexes.add(tok.index);
+      const val = typeof tok.value === 'string' ? tok.value : '';
+      if (val.length === 0 || (!tok.inlineValue && val.startsWith('-'))) {
+        flagError ??= '"--area" requires a non-empty area name';
+        continue;
+      }
+      if (!tok.inlineValue) skipIndexes.add(tok.index + 1);
+      const parts = val.split(',').map(s => s.trim());
+      if (parts.some(p => p.length === 0)) {
+        flagError ??= '"--area" requires non-empty area names';
+        continue;
+      }
+      for (const p of parts) {
+        if (!areas.includes(p)) areas.push(p);
+      }
+    }
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS_')) {
+      flagError ??= '"--area" requires a non-empty area name';
+    } else {
+      throw err;
+    }
+  }
+
+  if (flagError !== undefined) return { ok: false, error: flagError };
+  return { ok: true, areas, restArgs: args.filter((_, idx) => !skipIndexes.has(idx)) };
+}
+
+export function parseCanonAreaHeaderName(source: string): string | undefined {
+  let i = 0;
+  const n = source.length;
+  const skipTrivia = (): void => {
+    while (i < n) {
+      const ch = source[i]!;
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        i++;
+      } else if (ch === '/' && source[i + 1] === '/') {
+        i += 2;
+        while (i < n && source[i] !== '\n') i++;
+      } else if (ch === '/' && source[i + 1] === '*') {
+        i += 2;
+        while (i + 1 < n && !(source[i] === '*' && source[i + 1] === '/')) i++;
+        i = Math.min(n, i + 2);
+      } else if (ch === '#') {
+        i++;
+        while (i < n && source[i] !== '\n') i++;
+      } else {
+        break;
+      }
+    }
+  };
+  skipTrivia();
+  const restAfterLeading = source.slice(i);
+  const canonHeader = /^canon\s+[0-9]+(?:\.[0-9]+)*\b/.exec(restAfterLeading);
+  if (canonHeader !== null) {
+    i += canonHeader[0].length;
+    skipTrivia();
+  }
+  const areaMatch = /^(?:fragment\s+)?area\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(source.slice(i));
+  return areaMatch?.[1];
+}
+
+function discoverMemberOwnedAreas(
+  member: WorkspaceMember,
+  allMembers: readonly WorkspaceMember[],
+  rootSpecsDir: string,
+): ReadonlySet<string> {
+  const owned = new Set<string>();
+  let specsDir = rootSpecsDir;
+  if (!member.isRoot) {
+    const mCfg = resolveCliWorkspaceConfig(['--config', member.configPath], member.dir);
+    if (mCfg.ok) specsDir = mCfg.config.project.specs_dir;
+  }
+  const files = discoverCanonFiles(member.dir, specsDir);
+  const nonRootPrefixes = member.isRoot
+    ? allMembers.filter(m => !m.isRoot).map(m => `${toPosixPath(m.relPath).replace(/\/+$/, '')}/`)
+    : [];
+  for (const relFile of files) {
+    if (member.isRoot) {
+      const norm = toPosixPath(relFile).replace(/^(?:\.\/)+/, '');
+      if (nonRootPrefixes.some(p => norm.startsWith(p))) continue;
+    }
+    try {
+      const areaName = parseCanonAreaHeaderName(readFileSync(resolve(member.dir, relFile), 'utf8'));
+      if (areaName !== undefined) owned.add(areaName);
+    } catch {
+      // Ignore unreadable files here; member command execution will report any real I/O error.
+    }
+  }
+  return owned;
+}
+
+function appendAreaFlags(args: readonly string[], areas: readonly string[]): readonly string[] {
+  const extra = areas.flatMap(a => ['--area', a]);
+  const ddIdx = args.indexOf('--');
+  if (ddIdx < 0) return [...args, ...extra];
+  return [...args.slice(0, ddIdx), ...extra, ...args.slice(ddIdx)];
 }
 
 function hasRootLocalSpecs(workspaceRoot: string, specsDir: string, members: readonly WorkspaceMember[]): boolean {
@@ -260,16 +382,55 @@ export async function maybeDispatchWorkspaceCommand(
     return multiMemberExitCode(false, false, true);
   }
 
+  let dispatchEntries: { readonly member: WorkspaceMember; readonly args: readonly string[] }[] = filtered.selected.map(member => ({
+    member,
+    args: flagRes.restArgs,
+  }));
+
+  if (flagRes.members.length === 0 && AREA_DISPATCH_COMMANDS.has(subcmd)) {
+    const areaFlagRes = extractAreaFlags(flagRes.restArgs);
+    if (!areaFlagRes.ok) {
+      console.error(formatCliUsageError(subcmd, areaFlagRes.error));
+      return multiMemberExitCode(false, false, true);
+    }
+    if (areaFlagRes.areas.length > 0) {
+      const ownedByMember = new Map<WorkspaceMember, ReadonlySet<string>>();
+      const allOwnedAreas = new Set<string>();
+      for (const member of filtered.selected) {
+        const owned = discoverMemberOwnedAreas(member, discovered.members, cfgRes.config.project.specs_dir);
+        ownedByMember.set(member, owned);
+        for (const a of owned) allOwnedAreas.add(a);
+      }
+      for (const areaName of areaFlagRes.areas) {
+        if (!allOwnedAreas.has(areaName)) {
+          console.error(`canon ${subcmd}: unknown area "${areaName}"`);
+          return multiMemberExitCode(false, false, true);
+        }
+      }
+      dispatchEntries = [];
+      for (const member of filtered.selected) {
+        const owned = ownedByMember.get(member)!;
+        const memberAreas = areaFlagRes.areas.filter(a => owned.has(a));
+        if (memberAreas.length === 0) continue;
+        dispatchEntries.push({
+          member,
+          args: appendAreaFlags(areaFlagRes.restArgs, memberAreas),
+        });
+      }
+    }
+  }
+
   const isJson = flagRes.restArgs.includes('--json');
   const jsonEntries: { readonly member: WorkspaceMember; readonly exitCode: number; readonly stdout: string }[] = [];
   let allPassed = true;
   let hasUsageError = false;
   let crashed = false;
 
-  for (const member of filtered.selected) {
+  for (const entry of dispatchEntries) {
+    const { member } = entry;
     if (!isJson) console.log(`==> ${member.relPath}`);
     const prevCwd = process.cwd();
-    const memberArgs = subcmd === 'diff' ? flagRes.restArgs : rebaseMemberPositionalArgs(flagRes.restArgs, prevCwd, member.dir);
+    const memberArgs = subcmd === 'diff' ? entry.args : rebaseMemberPositionalArgs(entry.args, prevCwd, member.dir);
     let code: number;
     let memberStdout = '';
     try {

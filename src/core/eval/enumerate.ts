@@ -1,5 +1,6 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import {
+  extractRefinedIntRange,
   formatSemType,
   getRecordWhereClauses,
   GRID_MAX_CARDINALITY,
@@ -290,16 +291,73 @@ export function enumerateFiniteValues(
   }
 }
 
+function pickIntInRange(min: number, max: number): bigint {
+  if (min <= 0 && max >= 0) return 0n;
+  if (Number.isFinite(min)) return BigInt(Math.ceil(min));
+  if (Number.isFinite(max)) return BigInt(Math.floor(max));
+  return 0n;
+}
+
+function defaultStringForRefined(t: Extract<SemType, { readonly kind: 'refined' }>): string {
+  if (t.format === 'email') return 'a@b.co';
+  if (t.format === 'uuid') return '00000000-0000-4000-8000-000000000000';
+  if (t.format === 'iso_date') return '2025-01-01';
+  if (t.format === 'iana_timezone') return 'UTC';
+  if (t.format === 'slug') return 'slug';
+  const len = Number.isFinite(t.min) ? Math.max(0, Math.ceil(t.min)) : 0;
+  const ch = t.alphabet === 'digits' ? '0' : 'a';
+  return ch.repeat(len);
+}
+
 /** Synthesizes a deterministic placeholder `CanonValue` for `type`, or `null` if impossible. */
 export function defaultPlaceholderValue(
   type: SemType,
   area: AreaEnv,
   program: ProgramEnv,
   state?: { readonly atoms: ReadonlyMap<string, readonly CanonValue[]> },
+  visited: ReadonlySet<SemType> = new Set(),
 ): CanonValue | null {
+  if (visited.has(type)) return null;
   const finite = enumerateFiniteValues(type, area, program, { allowOpaqueLeaf: false, maxSize: 8 });
   if (finite !== null && finite.length > 0) return finite[0]!;
+  const nextVisited = new Set(visited);
+  nextVisited.add(type);
+  if (type.kind === 'refined_alias') {
+    const range = extractRefinedIntRange(type);
+    if (range !== null) {
+      const start = pickIntInRange(range.min, range.max);
+      if (range.exact) return { kind: 'int', value: start };
+      const whereChain: { readonly expr: typeof type.where; readonly ownerArea: AreaEnv }[] = [];
+      let cur: SemType = type;
+      const seenAlias = new Set<SemType>();
+      while (cur.kind === 'refined_alias' && !seenAlias.has(cur)) {
+        seenAlias.add(cur);
+        whereChain.push({ expr: cur.where, ownerArea: program.areas.get(cur.area) ?? area });
+        cur = cur.base;
+      }
+      for (let delta = 0n; delta <= 64n; delta++) {
+        for (const cand of delta === 0n ? [start] : [start + delta, start - delta]) {
+          const num = Number(cand);
+          if (num < range.min || num > range.max) continue;
+          const v: CanonValue = { kind: 'int', value: cand };
+          try {
+            const allOk = whereChain.every(w => {
+              const ok = evalPureExpr(w.expr, new Map(), w.ownerArea, program, v, 0, { kind: 'bool' });
+              return ok.kind === 'bool' && ok.value;
+            });
+            if (allOk) return v;
+          } catch {
+            // ignore failing probe
+          }
+        }
+      }
+      return { kind: 'int', value: start };
+    }
+    return defaultPlaceholderValue(type.base, area, program, state, nextVisited);
+  }
   const u = unwrapType(type);
+  if (u !== type && nextVisited.has(u)) return null;
+  nextVisited.add(u);
   switch (u.kind) {
     case 'unit':
       return { kind: 'unit' };
@@ -307,10 +365,13 @@ export function defaultPlaceholderValue(
       return { kind: 'bool', value: false };
     case 'int':
       return { kind: 'int', value: 0n };
+    case 'refined':
+      if (u.base === 'int') return { kind: 'int', value: pickIntInRange(u.min, u.max) };
+      return { kind: 'string', value: defaultStringForRefined(u) };
     case 'decimal':
       return { kind: 'decimal', mantissa: 0n, scale: u.scale };
     case 'interval': {
-      const elem = defaultPlaceholderValue(u.elem, area, program, state);
+      const elem = defaultPlaceholderValue(u.elem, area, program, state, nextVisited);
       return elem !== null ? { kind: 'interval', start: elem, end: elem } : null;
     }
     case 'timestamp':
@@ -324,7 +385,7 @@ export function defaultPlaceholderValue(
     case 'tuple': {
       const elements: CanonValue[] = [];
       for (const el of u.elems) {
-        const ev = defaultPlaceholderValue(el, area, program, state);
+        const ev = defaultPlaceholderValue(el, area, program, state, nextVisited);
         if (ev === null) return null;
         elements.push(ev);
       }
@@ -339,6 +400,10 @@ export function defaultPlaceholderValue(
       return state?.atoms.get(u.name)?.[0] ?? { kind: 'handle', entityKind: u.name, id: 1 };
     case 'option':
       return { kind: 'option', value: null };
+    case 'result': {
+      const okVal = defaultPlaceholderValue(u.ok, area, program, state, nextVisited);
+      return okVal !== null ? { kind: 'result', ok: true, value: okVal } : null;
+    }
     case 'list':
       return { kind: 'list', elements: [] };
     case 'set':
@@ -348,7 +413,7 @@ export function defaultPlaceholderValue(
     case 'record': {
       const fields: { name: string; value: CanonValue }[] = [];
       for (const [fName, fType] of u.fields) {
-        const fv = defaultPlaceholderValue(fType, area, program, state);
+        const fv = defaultPlaceholderValue(fType, area, program, state, nextVisited);
         if (fv === null) return null;
         fields.push({ name: fName, value: fv });
       }
@@ -359,7 +424,7 @@ export function defaultPlaceholderValue(
       if (first === undefined) return null;
       const args: CanonValue[] = [];
       for (const at of first[1]) {
-        const av = defaultPlaceholderValue(at, area, program, state);
+        const av = defaultPlaceholderValue(at, area, program, state, nextVisited);
         if (av === null) return null;
         args.push(av);
       }

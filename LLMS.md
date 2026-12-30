@@ -43,7 +43,7 @@ int = "number"                       # default (safe-integer guarded); or "bigin
 [codegen.ts]
 out_dir = "src/generated"
 features = ["app", "validator", "store"] # composable: app (default), validator, store, port, oracle, adapter
-exports = "pub_only"                 # "auto" | "pub_only" (pub_only excluded from adapter)
+exports = "pub_only"                 # "auto" (default) | "pub_only"; "auto" filters app + validator on areas with any pub decl (pub_only excluded from adapter)
 decimal_runtime = "builtin"          # or "metior"
 json_schema_ids = true               # attach $id / schema metadata
 one_of = true                        # emit JSON Schema oneOf for exclusive unions
@@ -124,7 +124,7 @@ max_adapter_lines = 400
 ## `canon 1.0` Language Cheat Sheet
 
 - **Header**: `canon 1.0` (strictly `1.0`), then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`). Split large areas using `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and single-writer `E220` boundary; forbids header clauses `E101`).
-- **`1.0` highlights**: Literate `#`/`##`/`###` headings + `prose {}` / `pub prose {}` (`@[Symbol]` / `@embed(...)`, `E201`/`E320`/`E343`), deterministic `--target markdown` (`[codegen.markdown]`, `--audience`, `--doc-lang`), first-class ESM + JSDoc `--target js` (`[codegen.js]`, `for js`), pluggable `VerificationBackend` + Z3 SMT / Z3-BMC (`--solver native|z3|auto`, native binary or optional `z3-solver` WASM, `W308`/`W409`/`E352`), bounded `workflow` declarations (`E822`/`E832`/`E320`, crash-stop & stale-worker verifier, TS/Python/Rust codegen), `[pub] const` (`E231`), `Bytes`, canonical `mixin`, and policy-gated `[pub] view` + `declassify(...)`.
+- **`1.0` highlights**: Literate `#`/`##`/`###` headings + `prose {}` / `pub prose {}` (`@[Symbol]` / `@embed(...)`, `E201`/`E320`/`E343`), deterministic `--target markdown` (`[codegen.markdown]`, `--audience`, `--doc-lang`), first-class ESM + JSDoc `--target js` (`[codegen.js]`, `for js`), pluggable `VerificationBackend` + Z3 SMT / Z3-BMC (`--solver native|z3|auto`, native binary or optional `z3-solver` WASM, `W308`/`W409`/`E352`), bounded `workflow` declarations (`E822`/`E832`/`E320`, statement-level `match`, `step sleep(ms)`, `opaque type` passthrough, `field_case = "camel"` on TS/JS workflow inputs, crash-stop & stale-worker verifier, TS/JS/Python/Rust codegen), `[pub] const` (`E231`), `Bytes`, canonical `mixin`, and policy-gated `[pub] view` + `declassify(...)`.
 - **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter` (`<target>`: `ts`/`typescript`, `js`/`javascript`/`jsdoc`, `python`/`py`, `rust`/`rs`).
 - **Types**:
   - Primitives & numeric: `Unit`, `Bool`, `Int`, `Decimal(P, S)` (`decimal_from_int`, `round_decimal`, `fit_decimal`, `div_decimal`, `abs_decimal`; `E328`–`E330`), `Timestamp`, `Duration` (`Z`/`±HH:MM` strict ISO parsing), `Interval<T>` (`interval_of`, `interval_is_empty`, `interval_overlaps`, `interval_contains`, `interval_adjacent`, `interval_intersect`, `interval_span`).

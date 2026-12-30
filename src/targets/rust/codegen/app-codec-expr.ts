@@ -189,7 +189,7 @@ export function emitDecodeExpr(
     case 'union':
       return wrapBox(`from_wire_${rsCodecStem(ctx, u.area, u.name)}(${wExpr}, ${pExpr})?`);
     default:
-      return `${wExpr}.clone()`;
+      return wExpr.startsWith('&') ? `(${wExpr}).clone()` : `${wExpr}.clone()`;
   }
 }
 

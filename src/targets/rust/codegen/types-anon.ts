@@ -228,10 +228,23 @@ export function emitAnonRecordDecls(
   ctx: RsCompileContext,
   renderType: (t: SemType, ctx: RsCompileContext) => string,
   supportsOrd: (t: SemType) => boolean,
+  supportsCopy?: (t: SemType, ctx: RsCompileContext) => boolean,
+  supportsDefault?: (t: SemType, ctx: RsCompileContext) => boolean,
 ): void {
   for (const def of anonRecords.values()) {
     const canOrd = def.fields.every(f => supportsOrd(f.type));
-    lines.push(`#[derive(${canOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
+    const canCopy = supportsCopy ? def.fields.every(f => supportsCopy(f.type, ctx)) : false;
+    const canDefault = supportsDefault ? def.fields.every(f => supportsDefault(f.type, ctx)) : false;
+    const derives = [
+      'Debug',
+      'Clone',
+      ...(canCopy ? ['Copy'] : []),
+      'PartialEq',
+      ...(canOrd ? ['Eq', 'PartialOrd', 'Ord', 'Hash'] : []),
+      ...(canDefault ? ['Default'] : []),
+    ];
+    if (def.name.includes('_')) lines.push('#[allow(non_camel_case_types)]');
+    lines.push(`#[derive(${derives.join(', ')})]`);
     lines.push(`pub struct ${def.name} {`);
     for (const f of def.fields) {
       lines.push(`    pub ${rsSnakeName(f.name)}: ${renderType(f.type, ctx)},`);

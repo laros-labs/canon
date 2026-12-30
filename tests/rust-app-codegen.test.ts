@@ -242,8 +242,8 @@ fn main() {
     assert_eq!(Tier::Silver.ordinal(), 1);
     assert_eq!(Tier::Gold.ordinal(), 2);
     assert_eq!(TIER_MEMBERS.len(), 3);
-    assert!(fn_is_gold(Tier::Gold));
-    assert!(!fn_is_gold(Tier::Bronze));
+    assert!(is_gold(Tier::Gold));
+    assert!(!is_gold(Tier::Bronze));
 
     // : Int enum
     assert_eq!(StatusCode::Success.value_of(), 200);
@@ -293,8 +293,8 @@ pub rule is_alpha(k: Kind) -> Bool because "alpha check" = k == Kind::alpha
 #[path = "mod_demo.rs"]
 mod mod_demo;
 fn main() {
-    assert!(mod_demo::fn_is_alpha(mod_demo::Kind::Alpha));
-    assert!(!mod_demo::fn_is_alpha(mod_demo::Kind::Beta));
+    assert!(mod_demo::is_alpha(mod_demo::Kind::Alpha));
+    assert!(!mod_demo::is_alpha(mod_demo::Kind::Beta));
     println!("INLINE_OK");
 }
 `,
@@ -448,9 +448,9 @@ impl wf::SettleDeps for Mock {
 
 fn main() {
     let mut m = Mock { paid: 10, trace: vec![] };
-    assert_eq!(wf::run_settle(&mut m, wf::SettleInput { amount: 0 }), wf::WorkflowOutcome::Disabled);
-    assert_eq!(wf::run_settle(&mut m, wf::SettleInput { amount: 2000 }), wf::WorkflowOutcome::Refused("over_limit".to_string()));
-    assert_eq!(wf::run_settle(&mut m, wf::SettleInput { amount: 50 }), wf::WorkflowOutcome::Ok(60));
+    assert_eq!(wf::run_settle(&mut m, 0), wf::WorkflowOutcome::Disabled);
+    assert_eq!(wf::run_settle(&mut m, 2000), wf::WorkflowOutcome::Refused("over_limit".to_string()));
+    assert_eq!(wf::run_settle(&mut m, 50), wf::WorkflowOutcome::Ok(60));
     assert_eq!(m.trace, vec!["query", "begin_tx", "action", "commit_tx"]);
     println!("WF_FAMILY_OK");
 }

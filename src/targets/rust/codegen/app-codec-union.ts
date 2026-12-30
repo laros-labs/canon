@@ -145,6 +145,7 @@ export function emitRustUnionWireCodec(
     };
   });
 
+  if (stem.includes('__')) lines.push('#[allow(non_snake_case)]');
   lines.push(`${vis}fn from_wire_${stem}(w: &WireValue, path: &str) -> DecodeResult<${rsName}> {`);
   if (depthGuardFn !== undefined && maxDepth !== undefined) {
     lines.push(`    ${depthGuardFn}(w, 1, ${maxDepth}, path)?;`);
@@ -224,6 +225,7 @@ export function emitRustUnionWireCodec(
   }
   lines.push('}');
 
+  if (stem.includes('__')) lines.push('#[allow(non_snake_case)]');
   lines.push(`${vis}fn to_wire_${stem}(v: &${rsName}) -> WireValue {`, '    match v {');
   for (const v of variants) {
     const tagPair = `(${rsStrLit(v.tagField)}.to_string(), ${tagWireExpr(v.wireTag)})`;

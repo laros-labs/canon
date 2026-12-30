@@ -20,7 +20,7 @@ import { bindInScope, createSavedScope, emitRustEffects, emitRustPreEffects, has
 import { rsAreaFileStem, rsPascalName, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
 import { renderRustDefaultValue } from './defaults.ts';
 import { emitRustExpr } from './expr.ts';
-import { emitOwnedRustExpr } from './expr-ownership.ts';
+import { emitOwnedRustExpr, irExprMentionsLocal, stripOuterParens } from './expr-ownership.ts';
 import { rsType } from './types-state.ts';
 
 function withStateVar<T>(ctx: RsCompileContext, stateVar: string, fn: () => T): T {
@@ -88,7 +88,8 @@ export function emitRustStateAndActions(
   lines.push('    }');
   lines.push('}', '');
 
-  // Action guards (param entity liveness + requires)
+  // Action guards (param entity liveness + requires) and step function (omitted when no actions)
+  if (actions.length > 0) {
   lines.push(`pub fn can_run_${stem}_action(_state: &${areaPascal}State, _action: &ActionInput) -> bool {`);
   if (actions.length === 0) {
     lines.push('    false');
@@ -102,22 +103,29 @@ export function emitRustStateAndActions(
         bindInScope(ctx, scope, p.name, pn, p.type);
         return pn;
       });
-      const pat = pats.length === 0 ? `ActionInput::${av}` : `ActionInput::${av} { ${pats.join(', ')} }`;
-      const clones = pats.map(pn => `let ${pn} = ${pn}.clone();`).join(' ');
       const livenessChecks: string[] = [];
+      const usedParamNames = new Set<string>();
       for (const p of act.params) {
         const pn = rsSnakeName(p.name);
         const refChk = emitParamRefinementCheck(p.type, pn, ctx);
-        if (refChk !== undefined) livenessChecks.push(refChk);
+        if (refChk !== undefined) { livenessChecks.push(refChk); usedParamNames.add(pn); }
         const pu = unwrapType(p.type);
         if (pu.kind === 'entity') {
           const tbl = ctx.entityTables?.get(typeKey(pu.area, pu.name));
-          if (tbl) livenessChecks.push(`_state.${tbl.field}.contains_key(&${pn})`);
+          if (tbl) { livenessChecks.push(`_state.${tbl.field}.contains_key(&${pn})`); usedParamNames.add(pn); }
         }
+        if ((act.requires ?? []).some(g => irExprMentionsLocal(g, p.name))) usedParamNames.add(pn);
       }
-      const guards = [...livenessChecks, ...(act.requires ?? []).map(g => emitRustExpr(g, ctx))];
+      const clones = pats.filter(pn => usedParamNames.has(pn)).map(pn => `let ${pn} = ${pn}.clone();`).join(' ');
+      const patUsed = act.params.map(p => {
+        const pn = rsSnakeName(p.name);
+        return usedParamNames.has(pn) ? pn : `${pn}: _`;
+      });
+      const patText = patUsed.length === 0 ? `ActionInput::${av}` : `ActionInput::${av} { ${patUsed.join(', ')} }`;
+      const guards = [...livenessChecks, ...(act.requires ?? []).map(g => stripOuterParens(emitRustExpr(g, ctx)))];
       restoreScope(ctx, scope);
-      lines.push(`        ${pat} => { ${clones} ${guards.length > 0 ? guards.join(' && ') : 'true'} }`);
+      const bodyPrefix = clones.length > 0 ? `${clones} ` : '';
+      lines.push(`        ${patText} => { ${bodyPrefix}${guards.length > 0 ? guards.join(' && ') : 'true'} }`);
     }
     lines.push('    }');
   }
@@ -140,7 +148,16 @@ export function emitRustStateAndActions(
         bindInScope(ctx, scope, p.name, pn, p.type);
         return pn;
       });
-      const pat = pats.length === 0 ? `ActionInput::${av}` : `ActionInput::${av} { ${pats.join(', ')} }`;
+      const patUsed = act.params.map(p => {
+        const pn = rsSnakeName(p.name);
+        const used =
+          act.preEffects.some(pe => irExprMentionsLocal(pe as unknown as Parameters<typeof irExprMentionsLocal>[0], p.name)) ||
+          act.effects.some(ef => irExprMentionsLocal(ef as unknown as Parameters<typeof irExprMentionsLocal>[0], p.name)) ||
+          (act.returnExpr !== undefined && irExprMentionsLocal(act.returnExpr, p.name));
+        return used ? pn : `${pn}: _`;
+      });
+      const pat = patUsed.length === 0 ? `ActionInput::${av}` : `ActionInput::${av} { ${patUsed.join(', ')} }`;
+      void pats;
       const nextSeqFields = collectNextSeqFields(act);
       const createdSnapEntities = collectCreatedEntityKeys(act.preEffects, ctx);
       const hasMut =
@@ -207,18 +224,20 @@ export function emitRustStateAndActions(
     lines.push('    }');
   }
   lines.push('}', '');
+  }
   void withStateVar;
 
   // Invariants
   lines.push(`pub fn check_${stem}_invariants(_state: &${areaPascal}State) -> Vec<&'static str> {`);
   lines.push('    let mut _violations: Vec<&\'static str> = Vec::new();');
   for (const inv of irArea.invariants ?? []) {
-    lines.push(`    if !(${emitRustExpr(inv.expr, ctx)}) { _violations.push(${rsStrLit(inv.name)}); }`);
+    lines.push(`    if !(${stripOuterParens(emitRustExpr(inv.expr, ctx))}) { _violations.push(${rsStrLit(inv.name)}); }`);
   }
   lines.push('    _violations');
   lines.push('}', '');
 
-  // Queries (full preEffects + returnExpr)
+  // Queries (full preEffects + returnExpr; omitted when no queries)
+  if (queries.length > 0) {
   lines.push(`pub fn run_${stem}_query(_state: &${areaPascal}State, _query: QueryInput) -> QueryOutcome {`);
   if (queries.length === 0) {
     lines.push('    let _ = _state; match _query {}');
@@ -229,8 +248,11 @@ export function emitRustStateAndActions(
       const scope = createSavedScope();
       const pats = q.params.map(p => {
         const pn = rsSnakeName(p.name);
+        const used =
+          q.preEffects.some(pe => irExprMentionsLocal(pe as unknown as Parameters<typeof irExprMentionsLocal>[0], p.name)) ||
+          (q.returnExpr !== undefined && irExprMentionsLocal(q.returnExpr, p.name));
         bindInScope(ctx, scope, p.name, pn, p.type);
-        return pn;
+        return used ? pn : `${pn}: _`;
       });
       const pat = pats.length === 0 ? `QueryInput::${qv}` : `QueryInput::${qv} { ${pats.join(', ')} }`;
       const hasErr = unwrapType(q.errorType).kind !== 'never';
@@ -254,4 +276,5 @@ export function emitRustStateAndActions(
     lines.push('    }');
   }
   lines.push('}', '');
+  }
 }

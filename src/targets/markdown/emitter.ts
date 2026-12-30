@@ -13,6 +13,7 @@ import {
   type CanonConfig,
   type CanonEmitter,
   type CodegenConfig,
+  type CodecOptions,
   type EmittedFile,
   type EmitterOptionResolution,
   type EmitterResolveContext,
@@ -177,6 +178,29 @@ export function createMarkdownPolicy(
   const targetLang: DocTargetLangId =
     overrides?.targetLang ?? (optLang !== undefined && optLang !== 'auto' ? optLang : 'ts');
 
+  const fullCodegen = asRecord(options?.fullCodegen);
+  const defaultCodegen = asRecord(fullCodegen.defaults);
+  const langCodegen = asRecord(fullCodegen[targetLang]);
+  const familyTables = (['ts', 'js', 'python', 'rust'] as const).map(k => asRecord(fullCodegen[k]));
+  const codec = options?.codec as CodecOptions | undefined;
+  const readOptBool = (val: unknown): boolean | undefined => (typeof val === 'boolean' ? val : undefined);
+  const anyFamilyStrip = familyTables.some(t => t.enum_strip_prefix === true);
+  const enumStripPrefix =
+    readOptBool(codegenOpts.enum_strip_prefix) ??
+    readOptBool(langCodegen.enum_strip_prefix) ??
+    readOptBool(defaultCodegen.enum_strip_prefix) ??
+    readOptBool(fullCodegen.enum_strip_prefix) ??
+    anyFamilyStrip;
+  const enumPrefixes: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const fam of familyTables) Object.assign(enumPrefixes, toStringMap(fam.enum_prefixes));
+  Object.assign(
+    enumPrefixes,
+    toStringMap(defaultCodegen.enum_prefixes),
+    toStringMap(fullCodegen.enum_prefixes),
+    toStringMap(langCodegen.enum_prefixes),
+    toStringMap(codegenOpts.enum_prefixes),
+  );
+
   return {
     chapters: MARKDOWN_CHAPTER_MEMBERS,
     chapterOrder: ch => markdownChapterOrder(ch satisfies MarkdownChapter),
@@ -200,6 +224,9 @@ export function createMarkdownPolicy(
     targetLang,
     includeEmpty: audience === 'user' ? false : includeEmpty,
     ...(inlineExprCap !== undefined ? { inlineExprCap } : {}),
+    ...(codec !== undefined ? { codec } : {}),
+    ...(enumStripPrefix ? { enumStripPrefix: true } : {}),
+    ...(Object.keys(enumPrefixes).length > 0 ? { enumPrefixes } : {}),
   };
 }
 
@@ -273,7 +300,7 @@ export const markdownEmitter: CanonEmitter<MarkdownEmitOptions> = {
       ...(mdCodegen !== undefined ? { codegen: mdCodegen } : {}),
       ...(cliAudience !== undefined ? { audience: cliAudience } : {}),
       ...(cliLang !== undefined ? { lang: cliLang } : {}),
-      ...(!usedExplicitOutDir ? { fullCodegen: ctx.config.codegen } : {}),
+      fullCodegen: ctx.config.codegen,
       ...(defaultOutDir !== undefined ? { defaultOutDir } : {}),
       projectDefaultTarget: ctx.config.project.target,
       usedCliOutDir: usedExplicitOutDir,

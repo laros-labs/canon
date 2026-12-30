@@ -23,6 +23,7 @@ import {
   type WorkflowCallContext,
 } from '../workflow/types.ts';
 import { getAreaPortPlans } from './port-check.ts';
+import { checkWfMatchStmt, checkWfSleepStmt, stmtsAlwaysReturn } from './workflow-check-stmts.ts';
 
 export type ResolvedWorkflowStepTarget =
   | { readonly kind: 'action'; readonly area: string; readonly action: string; readonly entry: Extract<CallableEntry, { readonly kind: 'action' }>; readonly resultType: SemType }
@@ -289,16 +290,6 @@ function checkExprGhostDependency(
   });
 }
 
-function stmtsAlwaysReturn(stmts: readonly WorkflowStmt[]): boolean {
-  for (const stmt of stmts) {
-    if (stmt.kind === 'wf_return') return true;
-    if (stmt.kind === 'wf_if' && stmt.elseStmts.length > 0 && stmtsAlwaysReturn(stmt.thenStmts) && stmtsAlwaysReturn(stmt.elseStmts)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function checkWorkflowArgs(
   args: readonly Expr[],
   params: readonly { readonly name: string; readonly type: SemType }[],
@@ -336,6 +327,7 @@ function checkWorkflowStmts(
   program: ProgramEnv,
   diags: Diagnostic[],
   wfEdges: Map<string, Set<string>>,
+  exhaustiveMatches: Set<WorkflowStmt>,
 ): void {
   const wfKey = `${area.areaName}::${wf.name.name}`;
   const file = fileForSpan(area, wf.span);
@@ -439,10 +431,30 @@ function checkWorkflowStmts(
       case 'wf_if': {
         recordExprWfCalls(stmt.cond);
         checkExpr(stmt.cond, { kind: 'bool' }, ctx);
-        checkWorkflowStmts(stmt.thenStmts, cloneContext(ctx), wf, returnType, area, program, diags, wfEdges);
+        checkWorkflowStmts(stmt.thenStmts, cloneContext(ctx), wf, returnType, area, program, diags, wfEdges, exhaustiveMatches);
         if (stmt.elseStmts.length > 0) {
-          checkWorkflowStmts(stmt.elseStmts, cloneContext(ctx), wf, returnType, area, program, diags, wfEdges);
+          checkWorkflowStmts(stmt.elseStmts, cloneContext(ctx), wf, returnType, area, program, diags, wfEdges, exhaustiveMatches);
         }
+        break;
+      }
+      case 'wf_step_sleep': {
+        checkWfSleepStmt(stmt, ctx, area, diags, recordExprWfCalls);
+        break;
+      }
+      case 'wf_match': {
+        checkWfMatchStmt(
+          stmt,
+          ctx,
+          wf,
+          returnType,
+          area,
+          program,
+          diags,
+          wfEdges,
+          exhaustiveMatches,
+          recordExprWfCalls,
+          checkWorkflowStmts,
+        );
         break;
       }
       case 'wf_return': {
@@ -511,6 +523,8 @@ export function checkAreaWorkflows(area: AreaEnv, program: ProgramEnv, diags: Di
           } else if (s.kind === 'wf_if') {
             scanStmts(s.thenStmts);
             scanStmts(s.elseStmts);
+          } else if (s.kind === 'wf_match') {
+            for (const arm of s.arms) scanStmts(arm.stmts);
           }
         }
       };
@@ -561,9 +575,10 @@ export function checkAreaWorkflows(area: AreaEnv, program: ProgramEnv, diags: Di
       if (wf.isPub === true) checkExprGhostDependency(ens.expr, wf.name.name, ensCtx, area, program, diags);
     }
 
-    checkWorkflowStmts(wf.body, cloneContext(ctx), wf, returnType, area, program, diags, wfEdges);
+    const exhaustiveMatches = new Set<WorkflowStmt>();
+    checkWorkflowStmts(wf.body, cloneContext(ctx), wf, returnType, area, program, diags, wfEdges, exhaustiveMatches);
 
-    if (returnType.kind !== 'unit' && returnType.kind !== 'error' && !stmtsAlwaysReturn(wf.body)) {
+    if (returnType.kind !== 'unit' && returnType.kind !== 'error' && !stmtsAlwaysReturn(wf.body, exhaustiveMatches)) {
       addDiag(
         diags,
         'E832',

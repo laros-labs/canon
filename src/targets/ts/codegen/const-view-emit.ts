@@ -15,13 +15,15 @@ import { buildViewWirePlan } from '../../../core/ir/view-wire-plan.ts';
 import type { IrView, IrViewClause } from '../../../core/ir/types-v010.ts';
 import type { IrExpr } from '../../../core/ir/types.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
-import { compileCodecConvertExpr, wireTypeTS, wireOptionSuffix, type AppCodecMeta } from './app-codec.ts';
+import { codecForType, compileCodecConvertExpr, wireTypeTS, wireOptionSuffix, type AppCodecMeta } from './app-codec.ts';
+import { isWireFieldRequired } from './app-codec-wire.ts';
 import { tsTypePropKey } from './app-rewrite.ts';
 import { emitTsConstDecls } from './const-emit.ts';
 import { cloneCompileCtx, type CompileContext } from './context.ts';
 import { compileIrExpr } from './expr.ts';
 import { resolveTypeNameTS, sanitizeIdent } from './names.ts';
-import { emitZodTypeExpr, type ZodEmitState } from './zod-types.ts';
+import { applyZodOptionCombinator, emitZodTypeExpr, type ZodEmitState } from './zod-types.ts';
+import type { AreaEnv, ProgramEnv } from '../../../core/env.ts';
 
 export { emitTsConstDecls };
 
@@ -205,7 +207,8 @@ function buildViewWireEncoderLines(
     const wKey = tsTypePropKey(field.wireName);
     const ft = field.type;
     const fOpts: CodecOptions = { ...field.fieldCodec, option: field.optionMode };
-    const optMark = field.omitWhenNone ? '?' : '';
+    const isOpt = unwrapType(ft).kind === 'option' && !field.isBoxedOption;
+    const optMark = isOpt && !isWireFieldRequired(true, field.optionMode, false, false) ? '?' : '';
     wireFieldLines.push(`  readonly ${wKey}${optMark}: ${viewOutputWireTypeTS(ft, wireCtx, fOpts, meta)};`);
     const conv = viewOutputFromInternalExpr(`v.${cKey}`, ft, wireCtx, oracleCtx, fOpts, meta);
     if (field.omitWhenNone) {
@@ -436,12 +439,35 @@ export function emitTsViewDecls(
   return lines;
 }
 
+/** Widens a Zod field schema when a `redact` clause has a non-`none` `elseExpr` (e.g. `"[redacted]"` on a UUID field). */
+function widenRedactElseZodSchema(
+  baseSchema: string,
+  elseExpr: IrExpr,
+  state: ZodEmitState,
+  opts: CodecOptions,
+): string {
+  if (elseExpr.kind === 'none') return baseSchema;
+  let alt: string;
+  if (elseExpr.kind === 'string') {
+    alt = `z.literal(${JSON.stringify(elseExpr.value)})`;
+  } else if (elseExpr.kind === 'bool') {
+    alt = `z.literal(${elseExpr.value ? 'true' : 'false'})`;
+  } else if (elseExpr.kind === 'int') {
+    alt = opts.int === 'bigint' ? `z.literal(${elseExpr.value}n)` : `z.literal(${elseExpr.value.toString()})`;
+  } else {
+    alt = emitZodTypeExpr(elseExpr.type, state, opts);
+  }
+  return alt === baseSchema ? baseSchema : `z.union([${baseSchema}, ${alt}])`;
+}
+
 /** Emits Zod 4 wire schemas for `pub view` projections (output fields only). */
 export function emitTsViewZodSchemaLines(
   views: readonly IrView[] | undefined,
   state: ZodEmitState,
   baseOpts: CodecOptions,
   pubOnly = false,
+  area?: AreaEnv,
+  program?: ProgramEnv,
 ): readonly string[] {
   if (views === undefined || views.length === 0) return [];
   const lines: string[] = [];
@@ -450,14 +476,39 @@ export function emitTsViewZodSchemaLines(
     const vName = sanitizeIdent(v.name);
     const vOpts = v.codecOpts !== undefined ? { ...baseOpts, ...v.codecOpts } : baseOpts;
     const fields: string[] = [];
+    const redactElseByField = new Map<string, IrExpr>();
     for (const cl of v.clauses) {
-      if (cl.kind === 'drop') continue;
-      const ft = cl.kind === 'keep' ? cl.type : cl.kind === 'redact' ? cl.outType : cl.type;
-      const canonName = cl.kind === 'compute' ? cl.name : cl.field;
-      const wk = viewWireKey(cl, vOpts);
-      const fOpts: CodecOptions = { ...vOpts, option: resolveFieldOptionMode(canonName, wk, vOpts) };
-      const schema = emitZodTypeExpr(ft, state, fOpts);
-      fields.push(`${tsTypePropKey(wk)}: ${schema}`);
+      if (cl.kind === 'redact' && cl.elseExpr.kind !== 'none') redactElseByField.set(cl.field, cl.elseExpr);
+    }
+    if (area !== undefined && program !== undefined) {
+      for (const field of buildViewWirePlan(v, area, program, vOpts, state.meta)) {
+        const uf = unwrapType(field.type);
+        const isOpt = uf.kind === 'option' && !field.isBoxedOption;
+        const fOpts: CodecOptions = { ...field.fieldCodec, option: field.optionMode };
+        const elseExpr = redactElseByField.get(field.canonName);
+        let schema: string;
+        if (isOpt) {
+          const inner = emitZodTypeExpr(uf.elem, state, codecForType(uf.elem, state.meta, fOpts));
+          schema = applyZodOptionCombinator(elseExpr !== undefined ? widenRedactElseZodSchema(inner, elseExpr, state, fOpts) : inner, field.optionMode);
+        } else {
+          const raw = emitZodTypeExpr(field.type, state, fOpts);
+          schema = elseExpr !== undefined ? widenRedactElseZodSchema(raw, elseExpr, state, fOpts) : raw;
+        }
+        fields.push(`${tsTypePropKey(field.wireName)}: ${schema}`);
+      }
+    } else {
+      for (const cl of v.clauses) {
+        if (cl.kind === 'drop') continue;
+        const ft = cl.kind === 'keep' ? cl.type : cl.kind === 'redact' ? cl.outType : cl.type;
+        const canonName = cl.kind === 'compute' ? cl.name : cl.field;
+        const wk = viewWireKey(cl, vOpts);
+        const fOpts: CodecOptions = { ...vOpts, option: resolveFieldOptionMode(canonName, wk, vOpts) };
+        const raw = emitZodTypeExpr(ft, state, fOpts);
+        const schema = cl.kind === 'redact' && cl.elseExpr.kind !== 'none'
+          ? widenRedactElseZodSchema(raw, cl.elseExpr, state, fOpts)
+          : raw;
+        fields.push(`${tsTypePropKey(wk)}: ${schema}`);
+      }
     }
     lines.push(`export const ${vName}WireSchema = z.strictObject({ ${fields.join(', ')} });`);
     lines.push(`export type ${vName}Wire = z.infer<typeof ${vName}WireSchema>;`);

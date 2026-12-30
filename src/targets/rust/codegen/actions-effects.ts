@@ -11,7 +11,7 @@ import type { IrCreateField, IrEffect, IrPreEffect } from '../../../core/ir/type
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { escapeRustIdent, nextTmp, rsCodecStem, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
-import { emitOwnedRustExpr, isConcreteRsType } from './expr-ownership.ts';
+import { emitOwnedRustExpr, isConcreteRsType, stripOuterParens } from './expr-ownership.ts';
 import { rsType } from './types-state.ts';
 
 function maybeLetTypeAnnotation(t: SemType | undefined, ctx: RsCompileContext): string {
@@ -103,15 +103,15 @@ export function emitRustPreEffects(
   for (const pe of preEffects) {
     switch (pe.kind) {
       case 'let_expr': {
-        const val = emitOwnedRustExpr(pe.value, emitRustExpr, ctx);
+        const val = stripOuterParens(emitOwnedRustExpr(pe.value, emitRustExpr, ctx));
         const rName = escapeRustIdent(pe.name);
         lines.push(`${pad}let ${rName}${maybeLetTypeAnnotation(pe.type, ctx)} = ${val};`);
         bindInScope(ctx, scope, pe.name, rName, pe.type);
         break;
       }
       case 'refuse': {
-        const cond = emitRustExpr(pe.condition, ctx);
-        const errExpr = emitRustExpr(pe.errorExpr, ctx);
+        const cond = stripOuterParens(emitRustExpr(pe.condition, ctx));
+        const errExpr = stripOuterParens(emitRustExpr(pe.errorExpr, ctx));
         lines.push(`${pad}if ${cond} { ${onRefuse(errExpr)} }`);
         break;
       }
@@ -261,14 +261,14 @@ export function emitRustEffects(
   for (const eff of effects) {
     switch (eff.kind) {
       case 'assign_state': {
-        const val = emitOwnedRustExpr(eff.value, emitRustExpr, ctx);
+        const val = stripOuterParens(emitOwnedRustExpr(eff.value, emitRustExpr, ctx));
         lines.push(`${pad}if !_written_state.insert(${rsStrLit(eff.field)}) { return StepOutcome::Disabled; }`);
         lines.push(`${pad}_next.${rsSnakeName(eff.field)} = ${val};`);
         break;
       }
       case 'assign_entity': {
         const target = ctx.vars.get(eff.targetVar) ?? escapeRustIdent(eff.targetVar);
-        const val = emitOwnedRustExpr(eff.value, emitRustExpr, ctx);
+        const val = stripOuterParens(emitOwnedRustExpr(eff.value, emitRustExpr, ctx));
         const valTmp = nextTmp(ctx, '_val');
         const tgtTmp = nextTmp(ctx, '_tgt');
         const entTy = ctx.varTypes.get(eff.targetVar);
@@ -292,7 +292,7 @@ export function emitRustEffects(
         const entArea = entU?.kind === 'entity' ? entU.area : ctx.areaName;
         const entInfo = entityTableInfo(entArea, eff.entityName, ctx);
         if (entInfo) {
-          lines.push(`${pad}_next.${entInfo.field}.remove(&(${target}));`);
+          lines.push(`${pad}_next.${entInfo.field}.remove(&${target});`);
         }
         break;
       }
@@ -300,7 +300,7 @@ export function emitRustEffects(
         const scope = createSavedScope();
         lines.push(`${pad}{`);
         for (const b of eff.bindings) {
-          const val = emitOwnedRustExpr(b.value, emitRustExpr, ctx);
+          const val = stripOuterParens(emitOwnedRustExpr(b.value, emitRustExpr, ctx));
           const rName = escapeRustIdent(b.name);
           lines.push(`${pad}    let ${rName}${maybeLetTypeAnnotation(b.type, ctx)} = ${val};`);
           bindInScope(ctx, scope, b.name, rName, b.type);
@@ -311,7 +311,7 @@ export function emitRustEffects(
         break;
       }
       case 'if': {
-        const cond = emitRustExpr(eff.condition, ctx);
+        const cond = stripOuterParens(emitRustExpr(eff.condition, ctx));
         lines.push(`${pad}if ${cond} {`);
         emitRustEffects(lines, eff.thenEffects, ctx, `${pad}    `);
         if (eff.elseEffects && eff.elseEffects.length > 0) {

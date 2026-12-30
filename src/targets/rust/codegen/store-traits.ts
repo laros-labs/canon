@@ -280,7 +280,7 @@ export function emitStoreTraitsAndTypes(plan: StoreAreaPlan): string[] {
     '',
     'use std::collections::{BTreeMap, BTreeSet};',
     'use std::fmt;',
-    'use super::_runtime::{CanonDecimal, CanonDuration, CanonInterval, CanonTimestamp, WireValue};',
+    `use ${plan.runtimeModPath}::{CanonDecimal, CanonDuration, CanonInterval, CanonTimestamp, WireValue};`,
     '',
   ];
 

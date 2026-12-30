@@ -1,11 +1,13 @@
 /**
- * Rule resolution/inlining, state snapshot structs, and exact `i128` scaled
- * `CanonDecimal` helpers for Rust Edition 2024 workflow codegen (`workflow-emit.ts`).
+ * Rule resolution/inlining, state snapshot structs, and canonical `runtime-decimal.ts`
+ * reuse for Rust Edition 2024 workflow codegen (`workflow-emit.ts`).
+ *
+ * Reuses Wave 1's `emitRustRuleBody` (`rules-cases.ts`), `isCopyRsType` / `rsParamType`
+ * / `buildRustRuleFnByKey` (`types-traits.ts`), and `emitRustRuntimeBlocks` (`runtime-v09.ts`).
  */
 
 import {
   resolveWorkflowRulePlan,
-  unwrapType,
   type AreaEnv,
   type IrRule,
   type ProgramEnv,
@@ -13,13 +15,23 @@ import {
   type WorkflowDepsPlan,
   type WorkflowStateFieldRef,
 } from '../../../core/emitter-sdk.ts';
-import { escapeRustIdent, rsPascalName, rsSnakeName } from './context.ts';
-import { emitRsWfExpr, emitRsWfPat, type RustWfCtx, type RustWfRuleCallTarget } from './workflow-expr.ts';
+import type { ParamInfo } from '../../../core/env.ts';
+import { getOrLowerArea } from '../../../core/ir/lower.ts';
+import { typeKey } from '../../../core/ir/name-tables.ts';
+import { escapeRustIdent, rsAreaFileStem, rsBuildVariantMap, rsPascalName, rsSnakeName, type RsCompileContext } from './context.ts';
+import { ruleParamUsed } from './rules.ts';
+import { emitRustRuleBody } from './rules-cases.ts';
+import { emitRustRuntimeBlocks } from './runtime-v09.ts';
+import { findRecursiveTypes } from './types-scc.ts';
+import { classifyRsParamMode, rsParamType, type RsParamMode } from './types-traits.ts';
+import type { RustWfCtx, RustWfRuleCallTarget } from './workflow-expr.ts';
 
 export interface RustWorkflowRuleResolveOptions {
   readonly area?: AreaEnv;
   readonly program?: ProgramEnv;
   readonly importTypesFrom?: string;
+  readonly resolveCrossAreaModPath?: (ownerArea: string) => string | undefined;
+  readonly isExportedFromArea?: (ownerArea: string, ruleFnName: string) => boolean;
 }
 
 export interface ResolvedRustWorkflowRules {
@@ -31,57 +43,104 @@ export interface ResolvedRustWorkflowRules {
     readonly needsState: boolean;
   }[];
   readonly stateByRuleKey: Map<string, Map<string, WorkflowStateFieldRef>>;
+  readonly areaRuleStateFields: Map<string, Map<string, WorkflowStateFieldRef>>;
 }
 
-export const RS_WF_CANON_DECIMAL_LINES: readonly string[] = [
-  '#[derive(Debug, Clone, Copy, Hash)]',
-  'pub struct CanonDecimal { pub mantissa: i128, pub scale: u8 }',
-  '#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]',
-  'pub enum CanonRoundingMode { HalfEven, HalfUp, HalfDown, Floor, Ceil, Trunc }',
-  'fn _wf_pow10(n: u8) -> i128 { let mut r: i128 = 1; for _ in 0..n { r = r.checked_mul(10).expect("decimal scale overflow"); } r }',
-  'impl CanonDecimal {',
-  '    fn cmp_dec(&self, other: &Self) -> std::cmp::Ordering {',
-  '        let s = self.scale.max(other.scale);',
-  '        let a = self.mantissa.checked_mul(_wf_pow10(s - self.scale)).expect("decimal cmp overflow");',
-  '        let b = other.mantissa.checked_mul(_wf_pow10(s - other.scale)).expect("decimal cmp overflow");',
-  '        a.cmp(&b)',
-  '    }',
-  '    pub fn add_dec(self, rhs: Self, _precision: u8, target_scale: u8) -> Result<Self, &\'static str> {',
-  '        let s = self.scale.max(rhs.scale).max(target_scale);',
-  '        let a = self.mantissa.checked_mul(_wf_pow10(s - self.scale)).ok_or("decimal align overflow")?;',
-  '        let b = rhs.mantissa.checked_mul(_wf_pow10(s - rhs.scale)).ok_or("decimal align overflow")?;',
-  '        let sum = a.checked_add(b).ok_or("decimal add overflow")?;',
-  '        let m = if s > target_scale { let d = _wf_pow10(s - target_scale); if sum % d != 0 { return Err("non-exact decimal add scale"); } sum / d } else { sum };',
-  '        Ok(Self { mantissa: if m == 0 { 0 } else { m }, scale: target_scale })',
-  '    }',
-  '    pub fn sub_dec(self, rhs: Self, precision: u8, target_scale: u8) -> Result<Self, &\'static str> {',
-  '        self.add_dec(Self { mantissa: -rhs.mantissa, scale: rhs.scale }, precision, target_scale)',
-  '    }',
-  '    pub fn mul_dec(self, rhs: Self, _precision: u8, target_scale: u8, _mode: CanonRoundingMode) -> Result<Self, &\'static str> {',
-  '        let prod = self.mantissa.checked_mul(rhs.mantissa).ok_or("decimal mul overflow")?;',
-  '        let ps = (self.scale as u32) + (rhs.scale as u32);',
-  '        let ts = target_scale as u32;',
-  '        let m = if ps > ts { prod / _wf_pow10((ps - ts) as u8) } else if ps < ts { prod.checked_mul(_wf_pow10((ts - ps) as u8)).ok_or("decimal mul scale overflow")? } else { prod };',
-  '        Ok(Self { mantissa: if m == 0 { 0 } else { m }, scale: target_scale })',
-  '    }',
-  '}',
-  'impl PartialEq for CanonDecimal { fn eq(&self, other: &Self) -> bool { self.cmp_dec(other) == std::cmp::Ordering::Equal } }',
-  'impl Eq for CanonDecimal {}',
-  'impl PartialOrd for CanonDecimal { fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp_dec(other)) } }',
-  'impl Ord for CanonDecimal { fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.cmp_dec(other) } }',
-  'impl fmt::Display for CanonDecimal {',
-  '    fn fmt(&self, f: &mut fmt::Formatter<\'_>) -> fmt::Result {',
-  '        if self.scale == 0 { return write!(f, "{}", self.mantissa); }',
-  '        let neg = self.mantissa < 0;',
-  '        let digits = self.mantissa.unsigned_abs().to_string();',
-  '        let sc = self.scale as usize;',
-  '        if neg { write!(f, "-")?; }',
-  '        if digits.len() <= sc { write!(f, "0.{}{}", "0".repeat(sc - digits.len()), digits) }',
-  '        else { let sp = digits.len() - sc; write!(f, "{}.{}", &digits[..sp], &digits[sp..]) }',
-  '    }',
-  '}',
-  '',
-];
+/** Emits canonical `CanonDecimal` + `CanonRoundingMode` + `WideI256` from `runtime-decimal.ts`. */
+export function emitStandaloneDecimalRuntime(lines: string[], needTimestamp: boolean, needDuration: boolean, needInterval: boolean, needWireValue: boolean): void {
+  const req = new Set<string>(['CanonDecimal', 'CanonRoundingMode']);
+  if (needTimestamp) req.add('CanonTimestamp');
+  if (needDuration) req.add('CanonDuration');
+  if (needInterval) req.add('CanonInterval');
+  if (needWireValue) req.add('WireValue');
+  emitRustRuntimeBlocks(lines, req, false);
+}
+
+/** Builds a Wave 1 `RsCompileContext` populated with area/program types, variants, and rule mappings. */
+export function makeWorkflowRsContext(opts: {
+  readonly areaName: string;
+  readonly area?: AreaEnv;
+  readonly program?: ProgramEnv;
+  readonly importTypesFrom?: string;
+  readonly ruleFnByKey?: ReadonlyMap<string, string>;
+  readonly ruleBorrowedParams?: ReadonlyMap<string, readonly RsParamMode[]>;
+  readonly isReaderByKey?: ReadonlyMap<string, boolean>;
+  readonly usedRuntimeHelpers?: Set<string>;
+}): RsCompileContext {
+  const area = opts.area ?? ({
+    areaName: opts.areaName,
+    types: new Map(),
+    importedTypes: new Map(),
+    callables: new Map(),
+    importedCallables: new Map(),
+    spec: { decls: [] },
+    transitiveReadsAreas: new Set(),
+  } as unknown as AreaEnv);
+  const program = opts.program ?? ({
+    areas: new Map([[opts.areaName, area]]),
+    areaOrder: [area],
+  } as unknown as ProgramEnv);
+
+  const rsNameByKey = new Map<string, string>();
+  const variantNameByKey = new Map<string, ReadonlyMap<string, string>>();
+  for (const a of program.areaOrder) {
+    for (const te of a.types.values()) {
+      const k = typeKey(a.areaName, te.name);
+      rsNameByKey.set(k, rsPascalName(te.name));
+      const t = te.semType;
+      if (t.kind === 'enum' || t.kind === 'lattice') {
+        variantNameByKey.set(k, rsBuildVariantMap([...t.members], t.kind === 'enum' ? t.intValues : undefined));
+      } else if (t.kind === 'union') {
+        variantNameByKey.set(k, rsBuildVariantMap([...t.variants.keys()]));
+      }
+    }
+  }
+  const allOrderedTypes = [];
+  for (const a of program.areaOrder) {
+    if (!a.types || a.types.size === 0) continue;
+    for (const te of a.types.values()) {
+      const k = typeKey(a.areaName, te.name);
+      allOrderedTypes.push({ key: k, semType: te.semType, areaName: a.areaName, origName: te.name, tsName: rsPascalName(te.name), exported: true, isAlias: te.semType.kind === 'refined_alias' });
+    }
+  }
+  const { recursiveTypes, recursiveEdgeKeys } =
+    allOrderedTypes.length > 0
+      ? findRecursiveTypes(allOrderedTypes)
+      : { recursiveTypes: new Set<string>(), recursiveEdgeKeys: new Set<string>() };
+  const stem = rsAreaFileStem(opts.areaName);
+  return {
+    program,
+    area,
+    areaName: opts.areaName,
+    rustModName: stem,
+    config: {},
+    codec: { int: 'number' },
+    activeFeatures: new Set(['app']),
+    runtimeModPath: opts.importTypesFrom?.startsWith('super::') ? 'super::_runtime' : '',
+    areaImportPaths: new Map(),
+    pubOnlyActive: false,
+    hasGhostEntity: false,
+    hasGhostState: false,
+    requiresGhostWitnesses: false,
+    usedRuntimeHelpers: opts.usedRuntimeHelpers ?? new Set(),
+    escapedIdents: new Map(),
+    rsNameByKey,
+    variantNameByKey,
+    ruleFnByKey: opts.ruleFnByKey ?? new Map(),
+    ...(opts.ruleBorrowedParams !== undefined ? { ruleBorrowedParams: opts.ruleBorrowedParams } : {}),
+    isReaderByKey: opts.isReaderByKey ?? new Map(),
+    recursiveTypes,
+    recursiveEdgeKeys,
+    vars: new Map(),
+    varTypes: new Map(),
+    tmpCounter: { value: 0 },
+    stripGhost: true,
+    areaPrefix: stem,
+    intType: 'i64',
+    usedNames: new Set(),
+    borrowedParams: new Map(),
+  };
+}
 
 function groupBy<T>(items: Iterable<T>, keyFn: (item: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
@@ -98,26 +157,90 @@ function ruleAliasIdent(area: string, name: string): string {
   return escapeRustIdent(`_wf_rule_${rsSnakeName(area)}_${rsSnakeName(name)}`);
 }
 
-/** Resolves all workflow rule calls (local and cross-area) to uniquely named inlined Rust helpers. */
+/**
+ * Resolves workflow rule calls: reuses `super::<stem>::<rule>` for exported non-reader
+ * rules in family codegen mode, and inlines only private/`state_reader`/standalone rules.
+ */
 export function resolveRustWorkflowRules(
   areaName: string,
   allDeps: readonly WorkflowDepsPlan[],
   options: RustWorkflowRuleResolveOptions,
 ): ResolvedRustWorkflowRules {
-  const plan = resolveWorkflowRulePlan(areaName, allDeps, {
+  const ruleCalls = new Map<string, RustWfRuleCallTarget>();
+  const importedKeys = new Set<string>();
+  const rsCtx = makeWorkflowRsContext({
+    areaName,
+    ...(options.area !== undefined ? { area: options.area } : {}),
+    ...(options.program !== undefined ? { program: options.program } : {}),
+    ...(options.importTypesFrom !== undefined ? { importTypesFrom: options.importTypesFrom } : {}),
+  });
+
+  // Pass 1: reuse already-emitted `super::<stem>::<rule>` pure rules when available.
+  if (options.importTypesFrom !== undefined && options.program !== undefined) {
+    for (const wfDeps of allDeps) {
+      for (const ref of wfDeps.rules.values()) {
+        if (ref.isStateReader) continue;
+        const ownerArea = ref.area || areaName;
+        const key = `${ownerArea}::${ref.name}`;
+        if (importedKeys.has(key)) continue;
+        const modPath =
+          ownerArea === areaName ? options.importTypesFrom : options.resolveCrossAreaModPath?.(ownerArea);
+        if (modPath === undefined) continue;
+        const fnName = escapeRustIdent(rsSnakeName(ref.name).replace(/^r#/, ''));
+        const ownerEnv = options.program.areas.get(ownerArea);
+        const isReader =
+          ownerEnv !== undefined
+            ? getOrLowerArea(ownerEnv, options.program).rules.find(r => r.name === ref.name)?.purity === 'state_reader'
+            : false;
+        if (isReader) continue;
+        if (options.isExportedFromArea !== undefined && !options.isExportedFromArea(ownerArea, fnName)) continue;
+        const paramModes = ref.argTypes.map(t => classifyRsParamMode(t, rsCtx));
+        importedKeys.add(key);
+        ruleCalls.set(key, {
+          ident: `${modPath}::${fnName}`,
+          needsState: false,
+          stateKeys: [],
+          paramModes,
+        });
+      }
+    }
+  }
+
+  // Pass 2: inline remaining rules (private, `state_reader`, cross-area unexported, or standalone).
+  const remainingDeps: WorkflowDepsPlan[] = allDeps.map(d => ({
+    ...d,
+    rules: new Map([...d.rules.entries()].filter(([k]) => !importedKeys.has(k))),
+  }));
+  const plan = resolveWorkflowRulePlan(areaName, remainingDeps, {
     ...(options.area !== undefined ? { area: options.area } : {}),
     ...(options.program !== undefined ? { program: options.program } : {}),
     targetLabel: 'Rust workflow codegen',
     formatAliasIdent: ruleAliasIdent,
-    formatExportName: name => name,
+    formatExportName: name => escapeRustIdent(rsSnakeName(name).replace(/^r#/, '')),
     throwOnMissing: true,
   });
-  return { ruleCalls: plan.ruleCalls, inlineRules: plan.inlineRules, stateByRuleKey: plan.stateByRuleKey };
+
+  // Merge imported rule call targets and compute exact parameter modes for inlined rules.
+  for (const [k, v] of plan.ruleCalls) {
+    if (importedKeys.has(k)) continue;
+    const inlineMeta = plan.inlineRules.find(ir => `${ir.irRule.area}::${ir.irRule.name}` === k);
+    const paramModes = inlineMeta ? inlineMeta.irRule.params.map(p => classifyRsParamMode(p.type, rsCtx)) : undefined;
+    ruleCalls.set(k, { ...v, ...(paramModes !== undefined ? { paramModes } : {}) });
+  }
+
+  const areaRuleStateFields = new Map<string, Map<string, WorkflowStateFieldRef>>();
+  for (const ir of plan.inlineRules) {
+    if (!ir.needsState) continue;
+    const bucket = areaRuleStateFields.get(ir.irRule.area) ?? new Map<string, WorkflowStateFieldRef>();
+    for (const [sk, sf] of ir.stateFields) bucket.set(sk, sf);
+    areaRuleStateFields.set(ir.irRule.area, bucket);
+  }
+  return { ruleCalls, inlineRules: plan.inlineRules, stateByRuleKey: plan.stateByRuleKey, areaRuleStateFields };
 }
 
 export function buildRsStateFieldExprMap(
   stateFields: ReadonlyMap<string, WorkflowStateFieldRef>,
-  root = '_wf_state',
+  root = 'state',
 ): Map<string, string> {
   const out = new Map<string, string>();
   for (const f of stateFields.values()) {
@@ -126,100 +249,99 @@ export function buildRsStateFieldExprMap(
   return out;
 }
 
-/** Emits `<Prefix><Area>State` and `<Prefix>StateSnapshot` structs for workflow/rule state reads. */
+/** Emits `<Prefix><Area>State` and `<Prefix>StateSnapshot` structs for workflow state reads. */
 export function emitRsStateSnapshotStructs(
   prefix: string,
   stateFields: ReadonlyMap<string, WorkflowStateFieldRef>,
   rsType: (t: SemType) => string,
-): { readonly structName: string; readonly lines: string[] } {
+  areaStructOverride?: ReadonlyMap<string, string>,
+): { readonly structName: string; readonly areaStructs: Map<string, string>; readonly lines: string[] } {
   const lines: string[] = [];
   const snapFields: string[] = [];
+  const areaStructs = new Map<string, string>();
   for (const [area, items] of groupBy(stateFields.values(), f => f.area)) {
-    const areaStruct = `${prefix}${rsPascalName(area)}State`;
-    lines.push('#[derive(Debug, Clone, PartialEq, Eq)]', `pub struct ${areaStruct} {`);
-    for (const f of items) {
-      lines.push(`    pub ${escapeRustIdent(rsSnakeName(f.field))}: ${rsType(f.type)},`);
+    const overrideName = areaStructOverride?.get(area);
+    const areaStruct = overrideName ?? `${prefix}${rsPascalName(area)}State`;
+    areaStructs.set(area, areaStruct);
+    if (overrideName === undefined) {
+      lines.push('#[derive(Debug, Clone, PartialEq, Eq)]', `pub struct ${areaStruct} {`);
+      for (const f of items) lines.push(`    pub ${escapeRustIdent(rsSnakeName(f.field))}: ${rsType(f.type)},`);
+      lines.push('}', '');
     }
-    lines.push('}', '');
     snapFields.push(`    pub ${escapeRustIdent(rsSnakeName(area))}: ${areaStruct},`);
   }
   const structName = `${prefix}StateSnapshot`;
   lines.push('#[derive(Debug, Clone, PartialEq, Eq)]', `pub struct ${structName} {`, ...snapFields, '}', '');
-  return { structName, lines };
+  return { structName, areaStructs, lines };
 }
 
-/** Returns deterministically ordered `state_field` refs passed as extra params to an inlined rule. */
-export function sortedStateFields(stateFields: ReadonlyMap<string, WorkflowStateFieldRef>): readonly WorkflowStateFieldRef[] {
-  return [...stateFields.values()].sort((a, b) => a.key.localeCompare(b.key));
-}
-
-function stateParamIdent(sf: WorkflowStateFieldRef): string {
-  return escapeRustIdent(`_wf_sf_${rsSnakeName(sf.area)}_${rsSnakeName(sf.field)}`);
-}
-
-/** Emits a module-private Rust function for an inlined local or cross-area rule. */
+/** Emits a module-private Rust function reusing Wave 1's `emitRustRuleBody` (`skips`, guards, `in_subset`, exhaustive `match`). */
 export function emitInlinedRsRule(
   irRule: IrRule,
   ident: string,
-  stateFields: ReadonlyMap<string, WorkflowStateFieldRef>,
   needsState: boolean,
+  areaStateStruct: string | undefined,
   ctx: RustWfCtx,
   rsType: (t: SemType) => string,
 ): string {
-  const out: string[] = [];
   const vars = new Map<string, string>();
   const varTypes = new Map<string, SemType>();
-  const params = irRule.params.map(p => {
-    const pn = escapeRustIdent(rsSnakeName(p.name));
+  const borrowedParams = new Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>();
+  const params: string[] = [];
+  const rsParams: ParamInfo[] = [];
+
+  if (needsState && areaStateStruct !== undefined) {
+    params.push(`_state: &${areaStateStruct}`);
+  }
+  for (let pi = 0; pi < irRule.params.length; pi++) {
+    const p = irRule.params[pi]!;
+    const rawIdent = escapeRustIdent(rsSnakeName(p.name));
+    const bare = rawIdent.startsWith('r#') ? rawIdent.slice(2) : rawIdent;
+    const isUsed = ruleParamUsed(irRule, pi, p.name);
+    const pn = isUsed ? rawIdent : bare.startsWith('_') ? bare : `_${bare}`;
+    const mode = classifyRsParamMode(p.type, ctx.rsCtx);
+    const pTy = rsParamType(p.type, ctx.rsCtx);
+    params.push(`${pn}: ${pTy}`);
     vars.set(p.name, pn);
     varTypes.set(p.name, p.type);
-    return `${pn}: ${rsType(p.type)}`;
-  });
-  const sfMap = new Map<string, string>();
-  if (needsState) {
-    for (const sf of sortedStateFields(stateFields)) {
-      const pName = stateParamIdent(sf);
-      params.push(`${pName}: &${rsType(sf.type)}`);
-      sfMap.set(sf.key, `(*${pName})`);
-    }
+    if (mode !== 'val') borrowedParams.set(pn, mode);
+    rsParams.push(p);
   }
-  const ruleCtx: RustWfCtx = {
-    ...ctx,
+
+  const ruleFnByKey = new Map(ctx.rsCtx.ruleFnByKey);
+  const ruleBorrowedParams = new Map(ctx.rsCtx.ruleBorrowedParams ?? []);
+  const isReaderByKey = new Map(ctx.rsCtx.isReaderByKey);
+  for (const [k, rc] of ctx.ruleCalls ?? []) {
+    ruleFnByKey.set(k, rc.ident);
+    if (rc.paramModes !== undefined) ruleBorrowedParams.set(k, rc.paramModes);
+    isReaderByKey.set(k, rc.needsState);
+  }
+
+  const ruleCtx: RsCompileContext = {
+    ...ctx.rsCtx,
+    areaName: irRule.area,
     vars,
     varTypes,
-    defaultArea: irRule.area,
-    stateFields: sfMap,
+    borrowedParams,
+    ruleFnByKey,
+    ruleBorrowedParams,
+    isReaderByKey,
+    stateVar: '_state',
+    stateIsRef: true,
+    tmpCounter: { value: 0 },
   };
   const retTy = rsType(irRule.returnType);
-  if (irRule.body.kind === 'expr') {
-    out.push(`fn ${ident}(${params.join(', ')}) -> ${retTy} { ${emitRsWfExpr(irRule.body.expr, ruleCtx, true)} }`);
-    return out.join('\n');
+  const bodyLines: string[] = [];
+  emitRustRuleBody(bodyLines, irRule, rsParams, ruleCtx);
+  // Sync runtime helper flags back into ctx.
+  for (const h of ruleCtx.usedRuntimeHelpers) {
+    ctx.rsCtx.usedRuntimeHelpers.add(h);
+    if (h === 'CanonDecimal') ctx.usesDecimal = true;
+    if (h === 'CanonRoundingMode') ctx.usesRoundingMode = true;
+    if (h === 'CanonTimestamp') ctx.usesTimestamp = true;
+    if (h === 'CanonDuration') ctx.usesDuration = true;
+    if (h === 'CanonInterval') ctx.usesInterval = true;
+    if (h === 'WireValue') ctx.usesWireValue = true;
   }
-  out.push(`fn ${ident}(${params.join(', ')}) -> ${retTy} {`);
-  for (const br of irRule.body.branches) {
-    if (br.outcome.kind !== 'expr') throw new Error(`Unsupported hole outcome in rule "${irRule.name}".`);
-    if (br.patterns !== undefined && br.patterns.length > 0) {
-      const subVars = new Map(vars);
-      const subTypes = new Map(varTypes);
-      const pats = br.patterns.slice(0, irRule.params.length).map(p => emitRsWfPat(p, ruleCtx, subVars, subTypes));
-      const argTuple = irRule.params.map(p => escapeRustIdent(rsSnakeName(p.name))).join(', ');
-      const patTuple = pats.length === 1 ? pats[0]! : `(${pats.join(', ')})`;
-      const matArg = pats.length === 1 ? escapeRustIdent(rsSnakeName(irRule.params[0]!.name)) : `(${argTuple})`;
-      const armExpr = emitRsWfExpr(br.outcome.expr, { ...ruleCtx, vars: subVars, varTypes: subTypes }, true);
-      out.push(`    if let ${patTuple} = ${matArg} { return ${armExpr}; }`);
-    } else if (br.condition !== undefined) {
-      out.push(`    if ${emitRsWfExpr(br.condition, ruleCtx, false)} { return ${emitRsWfExpr(br.outcome.expr, ruleCtx, true)}; }`);
-    }
-  }
-  if (irRule.body.otherwise?.kind === 'expr') {
-    out.push(`    ${emitRsWfExpr(irRule.body.otherwise.expr, ruleCtx, true)}`);
-  } else {
-    out.push(`    panic!(${JSON.stringify(`Non-exhaustive cases in rule "${irRule.name}"`)})`);
-  }
-  out.push('}');
-  return out.join('\n');
-}
-
-export function isDecimalSemType(t: SemType): boolean {
-  return unwrapType(t).kind === 'decimal';
+  return [`fn ${ident}(${params.join(', ')}) -> ${retTy} {`, ...bodyLines, '}'].join('\n');
 }

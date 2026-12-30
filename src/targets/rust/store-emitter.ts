@@ -33,12 +33,17 @@ export function generateRustStoreFiles(
   const fullProgram = lowerProgram(program);
   const strippedProgram = stripGhostIr(fullProgram);
 
+  const fallbackRuntimeMod = typeof options?.runtimeModPath === 'string' ? options.runtimeModPath : undefined;
+  const effectiveCfg =
+    cfg.runtime_mod_path === undefined && fallbackRuntimeMod !== undefined
+      ? { ...cfg, runtime_mod_path: fallbackRuntimeMod }
+      : cfg;
   const files: EmittedFile[] = [];
   for (const area of program.areaOrder) {
     if (isExternalArea(area)) continue;
     const strippedIrArea = strippedProgram.areas.get(area.areaName);
     if (strippedIrArea === undefined) continue;
-    const plan = collectStoreAreaPlan(area, strippedIrArea, program, cfg);
+    const plan = collectStoreAreaPlan(area, strippedIrArea, program, effectiveCfg);
     const dir = cfg.areas?.[area.areaName] ?? defaultDir;
     const path = rsAreaFilePath(dir, area.areaName, fileSuffix);
     const content = [...emitStoreTraitsAndTypes(plan), ...emitInMemoryStore(plan)].join('\n');

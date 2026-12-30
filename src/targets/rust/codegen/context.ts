@@ -256,6 +256,10 @@ export interface RsCompileContext {
   /** Optional entity-row lookup map parameter names for views projecting entity handles via child views. */
   readonly viewEntityRowTables?: ReadonlyMap<string, string>;
   readonly entityTypes?: ReadonlyMap<string, SemType>;
+  /** In-scope borrowed parameters (`&str`, `&[T]`, `&[u8]`, `&T`) mapped by Rust local name. */
+  readonly borrowedParams?: ReadonlyMap<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>;
+  /** Per-callable parameter passing modes for emitted pure rules/queries (keyed by `callableKey`). */
+  readonly ruleBorrowedParams?: ReadonlyMap<string, readonly ('val' | 'str' | 'slice' | 'bytes_slice' | 'ref')[]>;
 }
 
 /** Allocates a fresh unique local temporary identifier. */

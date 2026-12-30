@@ -9,9 +9,9 @@ import { resolveWorkflowStepTarget } from '../checker/workflow-check.ts';
 import { parseAstCodecOpts } from '../config-codec-parse.ts';
 import { resolveWireFieldName } from '../config-codec.ts';
 import { resolveTypeExpr } from '../env.ts';
-import { lowerExpr, type LowerContext } from './lower-expr.ts';
-import type { IrConst, IrExpr, IrView, IrViewClause, IrViewDeclassify, IrWorkflow, IrWorkflowStmt } from './types.ts';
-import type { SemType } from '../types.ts';
+import { lowerExpr, lowerPattern, type LowerContext } from './lower-expr.ts';
+import type { IrConst, IrExpr, IrPat, IrView, IrViewClause, IrViewDeclassify, IrWorkflow, IrWorkflowStmt } from './types.ts';
+import { unwrapType, type SemType } from '../types.ts';
 
 function selfFieldExpr(field: string, fieldType: SemType, srcType: SemType, span: Expr['span']): IrExpr {
   const selfNode: IrExpr = { kind: 'self', type: srcType, span };
@@ -285,6 +285,49 @@ function lowerWorkflowStmts(stmts: readonly WorkflowStmt[], ctx: LowerContext, r
         const thenStmts = lowerWorkflowStmts(stmt.thenStmts, { ...stepCtx, vars: new Map(vars) }, returnType);
         const elseStmts = lowerWorkflowStmts(stmt.elseStmts, { ...stepCtx, vars: new Map(vars) }, returnType);
         out.push({ kind: 'wf_if', cond, thenStmts, elseStmts, span: stmt.span });
+        break;
+      }
+      case 'wf_step_sleep': {
+        const duration = lowerExpr(stmt.duration, stepCtx);
+        let cur = duration.type;
+        const seen = new WeakSet<object>();
+        while (cur.kind === 'refined_alias' && !seen.has(cur)) {
+          seen.add(cur);
+          cur = cur.base;
+        }
+        const du = unwrapType(cur);
+        out.push({
+          kind: 'wf_step_sleep',
+          duration,
+          durationKind: du.kind === 'duration' ? 'duration' : 'int_ms',
+          span: stmt.span,
+        });
+        break;
+      }
+      case 'wf_match': {
+        const scrutinee = lowerExpr(stmt.scrutinee, stepCtx);
+        const collectBinds = (p: IrPat, dest: Map<string, SemType>): void => {
+          if (p.kind === 'binder') dest.set(p.name, p.type);
+          else if (p.kind === 'paren' || p.kind === 'some' || p.kind === 'ok' || p.kind === 'err') collectBinds(p.inner, dest);
+          else if (p.kind === 'tuple') for (const el of p.elements) collectBinds(el, dest);
+          else if (p.kind === 'record') for (const fp of p.fieldPats) collectBinds(fp.pattern, dest);
+          else if (p.kind === 'variant') for (const a of p.args) collectBinds(a, dest);
+          else if (p.kind === 'any_of' && p.items[0] !== undefined) collectBinds(p.items[0], dest);
+        };
+        const arms = stmt.arms.map(arm => {
+          const { irPat: pattern } = lowerPattern(arm.pattern, scrutinee.type, stepCtx);
+          const armVars = new Map(vars);
+          collectBinds(pattern, armVars);
+          const stmts = lowerWorkflowStmts(arm.stmts, { ...stepCtx, vars: armVars }, returnType);
+          return { pattern, stmts, span: arm.span };
+        });
+        out.push({
+          kind: 'wf_match',
+          ...(stmt.byPriority === true ? { byPriority: true } : {}),
+          scrutinee,
+          arms,
+          span: stmt.span,
+        });
         break;
       }
       case 'wf_return': {
