@@ -344,7 +344,7 @@ export function evalIrBinary(
         }
       }
       const r = ev(expr.right);
-      let contains = false;
+      let contains: boolean;
       if (r.kind === 'set' || r.kind === 'list') {
         if (r.elements.length === 0 && isIrPotentiallyAmbiguous(expr.left)) return { kind: 'bool', value: expr.op === 'not in' };
         const hint = r.elements.length > 0 ? canonValueToSemTypeHint(r.elements[0]!, area, program) : undefined;

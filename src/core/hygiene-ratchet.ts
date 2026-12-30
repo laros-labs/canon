@@ -213,7 +213,7 @@ export function parseHygieneRatchetJson(raw: string, label = 'hygiene-ratchet.js
   try {
     obj = JSON.parse(raw);
   } catch (err) {
-    throw new Error(`Invalid ratchet JSON in "${label}": ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`Invalid ratchet JSON in "${label}": ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
     throw new Error(`Invalid ratchet baseline "${label}": expected JSON object.`);

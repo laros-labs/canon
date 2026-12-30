@@ -124,7 +124,7 @@ export function synthesizeReachableStates(
       let cur = worlds[i % worlds.length]!;
       const steps = (nextRand() % maxSteps) + 1;
       for (let st = 0; st < steps; st++) {
-        let cands: ActionCallLike[] = [];
+        let cands: ActionCallLike[];
         try {
           cands = safeSample(oracle.arbActionCall(cur) as fc.Arbitrary<ActionCallLike>, 8, nextRand());
         } catch {

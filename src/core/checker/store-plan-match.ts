@@ -145,7 +145,6 @@ export function resolveAccessPathForPredicate(ent: EntitySem, item: string, pred
     let inField: { field: string; expr: IrExpr } | undefined;
     let rangeField: { field: string; lower?: { op: '>' | '>='; expr: IrExpr }; upper?: { op: '<' | '<='; expr: IrExpr } } | undefined;
     const consumed = new Set<number>();
-    let usedIn = false;
 
     for (const f of cand.fields) {
       const eq = sargables.find(s => s.kind === 'eq' && s.field === f);
@@ -154,11 +153,10 @@ export function resolveAccessPathForPredicate(ent: EntitySem, item: string, pred
         consumed.add(eq.idx);
         continue;
       }
-      if (!usedIn) {
+      if (inField === undefined) {
         const inn = sargables.find(s => s.kind === 'in' && s.field === f);
         if (inn !== undefined && inn.kind === 'in') {
           inField = { field: f, expr: inn.expr };
-          usedIn = true;
           consumed.add(inn.idx);
         }
       }

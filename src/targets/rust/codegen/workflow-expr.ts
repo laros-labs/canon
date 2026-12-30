@@ -28,11 +28,20 @@ export interface RustWfUnionDef {
   }[];
 }
 
+export interface RustWfRuleCallTarget {
+  readonly ident: string;
+  readonly needsState: boolean;
+  readonly stateKeys: readonly string[];
+}
+
 export interface RustWfCtx {
   readonly wfPascal: string;
   readonly vars: ReadonlyMap<string, string>;
   readonly varTypes: ReadonlyMap<string, SemType>;
   readonly importTypesFrom?: string;
+  readonly defaultArea?: string;
+  readonly stateFields?: ReadonlyMap<string, string>;
+  readonly ruleCalls?: ReadonlyMap<string, RustWfRuleCallTarget>;
   readonly recordByKey: Map<string, RustWfRecordDef>;
   readonly records: RustWfRecordDef[];
   readonly enumByKey: Map<string, RustWfEnumDef>;
@@ -40,6 +49,7 @@ export interface RustWfCtx {
   readonly unionByKey: Map<string, RustWfUnionDef>;
   readonly unions: RustWfUnionDef[];
   usesDecimal: boolean;
+  usesRoundingMode: boolean;
   usesTimestamp: boolean;
   usesDuration: boolean;
   usesInterval: boolean;
@@ -70,10 +80,11 @@ function semTypeKey(t: SemType, seen: Set<SemType>): string {
     case 'tuple': return `tup<${u.elems.map(e => semTypeKey(e, seen)).join(';')}>`;
     case 'enum': case 'subset': case 'lattice': case 'union':
       return `${u.kind}:${u.area}::${u.name}`;
-    case 'record':
+    case 'record': {
       if (u.name !== undefined) return `rec:${u.area ?? ''}::${u.name}`;
       const fs = [...u.fields.entries()].sort((a, b) => a[0].localeCompare(b[0]));
       return `{${fs.map(([k, v]) => `${k}:${semTypeKey(v, seen)}`).join(',')}}`;
+    }
     default: return u.kind;
   }
 }
@@ -178,36 +189,12 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
   }
 }
 
-export const RS_WF_CANON_DECIMAL_LINES: readonly string[] = [
-  '#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]',
-  'pub struct CanonDecimal {',
-  '    pub mantissa: i128,',
-  '    pub scale: u32,',
-  '}',
-  'impl fmt::Display for CanonDecimal {',
-  '    fn fmt(&self, f: &mut fmt::Formatter<\'_>) -> fmt::Result {',
-  '        if self.scale == 0 { return write!(f, "{}", self.mantissa); }',
-  '        let neg = self.mantissa < 0;',
-  '        let digits = self.mantissa.unsigned_abs().to_string();',
-  '        let sc = self.scale as usize;',
-  '        if neg { write!(f, "-")?; }',
-  '        if digits.len() <= sc {',
-  '            write!(f, "0.{}{}", "0".repeat(sc - digits.len()), digits)',
-  '        } else {',
-  '            let split = digits.len() - sc;',
-  '            write!(f, "{}.{}", &digits[..split], &digits[split..])',
-  '        }',
-  '    }',
-  '}',
-  '',
-];
-
 function emitRsWfLocal(name: string, t: SemType, ctx: RustWfCtx, owned: boolean): string {
   const ident = ctx.vars.get(name) ?? escapeRustIdent(rsSnakeName(name));
   return owned && !isRsWfCopyType(t) ? `${ident}.clone()` : ident;
 }
 
-function emitRsWfPat(pat: IrPat, ctx: RustWfCtx, binds: Map<string, string>, bindTypes: Map<string, SemType>): string {
+export function emitRsWfPat(pat: IrPat, ctx: RustWfCtx, binds: Map<string, string>, bindTypes: Map<string, SemType>): string {
   switch (pat.kind) {
     case 'wildcard': return '_';
     case 'bool': return pat.value ? 'true' : 'false';
@@ -368,7 +355,13 @@ function emitRsWfBuiltin(name: string, args: readonly IrExpr[], ctx: RustWfCtx, 
     case 'concat_str': return `format!("${args.map(() => '{}').join('')}", ${a.join(', ')})`;
     case 'min': return `(${ao[0]}).min(${ao[1]})`;
     case 'max': return `(${ao[0]}).max(${ao[1]})`;
-    case 'abs': return `(${ao[0]}).abs()`;
+    case 'abs_decimal':
+    case 'abs':
+      if (name === 'abs_decimal' || (args[0] && unwrapType(args[0].type).kind === 'decimal')) {
+        ctx.usesDecimal = true;
+        return `{ let _wf_d = ${ao[0]}; CanonDecimal { mantissa: _wf_d.mantissa.abs(), scale: _wf_d.scale } }`;
+      }
+      return `(${ao[0]}).abs()`;
     case 'not': return `!(${a[0]})`;
     default: return `${escapeRustIdent(rsSnakeName(name))}(${ao.join(', ')})`;
   }
@@ -382,7 +375,15 @@ export function emitRsWfExpr(expr: IrExpr, ctx: RustWfCtx, owned = true): string
     case 'int': return `${expr.value}_i64`;
     case 'decimal':
       ctx.usesDecimal = true;
-      return `CanonDecimal { mantissa: ${expr.mantissa}_i128, scale: ${expr.scale}_u32 }`;
+      return `CanonDecimal { mantissa: ${expr.mantissa}_i128, scale: ${expr.scale}_u8 }`;
+    case 'state_field': {
+      const sfKey = `${expr.area}::${expr.field}`;
+      const mapped = ctx.stateFields?.get(sfKey);
+      if (mapped !== undefined) {
+        return owned && !isRsWfCopyType(expr.type) ? `${mapped}.clone()` : mapped;
+      }
+      throw new Error(`Unresolved workflow state_field read "${sfKey}" in Rust workflow codegen.`);
+    }
     case 'string': return owned ? `${JSON.stringify(expr.value)}.to_string()` : JSON.stringify(expr.value);
     case 'none': {
       const u = unwrapType(expr.type);
@@ -491,10 +492,24 @@ export function emitRsWfExpr(expr: IrExpr, ctx: RustWfCtx, owned = true): string
       }
       return owned ? `${JSON.stringify(expr.memberOrVariant)}.to_string()` : JSON.stringify(expr.memberOrVariant);
     }
-    case 'unary': return expr.op === 'not' ? `!(${emitRsWfExpr(expr.operand, ctx, true)})` : `-(${emitRsWfExpr(expr.operand, ctx, true)})`;
+    case 'unary': {
+      if (expr.op === '-' && unwrapType(expr.type).kind === 'decimal') {
+        ctx.usesDecimal = true;
+        return `{ let _wf_d = ${emitRsWfExpr(expr.operand, ctx, true)}; CanonDecimal { mantissa: -_wf_d.mantissa, scale: _wf_d.scale } }`;
+      }
+      return expr.op === 'not' ? `!(${emitRsWfExpr(expr.operand, ctx, true)})` : `-(${emitRsWfExpr(expr.operand, ctx, true)})`;
+    }
     case 'binary': {
       const l = emitRsWfExpr(expr.left, ctx, false);
       const r = emitRsWfExpr(expr.right, ctx, false);
+      const resU = unwrapType(expr.type);
+      if (resU.kind === 'decimal' && (expr.op === '+' || expr.op === '-' || expr.op === '*')) {
+        ctx.usesDecimal = true;
+        if (expr.op === '+') return `(${l}).add_dec(${r}, ${resU.precision}u8, ${resU.scale}u8).expect("decimal add overflow")`;
+        if (expr.op === '-') return `(${l}).sub_dec(${r}, ${resU.precision}u8, ${resU.scale}u8).expect("decimal sub overflow")`;
+        ctx.usesRoundingMode = true;
+        return `(${l}).mul_dec(${r}, ${resU.precision}u8, ${resU.scale}u8, CanonRoundingMode::HalfEven).expect("decimal mul overflow")`;
+      }
       switch (expr.op) {
         case 'and': return `(${l} && ${r})`;
         case 'or': return `(${l} || ${r})`;
@@ -557,8 +572,27 @@ export function emitRsWfExpr(expr: IrExpr, ctx: RustWfCtx, owned = true): string
         if (expr.args.length === 0) return `${uName}::${vName}`;
         return `${uName}::${vName}(${expr.args.map(a => emitRsWfExpr(a, ctx, true)).join(', ')})`;
       }
+      if (expr.target.kind === 'rule' || expr.target.kind === 'grid' || expr.target.kind === 'query') {
+        const ownerArea = expr.target.area ?? ctx.defaultArea ?? '';
+        const key = `${ownerArea}::${expr.target.name}`;
+        const resolvedRule = ctx.ruleCalls?.get(key);
+        if (resolvedRule !== undefined) {
+          const callArgs = expr.args.map(a => emitRsWfExpr(a, ctx, true));
+          if (resolvedRule.needsState) {
+            for (const sk of resolvedRule.stateKeys) {
+              const sfExpr = ctx.stateFields?.get(sk);
+              if (sfExpr === undefined) {
+                throw new Error(`Missing state snapshot binding for "${sk}" calling "${key}".`);
+              }
+              callArgs.push(`&${sfExpr}`);
+            }
+          }
+          return `${resolvedRule.ident}(${callArgs.join(', ')})`;
+        }
+      }
       return `${escapeRustIdent(rsSnakeName(expr.target.name))}(${expr.args.map(a => emitRsWfExpr(a, ctx, true)).join(', ')})`;
     }
-    default: return `panic!(${JSON.stringify(`Unsupported workflow expression kind: ${expr.kind}`)})`;
+    default:
+      throw new Error(`Unsupported workflow expression kind "${expr.kind}" in Rust workflow codegen.`);
   }
 }

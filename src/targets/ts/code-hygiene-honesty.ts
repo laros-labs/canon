@@ -213,7 +213,7 @@ function matchDirectRulePassthrough(
   ruleNsImports: ReadonlySet<string>,
 ): string | null {
   if (ruleImports.size === 0 && ruleNsImports.size === 0) return null;
-  let retExpr: ts.Expression | null = null;
+  let retExpr: ts.Expression;
   if (ts.isBlock(body)) {
     if (body.statements.length !== 1) return null;
     const only = body.statements[0]!;

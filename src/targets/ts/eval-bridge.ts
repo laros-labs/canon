@@ -24,7 +24,7 @@ export function oracleStateToRuntimeState(oracleState: OracleStateLike, area: Ar
     );
   }
 
-  const convertHandleMap = <TRow>(
+  const convertHandleMap = (
     rawMap: unknown,
     fieldTypes: Iterable<readonly [string, SemType]>,
   ): Map<number, Map<string, CanonValue>> => {

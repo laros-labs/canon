@@ -309,7 +309,7 @@ export function emitDepExampleSeedsFn(
     const importedSuffix = subDeps.length > 0 ? ', imported: init.imported' : '';
     const candExpr = `{ atoms: init.atoms, atomFields: ${atomFieldsExpr}, entities: { ${entParts.join(', ')} }, state: { ${stParts.join(', ')} }, bounds: init.bounds, nextEntityIds: { ${nextIdParts.join(', ')} }${importedSuffix} }`;
 
-    let invCheckCode = '';
+    let invCheckCode: string;
     if (depIr.invariants.length > 0) {
       const invCtx = cloneCompileCtx(depCtx, { ctxVar: 'invCtx', readerCallCtxExpr: 'invImpCtx' });
       const invConds = depIr.invariants.map(inv => compileIrExpr(inv.expr, invCtx));

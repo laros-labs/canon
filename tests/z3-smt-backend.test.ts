@@ -404,14 +404,42 @@ pub view SafeAccount of Account for (is_admin: Bool)
     expect(safeRes.verdict.kind).toBe('proved');
     expect(safeRes.diagnostics).toEqual([]);
 
-    // SAT -> emits E352 with decoded 2-world counterexample!
-    const leakRes = await verifyView2SafetyWithSmt({
+    // RC-02 negative control: SAT model differing ONLY on dropped secret_pin projects identically -> MUST reject (unknown, zero E352)
+    const spuriousRes = await verifyView2SafetyWithSmt({
       view,
       area,
       program: checked.program,
       executor: makeMockExecutor(() => ({
         status: 'sat',
         modelText: '((w1_id_1 1) (w1_balance_2 50) (w1_secret_pin_3 1111) (w2_id_4 1) (w2_balance_5 50) (w2_secret_pin_6 9999) (vp_is_admin_7 false))',
+        elapsedMs: 2,
+      })),
+    });
+    expect(spuriousRes.verdict.kind).toBe('unknown');
+    expect(spuriousRes.diagnostics).toEqual([]);
+    expect(spuriousRes.counterexample).toBeUndefined();
+
+    // Genuine leak control: secret-dependent redact guard causes distinct visible projections -> MUST emit E352
+    const leakyFile = parseInline(`canon 1.0
+area view_ni_leak
+record Account { id: Int, balance: Int, secret_pin: Int }
+pub view LeakyAccount of Account
+  because "Leaks secret_pin via redact guard."
+{
+  keep id
+  redact balance when self.secret_pin > 5000
+  drop secret_pin
+}`);
+    const leakyChecked = checkProgram([leakyFile]);
+    const leakyArea = leakyChecked.program.areas.get('view_ni_leak')!;
+    const leakyView = getOrLowerArea(leakyArea, leakyChecked.program).views![0]!;
+    const leakRes = await verifyView2SafetyWithSmt({
+      view: leakyView,
+      area: leakyArea,
+      program: leakyChecked.program,
+      executor: makeMockExecutor(() => ({
+        status: 'sat',
+        modelText: '((w1_id_1 1) (w1_balance_2 50) (w1_secret_pin_3 100) (w2_id_4 1) (w2_balance_5 50) (w2_secret_pin_6 9000))',
         elapsedMs: 2,
       })),
     });

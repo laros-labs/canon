@@ -328,6 +328,7 @@ pub port PayPort because "Cross-area payment port." {
 
     const orders = parseOk(`canon 1.0
 area orders
+  reads billing
 
 state { done: Int = 0 }
 
@@ -355,7 +356,7 @@ pub workflow fulfill(order_id: Int, amount: Int) -> Int
     expect(errs, errs.map(e => `${e.code}: ${e.message}`).join('\n')).toEqual([]);
     const irOrders = getOrLowerArea(checked.program.areas.get('orders')!, checked.program);
     const wf = irOrders.workflows![0]!;
-    expect(wf.ensures[0]!.binder).toBeUndefined();
+    expect(wf.ensures[0]!.binder).toBe('result');
     const portStep = wf.body[0]!;
     expect(portStep.kind).toBe('wf_step_port');
     if (portStep.kind === 'wf_step_port') {
@@ -389,5 +390,19 @@ workflow broken(x: Int) -> Int
     const badErrs = badChecked.diagnostics.filter(d => d.severity === 'error');
     expect(badErrs.some(d => d.code === 'E204')).toBe(true);
     expect(badErrs.filter(d => d.code === 'E205').length).toBeGreaterThanOrEqual(3);
+
+    // Negative control: omitting `reads billing` for a cross-area workflow step must emit E201
+    const ordersNoReads = parseOk(`canon 1.0
+area orders_no_reads
+
+pub workflow fulfill_missing_reads(order_id: Int, amount: Int) -> Int
+  because "References billing port without reads billing."
+{
+  step r = billing::PayPort.charge(order_id, amount)
+  return order_id
+}
+`, 'orders_no_reads.canon');
+    const missingReadsChecked = checkProgram([billing, ordersNoReads]);
+    expect(missingReadsChecked.diagnostics.some(d => d.code === 'E201')).toBe(true);
   });
 });

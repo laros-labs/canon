@@ -201,7 +201,7 @@ function checkParameterizedVariant(
   }
 
   const hintArgs = matchGenericHintTypeArgs(expectedHint, 'union', entry.area, entry.unionName);
-  let typeArgs: readonly SemType[] | null = null;
+  let typeArgs: readonly SemType[] | null;
   let argTypes: SemType[] | null = null;
   if (hintArgs !== undefined) {
     typeArgs = hintArgs;

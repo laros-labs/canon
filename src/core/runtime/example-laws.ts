@@ -214,7 +214,7 @@ export function advanceExampleTemporalMemory(
   const evalLaw = makeLawEvaluator(prevState, nextState, nextHooks, nextValues);
   for (const te of mem.entries) {
     const prevVal = mem.values.get(te.arg) ?? false;
-    let curVal = false;
+    let curVal: boolean;
     try {
       const v = evalLaw(te.arg, new Map(), irArea, area, program, undefined, 0, nextHooks, { kind: 'bool' });
       curVal = v.kind === 'bool' && v.value;
@@ -272,7 +272,7 @@ function enumerateQuantValues(
     return perms.slice(0, 24).map(elements => ({ kind: 'list', elements }));
   }
   const u = unwrapType(q.varType);
-  let raw: readonly CanonValue[] | null = null;
+  let raw: readonly CanonValue[] | null;
   if (u.kind === 'entity') {
     const ownerState = u.area === area.areaName ? state : state.imported?.get(u.area);
     const pool = ownerState?.entities.get(u.name);

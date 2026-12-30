@@ -76,7 +76,7 @@ export function collectWorkspaceToolchainFiles(workspaceRoot: string): readonly 
 
   const walk = (relDir: string): void => {
     const absDir = relDir.length > 0 ? pathJoin(workspaceRoot, relDir) : workspaceRoot;
-    let realKey = absDir;
+    let realKey: string;
     try {
       realKey = realpathSync(absDir);
     } catch {

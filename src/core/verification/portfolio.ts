@@ -7,6 +7,7 @@
 
 import { makeDiagnostic, type Diagnostic } from '../diagnostics.ts';
 import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
+import { formatCanonValue } from '../eval/values.ts';
 import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrLaw } from '../ir/types.ts';
 import {
@@ -87,6 +88,17 @@ function resolveAdapterCheck<T>(
   return single;
 }
 
+function formatWitnessSummary(witness: SolverVerdict extends never ? never : import('./types.ts').VerificationWitness): string {
+  if (witness.kind === 'ir_binding') {
+    return Object.entries(witness.bindings)
+      .map(([k, v]) => `${k} = ${formatCanonValue(v)}`)
+      .join(', ');
+  }
+  return witness.steps
+    .map(s => `${s.action}(${Object.entries(s.args).map(([k, v]) => `${k}=${formatCanonValue(v)}`).join(', ')})`)
+    .join(' -> ');
+}
+
 function buildObligationResultFromVerdict(params: {
   readonly solverVerdict: SolverVerdict;
   readonly nativeOutcome: ObligationOutcome;
@@ -97,28 +109,67 @@ function buildObligationResultFromVerdict(params: {
   const { solverVerdict, nativeOutcome, irLaw, area, replay } = params;
   const file = fileForSpan(area, irLaw.span);
   const diagnostics: Diagnostic[] = [];
+  const {
+    message: _staleMsg,
+    conjuncts: _staleConjuncts,
+    replayHint: _staleHint,
+    missingCapability: _staleCap,
+    counterexample: _staleCe,
+    ...cleanBase
+  } = nativeOutcome;
 
   if (solverVerdict.kind === 'witness' && replay !== undefined) {
     const nextStatus = fromSpecObligationStatus(
       solverVerdictToObligationStatus('verdict_witness', replay.verdict, replay.strippedStillHits, null),
     );
     const isFailure = replay.verdict === 'replay_confirmed_violation' || replay.verdict === 'replay_adapter_mismatch';
+    const summary = formatWitnessSummary(solverVerdict.witness);
+    const witnessSuffix = summary.length > 0 ? ` (${summary})` : '';
+    let failureMsg: string | undefined;
     if (isFailure) {
-      const msg =
+      failureMsg =
         replay.verdict === 'replay_adapter_mismatch'
-          ? `Adapter disagreed on replayed witness from "${solverVerdict.backendId}" for law "${irLaw.name}".`
-          : `Law "${irLaw.name}" falsified by replayed witness from "${solverVerdict.backendId}".`;
-      diagnostics.push(makeDiagnostic('E506', file, irLaw.span, msg, { area: area.areaName }));
+          ? `Adapter disagreed on replayed witness from "${solverVerdict.backendId}" for law "${irLaw.name}"${witnessSuffix}.`
+          : `Law "${irLaw.name}" falsified by replayed witness from "${solverVerdict.backendId}"${witnessSuffix}.`;
+      diagnostics.push(makeDiagnostic('E506', file, irLaw.span, failureMsg, { area: area.areaName }));
     }
     const acceptGuardHit = replay.guardHit && (nextStatus === 'covered' || nextStatus === 'failed');
+    if (nextStatus === 'covered') {
+      const coveredMsg =
+        replay.reason ??
+        `Guard covered by replayed witness from "${solverVerdict.backendId}" (native sampling: ${nativeOutcome.guardHits}/${nativeOutcome.attempts} hits).`;
+      const updated: ObligationOutcome = {
+        ...cleanBase,
+        status: 'covered',
+        guardHits: Math.max(1, nativeOutcome.guardHits),
+        attempts: nativeOutcome.attempts + 1,
+        backendId: solverVerdict.backendId,
+        solverVerdict,
+        message: coveredMsg,
+      };
+      return { outcome: updated, verdict: solverVerdict, diagnostics, escalated: true };
+    }
+    if (isFailure) {
+      const updated: ObligationOutcome = {
+        ...cleanBase,
+        status: nextStatus,
+        guardHits: acceptGuardHit ? Math.max(1, nativeOutcome.guardHits) : nativeOutcome.guardHits,
+        attempts: nativeOutcome.attempts + 1,
+        backendId: solverVerdict.backendId,
+        solverVerdict,
+        counterexample: solverVerdict.witness,
+        message: replay.reason ?? failureMsg ?? `Law "${irLaw.name}" failed on replayed solver witness.`,
+      };
+      return { outcome: updated, verdict: solverVerdict, diagnostics, escalated: true };
+    }
+    // Rejected / spurious witness: preserve native sampling evidence and NEVER increment guardHits.
     const updated: ObligationOutcome = {
       ...nativeOutcome,
       status: nextStatus,
-      guardHits: acceptGuardHit ? Math.max(1, nativeOutcome.guardHits) : nativeOutcome.guardHits,
+      guardHits: nativeOutcome.guardHits,
       attempts: nativeOutcome.attempts + 1,
       backendId: solverVerdict.backendId,
       solverVerdict,
-      ...(isFailure ? { counterexample: solverVerdict.witness } : {}),
       ...(replay.reason !== undefined ? { message: replay.reason } : {}),
     };
     return { outcome: updated, verdict: solverVerdict, diagnostics, escalated: true };
@@ -132,8 +183,9 @@ function buildObligationResultFromVerdict(params: {
   const nextStatus = fromSpecObligationStatus(
     solverVerdictToObligationStatus(verdictKindOf(solverVerdict), 'replay_spurious_witness', false, unknownReason),
   );
+  const baseForNonWitness = nextStatus !== nativeOutcome.status ? cleanBase : nativeOutcome;
   const updated: ObligationOutcome = {
-    ...nativeOutcome,
+    ...baseForNonWitness,
     status: nextStatus,
     backendId: solverVerdict.backendId,
     solverVerdict,
@@ -325,10 +377,12 @@ async function finalizePureLawVerdict(params: {
       ...(adapterCheck !== undefined ? { adapterCheck } : {}),
     });
     if (replay.verdict === 'replay_confirmed_violation' || replay.verdict === 'replay_adapter_mismatch') {
+      const summary = formatWitnessSummary(verdict.witness);
+      const witnessSuffix = summary.length > 0 ? ` (${summary})` : '';
       const msg =
         replay.verdict === 'replay_adapter_mismatch'
-          ? `Adapter disagreed on replayed witness from "${verdict.backendId}" for pure law "${law.name}".`
-          : `Pure law "${law.name}" falsified by replayed witness from "${verdict.backendId}".`;
+          ? `Adapter disagreed on replayed witness from "${verdict.backendId}" for pure law "${law.name}"${witnessSuffix}.`
+          : `Pure law "${law.name}" falsified by replayed witness from "${verdict.backendId}"${witnessSuffix}.`;
       const diag = makeDiagnostic('E506', file, law.span, msg, { area: area.areaName });
       return { verdict, diagnostics: [diag], escalated, provedUnbounded: false };
     }

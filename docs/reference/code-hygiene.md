@@ -1,6 +1,6 @@
 # Semantic Code Hygiene
 
-Canon's semantic code hygiene engine detects policy shadows, adapter dishonesty, boundary cast bypasses, dead or duplicated code exports, semantically duplicated AST skeletons, unused generated contracts, and weak or unrolled tests across TypeScript, Python 3.12+, and Rust (Edition 2024).
+Canon's semantic code hygiene engine detects policy shadows, adapter dishonesty, boundary cast bypasses, dead or duplicated code exports, semantically duplicated AST skeletons, unused generated contracts, and weak or unrolled tests across TypeScript, JavaScript (`allowJs`/`checkJs`), Python 3.12+, and Rust (Edition 2024).
 
 All four new semantic code checks (`W534`–`W537`) are off by default under `[hygiene.code] strictness = "standard"` and opt in via `canon.toml`, per-check overrides, `deny` promotions, and downward-only ratchets.
 
@@ -107,7 +107,7 @@ Upgrades code-level `W515` AST clone detection across TypeScript, Python, and Ru
 
 ### Pillar 5 — Contract Hygiene (`W518`/`E518`, `W525`, `W526`)
 
-Brings full 3-target parity across TypeScript, Python, and Rust:
+Brings full 4-target parity across TypeScript, JavaScript (`allowJs`/`checkJs`), Python, and Rust:
 
 - **`W518` / `E518` (`unused_pub`):** checks generated `pub` types, rules, grids, actions, and queries against non-test callers under `caller_roots` (respecting `unused_pub_ignore_areas`, transitive type dependencies, module-alias attribute calls in Python, and `#[cfg(test)]` exclusion + generated-module import checks in Rust).
 - **`W525`:** flags hand-written enums, literal unions, interfaces, `@dataclass`/`BaseModel`/`TypedDict` classes, and Rust `enum`/`struct` declarations duplicating generated Canon contracts.

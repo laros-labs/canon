@@ -16,6 +16,8 @@ import {
   type SemType,
 } from '../../../core/emitter-sdk.ts';
 
+export { emitTsWfDecimalHelpers, emitTsWfSetHelpers } from './workflow-expr-helpers.ts';
+
 type IrCombinatorExpr = Extract<IrExpr, { kind: 'combinator' }>;
 
 function formatDecimalLit(mantissa: bigint, scale: number): string {
@@ -44,7 +46,13 @@ export function safeTsWfIdent(name: string): string {
 
 export interface TsWfHelperFlags {
   needsDeepEq: boolean;
+  needsDecimalHelpers: boolean;
   readonly usedSetHelpers: Set<string>;
+}
+
+export interface TsWfRuleCallTarget {
+  readonly ident: string;
+  readonly needsState: boolean;
 }
 
 export interface TsWfExprEnv {
@@ -55,6 +63,14 @@ export interface TsWfExprEnv {
   readonly tsType: (t: SemType) => string;
   readonly helpers: TsWfHelperFlags;
   readonly tmpCounter: { value: number };
+  readonly stateFields?: ReadonlyMap<string, string>;
+  readonly ruleCalls?: ReadonlyMap<string, TsWfRuleCallTarget>;
+  readonly defaultArea?: string;
+}
+
+const isDec = (t: SemType): boolean => unwrapType(t).kind === 'decimal';
+function markDec(env: TsWfExprEnv): void {
+  env.helpers.needsDecimalHelpers = true;
 }
 
 function nextTmp(env: TsWfExprEnv, prefix: string): string {
@@ -90,7 +106,7 @@ function markSet(env: TsWfExprEnv, fn: string): string {
   return fn;
 }
 
-function emitTsPatCheck(pat: IrPat, target: string, env: TsWfExprEnv): {
+export function emitTsPatCheck(pat: IrPat, target: string, env: TsWfExprEnv): {
   readonly cond: string;
   readonly bindings: readonly { readonly raw: string; readonly name: string; readonly expr: string; readonly type: SemType }[];
 } {
@@ -257,19 +273,24 @@ function emitTsCombinator(expr: IrCombinatorExpr, env: TsWfExprEnv): string {
     case 'list_min_by':
     case 'list_max_by': {
       const op = expr.combinator === 'list_min_by' ? '<' : '>';
+      const decKey = isDec(expr.keyType ?? expr.body.type);
+      if (decKey) markDec(env);
+      const cmpExpr = (a: string, b: string): string => (decKey ? `(_decCmp(${a}, ${b}) ${op} 0)` : `(${a} ${op} ${b})`);
       const arrVar = nextTmp(env, '_arr');
       const bestVar = nextTmp(env, '_b');
       const bkVar = nextTmp(env, '_bk');
       const ckVar = nextTmp(env, '_ck');
-      return `(() => { const ${arrVar} = ${xs}; if (${arrVar}.length === 0) return null; let ${bestVar} = ${arrVar}[0]!; let ${bkVar} = ((${itemVar}) => (${body}))(${bestVar}); for (let _i = 1; _i < ${arrVar}.length; _i++) { const _c = ${arrVar}[_i]!; const ${ckVar} = ((${itemVar}) => (${body}))(_c); if (${ckVar} ${op} ${bkVar}) { ${bestVar} = _c; ${bkVar} = ${ckVar}; } } return ${bestVar}; })()`;
+      return `(() => { const ${arrVar} = ${xs}; if (${arrVar}.length === 0) return null; let ${bestVar} = ${arrVar}[0]!; let ${bkVar} = ((${itemVar}) => (${body}))(${bestVar}); for (let _i = 1; _i < ${arrVar}.length; _i++) { const _c = ${arrVar}[_i]!; const ${ckVar} = ((${itemVar}) => (${body}))(_c); if ${cmpExpr(ckVar, bkVar)} { ${bestVar} = _c; ${bkVar} = ${ckVar}; } } return ${bestVar}; })()`;
     }
     case 'list_sort_by': {
       const sortKeys = expr.sortKeys ?? [{ direction: 'asc' as const, expr: expr.body, keyType: expr.keyType ?? expr.body.type, span: expr.span }];
-      const cmp = markSet(env, '_wfCmp');
+      const hasNonDec = sortKeys.some(sk => !isDec(sk.keyType));
+      const cmp = hasNonDec ? markSet(env, '_wfCmp') : '';
       const checks = sortKeys.map(sk => {
         const dir = sk.direction === 'desc' ? -1 : 1;
         const ke = emitTsWfExpr(sk.expr, subEnv);
-        return `{ const _d = ${cmp}(((${itemVar}) => (${ke}))(_a), ((${itemVar}) => (${ke}))(_b)); if (_d !== 0) return _d * ${dir}; }`;
+        const fn = isDec(sk.keyType) ? (markDec(env), '_decCmp') : cmp;
+        return `{ const _d = ${fn}(((${itemVar}) => (${ke}))(_a), ((${itemVar}) => (${ke}))(_b)); if (_d !== 0) return _d * ${dir}; }`;
       });
       return `[...(${xs})].sort((_a, _b) => { ${checks.join(' ')} return 0; })`;
     }
@@ -315,9 +336,20 @@ function emitTsWfBuiltin(name: string, args: readonly IrExpr[], env: TsWfExprEnv
     case 'upper_ascii': return `(${a[0]}).replace(/[a-z]/g, _c => _c.toUpperCase())`;
     case 'trim': return `(${a[0]}).trim()`;
     case 'concat_str': return `(${a.map(x => `String(${x})`).join(' + ')})`;
-    case 'min': return `(${a[0]} < ${a[1]} ? ${a[0]} : ${a[1]})`;
-    case 'max': return `(${a[0]} > ${a[1]} ? ${a[0]} : ${a[1]})`;
-    case 'abs': return `(${a[0]} < ${env.intMode === 'bigint' ? '0n' : '0'} ? -(${a[0]}) : (${a[0]}))`;
+    case 'min':
+      if (arg0U?.kind === 'decimal') { markDec(env); return `(_decCmp(String(${a[0]}), String(${a[1]})) <= 0 ? ${a[0]} : ${a[1]})`; }
+      return `(${a[0]} < ${a[1]} ? ${a[0]} : ${a[1]})`;
+    case 'max':
+      if (arg0U?.kind === 'decimal') { markDec(env); return `(_decCmp(String(${a[0]}), String(${a[1]})) >= 0 ? ${a[0]} : ${a[1]})`; }
+      return `(${a[0]} > ${a[1]} ? ${a[0]} : ${a[1]})`;
+    case 'abs':
+      if (arg0U?.kind === 'decimal') {
+        markDec(env);
+        return env.decimalMode === 'number'
+          ? `(_decCmp(String(${a[0]}), "0") < 0 ? Number(_decNeg(String(${a[0]}))) : ${a[0]})`
+          : `(_decCmp(${a[0]}, "0") < 0 ? _decNeg(${a[0]}) : ${a[0]})`;
+      }
+      return `(${a[0]} < ${env.intMode === 'bigint' ? '0n' : '0'} ? -(${a[0]}) : (${a[0]}))`;
     case 'not': return `!(${a[0]})`;
     default: return `${safeTsWfIdent(toCamelFunctionName(name))}(${a.join(', ')})`;
   }
@@ -337,6 +369,12 @@ export function emitTsWfExpr(expr: IrExpr, env: TsWfExprEnv): string {
     case 'none': return 'null';
     case 'local': return env.vars.get(expr.name) ?? safeTsWfIdent(expr.name);
     case 'self': return env.vars.get('self') ?? 'self';
+    case 'state_field': {
+      const k = `${expr.area}::${expr.field}`;
+      const mapped = env.stateFields?.get(k);
+      if (mapped !== undefined) return mapped;
+      throw new Error(`Unresolved state_field "${k}" in workflow expression codegen.`);
+    }
     case 'paren': return `(${emitTsWfExpr(expr.inner, env)})`;
     case 'labeled': return emitTsWfExpr(expr.expr, env);
     case 'field': return `${emitTsWfExpr(expr.target, env)}.${safeTsWfIdent(expr.field)}`;
@@ -413,10 +451,28 @@ export function emitTsWfExpr(expr: IrExpr, env: TsWfExprEnv): string {
         ? `{ ${env.unionTagKey ?? 'tag'}: ${JSON.stringify(expr.memberOrVariant)} as const }`
         : JSON.stringify(expr.memberOrVariant);
     case 'unary':
-      return expr.op === 'not' ? `!(${emitTsWfExpr(expr.operand, env)})` : `-(${emitTsWfExpr(expr.operand, env)})`;
+      if (expr.op === 'not') return `!(${emitTsWfExpr(expr.operand, env)})`;
+      if (isDec(expr.operand.type)) {
+        markDec(env);
+        const opnd = emitTsWfExpr(expr.operand, env);
+        return env.decimalMode === 'number' ? `Number(_decNeg(String(${opnd})))` : `_decNeg(${opnd})`;
+      }
+      return `-(${emitTsWfExpr(expr.operand, env)})`;
     case 'binary': {
       const l = emitTsWfExpr(expr.left, env);
       const r = emitTsWfExpr(expr.right, env);
+      if (isDec(expr.leftType) || isDec(expr.rightType)) {
+        const dl = env.decimalMode === 'number' ? `String(${l})` : l;
+        const dr = env.decimalMode === 'number' ? `String(${r})` : r;
+        const wrap = (c: string): string => (env.decimalMode === 'number' ? `Number(${c})` : c);
+        if (expr.op === '+' || expr.op === '-' || expr.op === '*' || expr.op === '==' || expr.op === '!=' || expr.op === '<' || expr.op === '<=' || expr.op === '>' || expr.op === '>=') {
+          markDec(env);
+          if (expr.op === '+') return wrap(`_decAdd(${dl}, ${dr})`);
+          if (expr.op === '-') return wrap(`_decSub(${dl}, ${dr})`);
+          if (expr.op === '*') return wrap(`_decMul(${dl}, ${dr})`);
+          return `(_decCmp(${dl}, ${dr}) ${expr.op === '==' ? '===' : expr.op === '!=' ? '!==' : expr.op} 0)`;
+        }
+      }
       switch (expr.op) {
         case 'and': return `(${l} && ${r})`;
         case 'or': return `(${l} || ${r})`;
@@ -481,50 +537,18 @@ export function emitTsWfExpr(expr: IrExpr, env: TsWfExprEnv): string {
         if (args.length === 1) return `{ ${tagKey}: ${JSON.stringify(t.name)} as const, value: ${args[0]} }`;
         return `{ ${tagKey}: ${JSON.stringify(t.name)} as const, values: [${args.join(', ')}] as const }`;
       }
-      return `${safeTsWfIdent(toCamelFunctionName(t.name))}(${expr.args.map(a => emitTsWfExpr(a, env)).join(', ')})`;
+      const ruleArea = t.area ?? env.defaultArea ?? '';
+      const mappedRule = env.ruleCalls?.get(`${ruleArea}::${t.name}`) ?? env.ruleCalls?.get(t.name);
+      const argList = expr.args.map(a => emitTsWfExpr(a, env));
+      if (mappedRule !== undefined) {
+        if (mappedRule.needsState) argList.push('_wf_deps.state');
+        return `${mappedRule.ident}(${argList.join(', ')})`;
+      }
+      return `${safeTsWfIdent(toCamelFunctionName(t.name))}(${argList.join(', ')})`;
     }
     case 'type_ref': return safeTsWfIdent(expr.name);
     case 'unresolved': return expr.segments.map(safeTsWfIdent).join('.');
     default:
-      return `(() => { throw new Error(${JSON.stringify(`Unsupported workflow expression kind: ${expr.kind}`)}); })()`;
+      throw new Error(`Unsupported workflow expression kind "${expr.kind}" in TypeScript/JavaScript workflow codegen.`);
   }
-}
-
-export function emitTsWfSetHelpers(used: ReadonlySet<string>): string[] {
-  const lines: string[] = [];
-  if (used.has('_wfCmp')) {
-    lines.push(
-      'function _wfCmp(a: unknown, b: unknown): number {',
-      '  if (a === b) return 0;',
-      '  if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : 1;',
-      '  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : 1;',
-      '  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : 1;',
-      '  if (typeof a === "boolean" && typeof b === "boolean") return a ? 1 : -1;',
-      '  const sa = String(a); const sb = String(b);',
-      '  return sa < sb ? -1 : sa > sb ? 1 : 0;',
-      '}',
-    );
-  }
-  if (used.has('_wfSetSort')) {
-    lines.push(
-      'function _wfSetSort<T>(items: readonly T[]): readonly T[] {',
-      '  const out: T[] = [];',
-      '  for (const x of items) if (!out.some(y => _canonEq(x, y))) out.push(x);',
-      '  return out.sort(_wfCmp);',
-      '}',
-    );
-  }
-  if (used.has('_wfSetHas')) {
-    lines.push('function _wfSetHas<T>(set: readonly T[], item: T): boolean { return set.some(x => _canonEq(x, item)); }');
-  }
-  if (used.has('_wfSetUnion')) {
-    lines.push('function _wfSetUnion<T>(a: readonly T[], b: readonly T[]): readonly T[] { return _wfSetSort([...a, ...b]); }');
-  }
-  if (used.has('_wfSetInter')) {
-    lines.push('function _wfSetInter<T>(a: readonly T[], b: readonly T[]): readonly T[] { return a.filter(x => _wfSetHas(b, x)); }');
-  }
-  if (used.has('_wfSetDiff')) {
-    lines.push('function _wfSetDiff<T>(a: readonly T[], b: readonly T[]): readonly T[] { return a.filter(x => !_wfSetHas(b, x)); }');
-  }
-  return lines;
 }

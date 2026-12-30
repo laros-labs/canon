@@ -300,7 +300,7 @@ export function synthNamedVariantLitExpr(
     const hintArgs = matchGenericHintTypeArgs(expectedHint, 'union', c.area, c.unionName);
     const hintMatches = hintArgs !== undefined;
     const baseTypeSchema = new Map(baseNamed.map(f => [f.name, f.type] as const));
-    let typeArgs: readonly SemType[] | null = null;
+    let typeArgs: readonly SemType[] | null;
     let synthMap = new Map<string, SemType>();
     if (hintMatches) {
       typeArgs = hintArgs;

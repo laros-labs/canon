@@ -135,7 +135,7 @@ function createTypeClosureTracker(program: ProgramEnv) {
     ruleQueue.push({ area: areaName, name: fnName });
   };
 
-  let walkerRef: ReturnType<typeof createIrWalker>;
+  const walkerRef = createIrWalker({ program, ensureType: t => ensureType(t), enqueueRule, enqueueQuery: () => undefined });
   const ensureType = (t: SemType): void => {
     if (visitedTypes.has(t)) return;
     visitedTypes.add(t);
@@ -191,7 +191,6 @@ function createTypeClosureTracker(program: ProgramEnv) {
         return;
     }
   };
-  walkerRef = createIrWalker({ program, ensureType, enqueueRule, enqueueQuery: () => undefined });
   const drainRules = (): void => {
     while (ruleQueue.length > 0) {
       const item = ruleQueue.shift()!;

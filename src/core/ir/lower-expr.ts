@@ -154,9 +154,9 @@ function lowerExprUncached(expr: Expr, ctx: LowerContext, expectedHint?: SemType
     case 'binary':
       return lowerBinaryExpr(expr, ctx, lowerExpr, expectedHint);
     case 'field': {
-      let target = lowerExpr(expr.target, ctx),
-        tt = unwrapType(target.type),
-        fn = expr.field.name;
+      let target = lowerExpr(expr.target, ctx);
+      let tt = unwrapType(target.type);
+      const fn = expr.field.name;
       if (tt.kind === 'option' && ctx.unwrapOptionVars !== undefined) {
         let rawTgt = expr.target;
         while (rawTgt.kind === 'paren') rawTgt = rawTgt.inner;

@@ -42,7 +42,7 @@ import { rsAreaFileStem, type RustFamilyCodegenConfig, type RustFamilyCompileOpt
 import { emitRustExternsModule } from './codegen/glue-externs.ts';
 import { emitRustPortsModule } from './codegen/glue-ports.ts';
 import { generateRustRuntimeFile } from './codegen/runtime-v09.ts';
-import { emitRustWorkflowModule } from './codegen/workflow-emit.ts';
+import { generateRustWorkflowModule } from './codegen/workflow-emit.ts';
 import { generateRustOracleCode } from './emitter.ts';
 import { generateRustSerdeCode } from './serde-emitter.ts';
 import { generateRustStoreFiles } from './store-emitter.ts';
@@ -291,13 +291,15 @@ function compileRustFromBundle(
       if (irArea.workflows !== undefined && irArea.workflows.length > 0) {
         const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
         const stem = rsAreaFileStem(area.areaName);
+        const wfOut = generateRustWorkflowModule(area.areaName, irArea.workflows, {
+          area,
+          program,
+          importTypesFrom: `super::${stem}`,
+        });
+        for (const h of wfOut.usedRuntimeHelpers) allRuntimeHelpers.add(h);
         pushUnique({
           path: joinDir(dir, `${stem}.workflows.canon.rs`),
-          content: emitRustWorkflowModule(area.areaName, irArea.workflows, {
-            area,
-            program,
-            importTypesFrom: `super::${stem}`,
-          }),
+          content: wfOut.content,
         });
       }
     }

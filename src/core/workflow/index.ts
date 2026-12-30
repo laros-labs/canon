@@ -5,5 +5,6 @@
  */
 
 export * from './types.ts';
+export * from './rules-plan.ts';
 export * from './eval.ts';
 export * from './interleave.ts';

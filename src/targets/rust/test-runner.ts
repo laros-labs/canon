@@ -198,8 +198,6 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
   const crashes: string[] = [];
   const failedWitnesses: RustFailedWitness[] = [];
   const coverage: RustCoverageEntry[] = [];
-  let witnessCacheHits = 0;
-  let witnessCacheMisses = 0;
 
   mkdirSync(outGenDir, { recursive: true });
   const runtimeRs = generateRustRuntimeFile(new Set(), true);
@@ -231,8 +229,8 @@ export async function runRustAreaTests(params: RustAreaTestParams): Promise<Rust
     useWitnessCache,
     witnessCacheDir,
   });
-  witnessCacheHits = cacheStats.hits;
-  witnessCacheMisses = cacheStats.misses;
+  const witnessCacheHits = cacheStats.hits;
+  const witnessCacheMisses = cacheStats.misses;
 
   // Compile & execute Rust oracle (standalone `rustc --edition 2024` or cached offline Cargo harness).
   const replayProbe =

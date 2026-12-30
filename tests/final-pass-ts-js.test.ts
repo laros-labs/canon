@@ -274,7 +274,7 @@ export async function run() {
       expect(tscErr).toBe('');
       const mod = await import(driver);
       const out = await mod.run();
-      expect(out.res1).toEqual({ status: 'ok', value: undefined });
+      expect(out.res1).toEqual({ status: 'refused', error: 'boom' });
       expect(out.tx).toEqual(['begin', 'rollback']);
       expect(out.res2).toEqual({ status: 'ok', value: 'cafÉ' });
     } finally {

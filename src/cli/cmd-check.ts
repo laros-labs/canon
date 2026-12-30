@@ -366,7 +366,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     };
     for (const [fp, text] of contents) scanFileText(fp, text, false);
     for (const s of scanDirs) {
-      let rootReal = s.dir;
+      let rootReal: string;
       try {
         rootReal = realpathSync(s.dir);
       } catch {

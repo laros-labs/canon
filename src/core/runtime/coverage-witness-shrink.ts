@@ -16,7 +16,7 @@ export function parseCoverageWitnessJson(raw: string, path = '<witness>'): Cover
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    throw new Error(`Invalid coverage witness JSON in "${path}": ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`Invalid coverage witness JSON in "${path}": ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`Coverage witness "${path}" must be a JSON object.`);

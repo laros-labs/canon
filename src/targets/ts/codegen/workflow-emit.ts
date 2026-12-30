@@ -1,14 +1,16 @@
 /**
  * TypeScript async `workflow` codegen emitter.
  *
- * Reuses `IrWorkflow` / `IrWorkflowStmt` / `IrParam` from Core IR, `glue-shared.ts`
- * type/result import planning (`importTypesFrom`, `runtimeImportFrom`, `CanonResult`),
- * and `workflow-expr.ts` for TS `app`-aligned expressions (sorted-array `Set`, `{ tag }`
- * unions, `Map`, `match`, comprehensions, and `list_*` combinators).
+ * Reuses `IrWorkflow` / `IrWorkflowStmt` / `IrParam` from Core IR, `collectWorkflowDeps`
+ * from `src/core/workflow/types.ts`, `glue-shared.ts` type/result import planning, and
+ * `workflow-expr.ts` for TS `app`-aligned expressions (sorted-array `Set`, `{ tag }` /
+ * `{ kind }` unions, `Map`, `match`, exact scaled-BigInt `Decimal`, comprehensions, and
+ * `list_*` combinators).
  */
 
 import {
   collectExternReferencedNamedTypes,
+  collectUnboundResultActionErrors,
   collectWorkflowTypes,
   groupWorkflowItemsBy as groupBy,
   snakeToPascal,
@@ -22,18 +24,31 @@ import {
   type SemType,
 } from '../../../core/emitter-sdk.ts';
 import {
+  collectWorkflowDeps,
+  type WorkflowDepsPlan,
+  type WorkflowStepSig,
+} from '../../../core/workflow/types.ts';
+import {
   emitTsGlueTypeAndResultLines,
   resolveTsGlueSetup,
   TS_CANON_EQ_LINES,
   type TsGlueEmitOptions,
 } from './glue-shared.ts';
 import {
+  emitTsWfDecimalHelpers,
   emitTsWfExpr,
   emitTsWfSetHelpers,
   safeTsWfIdent,
   type TsWfExprEnv,
   type TsWfHelperFlags,
+  type TsWfRuleCallTarget,
 } from './workflow-expr.ts';
+import {
+  buildStateFieldExprMap,
+  emitInlinedTsRule,
+  resolveWorkflowRules,
+  stateFieldsByAreaLines,
+} from './workflow-rules.ts';
 
 export type { IrParam, IrWorkflow, IrWorkflowStmt };
 export type WorkflowParam = IrParam;
@@ -42,42 +57,14 @@ export interface TsWorkflowEmitOptions extends TsGlueEmitOptions {
   readonly codec?: CodecOptions;
   readonly intMode?: 'bigint' | 'number';
   readonly includePrivate?: boolean;
+  readonly functionCase?: 'snake' | 'camel';
+  readonly importRulesFrom?: string;
+  readonly resolveCrossAreaRulesFrom?: (ownerArea: string) => string | undefined;
+  readonly isExportedFromRules?: (ownerArea: string, ruleFnName: string) => boolean;
 }
 
-interface StepSig {
-  readonly area: string;
-  readonly name: string;
-  readonly port?: string;
-  readonly argTypes: readonly SemType[];
-  readonly resultType: SemType;
-}
-
-interface CollectedWorkflowDeps {
-  readonly actions: Map<string, StepSig>;
-  readonly queries: Map<string, StepSig>;
-  readonly ports: Map<string, StepSig>;
-}
-
-function collectWorkflowDeps(stmts: readonly IrWorkflowStmt[], out: CollectedWorkflowDeps): void {
-  for (const s of stmts) {
-    if (s.kind === 'wf_step_action') {
-      const k = `${s.area}::${s.action}`;
-      if (!out.actions.has(k)) out.actions.set(k, { area: s.area, name: s.action, argTypes: s.args.map(a => a.type), resultType: s.resultType });
-    } else if (s.kind === 'wf_step_query') {
-      const k = `${s.area}::${s.query}`;
-      if (!out.queries.has(k)) out.queries.set(k, { area: s.area, name: s.query, argTypes: s.args.map(a => a.type), resultType: s.resultType });
-    } else if (s.kind === 'wf_step_port') {
-      const k = `${s.area}::${s.port}::${s.op}`;
-      if (!out.ports.has(k)) out.ports.set(k, { area: s.area, name: s.op, port: s.port, argTypes: s.args.map(a => a.type), resultType: s.resultType });
-    } else if (s.kind === 'wf_if') {
-      collectWorkflowDeps(s.thenStmts, out);
-      collectWorkflowDeps(s.elseStmts, out);
-    }
-  }
-}
-
-function emitTsDepsInterface(wfPascal: string, deps: CollectedWorkflowDeps, tsType: (t: SemType) => string): string[] {
-  const sigLine = (s: StepSig, ind: string): string =>
+function emitTsDepsInterface(wfPascal: string, deps: WorkflowDepsPlan, tsType: (t: SemType) => string): string[] {
+  const sigLine = (s: WorkflowStepSig, ind: string): string =>
     `${ind}readonly ${safeTsWfIdent(toCamelFunctionName(s.name))}: (${s.argTypes.map((t, i) => `arg${i}: ${tsType(t)}`).join(', ')}) => Promise<${tsType(s.resultType)}> | ${tsType(s.resultType)};`;
   const lines: string[] = [`export interface ${wfPascal}Deps {`];
   for (const [label, bucket] of [['actions', deps.actions], ['queries', deps.queries]] as const) {
@@ -102,6 +89,9 @@ function emitTsDepsInterface(wfPascal: string, deps: CollectedWorkflowDeps, tsTy
       lines.push('    };');
     }
     lines.push('  };');
+  }
+  if (deps.stateFields.size > 0) {
+    lines.push('  readonly state: {', ...stateFieldsByAreaLines(deps.stateFields, tsType, '    '), '  };');
   }
   lines.push('  readonly store?: WorkflowStoreHooks;', '}');
   return lines;
@@ -134,8 +124,15 @@ function emitTsStmts(
           out.push(`${indent}const ${vName}: ${curEnv.tsType(stmt.resultType)} = ${wrapped};`);
           vars.set(stmt.bind, vName);
           curEnv = { ...curEnv, vars: new Map(vars) };
+        } else if (unwrapType(stmt.resultType).kind === 'result') {
+          env.tmpCounter.value += 1;
+          const rVar = `_wf_act_${env.tmpCounter.value}`;
+          out.push(`${indent}const ${rVar}: ${curEnv.tsType(stmt.resultType)} = ${wrapped};`);
+          out.push(`${indent}if (!${rVar}.ok) {`);
+          out.push(`${indent}  return { status: 'refused', error: ${rVar}.value };`);
+          out.push(`${indent}}`);
         } else {
-          out.push(`${indent}await _wfRunActionTx(_wf_deps.store, () => ${call});`);
+          out.push(`${indent}${wrapped};`);
         }
         break;
       }
@@ -192,6 +189,9 @@ function buildEffectiveOptions(options?: TsWorkflowEmitOptions): TsWorkflowEmitO
 
 function emitSingleTsWorkflow(
   wf: IrWorkflow,
+  deps: WorkflowDepsPlan,
+  ruleCalls: ReadonlyMap<string, TsWfRuleCallTarget>,
+  defaultArea: string,
   intMode: 'bigint' | 'number',
   decimalMode: 'string' | 'number',
   unionTagKey: 'tag' | 'kind',
@@ -199,11 +199,10 @@ function emitSingleTsWorkflow(
   helpers: TsWfHelperFlags,
 ): string {
   const wfPascal = snakeToPascal(wf.name);
-  const deps: CollectedWorkflowDeps = { actions: new Map(), queries: new Map(), ports: new Map() };
-  collectWorkflowDeps(wf.body, deps);
-
   const okType = tsType(wf.returnType);
-  const errTypes = [...new Set(wf.refuses.map(r => tsType(r.error.type)))];
+  const rawErrTypes: SemType[] = wf.refuses.map(r => r.error.type);
+  collectUnboundResultActionErrors(wf.body, rawErrTypes);
+  const errTypes = [...new Set(rawErrTypes.map(tsType))];
   const errType = errTypes.length > 0 ? errTypes.join(' | ') : 'never';
 
   const lines: string[] = [];
@@ -214,7 +213,7 @@ function emitSingleTsWorkflow(
   }
   lines.push(...emitTsDepsInterface(wfPascal, deps, tsType), '');
 
-  const hasDeps = deps.actions.size > 0 || deps.queries.size > 0 || deps.ports.size > 0;
+  const hasDeps = deps.actions.size > 0 || deps.queries.size > 0 || deps.ports.size > 0 || deps.stateFields.size > 0;
   const sigInput = wf.params.length > 0 ? `, _wf_input: ${wfPascal}Input` : '';
   lines.push(`export async function run${wfPascal}(${hasDeps ? '_wf_deps' : '_deps'}: ${wfPascal}Deps${sigInput}): Promise<WorkflowOutcome<${okType}, ${errType}>> {`);
 
@@ -224,7 +223,18 @@ function emitSingleTsWorkflow(
     vars.set(p.name, vName);
     lines.push(`  const ${vName} = _wf_input.${vName};`);
   }
-  const baseEnv: TsWfExprEnv = { vars, intMode, decimalMode, unionTagKey, tsType, helpers, tmpCounter: { value: 0 } };
+  const baseEnv: TsWfExprEnv = {
+    vars,
+    intMode,
+    decimalMode,
+    unionTagKey,
+    tsType,
+    helpers,
+    tmpCounter: { value: 0 },
+    stateFields: buildStateFieldExprMap(deps.stateFields),
+    ruleCalls,
+    defaultArea,
+  };
 
   for (const req of wf.requires) {
     lines.push(`  if (!(${emitTsWfExpr(req, baseEnv)})) {`);
@@ -274,8 +284,11 @@ export function emitTsWorkflow(wf: IrWorkflow, options?: TsWorkflowEmitOptions):
   const setup = resolveTsGlueSetup(eff);
   const decimalMode = eff.codec?.decimal === 'number' ? 'number' : 'string';
   const unionTagKey = eff.importTypesFrom !== undefined ? 'kind' : 'tag';
-  const helpers: TsWfHelperFlags = { needsDeepEq: false, usedSetHelpers: new Set() };
-  return emitSingleTsWorkflow(wf, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers);
+  const helpers: TsWfHelperFlags = { needsDeepEq: false, needsDecimalHelpers: false, usedSetHelpers: new Set() };
+  const areaName = eff.area?.areaName ?? '';
+  const deps = collectWorkflowDeps(wf, areaName);
+  const rules = resolveWorkflowRules(areaName, [deps], eff);
+  return emitSingleTsWorkflow(wf, deps, rules.ruleCalls, areaName, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers);
 }
 
 /** Emits a TypeScript module containing `pub workflow` runners for `areaName`. */
@@ -290,17 +303,20 @@ export function emitTsWorkflowModule(
   const unionTagKey = eff.importTypesFrom !== undefined ? 'kind' : 'tag';
   const selected = eff.includePrivate ? workflows : workflows.filter(w => w.isPub);
 
-  const allTypes = collectWorkflowTypes(selected);
+  const depsPerWf = selected.map(wf => collectWorkflowDeps(wf, areaName));
+  const rulePlan = resolveWorkflowRules(areaName, depsPerWf, eff);
+  const allTypes = [...collectWorkflowTypes(selected), ...rulePlan.extraTypes];
   const named = collectExternReferencedNamedTypes([], allTypes);
   const usesResult = allTypes.some(t => typeContainsResult(t));
 
-  const helpers: TsWfHelperFlags = { needsDeepEq: false, usedSetHelpers: new Set() };
-  const bodyBlocks = selected.map(wf => emitSingleTsWorkflow(wf, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers));
-  const needsTxHelper = selected.some(wf => {
-    const d: CollectedWorkflowDeps = { actions: new Map(), queries: new Map(), ports: new Map() };
-    collectWorkflowDeps(wf.body, d);
-    return d.actions.size > 0;
-  });
+  const helpers: TsWfHelperFlags = { needsDeepEq: false, needsDecimalHelpers: false, usedSetHelpers: new Set() };
+  const inlinedBlocks = rulePlan.inlineRules.map(ir =>
+    emitInlinedTsRule(ir.irRule, ir.ident, ir.stateFields, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers, rulePlan.ruleCalls),
+  );
+  const bodyBlocks = selected.map((wf, idx) =>
+    emitSingleTsWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, setup.intMode, decimalMode, unionTagKey, setup.tsTypeFor, helpers),
+  );
+  const needsTxHelper = depsPerWf.some(d => d.actions.size > 0);
 
   const lines: string[] = [
     `// Generated by Canon — ${areaName} workflows (do not edit).`,
@@ -312,6 +328,12 @@ export function emitTsWorkflowModule(
       options: eff,
       ...(setup.resolveEnumMember !== undefined ? { resolveEnumMember: setup.resolveEnumMember } : {}),
     }),
+  ];
+  for (const [mod, specs] of rulePlan.importsByModule) {
+    lines.push(`import { ${specs.join(', ')} } from ${JSON.stringify(mod)};`);
+  }
+  if (rulePlan.importsByModule.size > 0) lines.push('');
+  lines.push(
     `export type WorkflowOutcome<Ok, Err = never> =`,
     `  | { readonly status: 'ok'; readonly value: Ok }`,
     `  | { readonly status: 'disabled' }`,
@@ -324,7 +346,7 @@ export function emitTsWorkflowModule(
     `  readonly rollbackTx?: () => Promise<void> | void;`,
     `}`,
     '',
-  ];
+  );
   if (needsTxHelper) {
     lines.push(
       `async function _wfRunActionTx<T>(store: WorkflowStoreHooks | undefined, fn: () => Promise<T> | T): Promise<T> {`,
@@ -345,15 +367,11 @@ export function emitTsWorkflowModule(
       '',
     );
   }
-  if (helpers.needsDeepEq) {
-    lines.push(...TS_CANON_EQ_LINES, '');
-  }
+  if (helpers.needsDeepEq) lines.push(...TS_CANON_EQ_LINES, '');
+  if (helpers.needsDecimalHelpers) lines.push(...emitTsWfDecimalHelpers(), '');
   const setHelperLines = emitTsWfSetHelpers(helpers.usedSetHelpers);
-  if (setHelperLines.length > 0) {
-    lines.push(...setHelperLines, '');
-  }
-  for (const blk of bodyBlocks) {
-    lines.push(blk, '');
-  }
+  if (setHelperLines.length > 0) lines.push(...setHelperLines, '');
+  for (const blk of inlinedBlocks) lines.push(blk, '');
+  for (const blk of bodyBlocks) lines.push(blk, '');
   return lines.join('\n');
 }

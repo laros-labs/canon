@@ -32,7 +32,7 @@ export const DEFAULT_JS_ZOD_CODEC_FILE_SUFFIX = '.zod-codec.canon.js';
 export const DEFAULT_JS_STORE_FILE_SUFFIX = '.store.canon.js';
 export const DEFAULT_JS_ADAPTER_FILE_SUFFIX = '.adapter.canon.js';
 
-export const JS_FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(js|mjs|cjs)$/;
+export const JS_FILE_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(js|mjs)$/;
 
 export interface JsFamilyCodegenConfig {
   readonly features?: readonly JsFeatureName[];

@@ -178,7 +178,26 @@ export {
   type CollectedNamedTypes,
 } from './glue/extern-types.ts';
 export { formatDecimal } from './eval/decimal.ts';
-export { collectWorkflowTypes, groupWorkflowItemsBy } from './workflow/types.ts';
+export {
+  collectWorkflowDeps,
+  collectWorkflowExprDeps,
+  collectWorkflowTypes,
+  groupWorkflowItemsBy,
+  type WorkflowDepsPlan,
+  type WorkflowRuleRef,
+  type WorkflowStateFieldRef,
+  type WorkflowStepSig,
+} from './workflow/types.ts';
+export {
+  collectRuleBodyDeps,
+  collectUnboundResultActionErrors,
+  makeWorkflowModulePathResolver,
+  resolveWorkflowRulePlan,
+  type InlinedWorkflowRule,
+  type ResolvedWorkflowRuleCall,
+  type ResolvedWorkflowRulePlan,
+  type WorkflowRulePlanOptions,
+} from './workflow/rules-plan.ts';
 export type { IrCombinatorExpr } from './ir/types-v09.ts';
 export type { PortOpPlan, PortPlan } from './glue/port-plan.ts';
 

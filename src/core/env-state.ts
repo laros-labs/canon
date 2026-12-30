@@ -301,7 +301,7 @@ export function isCrossPackageRef(consumer: AreaEnv, provider: AreaEnv): boolean
 }
 
 export function classifyTypeDepSurface(entry: TypeDeclEntry, provider: AreaEnv): DepSymbolSurface {
-  let isPub = false;
+  let isPub: boolean;
   if (entry.decl.kind === 'enum_sub') {
     const parent = provider.types.get(entry.decl.parentEnum);
     isPub = parent !== undefined && parent.decl.kind !== 'enum_sub' && 'isPub' in parent.decl && parent.decl.isPub === true;

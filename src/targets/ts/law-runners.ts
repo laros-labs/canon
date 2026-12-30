@@ -313,7 +313,7 @@ export async function loadBoundExternalFns(
         externPlan !== undefined
           ? {
               ...callable,
-              params: externPlan.params.map((p, i) => ({ name: p.name, type: p.type, span: callable.span })),
+              params: externPlan.params.map(p => ({ name: p.name, type: p.type, span: callable.span })),
               returnType: effReturnType,
             }
           : callable,

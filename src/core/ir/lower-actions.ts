@@ -87,7 +87,7 @@ function lowerPreEffects(
       } else if (ls.value.kind === 'ChooseExpr') {
         state.hasChoose = true;
         const declaredType = ls.type !== undefined ? resolveTypeExpr(curCtx.area, curCtx.program, ls.type, []) : undefined;
-        let itemType: SemType = { kind: 'error' };
+        let itemType: SemType;
         let domain: Extract<IrPreEffect, { kind: 'choose' }>['domain'];
         if (ls.value.domain.kind === 'type') {
           itemType = resolveTypeExpr(curCtx.area, curCtx.program, ls.value.domain.type, []);

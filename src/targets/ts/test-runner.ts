@@ -354,7 +354,7 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
 
       const scenarioArb = worldArb.chain(world => {
         const template = buildFullPoolTemplateState(world, maxSteps);
-        let fallbackActionArb: fc.Arbitrary<ActionCallLike> | null = null;
+        let fallbackActionArb: fc.Arbitrary<ActionCallLike> | null;
         try {
           const rawAct = oracle.arbActionCall(template) as fc.Arbitrary<ActionCallLike>;
           fallbackActionArb = allowEnv ? rawAct : rawAct.filter(c => !(oracle.ACTION_META[c.action]?.isEnv ?? false));

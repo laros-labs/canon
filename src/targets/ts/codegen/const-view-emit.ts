@@ -221,7 +221,7 @@ function buildViewWireEncoderLines(
     `export function encode_${vName}_wire(v: ${oName}): ${vName} {`,
   ];
   if (encPropStmts.length > 0) {
-    const mutFields = wireFieldLines.map(fl => fl.replace(/^  readonly /, ''));
+    const mutFields = wireFieldLines.map(fl => fl.replace(/^ {2}readonly /, ''));
     lines.push(`  const _out: { ${mutFields.join(' ')} } = {`);
     lines.push(...encPropEntries.map(e => `  ${e}`));
     lines.push('  };');

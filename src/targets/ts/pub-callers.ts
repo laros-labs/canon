@@ -315,8 +315,8 @@ export function analyzeUnusedPubCallers(
                 : 'pub_type_kind';
       if (!tsAppUnusedPubSubject(subjectKind)) continue;
 
-      let hasCaller = true;
-      let msg = '';
+      let hasCaller: boolean;
+      let msg: string;
       if (decl.kind === 'RuleDecl' || decl.kind === 'GridDecl') {
         const irRule = irArea.rulesByName.get(declName);
         if (irRule?.purity === 'state_reader') continue;

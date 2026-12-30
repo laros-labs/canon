@@ -11,6 +11,7 @@ import {
   escalateAreaObligationsWithPortfolio,
   extractAreaLawObligations,
   isExternalArea,
+  runPureLawPortfolio,
   type CanonConfig,
   type Diagnostic,
   type ObligationOutcome,
@@ -301,7 +302,31 @@ export async function resolveCliCheckDiagnostics(params: {
   return baseDiags;
 }
 
-/** Runs portfolio escalation across active areas when a non-native solver backend is registered. */
+function stripStaleLawW406(diags: Diagnostic[], areaName: string, lawName: string, adapter?: string): void {
+  for (let i = diags.length - 1; i >= 0; i--) {
+    const d = diags[i]!;
+    if (d.code !== 'W406' || d.area !== areaName) continue;
+    const lawMatches = d.coverage?.law === lawName || d.message.includes(`Law "${lawName}"`) || d.message.includes(`law "${lawName}"`);
+    if (!lawMatches) continue;
+    const adapterMatches = adapter === undefined ? d.coverage?.adapter === undefined : d.coverage?.adapter === adapter;
+    if (adapterMatches) diags.splice(i, 1);
+  }
+}
+
+function hasLawFailureDiag(diags: readonly Diagnostic[], areaName: string, lawName: string): boolean {
+  return diags.some(
+    d =>
+      d.code === 'E506' &&
+      d.area === areaName &&
+      (d.message.includes(`"${lawName}"`) || d.message.includes(`law ${lawName}`)),
+  );
+}
+
+/**
+ * Runs portfolio escalation across active areas when a non-native solver backend is registered:
+ * 1) Obligation escalation (`solve_guard`, `reach_trace`) with stale `W406` cleanup (RC-07), and
+ * 2) Pure-law `prove_pure` escalation independently of `--coverage-report` and `outcomes.length` (RC-01).
+ */
 export async function runCliObligationPortfolio(params: {
   readonly setup: CliVerificationSetup;
   readonly program: ProgramEnv;
@@ -310,7 +335,7 @@ export async function runCliObligationPortfolio(params: {
   readonly diags: Diagnostic[];
 }): Promise<void> {
   const { setup, program, activeAreas, outcomes, diags } = params;
-  if (setup.solverBackendId === undefined || outcomes.length === 0) return;
+  if (setup.solverBackendId === undefined) return;
   const byArea = new Map<string, ObligationOutcome[]>();
   for (const out of outcomes) {
     const list = byArea.get(out.area);
@@ -318,18 +343,67 @@ export async function runCliObligationPortfolio(params: {
     else byArea.set(out.area, [out]);
   }
   const updated: ObligationOutcome[] = [];
+  const hasPureSolver =
+    setup.registry.findSolverFor('prove_pure', {
+      preferredId: setup.solverBackendId,
+      excludeNative: true,
+    }) !== undefined;
+
   for (const areaName of activeAreas) {
     const areaEnv = program.areas.get(areaName);
+    if (areaEnv === undefined || isExternalArea(areaEnv)) continue;
+
     const nativeList = byArea.get(areaName);
-    if (areaEnv === undefined || isExternalArea(areaEnv) || nativeList === undefined) continue;
-    const obs = extractAreaLawObligations(areaEnv, program);
-    const res = await escalateAreaObligationsWithPortfolio(obs, nativeList, areaEnv, program, {
-      registry: setup.registry,
-      preferredSolverId: setup.solverBackendId,
-      budget: setup.budget,
-    });
-    updated.push(...res.outcomes);
-    diags.push(...res.diagnostics);
+    if (nativeList !== undefined && nativeList.length > 0) {
+      const obs = extractAreaLawObligations(areaEnv, program);
+      const res = await escalateAreaObligationsWithPortfolio(obs, nativeList, areaEnv, program, {
+        registry: setup.registry,
+        preferredSolverId: setup.solverBackendId,
+        budget: setup.budget,
+      });
+      updated.push(...res.outcomes);
+      diags.push(...res.diagnostics);
+      for (const out of res.outcomes) {
+        if (out.status === 'covered' || out.status === 'failed') {
+          stripStaleLawW406(diags, out.area, out.law, out.adapter);
+        }
+      }
+    }
+
+    if (hasPureSolver) {
+      const irArea = getOrLowerArea(areaEnv, program);
+      for (const law of irArea.laws) {
+        if (law.mode !== 'pure' || law.quantifiers.some(q => q.kind === 'step')) continue;
+        if (hasLawFailureDiag(diags, areaEnv.areaName, law.name)) continue;
+        const pureRes = await runPureLawPortfolio({
+          law,
+          area: areaEnv,
+          program,
+          registry: setup.registry,
+          preferredSolverId: setup.solverBackendId,
+          budget: setup.budget,
+        });
+        for (const d of pureRes.diagnostics) diags.push(d);
+        if (pureRes.verdict.kind === 'witness' && pureRes.diagnostics.some(d => d.code === 'E506')) {
+          stripStaleLawW406(diags, areaEnv.areaName, law.name);
+          const failDiag = pureRes.diagnostics.find(d => d.code === 'E506')!;
+          for (let i = 0; i < outcomes.length; i++) {
+            const cur = outcomes[i]!;
+            if (cur.area === areaEnv.areaName && cur.law === law.name && cur.context === 'model_only') {
+              const { message: _m, conjuncts: _c, replayHint: _r, missingCapability: _mc, ...clean } = cur;
+              outcomes[i] = {
+                ...clean,
+                status: 'failed',
+                backendId: pureRes.verdict.backendId,
+                solverVerdict: pureRes.verdict,
+                counterexample: pureRes.verdict.witness,
+                message: failDiag.message,
+              };
+            }
+          }
+        }
+      }
+    }
   }
   if (updated.length > 0) {
     const replaced = new Map(updated.map(o => [o.obligationId, o]));

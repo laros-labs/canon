@@ -301,7 +301,7 @@ function parseMatchExpr(tokens: readonly RsToken[], depth: number): CodeExprAst 
     const patToks = body.slice(i, arrow);
     const armStart = arrow + 1;
     let armEnd = armStart;
-    let nextIdx = armStart;
+    let nextIdx: number;
     if (body[armStart]?.value === '{') {
       const closeBrace = findMatchingDelim(body, armStart, '{', '}');
       if (closeBrace < armStart) return undefined;

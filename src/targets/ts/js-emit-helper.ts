@@ -58,14 +58,22 @@ const JS_FEATURE_TO_CORE: Readonly<Record<JsFeatureName, TargetFeature>> = Objec
   adapter: 'feat_adapter',
 });
 
-function deriveTempTsSuffix(jsSuffix: string): string {
-  return jsSuffix.replace(/\.(js|mjs|cjs)$/i, '.ts');
+const JS_ESM_SUFFIX_RE = /^\.[A-Za-z0-9_-][A-Za-z0-9._-]*\.(js|mjs)$/;
+
+function validateJsSuffix(raw: string, keyName: string): string {
+  if (!JS_ESM_SUFFIX_RE.test(raw)) {
+    throw new Error(`Invalid JavaScript "${keyName}" ${JSON.stringify(raw)}: expected an ESM suffix ending in ".js" or ".mjs" (e.g. ".canon.js").`);
+  }
+  return raw;
 }
 
-function extractJsExt(jsSuffix: string): '.js' | '.mjs' | '.cjs' {
-  const m = /\.(mjs|cjs|js)$/i.exec(jsSuffix);
-  const ext = m?.[1]?.toLowerCase();
-  return ext === 'mjs' ? '.mjs' : ext === 'cjs' ? '.cjs' : '.js';
+function deriveTempTsSuffix(jsSuffix: string): string {
+  return jsSuffix.replace(/\.(js|mjs)$/i, '.ts');
+}
+
+function extractJsExt(jsSuffix: string): '.js' | '.mjs' {
+  const m = /\.(mjs|js)$/i.exec(jsSuffix);
+  return m?.[1]?.toLowerCase() === 'mjs' ? '.mjs' : '.js';
 }
 
 export const JS_FEATURE_TO_SPEC: Readonly<Record<JsFeatureName, JsFeature>> = Object.freeze({
@@ -95,27 +103,29 @@ function buildSuffixMapping(rawCodegen: Partial<JsFamilyCodegenConfig>): {
   readonly tsZodCodecSuffix: string;
   readonly tsStoreSuffix: string;
   readonly tsAdapterSuffix: string;
-  readonly defaultJsExt: '.js' | '.mjs' | '.cjs';
+  readonly defaultJsExt: '.js' | '.mjs';
   readonly suffixPairs: readonly (readonly [string, string])[];
 } {
   const jsSuffix =
-    typeof rawCodegen.file_suffix === 'string' && rawCodegen.file_suffix.length > 0 ? rawCodegen.file_suffix : DEFAULT_JS_SUFFIX;
+    typeof rawCodegen.file_suffix === 'string' && rawCodegen.file_suffix.length > 0
+      ? validateJsSuffix(rawCodegen.file_suffix, 'file_suffix')
+      : DEFAULT_JS_SUFFIX;
   const defaultJsExt = extractJsExt(jsSuffix);
   const jsZodSuffix =
     typeof rawCodegen.validator_file_suffix === 'string' && rawCodegen.validator_file_suffix.length > 0
-      ? rawCodegen.validator_file_suffix
+      ? validateJsSuffix(rawCodegen.validator_file_suffix, 'validator_file_suffix')
       : DEFAULT_JS_ZOD_SUFFIX;
   const jsZodCodecSuffix =
     typeof rawCodegen.zod_codec_file_suffix === 'string' && rawCodegen.zod_codec_file_suffix.length > 0
-      ? rawCodegen.zod_codec_file_suffix
+      ? validateJsSuffix(rawCodegen.zod_codec_file_suffix, 'zod_codec_file_suffix')
       : DEFAULT_JS_ZOD_CODEC_SUFFIX;
   const jsStoreSuffix =
     typeof rawCodegen.store_file_suffix === 'string' && rawCodegen.store_file_suffix.length > 0
-      ? rawCodegen.store_file_suffix
+      ? validateJsSuffix(rawCodegen.store_file_suffix, 'store_file_suffix')
       : DEFAULT_JS_STORE_SUFFIX;
   const jsAdapterSuffix =
     typeof rawCodegen.adapter_file_suffix === 'string' && rawCodegen.adapter_file_suffix.length > 0
-      ? rawCodegen.adapter_file_suffix
+      ? validateJsSuffix(rawCodegen.adapter_file_suffix, 'adapter_file_suffix')
       : DEFAULT_JS_ADAPTER_SUFFIX;
 
   const tsSuffix = deriveTempTsSuffix(jsSuffix);

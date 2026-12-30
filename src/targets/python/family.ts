@@ -280,6 +280,7 @@ function emitPythonFamilyFeatures(
               content: emitPythonWorkflowModule(area.areaName, workflows, {
                 area,
                 program: featureProgram,
+                ...(effectiveCodec !== undefined ? { codec: effectiveCodec as CodecOptions } : {}),
                 importTypesFrom: `${baseMod}${appModStem}`,
               }),
             });

@@ -60,13 +60,14 @@ function collectVarRoles(
     return k;
   };
   switch (node.kind) {
-    case 'leaf':
+    case 'leaf': {
       if (!node.tag.startsWith('var:$p')) return;
       if (!firstSeen.has(node.tag)) firstSeen.set(node.tag, firstSeen.size);
       const list = roles.get(node.tag) ?? [];
       list.push(path);
       roles.set(node.tag, list);
       return;
+    }
     case 'un':
       collectVarRoles(node.operand, `${path}/u:${node.op}`, roles, firstSeen, keyMemo);
       return;

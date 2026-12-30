@@ -116,7 +116,7 @@ export function findOrphanedLockedFiles(
   if (parsed === null) return [];
   const expectedLock = buildTargetLockEntries(outputs, resolveFileOutPath, workspaceRoot, projectGenDir);
   const rootAbs = resolve(workspaceRoot);
-  let rootReal = rootAbs;
+  let rootReal: string;
   try {
     rootReal = realpathSync(rootAbs);
   } catch {

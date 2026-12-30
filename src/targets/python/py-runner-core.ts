@@ -216,7 +216,7 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
             if not val.is_finite(): raise _WireDecodeError(f"Non-finite Decimal: {val!r}")
             s_val = f"{val:f}"
         elif isinstance(val, str):
-            if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", val): raise _WireDecodeError(f"Invalid decimal literal: {val!r}")
+            if not re.fullmatch(r"-?[0-9]+(?:\\.[0-9]+)?", val): raise _WireDecodeError(f"Invalid decimal literal: {val!r}")
             s_val = val
         elif isinstance(val, dict) and "mantissa" in val and "scale" in val:
             m_i, s_i = int(val["mantissa"]), int(val["scale"])

@@ -407,7 +407,7 @@ export async function verifyAdapterReproEntries(params: {
       continue;
     }
 
-    let basePassed = false;
+    let basePassed: boolean;
     try {
       const baseReplay = await replayCanonicalTrace({
         trace: built.trace,

@@ -131,6 +131,21 @@ Coding agents love taking shortcuts when tests fail. Canon closes every escape h
 | JSON Schema             | `--target json-schema` (alias `jsonschema`)                           | Direct Draft 2020-12 schemas with sequential `grid`/`match`, `list_all`/`list_any`/`list_count`, `..rest` `propertyNames`, depth-unrolled `rec ... depth N` vs `cyclic_ref`, and `strict` (`E338`) vs `best_effort`. |
 | Markdown                | `--target markdown` (alias `md`, `--audience`, `--doc-lang`)          | Deterministic developer and user Markdown rendered from literate `#`/`##`/`###` headings, `prose {}`/`pub prose {}` (`@[Symbol]` / `@embed`), Composable English rules, and 4-language API surfaces.                 |
 
+### Polyglot Feature Matrix (Canon 1.0)
+
+| Capability | TS (`ts`) | JS (`js`) | Python (`python`) | Rust (`rust`) | JSON Schema | Markdown |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `app` contracts (`const`, `view`/`declassify`, `mixin`, `Decimal`, `Bytes`, `Interval`) | Yes | Yes | Yes | Yes | Views/types | Docs/surfaces |
+| `validator` wire codecs (`validator_file_suffix`) | Zod 4 | Zod 4 | Pydantic v2 | Offline `serde` | Draft 2020-12 | — |
+| `store` (`StorePort` + `InMemory`) | Yes | Yes | Yes | Yes | — | — |
+| `port` & `extern fn` (incl. `async`) | Yes | Yes | Yes | Yes | — | — |
+| `oracle` / `adapter` + deterministic query replay | `fast-check` | `fast-check` | `Hypothesis` | `CanonRng` | — | — |
+| Bounded `workflow` runners (auto-emitted under `app`) | `.workflows.canon.ts` | `.workflows.canon.js` | `_workflows_canon.py` | `.workflows.canon.rs` | — | Docs/surfaces |
+| Code & contract hygiene (`W515`, `W518`/`E518`, `W525`, `W526`, `W534`–`W537`) | Yes | Yes (`checkJs`) | Yes | Yes | — | — |
+| Literate prose (`prose {}` / `pub prose {}`) API surface | Yes | Yes | Yes | Yes | — | Renderer |
+| Z3 SMT & BMC (`--solver z3\|auto`, `E352` 2-safety) | Shared Core | Shared Core | Shared Core | Shared Core | Shared Core | — |
+| Binding qualifier | `for ts` | `for js` | `for python` | `for rust` | — | — |
+
 - **Pluggable Z3 SMT & BMC Verification:** Escalate oversized grids, unbounded `[pure]` laws, `view` 2-safety non-interference (`E352`), and bounded multi-step reachability to Z3 via `--solver z3|auto` while always replaying witnesses through Canon's runtime and keeping proof strength honest (`exhaustive_finite`, `smt_unsat`, or `bounded`).
 - **Concurrency, Query Replay, & Twin Testing:** Replay `example` query calls deterministically against stateful `live_*` adapters with non-starving query coverage scheduling, run identical action sequences across two implementations (e.g., an in-memory reference vs. live Postgres/Redis, or Python vs. TypeScript/Rust during a port), and test overlapping action pairs for linearizability with `canon test --concurrency`.
 - **Pluggable Emitter SDK (`@laros/canon/emitter-sdk`):** Want Go or Kotlin? Canon uses the same public `CanonEmitter` 1.0 contract (`EmitProgramInput`, `EmitterProgramBundle`, and open `[codegen.<custom>]` manifest tables) internally for all six built-in targets.

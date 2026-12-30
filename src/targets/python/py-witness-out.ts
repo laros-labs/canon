@@ -98,7 +98,7 @@ export function attachPythonFailureWitnesses(params: {
   for (const fw of failedWitnesses) {
     const diag = diagnostics[fw.diagIndex];
     if (diag === undefined) continue;
-    let relPath: string | null = null;
+    let relPath: string | null;
     try {
       const dir = join(outGenDir, 'witnesses');
       mkdirSync(dir, { recursive: true });

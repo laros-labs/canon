@@ -18,6 +18,7 @@ import {
   isExternalArea,
   lowerAndValidateExecution,
   normalizeFamilyAreaFeatures,
+  relativePosixPath,
   resolveEffectiveTsCodegenConfig,
   resolveWirePlan,
   scopeProgramAreas,
@@ -247,11 +248,21 @@ function emitTsFamilyFeatures(
           });
         }
         // Automatic workflow emission under `app`: emit ONLY for local areas declaring workflows.
+        const isInline = rawCodegen?.runtime === 'inline';
+        const importsCfg =
+          typeof rawCodegen?.imports === 'object' && rawCodegen.imports !== null && !Array.isArray(rawCodegen.imports)
+            ? (rawCodegen.imports as Readonly<Record<string, string>>)
+            : {};
+        const fnCase = appCodegen.function_case === 'camel' ? 'camel' : 'snake';
         for (const area of featureProgram.areaOrder) {
           if (isExternalArea(area)) continue;
           const workflows = ir.areas.get(area.areaName)?.workflows;
           if (workflows === undefined || workflows.length === 0) continue;
           const dir = resolveTsAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          const rulesFileFor = (ownerArea: string): string => `${ownerArea}.${isInline ? 'contract' : 'rules'}${appSuffix}`;
+          const rulesPathFor = (ownerArea: string): string =>
+            joinDirFile(resolveTsAreaDir(ownerArea, baseDir, rawCodegen?.areas), rulesFileFor(ownerArea));
+          const localRulesPath = rulesPathFor(area.areaName);
           const glueOpts = buildTsGlueEmitOptions({
             area,
             program,
@@ -270,6 +281,23 @@ function emitTsFamilyFeatures(
             content: emitTsWorkflowModule(area.areaName, workflows, {
               ...glueOpts,
               intMode,
+              functionCase: fnCase,
+              ...(emittedPaths.has(localRulesPath) ? { importRulesFrom: `./${rulesFileFor(area.areaName)}` } : {}),
+              resolveCrossAreaRulesFrom: (ownerArea: string): string | undefined => {
+                const ownerDir = resolveTsAreaDir(ownerArea, baseDir, rawCodegen?.areas);
+                const ownerFile = rulesFileFor(ownerArea);
+                const ownerPath = joinDirFile(ownerDir, ownerFile);
+                if (!emittedPaths.has(ownerPath)) return undefined;
+                if (ownerArea === area.areaName) return `./${ownerFile}`;
+                if (dir === ownerDir) return `./${ownerFile}`;
+                if (Object.hasOwn(importsCfg, ownerArea)) return `${importsCfg[ownerArea]}/${ownerFile}`;
+                return relativePosixPath(dir, ownerPath);
+              },
+              isExportedFromRules: (ownerArea: string, ruleFnName: string): boolean => {
+                const content = emittedContentByPath.get(rulesPathFor(ownerArea));
+                if (content === undefined) return false;
+                return new RegExp(`^export function ${ruleFnName}\\b`, 'm').test(content);
+              },
               ...(glueOpts.codec !== undefined ? { codec: glueOpts.codec } : {}),
             }),
           });

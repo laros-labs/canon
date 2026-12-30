@@ -162,7 +162,7 @@ export function parseCanonConfig(source: string): CanonConfig {
   assertKnownKeys(projT, ALLOWED_PROJECT_KEYS, 'project');
   const specVersion = readTomlScalar(projT.spec_version, 'project.spec_version', 'string', DEFAULT_CANON_CONFIG.project.spec_version);
   if (specVersion !== '1.0') {
-    throw new CanonConfigError(`Unsupported "project.spec_version = \"${specVersion}\"": expected "1.0".`);
+    throw new CanonConfigError(`Unsupported "project.spec_version = "${specVersion}"": expected "1.0".`);
   }
   const projTargets = projT.targets !== undefined ? asStringArray(projT.targets, 'project.targets', []) : undefined;
   if (projTargets !== undefined && projTargets.length === 0) {

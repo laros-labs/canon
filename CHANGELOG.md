@@ -4,6 +4,31 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-30
+
+### Added
+
+- **Pluggable `VerificationBackend`, Z3 SMT & Z3-BMC**: Added `--solver native|z3|auto` backed by `z3-solver` WASM and native `z3` discovery, escalating unbounded laws, oversized decision grids, `view` 2-safety non-interference (`E352`), and bounded reachability BMC through a strict replay trust boundary.
+- **Bounded `workflow` Declarations**: Added end-to-end `workflow` support (`step`, `compensate`, `refuse`, `ensures`, `E832` cycle and workflow-to-workflow checks), crash-stop and stale-worker interleaving verification, auto-wired `canon test` and `canon task verify` execution, and TypeScript, JavaScript, Python, and Rust codegen.
+- **Literate Prose & Deterministic Markdown Compiler (`--target markdown` / `md`)**: Added top-level `#`/`##`/`###` headings, `prose { ... }` and `pub prose { ... }` blocks, compiler-checked `@[Symbol]`/`@[Owner.member]`/`@[area::Symbol]`/`@["example title"]`/`@embed(...)` references (`E201` unresolved, `E320`/`E343` leak guards), Composable English contracts paired with 4-language API surfaces, `--audience dev|user|both`, `--doc-lang`, and `[codegen.markdown]` workspace doc routing.
+- **First-Class JavaScript (`ESM + JSDoc`) Target (`--target js` / `javascript` / `jsdoc`)**: Added `[codegen.js]` with all 6 universal features, `for js` bindings, AST-sound TS-to-JSDoc lowering verified under strict `tsc --allowJs --checkJs --strict --noEmit`, and Release Gates 3, 4, 5, 7, and 8 parity.
+- **Canon 1.0 Emitter Contract & `@laros/canon/emitter-sdk`**: Finalized `CanonEmitter<TOptions>`, `EmitProgramInput`, `EmitterProgramBundle`, `CanonTargetPlugin`, universal 6-feature vocabulary (`app | validator | store | port | oracle | adapter`), open `[codegen.<custom>]`, and package exports for `./emitter-sdk`, `./targets/js`, `./targets/markdown`, and `./targets/json-schema`.
+- **Stateful Query Replay & Coverage-First Scheduling**: Added `src/core/query-schedule.ts` driving deterministic example query replays and coverage-first query selection across TypeScript, JavaScript, Python, and Rust.
+
+### Changed
+
+- **`canon.toml` & CLI Consolidation (Tiers 1–2)**: Added inherited top-level `[codegen]` defaults with a table-driven family parser, universal `validator_file_suffix` and `exports` (default `["app"]` everywhere), TS default `.canon.ts` (replacing `.gen.ts`), optional Python `file_suffix` (default `_contract.py`), `[codegen.json-schema]`, structured `[hygiene.{clones,specs,code,secrets}]` subsections, `allow_packages` in `[boundaries]`, `option-schemas.ts` workspace dispatch, repeatable `--area` on `check`/`codegen`, `-p`/`--member` on `fmt`/`diff`/`exports`, repeatable `--target` on `diff`, `--replay-mode` on `test`, `canon skill install --out-dir`, markdown-only `--audience`/`--doc-lang` validation, and a frozen `canon test --json` shape (`{ ok, diagnostics, ... }`).
+- **Diagnostic Re-homing, Version Bump & Documentation**: Re-homed `W539`→`W538`, `W415`→`W413`, and `W414`→`W404` for zero diagnostic gaps, bumped `@laros/canon` to `1.0.0`, and refreshed reference docs (`docs/reference/{literate-and-markdown,solvers-and-z3,workflows}.md`, `README.md`, `LLMS.md`, and `skills/canon/SKILL.md`).
+
+### Removed
+
+- Removed all pre-1.0 legacy shims, compatibility flags, and dead options: `pub_only`, legacy suffix keys, `--coverage-guided`, `--write`, `semantic_compat`, `ts-oracle`, dead Python wire/schema keys, flat `[hygiene]` keys, and reserved Alloy diagnostic codes.
+
+### Fixed
+
+- **Rust Edition 2024 Target**: Added `concat_str` and `Map` `put`/`remove`/`entries` lowering, fixed empty-collection `E0282` inference and binary-op parenthesization, aligned `div`/`mod` parity with Core, made query replay fail closed with `requires`-guarded sweeps, and aligned `port: 'feat_port'`, `routedToWorkspace`, and `lockKey` scoping.
+- **Final Bug Pass (F1–F5) & Lint Cleanup**: Serialized `z3-wasm` calls and guarded `malloc`/`del_context`, preserved `collectedMatches` under async solvers, updated `ProofStrength` `int_bits: Int(min: 0)`, tightened `replay-value` validation for `timestamp`/`duration`/`interval`/enum `intValue`, branch-guarded conditional `declassify` in `view` 2-safety SMT, fixed Core `view` `redact` bare-field lowering via `selfFieldAliases`, fixed strict `checkJs` double-cast/recursive-arrow/type-namespace lowering, isolated `for js` vs `for ts` codecs/adapters/repros, stabilized TS/JS `fast-check` shrinking, fixed Python `_sample_fallback` coverage and decimal wire regex escaping (`\\.`), fixed double `gen_dir` nesting in `json-schema` and `markdown` emitters, removed duplicate `docs/reference/prose-and-markdown.md`, and cleared all 34 lint warnings to zero.
+
 ## [0.10.1] - 2026-12-29
 
 ### Added

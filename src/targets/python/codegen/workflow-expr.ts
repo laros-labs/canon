@@ -27,13 +27,113 @@ export function safePyWfIdent(name: string): string {
   return PY_RESERVED.has(prefixed) ? `${prefixed}_` : prefixed;
 }
 
+export interface PyWfHelperFlags {
+  needsDecimalHelpers: boolean;
+}
+
+export interface PyWfRuleCallTarget {
+  readonly ident: string;
+  readonly needsState: boolean;
+}
+
+export interface PyWfExprEnv {
+  readonly vars: ReadonlyMap<string, string>;
+  readonly helpers: PyWfHelperFlags;
+  readonly stateFields: ReadonlyMap<string, string>;
+  readonly stateRoot: string;
+  readonly ruleCalls: ReadonlyMap<string, PyWfRuleCallTarget>;
+  readonly defaultArea: string;
+}
+
+function asPyWfEnv(envOrVars: PyWfExprEnv | ReadonlyMap<string, string>): PyWfExprEnv {
+  if (envOrVars instanceof Map) {
+    return {
+      vars: envOrVars,
+      helpers: { needsDecimalHelpers: false },
+      stateFields: new Map(),
+      stateRoot: '_wf_deps.state',
+      ruleCalls: new Map(),
+      defaultArea: '',
+    };
+  }
+  return envOrVars as PyWfExprEnv;
+}
+
+function withVars(env: PyWfExprEnv, vars: ReadonlyMap<string, string>): PyWfExprEnv {
+  return { ...env, vars };
+}
+
+function isDecimalType(t: SemType): boolean {
+  return unwrapType(t).kind === 'decimal';
+}
+
+export function emitPyWfDecimalHelpers(): string[] {
+  return [
+    'def _wf_to_dec(v: Any) -> Decimal:',
+    '    if isinstance(v, Decimal):',
+    '        return v',
+    '    if isinstance(v, str):',
+    '        return Decimal(v)',
+    '    if isinstance(v, int) and not isinstance(v, bool):',
+    '        return Decimal(v)',
+    '    if isinstance(v, dict) and "mantissa" in v and "scale" in v:',
+    '        return Decimal(int(v["mantissa"])).scaleb(-int(v["scale"]))',
+    '    raise TypeError(f"Expected Decimal value, got {type(v).__name__}")',
+    '',
+    'def _wf_dec_fmt(d: Decimal) -> str:',
+    '    if d == 0:',
+    '        d = abs(d)',
+    '    return format(d, "f")',
+    '',
+    'def _wf_dec_add(a: Any, b: Any) -> str:',
+    '    with _dec_localcontext() as _ctx:',
+    '        _ctx.prec = 76',
+    '        return _wf_dec_fmt(_wf_to_dec(a) + _wf_to_dec(b))',
+    '',
+    'def _wf_dec_sub(a: Any, b: Any) -> str:',
+    '    with _dec_localcontext() as _ctx:',
+    '        _ctx.prec = 76',
+    '        return _wf_dec_fmt(_wf_to_dec(a) - _wf_to_dec(b))',
+    '',
+    'def _wf_dec_mul(a: Any, b: Any) -> str:',
+    '    with _dec_localcontext() as _ctx:',
+    '        _ctx.prec = 76',
+    '        return _wf_dec_fmt(_wf_to_dec(a) * _wf_to_dec(b))',
+    '',
+    'def _wf_dec_neg(a: Any) -> str:',
+    '    return _wf_dec_fmt(-_wf_to_dec(a))',
+    '',
+    'def _wf_dec_abs(a: Any) -> str:',
+    '    return _wf_dec_fmt(abs(_wf_to_dec(a)))',
+    '',
+    'def _wf_dec_min(a: Any, b: Any) -> str:',
+    '    da, db = _wf_to_dec(a), _wf_to_dec(b)',
+    '    return _wf_dec_fmt(da if da <= db else db)',
+    '',
+    'def _wf_dec_max(a: Any, b: Any) -> str:',
+    '    da, db = _wf_to_dec(a), _wf_to_dec(b)',
+    '    return _wf_dec_fmt(da if da >= db else db)',
+    '',
+    'def _wf_dec_cmp(op: str, a: Any, b: Any) -> bool:',
+    '    da, db = _wf_to_dec(a), _wf_to_dec(b)',
+    '    if op == "==": return da == db',
+    '    if op == "!=": return da != db',
+    '    if op == "<": return da < db',
+    '    if op == "<=": return da <= db',
+    '    if op == ">": return da > db',
+    '    if op == ">=": return da >= db',
+    '    raise ValueError(f"Unsupported decimal comparison: {op}")',
+    '',
+  ];
+}
+
 export function pyWfType(t: SemType): string {
   if (t.kind === 'refined_alias') return safePyWfIdent(t.name);
   const u = unwrapType(t);
   switch (u.kind) {
     case 'bool': return 'bool';
     case 'int': return 'int';
-    case 'decimal': return 'Decimal';
+    case 'decimal': return 'str | Decimal';
     case 'string': case 'atom': case 'entity': return 'str';
     case 'bytes': return 'bytes';
     case 'unit': return 'None';
@@ -117,7 +217,7 @@ const PY_BINARY_OPS: Readonly<Record<string, (l: string, r: string) => string>> 
   diff: (l, r) => `((${l}) - (${r}))`,
 };
 
-function emitPyPatCheck(pat: IrPat, target: string): {
+export function emitPyPatCheck(pat: IrPat, target: string): {
   readonly cond: string;
   readonly bindings: readonly { readonly raw: string; readonly name: string; readonly expr: string }[];
 } {
@@ -221,15 +321,15 @@ function emitPyPatCheck(pat: IrPat, target: string): {
   }
 }
 
-function emitPyMatch(expr: Extract<IrExpr, { kind: 'match' }>, vars: ReadonlyMap<string, string>): string {
-  const scrut = emitPyWfExpr(expr.scrutinee, vars);
+function emitPyMatch(expr: Extract<IrExpr, { kind: 'match' }>, env: PyWfExprEnv): string {
+  const scrut = emitPyWfExpr(expr.scrutinee, env);
   let acc = `(_ for _ in ()).throw(RuntimeError("Non-exhaustive match in workflow"))`;
   for (let i = expr.arms.length - 1; i >= 0; i--) {
     const arm = expr.arms[i]!;
     const { cond, bindings } = emitPyPatCheck(arm.pattern, '_m');
-    const subVars = new Map(vars);
+    const subVars = new Map(env.vars);
     for (const b of bindings) subVars.set(b.raw, b.name);
-    let body = emitPyWfExpr(arm.expr, subVars);
+    let body = emitPyWfExpr(arm.expr, withVars(env, subVars));
     for (let bi = bindings.length - 1; bi >= 0; bi--) {
       const b = bindings[bi]!;
       body = `(lambda ${b.name}: ${body})(${b.expr})`;
@@ -250,18 +350,19 @@ function formatPyListFold(accVar: string, itemVar: string, xs: string, init: str
   return `__import__("functools").reduce(lambda ${accVar}, ${itemVar}: (${body}), (${xs}), (${init}))`;
 }
 
-function emitPyCombinator(expr: IrCombinatorExpr, vars: ReadonlyMap<string, string>): string {
-  const xs = emitPyWfExpr(expr.list, vars);
+function emitPyCombinator(expr: IrCombinatorExpr, env: PyWfExprEnv): string {
+  const xs = emitPyWfExpr(expr.list, env);
   const itemVar = safePyWfIdent(expr.itemParam);
   if (expr.combinator === 'list_fold') {
     const accName = expr.accParam ?? '_acc';
     const accVar = safePyWfIdent(accName);
-    const subVars = new Map(vars).set(accName, accVar).set(expr.itemParam, itemVar);
-    return formatPyListFold(accVar, itemVar, xs, emitPyWfExpr(expr.init!, vars), emitPyWfExpr(expr.body, subVars));
+    const subVars = new Map(env.vars).set(accName, accVar).set(expr.itemParam, itemVar);
+    return formatPyListFold(accVar, itemVar, xs, emitPyWfExpr(expr.init!, env), emitPyWfExpr(expr.body, withVars(env, subVars)));
   }
-  const subVars = new Map(vars);
+  const subVars = new Map(env.vars);
   subVars.set(expr.itemParam, itemVar);
-  const body = emitPyWfExpr(expr.body, subVars);
+  const subEnv = withVars(env, subVars);
+  const body = emitPyWfExpr(expr.body, subEnv);
   switch (expr.combinator) {
     case 'list_map': return `[${body} for ${itemVar} in (${xs})]`;
     case 'list_filter': return `[${itemVar} for ${itemVar} in (${xs}) if (${body})]`;
@@ -285,21 +386,22 @@ function emitPyCombinator(expr: IrCombinatorExpr, vars: ReadonlyMap<string, stri
       if (sortKeys.length === 1) {
         const sk = sortKeys[0]!;
         const rev = sk.direction === 'desc' ? 'True' : 'False';
-        return `sorted(${xs}, key=lambda ${itemVar}: (${emitPyWfExpr(sk.expr, subVars)}), reverse=${rev})`;
+        return `sorted(${xs}, key=lambda ${itemVar}: (${emitPyWfExpr(sk.expr, subEnv)}), reverse=${rev})`;
       }
       let cur = `list(${xs})`;
       for (let i = sortKeys.length - 1; i >= 0; i--) {
         const sk = sortKeys[i]!;
         const rev = sk.direction === 'desc' ? 'True' : 'False';
-        cur = `sorted(${cur}, key=lambda ${itemVar}: (${emitPyWfExpr(sk.expr, subVars)}), reverse=${rev})`;
+        cur = `sorted(${cur}, key=lambda ${itemVar}: (${emitPyWfExpr(sk.expr, subEnv)}), reverse=${rev})`;
       }
       return cur;
     }
   }
 }
 
-function emitPyWfBuiltin(name: string, args: readonly IrExpr[], vars: ReadonlyMap<string, string>): string {
-  const a = args.map(x => emitPyWfExpr(x, vars));
+function emitPyWfBuiltin(name: string, args: readonly IrExpr[], env: PyWfExprEnv): string {
+  const a = args.map(x => emitPyWfExpr(x, env));
+  const hasDecArg = args.some(x => isDecimalType(x.type));
   switch (name) {
     case 'is_ok': return `((${a[0]}).get("ok") is True)`;
     case 'is_err': return `((${a[0]}).get("ok") is False)`;
@@ -330,29 +432,48 @@ function emitPyWfBuiltin(name: string, args: readonly IrExpr[], vars: ReadonlyMa
     case 'upper_ascii': return `(${a[0]}).upper()`;
     case 'trim': return `(${a[0]}).strip()`;
     case 'concat_str': return `(${a.map(x => `str(${x})`).join(' + ')})`;
-    case 'min': return `min(${a[0]}, ${a[1]})`;
-    case 'max': return `max(${a[0]}, ${a[1]})`;
-    case 'abs': return `abs(${a[0]})`;
+    case 'min':
+      if (hasDecArg) { env.helpers.needsDecimalHelpers = true; return `_wf_dec_min(${a[0]}, ${a[1]})`; }
+      return `min(${a[0]}, ${a[1]})`;
+    case 'max':
+      if (hasDecArg) { env.helpers.needsDecimalHelpers = true; return `_wf_dec_max(${a[0]}, ${a[1]})`; }
+      return `max(${a[0]}, ${a[1]})`;
+    case 'abs':
+      if (hasDecArg) { env.helpers.needsDecimalHelpers = true; return `_wf_dec_abs(${a[0]})`; }
+      return `abs(${a[0]})`;
     case 'not': return `(not (${a[0]}))`;
     default: return `${safePyWfIdent(toSnakeCase(name))}(${a.join(', ')})`;
   }
 }
 
 /** Emits a Python expression for an `IrExpr` inside a workflow. */
-export function emitPyWfExpr(expr: IrExpr, vars: ReadonlyMap<string, string>): string {
+export function emitPyWfExpr(expr: IrExpr, envOrVars: PyWfExprEnv | ReadonlyMap<string, string>): string {
+  const env = asPyWfEnv(envOrVars);
+  const { vars } = env;
   switch (expr.kind) {
     case 'unit':
     case 'none': return 'None';
     case 'bool': return expr.value ? 'True' : 'False';
     case 'int': return `${expr.value}`;
-    case 'decimal': return `Decimal(${JSON.stringify(formatDecimal({ kind: 'decimal', mantissa: expr.mantissa, scale: expr.scale }))})`;
+    case 'decimal':
+      env.helpers.needsDecimalHelpers = true;
+      return JSON.stringify(formatDecimal({ kind: 'decimal', mantissa: expr.mantissa, scale: expr.scale }));
     case 'string': return JSON.stringify(expr.value);
     case 'local': return vars.get(expr.name) ?? safePyWfIdent(expr.name);
     case 'self': return vars.get('self') ?? 'self';
-    case 'paren': return `(${emitPyWfExpr(expr.inner, vars)})`;
-    case 'labeled': return emitPyWfExpr(expr.expr, vars);
+    case 'state_field': {
+      const owner = expr.area || env.defaultArea;
+      const key = `${owner}::${expr.field}`;
+      const mapped = env.stateFields.get(key);
+      if (mapped !== undefined) return mapped;
+      const a = safePyWfIdent(owner);
+      const fld = safePyWfIdent(expr.field);
+      return `(${env.stateRoot}[${JSON.stringify(owner)}][${JSON.stringify(expr.field)}] if isinstance(${env.stateRoot}, dict) else getattr(getattr(${env.stateRoot}, ${JSON.stringify(a)}), ${JSON.stringify(fld)}))`;
+    }
+    case 'paren': return `(${emitPyWfExpr(expr.inner, env)})`;
+    case 'labeled': return emitPyWfExpr(expr.expr, env);
     case 'field': {
-      const tgt = emitPyWfExpr(expr.target, vars);
+      const tgt = emitPyWfExpr(expr.target, env);
       const u = unwrapType(expr.target.type);
       const key = JSON.stringify(expr.field);
       if (u.kind === 'record' || u.kind === 'union') {
@@ -360,97 +481,117 @@ export function emitPyWfExpr(expr: IrExpr, vars: ReadonlyMap<string, string>): s
       }
       return `getattr(${tgt}, ${key})`;
     }
-    case 'tuple_proj': return `${emitPyWfExpr(expr.target, vars)}[${expr.index}]`;
+    case 'tuple_proj': return `${emitPyWfExpr(expr.target, env)}[${expr.index}]`;
     case 'record_lit': {
       const u = unwrapType(expr.type);
       if (u.kind === 'record' && u.name !== undefined) {
-        const kw = expr.fields.map(f => `${safePyWfIdent(f.name)}=${emitPyWfExpr(f.value, vars)}`);
+        const kw = expr.fields.map(f => `${safePyWfIdent(f.name)}=${emitPyWfExpr(f.value, env)}`);
         return `${safePyWfIdent(u.name)}(${kw.join(', ')})`;
       }
-      const entries = expr.fields.map(f => `${JSON.stringify(f.name)}: ${emitPyWfExpr(f.value, vars)}`);
+      const entries = expr.fields.map(f => `${JSON.stringify(f.name)}: ${emitPyWfExpr(f.value, env)}`);
       return `{${entries.join(', ')}}`;
     }
     case 'record_update': {
       const u = unwrapType(expr.type);
-      const tgt = emitPyWfExpr(expr.target, vars);
+      const tgt = emitPyWfExpr(expr.target, env);
       if (u.kind === 'record' && u.name !== undefined) {
-        const kw = expr.fields.map(f => `${safePyWfIdent(f.name)}=${emitPyWfExpr(f.value, vars)}`);
+        const kw = expr.fields.map(f => `${safePyWfIdent(f.name)}=${emitPyWfExpr(f.value, env)}`);
         return `replace(${tgt}, ${kw.join(', ')})`;
       }
-      const entries = expr.fields.map(f => `${JSON.stringify(f.name)}: ${emitPyWfExpr(f.value, vars)}`);
+      const entries = expr.fields.map(f => `${JSON.stringify(f.name)}: ${emitPyWfExpr(f.value, env)}`);
       return `{**${tgt}, ${entries.join(', ')}}`;
     }
-    case 'list_lit': return `[${expr.elements.map(e => emitPyWfExpr(e, vars)).join(', ')}]`;
-    case 'set_lit': return `frozenset([${expr.elements.map(e => emitPyWfExpr(e, vars)).join(', ')}])`;
+    case 'list_lit': return `[${expr.elements.map(e => emitPyWfExpr(e, env)).join(', ')}]`;
+    case 'set_lit': return `frozenset([${expr.elements.map(e => emitPyWfExpr(e, env)).join(', ')}])`;
     case 'map_of': {
       if (expr.comp !== undefined) {
         const c = expr.comp;
         const itemVar = safePyWfIdent(c.item);
-        const subVars = new Map(vars);
-        subVars.set(c.item, itemVar);
-        const guard = c.where !== undefined ? ` if (${emitPyWfExpr(c.where, subVars)})` : '';
-        return `{${emitPyWfExpr(c.key, subVars)}: ${emitPyWfExpr(c.value, subVars)} for ${itemVar} in (${emitPyWfExpr(c.iter, vars)})${guard}}`;
+        const subEnv = withVars(env, new Map(vars).set(c.item, itemVar));
+        const guard = c.where !== undefined ? ` if (${emitPyWfExpr(c.where, subEnv)})` : '';
+        return `{${emitPyWfExpr(c.key, subEnv)}: ${emitPyWfExpr(c.value, subEnv)} for ${itemVar} in (${emitPyWfExpr(c.iter, env)})${guard}}`;
       }
-      const pairs = expr.entries.map(e => `${emitPyWfExpr(e.key, vars)}: ${emitPyWfExpr(e.value, vars)}`);
+      const pairs = expr.entries.map(e => `${emitPyWfExpr(e.key, env)}: ${emitPyWfExpr(e.value, env)}`);
       return `{${pairs.join(', ')}}`;
     }
     case 'list_comp': {
       const itemVar = safePyWfIdent(expr.item);
-      const subVars = new Map(vars);
-      subVars.set(expr.item, itemVar);
-      const guard = expr.where !== undefined ? ` if (${emitPyWfExpr(expr.where, subVars)})` : '';
-      return `[${emitPyWfExpr(expr.expr, subVars)} for ${itemVar} in (${emitPyWfExpr(expr.iter, vars)})${guard}]`;
+      const subEnv = withVars(env, new Map(vars).set(expr.item, itemVar));
+      const guard = expr.where !== undefined ? ` if (${emitPyWfExpr(expr.where, subEnv)})` : '';
+      return `[${emitPyWfExpr(expr.expr, subEnv)} for ${itemVar} in (${emitPyWfExpr(expr.iter, env)})${guard}]`;
     }
     case 'set_comp': {
       const itemVar = safePyWfIdent(expr.item);
-      const subVars = new Map(vars);
-      subVars.set(expr.item, itemVar);
-      const guard = expr.where !== undefined ? ` if (${emitPyWfExpr(expr.where, subVars)})` : '';
-      return `frozenset(${emitPyWfExpr(expr.expr, subVars)} for ${itemVar} in (${emitPyWfExpr(expr.iter, vars)})${guard})`;
+      const subEnv = withVars(env, new Map(vars).set(expr.item, itemVar));
+      const guard = expr.where !== undefined ? ` if (${emitPyWfExpr(expr.where, subEnv)})` : '';
+      return `frozenset(${emitPyWfExpr(expr.expr, subEnv)} for ${itemVar} in (${emitPyWfExpr(expr.iter, env)})${guard})`;
     }
     case 'tuple_lit': {
-      const elems = expr.elements.map(e => emitPyWfExpr(e, vars));
+      const elems = expr.elements.map(e => emitPyWfExpr(e, env));
       return elems.length === 1 ? `(${elems[0]},)` : `(${elems.join(', ')})`;
     }
     case 'ctor_ref':
       return expr.ctorKind === 'union_nullary'
         ? `{"tag": ${JSON.stringify(expr.memberOrVariant)}}`
         : JSON.stringify(expr.memberOrVariant);
-    case 'unary':
-      return expr.op === 'not' ? `(not (${emitPyWfExpr(expr.operand, vars)}))` : `(-(${emitPyWfExpr(expr.operand, vars)}))`;
+    case 'unary': {
+      const opd = emitPyWfExpr(expr.operand, env);
+      if (expr.op === 'not') return `(not (${opd}))`;
+      if (isDecimalType(expr.operand.type)) {
+        env.helpers.needsDecimalHelpers = true;
+        return `_wf_dec_neg(${opd})`;
+      }
+      return `(-(${opd}))`;
+    }
     case 'binary': {
-      const l = emitPyWfExpr(expr.left, vars);
-      const r = emitPyWfExpr(expr.right, vars);
+      const l = emitPyWfExpr(expr.left, env);
+      const r = emitPyWfExpr(expr.right, env);
+      if (isDecimalType(expr.left.type) || isDecimalType(expr.right.type)) {
+        if (expr.op === '+') { env.helpers.needsDecimalHelpers = true; return `_wf_dec_add(${l}, ${r})`; }
+        if (expr.op === '-') { env.helpers.needsDecimalHelpers = true; return `_wf_dec_sub(${l}, ${r})`; }
+        if (expr.op === '*') { env.helpers.needsDecimalHelpers = true; return `_wf_dec_mul(${l}, ${r})`; }
+        if (expr.op === '==' || expr.op === '!=' || expr.op === '<' || expr.op === '<=' || expr.op === '>' || expr.op === '>=') {
+          env.helpers.needsDecimalHelpers = true;
+          return `_wf_dec_cmp(${JSON.stringify(expr.op)}, ${l}, ${r})`;
+        }
+      }
       const opFmt = PY_BINARY_OPS[expr.op];
       return opFmt !== undefined ? opFmt(l, r) : `(${l} ${expr.op} ${r})`;
     }
     case 'if':
-      return `(${emitPyWfExpr(expr.thenExpr, vars)} if ${emitPyWfExpr(expr.cond, vars)} else ${emitPyWfExpr(expr.elseExpr, vars)})`;
+      return `(${emitPyWfExpr(expr.thenExpr, env)} if ${emitPyWfExpr(expr.cond, env)} else ${emitPyWfExpr(expr.elseExpr, env)})`;
     case 'let': {
       const vName = safePyWfIdent(expr.name);
-      const subVars = new Map(vars);
-      subVars.set(expr.name, vName);
-      return `(lambda ${vName}: ${emitPyWfExpr(expr.body, subVars)})(${emitPyWfExpr(expr.value, vars)})`;
+      const subEnv = withVars(env, new Map(vars).set(expr.name, vName));
+      return `(lambda ${vName}: ${emitPyWfExpr(expr.body, subEnv)})(${emitPyWfExpr(expr.value, env)})`;
     }
     case 'quantified': {
       const itemVar = safePyWfIdent(expr.item);
-      const subVars = new Map(vars);
-      subVars.set(expr.item, itemVar);
+      const subEnv = withVars(env, new Map(vars).set(expr.item, itemVar));
       const fn = expr.quantifier === 'all' ? 'all' : 'any';
-      return `${fn}((${emitPyWfExpr(expr.body, subVars)}) for ${itemVar} in (${emitPyWfExpr(expr.iter, vars)}))`;
+      return `${fn}((${emitPyWfExpr(expr.body, subEnv)}) for ${itemVar} in (${emitPyWfExpr(expr.iter, env)}))`;
     }
-    case 'match': return emitPyMatch(expr, vars);
-    case 'combinator': return emitPyCombinator(expr, vars);
-    case 'builtin': return emitPyWfBuiltin(expr.name, expr.args, vars);
+    case 'match': return emitPyMatch(expr, env);
+    case 'combinator': return emitPyCombinator(expr, env);
+    case 'builtin': return emitPyWfBuiltin(expr.name, expr.args, env);
     case 'call': {
       const t = expr.target;
-      if (t.kind === 'builtin') return emitPyWfBuiltin(t.name, expr.args, vars);
-      if (t.kind === 'union_variant') return formatPyUnionVariant(t.name, expr.args.map(a => emitPyWfExpr(a, vars)));
-      return `${safePyWfIdent(toSnakeCase(t.name))}(${expr.args.map(a => emitPyWfExpr(a, vars)).join(', ')})`;
+      const args = expr.args.map(a => emitPyWfExpr(a, env));
+      if (t.kind === 'builtin') return emitPyWfBuiltin(t.name, expr.args, env);
+      if (t.kind === 'union_variant') return formatPyUnionVariant(t.name, args);
+      if (t.kind === 'rule' || t.kind === 'grid' || t.kind === 'binds_fn') {
+        const key = `${t.area || env.defaultArea}::${t.name}`;
+        const resolved = env.ruleCalls.get(key);
+        if (resolved !== undefined) {
+          const fullArgs = resolved.needsState ? [...args, env.stateRoot] : args;
+          return `${resolved.ident}(${fullArgs.join(', ')})`;
+        }
+      }
+      return `${safePyWfIdent(toSnakeCase(t.name))}(${args.join(', ')})`;
     }
     case 'type_ref': return safePyWfIdent(expr.name);
     case 'unresolved': return expr.segments.map(safePyWfIdent).join('.');
     default:
-      return `(_ for _ in ()).throw(RuntimeError(${JSON.stringify(`Unsupported workflow expression kind: ${expr.kind}`)}))`;
+      throw new Error(`Unsupported workflow expression kind: ${expr.kind}`);
   }
 }
