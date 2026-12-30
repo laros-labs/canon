@@ -9,6 +9,7 @@ import { unwrapType } from '../../../core/types.ts';
 import { createSavedScope, emitRustPreEffects, restoreScope } from './actions-effects.ts';
 import { escapeRustIdent, rsSnakeName, rsStrLit, rsVis, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
+import { emitOwnedRustExpr } from './expr-ownership.ts';
 import { emitRustRuleBody } from './rules-cases.ts';
 import { rsType } from './types-state.ts';
 
@@ -117,7 +118,7 @@ export function emitRustQueries(
       errExpr => `return Err(${errExpr});`,
       () => `panic!(${rsStrLit(`choose domain empty in query "${ir.name}"`)});`,
     );
-    const body = ir.returnExpr ? emitRustExpr(ir.returnExpr, qCtx) : '()';
+    const body = ir.returnExpr ? emitOwnedRustExpr(ir.returnExpr, emitRustExpr, qCtx) : '()';
     restoreScope(ctx, scope);
     restoreVars(ctx, savedVars, savedTypes);
     lines.push(`    ${hasErr ? `Ok(${body})` : body}`);

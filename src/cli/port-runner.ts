@@ -8,10 +8,8 @@ import { buildAreaPortPlans } from '../core/checker/port-check.ts';
 import type { CanonConfig } from '../core/config.ts';
 import type { Diagnostic } from '../core/diagnostics.ts';
 import type { ProgramEnv } from '../core/env.ts';
-import { canonicalTargetId } from '../core/target.ts';
-import { resolvePythonTargetConfig } from '../targets/python/py-exec.ts';
-import { runPythonPortScenarios } from '../targets/python/py-port-test-runner.ts';
 import type { PortOpRunReport, PortProviderSpec } from '../targets/ts/port-test-runner.ts';
+import { getTargetHostRunner } from './target-host.ts';
 
 export type { PortOpRunReport, PortProviderSpec };
 
@@ -57,11 +55,17 @@ export async function runCliPortScenarios(params: {
   const diagnostics: Diagnostic[] = [];
   let testsRun = 0;
 
-  const hasTs = activeTargets.some(t => canonicalTargetId(t) === 'typescript');
-  const hasPy = activeTargets.some(t => canonicalTargetId(t) === 'python');
-  if (!hasTs && !hasPy) return { reports, diagnostics, testsRun };
+  const activeRunners = [];
+  const seenRunnerIds = new Set<string>();
+  for (const t of activeTargets) {
+    const runner = getTargetHostRunner(t);
+    if (runner?.runPortScenarios !== undefined && !seenRunnerIds.has(runner.id)) {
+      seenRunnerIds.add(runner.id);
+      activeRunners.push(runner);
+    }
+  }
+  if (activeRunners.length === 0) return { reports, diagnostics, testsRun };
 
-  const pyCfg = hasPy ? resolvePythonTargetConfig(config) : undefined;
   const tsProviders = new Map<string, PortProviderSpec>();
   const pyProviders = new Map<string, PortProviderSpec>();
   for (const [port, spec] of providers) {
@@ -75,29 +79,14 @@ export async function runCliPortScenarios(params: {
     const plans = [...buildAreaPortPlans(area, program, []).values()];
     if (plans.length === 0) continue;
 
-    if (hasTs) {
-      const { runTsPortScenarios } = await import('../targets/ts/port-test-runner.ts');
-      const res = runTsPortScenarios({
+    for (const runner of activeRunners) {
+      const res = await runner.runPortScenarios!({
         area,
         program,
         plans,
-        providers: tsProviders,
-        codec: config.codec,
-        ...(config.codegen.ts?.enum_strip_prefix !== undefined ? { enumStripPrefix: config.codegen.ts.enum_strip_prefix } : {}),
-        ...(config.codegen.ts?.enum_prefixes !== undefined ? { enumPrefixes: config.codegen.ts.enum_prefixes } : {}),
-      });
-      reports.push(...res.reports);
-      diagnostics.push(...res.diagnostics);
-      testsRun += res.testsRun;
-    }
-    if (hasPy) {
-      const res = runPythonPortScenarios({
-        area,
-        program,
-        plans,
-        providers: pyProviders,
+        config,
         workspaceRoot,
-        ...(pyCfg?.python !== undefined ? { configuredPython: pyCfg.python } : {}),
+        providers: runner.id === 'python' ? pyProviders : tsProviders,
       });
       reports.push(...res.reports);
       diagnostics.push(...res.diagnostics);

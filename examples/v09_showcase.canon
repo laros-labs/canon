@@ -6,6 +6,25 @@ area v09_showcase
 -- ...MixIn structural mixins (record, generic, and named-field union variants with conjoined where),
 -- ..headers catchall records, : Int numeric enums + subsets, T? optionals,
 -- { let field, .. } punning, comma-separated patterns, |> pipes, Decimal(12, 2), and Interval<Duration>.
+
+# Dispatch & Alert Routing
+
+pub prose {
+  Requests carry a priority tier from @[PriorityTier], an exact monetary amount, and a
+  backoff window. High-value or urgent traffic routes immediately through @[dispatch_lane];
+  empty backoff windows are placed on hold before dispatch.
+
+  @embed(dispatch_lane)
+}
+
+prose {
+  Developer notes: @[Envelope] composes `Identified` and generic `Timestamped<Timestamp>`
+  with a catchall `headers` map (`0..8` keys) and conjoined `where` predicates. Alert
+  variants use tagged serialization while @[QuotaLimit] uses `untagged_exclusive`.
+}
+
+## Data Model
+
 pub type Money = Decimal(12, 2)
 
 pub type BasisPoints = Int where self >= 0 and self <= 10000
@@ -49,6 +68,8 @@ pub type QuotaLimit = fixed(Int) | label(String(len: 1..32)) codec with {
 
 pub enum RouteAction = fast_lane | queued | hold
 
+## Routing & Fee Rules
+
 pub grid dispatch_lane(tier: PriorityTier, high_value: Bool) -> RouteAction
   because "Urgent or high-value requests take the fast lane; standard and low requests queue."
 {
@@ -69,6 +90,13 @@ pub rule apply_fee_bps(amount: Money, bps: BasisPoints) -> Decimal(32, 2)
 pub rule windows_overlap(a: BackoffWindow, b: BackoffWindow) -> Bool
   because "Detect overlapping duration intervals."
   = interval_overlaps(a, b)
+
+## Alert Channels
+
+pub prose {
+  Notifications extract the target channel via @[alert_channel] and track retry attempts
+  consistently across email and webhook payloads via @[alert_attempt].
+}
 
 pub rule alert_channel(payload: AlertPayload) -> String?
   because "Extract channel target from a tagged union using field pattern punning."
@@ -96,6 +124,15 @@ pub rule quota_is_numeric(limit: QuotaLimit) -> Bool
     | fixed(_) => true
     | label(_) => false
   }
+
+## Worked End-to-End Scenario
+
+pub prose {
+  The scenario below exercises @[Envelope], @[dispatch_lane], @[alert_channel],
+  @[alert_attempt], @[qualifying_trace_ids], and @[quota_is_numeric] together:
+
+  @["v09 showcase rules work end to end"]
+}
 
 example "v09 showcase rules work end to end"
   because "Verify mixins, catchall records, numeric enums, optionals, punning, grids, pipes, Decimal, and Interval."

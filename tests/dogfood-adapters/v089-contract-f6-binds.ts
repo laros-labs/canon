@@ -36,7 +36,7 @@ runtime = "shared"
 file_suffix = ".canon.ts"
 split = ["types"]
 
-[hygiene]
+[hygiene.clones]
 generated_type_clones = "${typeMode}"
 generated_member_clones = "${memberMode}"
 `;

@@ -1,108 +1,87 @@
 /**
- * Unified TypeScript target family compiler (`id: 'ts'`, zero legacy aliases).
+ * Unified TypeScript target family emitter (`id: 'ts'`, aliases: `['typescript']`).
  *
- * Orchestrates isolated feature emitters (`app`, `zod`, `store`, `oracle`,
- * `adapter`) validated against Core's `isTargetFeatureAllowed('fam_ts', ...)`.
- * Pure `app` output is emitted in complete isolation from `zod`, `store`,
- * `oracle`, and `adapter` configuration so feature combinations always produce
- * byte-identical pure `app` files regardless of order.
+ * Implements Canon 1.0 `CanonEmitter<TsFamilyCompileOptions>` consuming
+ * `EmitProgramInput` from `../../core/emitter-sdk.ts`. Uses the universal 6-feature
+ * vocabulary (`app`, `validator`, `store`, `port`, `oracle`, `adapter`), defaults
+ * to `['app']`, checks `wirePlan.diagnostics` on `app`/`validator`, and emits
+ * `<area>.workflows<suffix>` automatically under `app` only when an area declares
+ * `workflow` blocks.
  */
 
-import { resolveAreaAppCodec } from '../../core/app-codec.ts';
-import type { TargetFeature } from '../../core/canon_core.types.canon.ts';
-import type { CodecOptions } from '../../core/config-codec.ts';
-import { DEFAULT_TS_APP_FILE_SUFFIX, resolveTsAppRuntimeDir } from '../../core/config-codegen.ts';
-import { relativePosixPath } from '../../core/paths.ts';
-import { typeContainsResult } from '../../core/glue/contracts.ts';
-import { hasImportMappingForArea } from './codegen/dep-external.ts';
-import { resolveCrossAreaImport } from './codegen/app-modular-imports.ts';
-import type { TsGlueEmitOptions } from './codegen/glue-shared.ts';
-import { resolveEffectiveTsCodegenConfig } from '../../core/codegen-auto.ts';
-import { normalizeFamilyAreaFeatures } from '../../core/config-codegen-family.ts';
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
-import { isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
-import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
-import type { WirePlan } from '../../core/ir/plan-types.ts';
-import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
-import { buildTargetCapabilities } from '../../core/ir/operation-inventory.ts';
-import { scopeProgramAreas } from '../../core/target.ts';
-import { ensureAreaExternPlans, getAreaRequiredExterns } from '../../core/checker/extern-check.ts';
-import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
-import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
+import {
+  buildEmitterProgramBundle,
+  buildTargetCapabilities,
+  collectCodegenOutputDirs,
+  collectExternDependentRules,
+  collectTsGeneratedSuffixes,
+  isExternalArea,
+  lowerAndValidateExecution,
+  normalizeFamilyAreaFeatures,
+  resolveEffectiveTsCodegenConfig,
+  resolveWirePlan,
+  scopeProgramAreas,
+  type CanonEmitter,
+  type CodecOptions,
+  type EmitProgramInput,
+  type EmitterProgramBundle,
+  type EmitterResolveContext,
+  type EmittedFile,
+  type ProgramEnv,
+  type TargetFeature,
+  type TsFamilyCodegenConfig,
+  type WirePlan,
+} from '../../core/emitter-sdk.ts';
+import { generateTsAdapterProgram } from './adapter-emitter.ts';
+import { generateTsAppProgram } from './app-emitter.ts';
 import { emitTsExternsModule } from './codegen/glue-externs.ts';
 import { emitTsPortsModule } from './codegen/glue-ports.ts';
-import { tsAdapterEmitter } from './adapter-emitter.ts';
-import { tsAppEmitter } from './app-emitter.ts';
-import { tsOracleEmitter } from './emitter.ts';
-import { tsStoreEmitter } from './store-emitter.ts';
-import { tsZodEmitter } from './zod-emitter.ts';
+import { emitTsWorkflowModule } from './codegen/workflow-emit.ts';
+import { generateOracleCode } from './emitter.ts';
+import {
+  buildTsGlueEmitOptions,
+  computeEnsureCanonResultRoots,
+  externPlansForArea,
+  joinDirFile,
+  normalizeScriptTargetFeatures,
+  portPlansForArea,
+  resolveScriptEmitterOptions,
+  resolveTsAreaDir,
+  TS_DEFAULT_APP_SUFFIX,
+} from './family-glue.ts';
+import { generateTsStoreProgram } from './store-emitter.ts';
+import { generateTsZodProgram } from './zod-emitter.ts';
 
-export type TsFeature = 'app' | 'zod' | 'store' | 'oracle' | 'adapter' | 'port';
+export type TsFeature = 'app' | 'validator' | 'store' | 'port' | 'oracle' | 'adapter';
 
-const CANONICAL_TS_FEATURE_ORDER: readonly TsFeature[] = ['app', 'zod', 'store', 'oracle', 'adapter', 'port'];
+const CANONICAL_TS_FEATURE_ORDER: readonly TsFeature[] = ['app', 'validator', 'store', 'port', 'oracle', 'adapter'];
 
 const TS_FEATURE_TO_CORE: Readonly<Record<TsFeature, TargetFeature>> = {
   app: 'feat_app',
-  zod: 'feat_zod',
+  validator: 'feat_validator',
   store: 'feat_store',
+  port: 'feat_port',
   oracle: 'feat_oracle',
   adapter: 'feat_adapter',
-  port: 'feat_app',
 };
 
 const APP_ONLY_KEYS: readonly string[] = [
-  'out_dir',
-  'runtime',
-  'split',
-  'function_case',
-  'file_suffix',
-  'exports',
-  'caller_roots',
-  'unused_pub',
-  'unused_pub_ignore_areas',
-  'runtime_roots',
-  'areas',
-  'imports',
-  'int',
-  'bigint_types',
-  'bigint_areas',
-  'enum_strip_prefix',
-  'enum_prefixes',
-  'decimal_runtime',
-  'pub_only',
+  'out_dir', 'runtime', 'split', 'function_case', 'file_suffix', 'exports', 'caller_roots',
+  'unused_pub', 'unused_pub_ignore_areas', 'runtime_roots', 'areas', 'imports', 'int',
+  'bigint_types', 'bigint_areas', 'enum_strip_prefix', 'enum_prefixes', 'decimal_runtime',
 ];
 
-const ZOD_SHARED_KEYS: readonly string[] = [
-  'out_dir',
-  'areas',
-  'imports',
-  'int',
-  'bigint_types',
-  'bigint_areas',
-  'enum_strip_prefix',
-  'enum_prefixes',
-  'decimal_runtime',
-  'pub_only',
-  'wire_only',
-  'zod_codecs',
-  'zod_codec_file_suffix',
-  'json_schema_ids',
-  'one_of',
+const VALIDATOR_SHARED_KEYS: readonly string[] = [
+  'out_dir', 'areas', 'imports', 'int', 'bigint_types', 'bigint_areas', 'enum_strip_prefix',
+  'enum_prefixes', 'decimal_runtime', 'exports', 'wire_only', 'zod_codecs',
+  'zod_codec_file_suffix', 'json_schema_ids', 'one_of',
 ];
 
 const STORE_SHARED_KEYS: readonly string[] = [
-  'out_dir',
-  'areas',
-  'imports',
-  'int',
-  'bigint_types',
-  'bigint_areas',
-  'decimal_runtime',
-  'pub_only',
+  'out_dir', 'areas', 'imports', 'int', 'bigint_types', 'bigint_areas', 'decimal_runtime', 'exports',
 ];
 
-const ADAPTER_SHARED_KEYS: readonly string[] = STORE_SHARED_KEYS.filter(k => k !== 'pub_only');
+const ADAPTER_SHARED_KEYS: readonly string[] = STORE_SHARED_KEYS.filter(k => k !== 'exports');
 
 export interface TsFamilyCompileOptions {
   readonly features?: readonly TsFeature[];
@@ -124,53 +103,33 @@ function pickDefined(source: Readonly<Record<string, unknown>> | undefined, keys
 }
 
 function normalizeTsFeatures(raw: unknown, label = 'TypeScript target "features"'): readonly TsFeature[] {
-  if (raw === undefined) return ['oracle'];
-  if (!Array.isArray(raw) || raw.length === 0) {
-    throw new Error(`${label} must be a non-empty array of: app, zod, store, oracle, adapter`);
-  }
-  const seen = new Set<TsFeature>();
-  for (const item of raw) {
-    if (typeof item !== 'string' || !Object.hasOwn(TS_FEATURE_TO_CORE, item)) {
-      throw new Error(`Unsupported feature "${String(item)}" in ${label} for target "ts" (allowed: app, zod, store, oracle, adapter)`);
-    }
-    const feat = item as TsFeature;
-    const coreFeat = TS_FEATURE_TO_CORE[feat];
-    if (!isTargetFeatureAllowed('fam_ts', coreFeat)) {
-      throw new Error(`Feature "${feat}" is not allowed for target family "ts"`);
-    }
-    seen.add(feat);
-  }
-  return CANONICAL_TS_FEATURE_ORDER.filter(f => seen.has(f));
-}
-
-function normalizeTsAreaFeatures(raw: unknown): ReadonlyMap<string, readonly TsFeature[]> {
-  return normalizeFamilyAreaFeatures(raw, 'TypeScript', normalizeTsFeatures);
-}
-
-function resolveAreaDir(areaName: string, defaultOutDir: string, areas: unknown): string {
-  if (typeof areas === 'object' && areas !== null && !Array.isArray(areas)) {
-    const map = areas as Record<string, unknown>;
-    const areaDir = Object.hasOwn(map, areaName) ? map[areaName] : undefined;
-    if (typeof areaDir === 'string') return areaDir.replace(/\\/g, '/').replace(/\/+$/g, '');
-  }
-  return defaultOutDir.replace(/\\/g, '/').replace(/\/+$/g, '');
+  return normalizeScriptTargetFeatures({
+    family: 'fam_ts',
+    targetName: 'ts',
+    displayName: 'TypeScript',
+    featureOrder: CANONICAL_TS_FEATURE_ORDER,
+    featureToCore: TS_FEATURE_TO_CORE,
+    raw,
+    label,
+  });
 }
 
 function planTsFamilyAreas(
-  program: ProgramEnv,
+  bundle: EmitterProgramBundle,
   defaultFeatures: readonly TsFeature[],
   areaOverrides: ReadonlyMap<string, readonly TsFeature[]>,
   codec: CodecOptions | undefined,
+  targetFlavor: 'typescript' | 'javascript',
 ): { readonly areasByFeature: Map<TsFeature, Set<string>>; readonly wirePlans: Map<string, WirePlan> } {
+  const { program } = bundle;
   const areasByFeature = new Map<TsFeature, Set<string>>();
   const wirePlans = new Map<string, WirePlan>();
+  const coreFamily = targetFlavor === 'javascript' ? 'fam_js' : 'fam_ts';
+  const wireTargetId = targetFlavor === 'javascript' ? 'js' : 'ts';
   for (const area of program.areaOrder) {
     if (isExternalArea(area)) continue;
     const areaFeatures = areaOverrides.get(area.areaName) ?? defaultFeatures;
-    const caps = buildTargetCapabilities(
-      'fam_ts',
-      areaFeatures.map(f => TS_FEATURE_TO_CORE[f]),
-    );
+    const caps = buildTargetCapabilities(coreFamily, areaFeatures.map(f => TS_FEATURE_TO_CORE[f]));
     const { validation } = lowerAndValidateExecution(area, program, caps);
     if (
       validation.diagnostics.some(
@@ -183,7 +142,16 @@ function planTsFamilyAreas(
     ) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
-    wirePlans.set(area.areaName, resolveWirePlan(area, program, codec, 'ts'));
+    const useBundlePlan =
+      bundle.targetId === undefined
+        ? targetFlavor === 'typescript'
+        : bundle.targetId === wireTargetId || bundle.targetId === targetFlavor;
+    const wirePlan = (useBundlePlan ? bundle.wirePlans.get(area.areaName) : undefined) ?? resolveWirePlan(area, program, codec, wireTargetId);
+    const needsWire = areaFeatures.includes('app') || areaFeatures.includes('validator');
+    if (needsWire && (wirePlan.diagnostics?.length ?? 0) > 0) {
+      throw new Error((wirePlan.diagnostics ?? []).map(d => `${d.code}: ${d.message}`).join('; '));
+    }
+    wirePlans.set(area.areaName, wirePlan);
     for (const f of areaFeatures) {
       let set = areasByFeature.get(f);
       if (set === undefined) {
@@ -196,116 +164,8 @@ function planTsFamilyAreas(
   return { areasByFeature, wirePlans };
 }
 
-function joinDirFile(dir: string, fileName: string): string {
-  return dir.length > 0 ? `${dir}/${fileName}` : fileName;
-}
-
-function buildTsGlueEmitOptions(params: {
-  readonly area: ProgramEnv['areaOrder'][number];
-  readonly program: ProgramEnv;
-  readonly rawCodegen: Readonly<Record<string, unknown>> | undefined;
-  readonly defaultOutDir: string;
-  readonly codec: CodecOptions | undefined;
-  readonly emittedPaths: ReadonlySet<string>;
-  readonly emittedContentByPath: ReadonlyMap<string, string>;
-  readonly codegenCfg?: Readonly<Record<string, unknown>>;
-}): TsGlueEmitOptions {
-  const { area, program, rawCodegen, defaultOutDir, codec, emittedPaths, emittedContentByPath, codegenCfg } = params;
-  const cfg = codegenCfg ?? rawCodegen;
-  const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
-  const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
-  const appSuffix = typeof cfg?.file_suffix === 'string' ? cfg.file_suffix : DEFAULT_TS_APP_FILE_SUFFIX;
-  const isInline = rawCodegen?.runtime === 'inline';
-  const typesFile = `${area.areaName}.${isInline ? 'contract' : 'types'}${appSuffix}`;
-  const typesPath = joinDirFile(dir, typesFile);
-  const rtRoots = Array.isArray(rawCodegen?.runtime_roots) ? (rawCodegen.runtime_roots as readonly string[]) : [];
-  const rtDir = resolveTsAppRuntimeDir(dir, rtRoots);
-  const rtFile = `_runtime${appSuffix}`;
-  const rtPath = isInline ? typesPath : joinDirFile(rtDir, rtFile);
-  const rtImport = isInline ? `./${typesFile}` : dir === rtDir ? `./${rtFile}` : relativePosixPath(dir, rtPath);
-  const importsCfg =
-    typeof rawCodegen?.imports === 'object' && rawCodegen.imports !== null && !Array.isArray(rawCodegen.imports)
-      ? (rawCodegen.imports as Readonly<Record<string, string>>)
-      : {};
-  const resolveCrossAreaTypesFrom = (ownerArea: string): string | undefined => {
-    const ownerDir = resolveAreaDir(ownerArea, baseDir, rawCodegen?.areas);
-    const ownerRtDir = resolveTsAppRuntimeDir(ownerDir, rtRoots);
-    const ownerFile = `${ownerArea}.${isInline ? 'contract' : 'types'}${appSuffix}`;
-    const ownerPath = joinDirFile(ownerDir, ownerFile);
-    if (emittedPaths.has(ownerPath)) {
-      return resolveCrossAreaImport(dir, ownerDir, ownerArea, ownerFile, importsCfg, rtDir === ownerRtDir);
-    }
-    if (hasImportMappingForArea(importsCfg, ownerArea)) {
-      return resolveCrossAreaImport(dir, ownerDir, ownerArea, ownerFile, importsCfg, false);
-    }
-    return undefined;
-  };
-  const isExportedFromTypes = (ownerArea: string, typeName: string): boolean => {
-    const ownerDir = resolveAreaDir(ownerArea, baseDir, rawCodegen?.areas);
-    const ownerFile = `${ownerArea}.${isInline ? 'contract' : 'types'}${appSuffix}`;
-    const ownerPath = joinDirFile(ownerDir, ownerFile);
-    const content = emittedContentByPath.get(ownerPath);
-    if (content === undefined) return true;
-    return new RegExp(`^export (?:type|interface) ${typeName}\\b`, 'm').test(content);
-  };
-  const areaMeta = resolveAreaAppCodec(area, codec, 'typescript', program, {
-    runtime_roots: rtRoots,
-    areas: {},
-    imports: importsCfg,
-    ...(cfg?.enum_strip_prefix === true ? { enum_strip_prefix: true } : {}),
-    ...(typeof cfg?.enum_prefixes === 'object' && cfg.enum_prefixes !== null
-      ? { enum_prefixes: cfg.enum_prefixes as Readonly<Record<string, string>> }
-      : {}),
-    ...(cfg?.int === 'bigint' || cfg?.int === 'number' ? { int: cfg.int } : {}),
-    ...(Array.isArray(cfg?.bigint_types) ? { bigint_types: cfg.bigint_types as readonly string[] } : {}),
-    ...(Array.isArray(cfg?.bigint_areas) ? { bigint_areas: cfg.bigint_areas as readonly string[] } : {}),
-  });
-  return {
-    area,
-    program,
-    areaMeta,
-    codec: areaMeta.areaCodec,
-    ...(emittedPaths.has(typesPath) ? { importTypesFrom: `./${typesFile}` } : {}),
-    ...(emittedPaths.has(rtPath) ? { runtimeImportFrom: rtImport } : {}),
-    resolveCrossAreaTypesFrom,
-    isExportedFromTypes,
-    ...(cfg?.enum_strip_prefix === true ? { enumStripPrefix: true } : {}),
-    ...(typeof cfg?.enum_prefixes === 'object' && cfg.enum_prefixes !== null
-      ? { enumPrefixes: cfg.enum_prefixes as Readonly<Record<string, string>> }
-      : {}),
-  };
-}
-
-function computeEnsureCanonResultRoots(
-  program: ProgramEnv,
-  rawCodegen: Readonly<Record<string, unknown>> | undefined,
-  defaultOutDir: string,
-  areasByFeature: ReadonlyMap<TsFeature, ReadonlySet<string>>,
-): ReadonlySet<string> {
-  const roots = new Set<string>();
-  const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
-  const rtRoots = Array.isArray(rawCodegen?.runtime_roots) ? (rawCodegen.runtime_roots as readonly string[]) : [];
-  const hasPort = (areasByFeature.get('port')?.size ?? 0) > 0;
-  for (const area of program.areaOrder) {
-    const extPlans = [...ensureAreaExternPlans(area, program).values()];
-    const extRules = extPlans.length > 0 ? collectExternDependentRules(area, program, extPlans) : [];
-    const extUsesResult =
-      extPlans.some(p => p.params.some(pr => typeContainsResult(pr.type)) || typeContainsResult(p.returnType)) ||
-      extRules.some(r => r.params.some(pr => typeContainsResult(pr.type)) || typeContainsResult(r.returnType));
-    const portPlans = hasPort ? [...ensureAreaPortPlans(area, program).values()] : [];
-    const portUsesResult = portPlans.some(p =>
-      p.ops.some(op => op.contract.params.some(pr => typeContainsResult(pr.type)) || typeContainsResult(op.contract.returnType)),
-    );
-    if (extUsesResult || portUsesResult) {
-      const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
-      roots.add(resolveTsAppRuntimeDir(dir, rtRoots));
-    }
-  }
-  return roots;
-}
-
 function emitTsFamilyFeatures(
-  program: ProgramEnv,
+  bundle: EmitterProgramBundle,
   features: readonly TsFeature[],
   areasByFeature: ReadonlyMap<TsFeature, ReadonlySet<string>>,
   wirePlans: ReadonlyMap<string, WirePlan>,
@@ -313,7 +173,9 @@ function emitTsFamilyFeatures(
   defaultOutDir: string,
   skipRuntimeShake: boolean,
   codec: CodecOptions | undefined,
+  targetFlavor: 'typescript' | 'javascript',
 ): readonly EmittedFile[] {
+  const { program, ir } = bundle;
   const files: EmittedFile[] = [];
   const emittedPaths = new Set<string>();
   const emittedContentByPath = new Map<string, string>();
@@ -325,100 +187,121 @@ function emitTsFamilyFeatures(
     emittedContentByPath.set(file.path, file.content);
     files.push(file);
   };
+  const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
 
   for (const feature of features) {
     const featureProgram = scopeProgramAreas(program, areasByFeature.get(feature)!);
     switch (feature) {
       case 'app': {
         const appCodegen = pickDefined(rawCodegen, APP_ONLY_KEYS);
+        const appSuffix = typeof appCodegen.file_suffix === 'string' ? appCodegen.file_suffix : TS_DEFAULT_APP_SUFFIX;
         const ensureCanonResultForRoots =
-          rawCodegen?.runtime === 'inline' ? undefined : computeEnsureCanonResultRoots(program, rawCodegen, defaultOutDir, areasByFeature);
+          rawCodegen?.runtime === 'inline'
+            ? undefined
+            : computeEnsureCanonResultRoots({
+                program,
+                ir,
+                bundleExternPlans: bundle.externPlans,
+                bundlePortPlans: bundle.portPlans,
+                rawCodegen,
+                defaultOutDir,
+                hasPort: (areasByFeature.get('port')?.size ?? 0) > 0,
+                hasApp: true,
+              });
         const appOpts: Record<string, unknown> = {
           defaultOutDir,
           skipRuntimeShake,
           wirePlans,
+          targetFlavor,
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(appCodegen).length > 0 ? { codegen: appCodegen } : {}),
           ...(ensureCanonResultForRoots !== undefined && ensureCanonResultForRoots.size > 0 ? { ensureCanonResultForRoots } : {}),
         };
-        for (const f of tsAppEmitter.emitProgram!(featureProgram, appOpts)) pushUnique(f);
+        for (const f of generateTsAppProgram(featureProgram, appOpts)) pushUnique(f);
+
         const neededExternOwners = new Set<string>();
         for (const area of featureProgram.areaOrder) {
           if (isExternalArea(area)) continue;
           neededExternOwners.add(area.areaName);
-          for (const deps of getAreaRequiredExterns(area).values()) {
-            for (const qual of deps) {
-              const owner = qual.split('::')[0];
-              if (owner) neededExternOwners.add(owner);
-            }
-          }
           for (const imp of area.importedCallables.values()) {
             if (imp.kind === 'binds_fn' && imp.isExternFn === true) neededExternOwners.add(imp.area);
           }
-        }
-        const emitCompanion = (suffix: string, build: (area: ProgramEnv['areaOrder'][number]) => string | null): void => {
-          const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
-          for (const area of program.areaOrder) {
-            if (isExternalArea(area) && !neededExternOwners.has(area.areaName)) continue;
-            if (!isExternalArea(area) && !featureProgram.areas.has(area.areaName)) continue;
-            const content = build(area);
-            if (content === null) continue;
-            const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
-            pushUnique({ path: dir.length > 0 ? `${dir}/${area.areaName}${suffix}` : `${area.areaName}${suffix}`, content });
+          for (const plan of externPlansForArea(area, program, bundle.externPlans)) {
+            if (plan.area) neededExternOwners.add(plan.area);
           }
-        };
-        emitCompanion('.externs.canon.ts', area => {
-          const plans = [...ensureAreaExternPlans(area, program).values()];
-          if (plans.length === 0) return null;
-          return emitTsExternsModule(
-            area.areaName,
-            plans,
-            collectExternDependentRules(area, program, plans),
-            buildTsGlueEmitOptions({
-              area,
-              program,
-              rawCodegen,
-              codegenCfg: appCodegen,
-              defaultOutDir,
-              codec,
-              emittedPaths,
-              emittedContentByPath,
+        }
+        for (const area of program.areaOrder) {
+          if (isExternalArea(area) && !neededExternOwners.has(area.areaName)) continue;
+          if (!isExternalArea(area) && !featureProgram.areas.has(area.areaName)) continue;
+          const plans = externPlansForArea(area, program, bundle.externPlans);
+          if (plans.length === 0) continue;
+          const dir = resolveTsAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          pushUnique({
+            path: joinDirFile(dir, `${area.areaName}.externs${appSuffix}`),
+            content: emitTsExternsModule(
+              area.areaName,
+              plans,
+              collectExternDependentRules(area, program, plans),
+              buildTsGlueEmitOptions({ area, program, rawCodegen, codegenCfg: appCodegen, defaultOutDir, codec, emittedPaths, emittedContentByPath, targetFlavor }),
+            ),
+          });
+        }
+        // Automatic workflow emission under `app`: emit ONLY for local areas declaring workflows.
+        for (const area of featureProgram.areaOrder) {
+          if (isExternalArea(area)) continue;
+          const workflows = ir.areas.get(area.areaName)?.workflows;
+          if (workflows === undefined || workflows.length === 0) continue;
+          const dir = resolveTsAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          const glueOpts = buildTsGlueEmitOptions({
+            area,
+            program,
+            rawCodegen,
+            codegenCfg: appCodegen,
+            defaultOutDir,
+            codec,
+            emittedPaths,
+            emittedContentByPath,
+            targetFlavor,
+          });
+          const intMode =
+            appCodegen.int === 'bigint' || (appCodegen.int === undefined && codec?.int === 'bigint') ? 'bigint' : 'number';
+          pushUnique({
+            path: joinDirFile(dir, `${area.areaName}.workflows${appSuffix}`),
+            content: emitTsWorkflowModule(area.areaName, workflows, {
+              ...glueOpts,
+              intMode,
+              ...(glueOpts.codec !== undefined ? { codec: glueOpts.codec } : {}),
             }),
-          );
-        });
+          });
+        }
         break;
       }
-      case 'zod': {
-        const zodCodegen = pickDefined(rawCodegen, ZOD_SHARED_KEYS);
-        if (typeof rawCodegen?.zod_file_suffix === 'string') {
-          zodCodegen.file_suffix = rawCodegen.zod_file_suffix;
-        }
-        const zodOpts: Record<string, unknown> = {
+      case 'validator': {
+        const validatorCodegen = pickDefined(rawCodegen, VALIDATOR_SHARED_KEYS);
+        if (typeof rawCodegen?.validator_file_suffix === 'string') validatorCodegen.file_suffix = rawCodegen.validator_file_suffix;
+        const valOpts: Record<string, unknown> = {
           defaultOutDir,
           wirePlans,
           ...(codec !== undefined ? { codec } : {}),
-          ...(Object.keys(zodCodegen).length > 0 ? { codegen: zodCodegen } : {}),
+          ...(Object.keys(validatorCodegen).length > 0 ? { codegen: validatorCodegen } : {}),
         };
-        for (const f of tsZodEmitter.emitProgram!(featureProgram, zodOpts)) pushUnique(f);
+        for (const f of generateTsZodProgram(featureProgram, valOpts, ir, targetFlavor)) pushUnique(f);
         break;
       }
       case 'store': {
         const storeCodegen = pickDefined(rawCodegen, STORE_SHARED_KEYS);
-        if (typeof rawCodegen?.store_file_suffix === 'string') {
-          storeCodegen.file_suffix = rawCodegen.store_file_suffix;
-        }
+        if (typeof rawCodegen?.store_file_suffix === 'string') storeCodegen.file_suffix = rawCodegen.store_file_suffix;
         const storeOpts: Record<string, unknown> = {
           defaultOutDir,
           ...(Object.keys(storeCodegen).length > 0 ? { codegen: storeCodegen } : {}),
         };
-        for (const f of tsStoreEmitter.emitProgram!(featureProgram, storeOpts)) pushUnique(f);
-        const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
+        for (const f of generateTsStoreProgram(featureProgram, storeOpts, ir)) pushUnique(f);
         for (const area of program.areaOrder) {
-          if (isExternalArea(area)) continue;
-          const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          if (isExternalArea(area) || !featureProgram.areas.has(area.areaName)) continue;
+          const dir = resolveTsAreaDir(area.areaName, baseDir, rawCodegen?.areas);
           const extPath = joinDirFile(dir, `${area.areaName}.externs.canon.ts`);
           if (emittedPaths.has(extPath)) continue;
-          const plans = [...ensureAreaExternPlans(area, program).values()];
+          const plans = externPlansForArea(area, program, bundle.externPlans);
           if (plans.length === 0) continue;
           pushUnique({
             path: extPath,
@@ -426,7 +309,7 @@ function emitTsFamilyFeatures(
               area.areaName,
               plans,
               collectExternDependentRules(area, program, plans),
-              buildTsGlueEmitOptions({ area, program, rawCodegen, defaultOutDir, codec, emittedPaths, emittedContentByPath }),
+              buildTsGlueEmitOptions({ area, program, rawCodegen, defaultOutDir, codec, emittedPaths, emittedContentByPath, targetFlavor }),
             ),
           });
         }
@@ -434,23 +317,21 @@ function emitTsFamilyFeatures(
       }
       case 'adapter': {
         const adapterCodegen = pickDefined(rawCodegen, ADAPTER_SHARED_KEYS);
-        if (typeof rawCodegen?.adapter_file_suffix === 'string') {
-          adapterCodegen.file_suffix = rawCodegen.adapter_file_suffix;
-        }
+        if (typeof rawCodegen?.adapter_file_suffix === 'string') adapterCodegen.file_suffix = rawCodegen.adapter_file_suffix;
         if (typeof rawCodegen?.adapter_out_dir === 'string') {
           adapterCodegen.out_dir = rawCodegen.adapter_out_dir;
           delete adapterCodegen.areas;
         }
         const adapterOpts: Record<string, unknown> = {
           defaultOutDir,
+          targetFlavor,
           ...(codec !== undefined ? { codec } : {}),
           ...(Object.keys(adapterCodegen).length > 0 ? { codegen: adapterCodegen } : {}),
         };
-        for (const f of tsAdapterEmitter.emitProgram!(featureProgram, adapterOpts)) pushUnique(f);
+        for (const f of generateTsAdapterProgram(featureProgram, adapterOpts, ir)) pushUnique(f);
         break;
       }
       case 'port': {
-        const baseDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
         const referencedPorts = new Set<string>();
         for (const area of featureProgram.areaOrder) {
           if (isExternalArea(area)) continue;
@@ -462,31 +343,31 @@ function emitTsFamilyFeatures(
           }
         }
         for (const area of program.areaOrder) {
-          const portPlans = [...ensureAreaPortPlans(area, program).values()];
+          const portPlans = portPlansForArea(area, program, bundle.portPlans);
           if (portPlans.length === 0) continue;
           const localNeeded = !isExternalArea(area) && featureProgram.areas.has(area.areaName);
           const extNeeded = isExternalArea(area) && portPlans.some(p => referencedPorts.has(p.name));
           if (!localNeeded && !extNeeded) continue;
-          const dir = resolveAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          const dir = resolveTsAreaDir(area.areaName, baseDir, rawCodegen?.areas);
           pushUnique({
             path: joinDirFile(dir, `${area.areaName}.ports.canon.ts`),
             content: emitTsPortsModule(
               area.areaName,
               portPlans,
-              buildTsGlueEmitOptions({ area, program, rawCodegen, defaultOutDir, codec, emittedPaths, emittedContentByPath }),
+              buildTsGlueEmitOptions({ area, program, rawCodegen, defaultOutDir, codec, emittedPaths, emittedContentByPath, targetFlavor }),
             ),
           });
         }
         break;
       }
       case 'oracle': {
-        const oracleOutDir = typeof rawCodegen?.out_dir === 'string' ? rawCodegen.out_dir : defaultOutDir;
         for (const area of featureProgram.areaOrder) {
           if (isExternalArea(area)) continue;
-          const dir = resolveAreaDir(area.areaName, oracleOutDir, rawCodegen?.areas);
-          for (const f of tsOracleEmitter.emitArea!({ area, program: featureProgram })) {
-            pushUnique({ path: dir.length > 0 ? `${dir}/${f.path}` : f.path, content: f.content });
-          }
+          const dir = resolveTsAreaDir(area.areaName, baseDir, rawCodegen?.areas);
+          pushUnique({
+            path: joinDirFile(dir, `${area.areaName}.oracle.gen.ts`),
+            content: generateOracleCode(area, featureProgram),
+          });
         }
         break;
       }
@@ -495,18 +376,17 @@ function emitTsFamilyFeatures(
   return files;
 }
 
-/** Compiles the requested feature subset of the unified `ts` target family. */
-export function compileTsFamily(
-  program: ProgramEnv,
+/** Emits the `ts` family directly from a pre-lowered `EmitterProgramBundle`. */
+export function emitTsFamilyFromBundle(
+  bundle: EmitterProgramBundle,
   options?: TsFamilyCompileOptions | Readonly<Record<string, unknown>>,
 ): readonly EmittedFile[] {
   const opts = (options ?? {}) as Readonly<Record<string, unknown>>;
   const rawCodegen = (
     typeof opts.codegen === 'object' && opts.codegen !== null && !Array.isArray(opts.codegen) ? opts.codegen : undefined
   ) as Readonly<Record<string, unknown>> | undefined;
-
   const defaultFeatures = normalizeTsFeatures(opts.features ?? rawCodegen?.features);
-  const pkgFiles = opts.packageJsonFiles instanceof Map ? opts.packageJsonFiles : undefined;
+  const pkgFiles = opts.packageJsonFiles instanceof Map ? (opts.packageJsonFiles as ReadonlyMap<string, string>) : undefined;
   const effectiveCodegen =
     rawCodegen !== undefined && (rawCodegen.auto_areas === true || rawCodegen.auto_features === true || rawCodegen.auto_imports === true)
       ? (resolveEffectiveTsCodegenConfig(
@@ -516,26 +396,76 @@ export function compileTsFamily(
                 ...rawCodegen,
                 features: defaultFeatures,
                 ...(opts.area_features !== undefined ? { area_features: opts.area_features } : {}),
-              } as unknown as import('../../core/config-codegen-family.ts').TsFamilyCodegenConfig,
+              } as unknown as TsFamilyCodegenConfig,
             },
           },
-          program,
+          bundle.program,
           pkgFiles,
         ) as unknown as Readonly<Record<string, unknown>> | undefined)
       : rawCodegen;
-  const areaOverrides = normalizeTsAreaFeatures(opts.area_features ?? effectiveCodegen?.area_features);
-  const codec = opts.codec as CodecOptions | undefined;
-  const { areasByFeature, wirePlans } = planTsFamilyAreas(program, defaultFeatures, areaOverrides, codec);
+  const areaOverrides = normalizeFamilyAreaFeatures(opts.area_features ?? effectiveCodegen?.area_features, 'TypeScript', normalizeTsFeatures);
+  const codec = (opts.codec as CodecOptions | undefined) ?? bundle.codec;
+  const targetFlavor: 'typescript' | 'javascript' =
+    opts.targetFlavor === 'javascript' || bundle.targetId === 'js' || bundle.targetId === 'javascript' ? 'javascript' : 'typescript';
+  const { areasByFeature, wirePlans } = planTsFamilyAreas(bundle, defaultFeatures, areaOverrides, codec, targetFlavor);
   const features = CANONICAL_TS_FEATURE_ORDER.filter(f => (areasByFeature.get(f)?.size ?? 0) > 0);
   const defaultOutDir = typeof opts.defaultOutDir === 'string' ? opts.defaultOutDir : '';
   const skipRuntimeShake = opts.skipRuntimeShake === true;
-  return emitTsFamilyFeatures(program, features, areasByFeature, wirePlans, effectiveCodegen, defaultOutDir, skipRuntimeShake, codec);
+  return emitTsFamilyFeatures(
+    bundle,
+    features,
+    areasByFeature,
+    wirePlans,
+    effectiveCodegen,
+    defaultOutDir,
+    skipRuntimeShake,
+    codec,
+    targetFlavor,
+  );
 }
 
-/** Unified built-in TypeScript target family emitter (`id: 'ts'`, zero legacy aliases). */
-export const tsFamilyEmitter: CanonEmitter = {
+/** Convenience wrapper lowering `program` into a bundle and emitting the `ts` family. */
+export function compileTsFamily(
+  program: ProgramEnv,
+  options?: TsFamilyCompileOptions | Readonly<Record<string, unknown>>,
+): readonly EmittedFile[] {
+  const codec = (options as Readonly<Record<string, unknown>> | undefined)?.codec as CodecOptions | undefined;
+  return emitTsFamilyFromBundle(buildEmitterProgramBundle(program, codec, 'ts'), options);
+}
+
+/** Unified built-in TypeScript target family emitter (Canon 1.0). */
+export const tsFamilyEmitter: CanonEmitter<TsFamilyCompileOptions> = {
   id: 'ts',
-  aliases: [],
-  description: 'Unified TypeScript target family (features: app, zod, store, oracle, adapter)',
-  emitProgram: compileTsFamily,
+  aliases: ['typescript'],
+  kind: 'emitter_language',
+  manifestKey: 'ts',
+  description: 'Unified TypeScript target family (features: app, validator, store, port, oracle, adapter)',
+  features: {
+    supported: CANONICAL_TS_FEATURE_ORDER,
+    defaults: ['app'],
+    autoDerive: true,
+  },
+  isConfigured(config): boolean {
+    return config.codegen.ts !== undefined;
+  },
+  resolveOptions(ctx: EmitterResolveContext) {
+    return resolveScriptEmitterOptions<TsFeature, TsFamilyCompileOptions>({
+      emitter: tsFamilyEmitter,
+      ctx,
+      rawCfg: ctx.config.codegen.ts,
+      effCfg: resolveEffectiveTsCodegenConfig(ctx.config, ctx.program, ctx.packageJsonFiles),
+      normalize: raw => normalizeTsFeatures(raw),
+    });
+  },
+  getOutputDirs(options, program) {
+    const cfg = options.codegen as TsFamilyCodegenConfig | undefined;
+    if (cfg === undefined) return options.defaultOutDir ? [options.defaultOutDir] : [];
+    return collectCodegenOutputDirs({ project: { gen_dir: '' }, codegen: { ts: cfg } }, program).filter(d => d.length > 0);
+  },
+  getGeneratedSuffixes(options) {
+    return collectTsGeneratedSuffixes(options.codegen as TsFamilyCodegenConfig | undefined);
+  },
+  emitProgram(input: EmitProgramInput<TsFamilyCompileOptions>): readonly EmittedFile[] {
+    return emitTsFamilyFromBundle(input.bundle, input.options);
+  },
 };

@@ -12,7 +12,7 @@ import {
   type LawCoverageObservation,
 } from '../src/core/index.ts';
 import { PY_RUNNER_ADAPTER_SCRIPT } from '../src/targets/python/py-runner-adapter.ts';
-import { pythonOracleEmitter } from '../src/targets/python/emitter.ts';
+import { generatePythonOracleCode } from '../src/targets/python/emitter.ts';
 import { evaluateExternalOrHyperLaw } from '../src/targets/ts/law-runners-hyper.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -62,19 +62,23 @@ law guarded_short_circuit [pure]
 
     const jsonRun = spawnSync('node', [CLI_DIST, 'test', '--json', '--runs', '15'], { cwd: ws, encoding: 'utf8' });
     expect(jsonRun.status).toBe(0);
-    const jsonDiags = JSON.parse(jsonRun.stdout) as Array<{
-      code: string;
-      message: string;
-      coverage?: {
-        law: string;
-        area: string;
-        mode: string;
-        runs: number;
-        attempts: number;
-        fullHits: number;
-        conjuncts: Array<{ text: string; hits: number; evals: number; status: string }>;
-      };
-    }>;
+    const jsonDiags = (
+      JSON.parse(jsonRun.stdout) as {
+        diagnostics: Array<{
+          code: string;
+          message: string;
+          coverage?: {
+            law: string;
+            area: string;
+            mode: string;
+            runs: number;
+            attempts: number;
+            fullHits: number;
+            conjuncts: Array<{ text: string; hits: number; evals: number; status: string }>;
+          };
+        }>;
+      }
+    ).diagnostics;
     const w406 = jsonDiags.find(d => d.code === 'W406');
     expect(w406).toBeDefined();
     expect(w406!.coverage).toBeDefined();
@@ -232,8 +236,7 @@ law reach_sc [reachable]
     const parsed = parse(specSrc, 'specs/pydemo.canon');
     expect(parsed.diagnostics).toHaveLength(0);
     const checked = checkProgram([{ file: 'specs/pydemo.canon', ast: parsed.ast! }]);
-    const emitted = pythonOracleEmitter.emitArea!({ area: checked.program.areaOrder[0]!, program: checked.program });
-    const pyCode = emitted[0]!.content;
+    const pyCode = generatePythonOracleCode(checked.program.areaOrder[0]!, checked.program);
     expect(pyCode).toContain(`_cov.setdefault("reach_sc", {'attempts': 0, 'fullHits': 0, 'evals': [0, 0, 0], 'hits': [0, 0, 0]})`);
     expect(pyCode).toContain("['evals'][1] += 1");
     expect(pyCode).toContain("['evals'][2] += 1");

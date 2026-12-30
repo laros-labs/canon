@@ -4,10 +4,11 @@ import { format, parseArgs } from 'node:util';
 import { toPosixPath } from '../core/paths.ts';
 import { formatCliUsageError, hasHelpFlag } from './args.ts';
 import { multiMemberExitCode } from './canon_cli_workspace.rules.canon.ts';
+import { deriveCliValueOptionFlags } from './option-schemas.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 import { discoverWorkspaceMembers, filterWorkspaceMembers, type WorkspaceMember } from './workspace-members.ts';
 
-export type WorkspaceDispatchCommand = 'check' | 'codegen' | 'test';
+export type WorkspaceDispatchCommand = 'check' | 'codegen' | 'test' | 'fmt' | 'diff' | 'exports';
 
 export type ExtractedMemberFlags =
   | {
@@ -18,23 +19,7 @@ export type ExtractedMemberFlags =
     }
   | { readonly ok: false; readonly error: string };
 
-const VALUE_OPTIONS = new Set([
-  '--config',
-  '--jobs',
-  '--ratchet-file',
-  '--target',
-  '--out-dir',
-  '--features',
-  '--emitter',
-  '--area',
-  '--adapter',
-  '--runs',
-  '--seed',
-  '--replay-witnesses',
-  '--witness-cache',
-  '-p',
-  '--member',
-]);
+const VALUE_OPTIONS: ReadonlySet<string> = deriveCliValueOptionFlags();
 
 function extractTruePositionals(args: readonly string[]): readonly string[] {
   const out: string[] = [];
@@ -244,7 +229,7 @@ export async function maybeDispatchWorkspaceCommand(
     return null;
   }
 
-  if (flagRes.members.length === 0 && flagRes.positionals.length > 0) {
+  if (subcmd !== 'diff' && flagRes.members.length === 0 && flagRes.positionals.length > 0) {
     return null;
   }
 
@@ -284,7 +269,7 @@ export async function maybeDispatchWorkspaceCommand(
   for (const member of filtered.selected) {
     if (!isJson) console.log(`==> ${member.relPath}`);
     const prevCwd = process.cwd();
-    const memberArgs = rebaseMemberPositionalArgs(flagRes.restArgs, prevCwd, member.dir);
+    const memberArgs = subcmd === 'diff' ? flagRes.restArgs : rebaseMemberPositionalArgs(flagRes.restArgs, prevCwd, member.dir);
     let code: number;
     let memberStdout = '';
     try {

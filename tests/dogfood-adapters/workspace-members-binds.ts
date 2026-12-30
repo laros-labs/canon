@@ -152,7 +152,7 @@ enabled = true
 [dependencies]
 root_dep = { path = "../root-dep" }
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 `;
   const memberText = `extends = "//"\n[project]\n`;
   const merged = withTempWorkspace('ws-sec', { 'canon.toml': rootText, 'packages/a/canon.toml': memberText }, dir => {

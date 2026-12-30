@@ -16,7 +16,7 @@ import { unwrapType, type SemType } from '../../../core/types.ts';
 import { emitDecodeExpr, emitEncodeExpr } from './app-codec-expr.ts';
 import { escapeRustIdent, rsPascalName, rsSnakeName, rsStrLit, useRuntime, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
-import { rsType } from './types-state.ts';
+import { rsType, typeSupportsOrd } from './types-state.ts';
 
 function isScalarConstType(t: SemType): boolean {
   const u = unwrapType(t);
@@ -179,26 +179,43 @@ function emitSingleRustView(
       srcRowType = rowName;
       const entFields = entU.fields ? [...entU.fields.entries()] : [];
       const rowFields = entFields.map(([fn, ft]) => `    pub ${escapeRustIdent(rsSnakeName(fn))}: ${rsType(ft.type, ctx)},`);
-      lines.push('#[derive(Debug, Clone, PartialEq)]', `${vis}struct ${rowName} {`, ...rowFields, '}', '');
+      const rowCanOrd = entFields.every(([, ft]) => typeSupportsOrd(ft.type));
+      lines.push(
+        `#[derive(${rowCanOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`,
+        `${vis}struct ${rowName} {`,
+        ...rowFields,
+        '}',
+        '',
+      );
     } else if (srcU.kind === 'error' || srcU.kind === 'never') {
       const rowName = `${structName}InputRow`;
       srcRowType = rowName;
       const seenF = new Set<string>();
       const rowFields: string[] = [];
+      const rowFieldTypes: SemType[] = [];
       for (const cl of view.clauses) {
         if (cl.kind === 'keep' && !seenF.has(cl.field)) {
           seenF.add(cl.field);
           const ft = fieldTypeByName.get(cl.field) ?? cl.type;
+          rowFieldTypes.push(ft);
           rowFields.push(`    pub ${escapeRustIdent(rsSnakeName(cl.field))}: ${rsType(ft, ctx)},`);
         } else if (cl.kind === 'redact' && !seenF.has(cl.field)) {
           seenF.add(cl.field);
           const rawFt = fieldTypeByName.get(cl.field) ?? cl.outType;
           const fu = unwrapType(rawFt);
           const fTy = cl.shorthand && fu.kind === 'option' ? fu.elem : rawFt;
+          rowFieldTypes.push(fTy);
           rowFields.push(`    pub ${escapeRustIdent(rsSnakeName(cl.field))}: ${rsType(fTy, ctx)},`);
         }
       }
-      lines.push('#[derive(Debug, Clone, PartialEq)]', `${vis}struct ${rowName} {`, ...rowFields, '}', '');
+      const rowCanOrd = rowFieldTypes.every(ft => typeSupportsOrd(ft));
+      lines.push(
+        `#[derive(${rowCanOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`,
+        `${vis}struct ${rowName} {`,
+        ...rowFields,
+        '}',
+        '',
+      );
     }
   }
   const srcTy = srcRowType ?? rsType(realSourceType, ctx);
@@ -206,7 +223,8 @@ function emitSingleRustView(
 
   // 1. Output struct (skip when `#391` already registered the ViewDecl record in `area.types`).
   if (!alreadyEmittedType) {
-    lines.push('#[derive(Debug, Clone, PartialEq)]');
+    const viewCanOrd = fields.every(([, fType]) => typeSupportsOrd(fType));
+    lines.push(`#[derive(${viewCanOrd ? 'Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash' : 'Debug, Clone, PartialEq'})]`);
     lines.push(`${vis}struct ${structName} {`);
     for (const [fName, fType] of fields) {
       lines.push(`    pub ${escapeRustIdent(rsSnakeName(fName))}: ${rsType(fType, ctx)},`);

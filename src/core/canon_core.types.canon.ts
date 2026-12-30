@@ -20,23 +20,23 @@ export const OWNS_PATTERN_KIND_MEMBERS: readonly ["dir_prefix_pat", "glob_pat", 
 export function decodeOwnsPatternKind(raw: unknown): DecodeResult<OwnsPatternKind> { return _runDecoder(_dec_OwnsPatternKind, raw); }
 export function assertOwnsPatternKind(raw: unknown): OwnsPatternKind { return _runAsserter("OwnsPatternKind", decodeOwnsPatternKind, raw); }
 
-export type ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python" | "for_rust";
-export const CLAUSE_TARGET_QUALIFIER_MEMBERS: readonly ["unqualified", "for_typescript", "for_python", "for_rust"] = /* @__PURE__ */ Object.freeze(["unqualified", "for_typescript", "for_python", "for_rust"] as const);
+export type ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_javascript" | "for_python" | "for_rust";
+export const CLAUSE_TARGET_QUALIFIER_MEMBERS: readonly ["unqualified", "for_typescript", "for_javascript", "for_python", "for_rust"] = /* @__PURE__ */ Object.freeze(["unqualified", "for_typescript", "for_javascript", "for_python", "for_rust"] as const);
 export function decodeClauseTargetQualifier(raw: unknown): DecodeResult<ClauseTargetQualifier> { return _runDecoder(_dec_ClauseTargetQualifier, raw); }
 export function assertClauseTargetQualifier(raw: unknown): ClauseTargetQualifier { return _runAsserter("ClauseTargetQualifier", decodeClauseTargetQualifier, raw); }
 
-export type ActiveTarget = "typescript" | "python" | "rust";
-export const ACTIVE_TARGET_MEMBERS: readonly ["typescript", "python", "rust"] = /* @__PURE__ */ Object.freeze(["typescript", "python", "rust"] as const);
+export type ActiveTarget = "typescript" | "javascript" | "python" | "rust";
+export const ACTIVE_TARGET_MEMBERS: readonly ["typescript", "javascript", "python", "rust"] = /* @__PURE__ */ Object.freeze(["typescript", "javascript", "python", "rust"] as const);
 export function decodeActiveTarget(raw: unknown): DecodeResult<ActiveTarget> { return _runDecoder(_dec_ActiveTarget, raw); }
 export function assertActiveTarget(raw: unknown): ActiveTarget { return _runAsserter("ActiveTarget", decodeActiveTarget, raw); }
 
-export type TargetFamily = "fam_ts" | "fam_python" | "fam_rust";
-export const TARGET_FAMILY_MEMBERS: readonly ["fam_ts", "fam_python", "fam_rust"] = /* @__PURE__ */ Object.freeze(["fam_ts", "fam_python", "fam_rust"] as const);
+export type TargetFamily = "fam_ts" | "fam_js" | "fam_python" | "fam_rust";
+export const TARGET_FAMILY_MEMBERS: readonly ["fam_ts", "fam_js", "fam_python", "fam_rust"] = /* @__PURE__ */ Object.freeze(["fam_ts", "fam_js", "fam_python", "fam_rust"] as const);
 export function decodeTargetFamily(raw: unknown): DecodeResult<TargetFamily> { return _runDecoder(_dec_TargetFamily, raw); }
 export function assertTargetFamily(raw: unknown): TargetFamily { return _runAsserter("TargetFamily", decodeTargetFamily, raw); }
 
-export type TargetFeature = "feat_app" | "feat_zod" | "feat_pydantic" | "feat_serde" | "feat_store" | "feat_oracle" | "feat_adapter";
-export const TARGET_FEATURE_MEMBERS: readonly ["feat_app", "feat_zod", "feat_pydantic", "feat_serde", "feat_store", "feat_oracle", "feat_adapter"] = /* @__PURE__ */ Object.freeze(["feat_app", "feat_zod", "feat_pydantic", "feat_serde", "feat_store", "feat_oracle", "feat_adapter"] as const);
+export type TargetFeature = "feat_app" | "feat_validator" | "feat_store" | "feat_port" | "feat_oracle" | "feat_adapter";
+export const TARGET_FEATURE_MEMBERS: readonly ["feat_app", "feat_validator", "feat_store", "feat_port", "feat_oracle", "feat_adapter"] = /* @__PURE__ */ Object.freeze(["feat_app", "feat_validator", "feat_store", "feat_port", "feat_oracle", "feat_adapter"] as const);
 export function decodeTargetFeature(raw: unknown): DecodeResult<TargetFeature> { return _runDecoder(_dec_TargetFeature, raw); }
 export function assertTargetFeature(raw: unknown): TargetFeature { return _runAsserter("TargetFeature", decodeTargetFeature, raw); }
 
@@ -190,16 +190,6 @@ export type ViewTaintVerdict = "view_taint_ok" | "view_reject_e343";
 export const VIEW_TAINT_VERDICT_MEMBERS: readonly ["view_taint_ok", "view_reject_e343"] = /* @__PURE__ */ Object.freeze(["view_taint_ok", "view_reject_e343"] as const);
 export function decodeViewTaintVerdict(raw: unknown): DecodeResult<ViewTaintVerdict> { return _runDecoder(_dec_ViewTaintVerdict, raw); }
 export function assertViewTaintVerdict(raw: unknown): ViewTaintVerdict { return _runAsserter("ViewTaintVerdict", decodeViewTaintVerdict, raw); }
-
-export type ReservedConfigKey = "key_project_locales" | "key_python_test_runner" | "key_verification_alloy" | "key_verification_z3_timeout_ms" | "key_other";
-export const RESERVED_CONFIG_KEY_MEMBERS: readonly ["key_project_locales", "key_python_test_runner", "key_verification_alloy", "key_verification_z3_timeout_ms", "key_other"] = /* @__PURE__ */ Object.freeze(["key_project_locales", "key_python_test_runner", "key_verification_alloy", "key_verification_z3_timeout_ms", "key_other"] as const);
-export function decodeReservedConfigKey(raw: unknown): DecodeResult<ReservedConfigKey> { return _runDecoder(_dec_ReservedConfigKey, raw); }
-export function assertReservedConfigKey(raw: unknown): ReservedConfigKey { return _runAsserter("ReservedConfigKey", decodeReservedConfigKey, raw); }
-
-export type ReservedConfigKeyVerdict = "config_key_ok" | "config_key_warn_w538";
-export const RESERVED_CONFIG_KEY_VERDICT_MEMBERS: readonly ["config_key_ok", "config_key_warn_w538"] = /* @__PURE__ */ Object.freeze(["config_key_ok", "config_key_warn_w538"] as const);
-export function decodeReservedConfigKeyVerdict(raw: unknown): DecodeResult<ReservedConfigKeyVerdict> { return _runDecoder(_dec_ReservedConfigKeyVerdict, raw); }
-export function assertReservedConfigKeyVerdict(raw: unknown): ReservedConfigKeyVerdict { return _runAsserter("ReservedConfigKeyVerdict", decodeReservedConfigKeyVerdict, raw); }
 
 export type CloneScanMode = "clone_progressive" | "clone_all" | "clone_off";
 export const CLONE_SCAN_MODE_MEMBERS: readonly ["clone_progressive", "clone_all", "clone_off"] = /* @__PURE__ */ Object.freeze(["clone_progressive", "clone_all", "clone_off"] as const);
@@ -366,10 +356,10 @@ export function assertWitnessCacheStatus(raw: unknown): WitnessCacheStatus { ret
 type _O_CheckOutcome = "clean" | "warnings_only" | "errors_present";
 type _O_ActionLivenessVerdict = "action_live" | "dead_action_w412";
 export type _O_OwnsPatternKind = "dir_prefix_pat" | "glob_pat" | "exact_file_pat";
-type _O_ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_python" | "for_rust";
-type _O_ActiveTarget = "typescript" | "python" | "rust";
-export type _O_TargetFamily = "fam_ts" | "fam_python" | "fam_rust";
-export type _O_TargetFeature = "feat_app" | "feat_zod" | "feat_pydantic" | "feat_serde" | "feat_store" | "feat_oracle" | "feat_adapter";
+type _O_ClauseTargetQualifier = "unqualified" | "for_typescript" | "for_javascript" | "for_python" | "for_rust";
+type _O_ActiveTarget = "typescript" | "javascript" | "python" | "rust";
+export type _O_TargetFamily = "fam_ts" | "fam_js" | "fam_python" | "fam_rust";
+export type _O_TargetFeature = "feat_app" | "feat_validator" | "feat_store" | "feat_port" | "feat_oracle" | "feat_adapter";
 type _O_PlanLayer = "layer_execution" | "layer_wire" | "layer_transaction" | "layer_validation" | "layer_witness";
 type _O_OpCapabilityStatus = "cap_supported" | "cap_unsupported";
 type _O_ValidationGateOutcome = "gate_ok" | "gate_unsupported_op" | "gate_invalid_default" | "gate_ghost_leak" | "gate_missing_binding";
@@ -406,8 +396,6 @@ type _O_ViewPartitionVerdict = "view_partition_ok" | "view_reject_e320" | "view_
 type _O_ViewSourceFieldClass = "view_field_kept" | "view_field_redacted" | "view_field_dropped" | "view_field_raw_self";
 type _O_ViewAccessSite = "site_own_redact_when" | "site_own_redact_then" | "site_own_redact_else" | "site_other_field_clause" | "site_compute_unguarded" | "site_compute_guarded_by_same_when" | "site_child_view_projection";
 type _O_ViewTaintVerdict = "view_taint_ok" | "view_reject_e343";
-type _O_ReservedConfigKey = "key_project_locales" | "key_python_test_runner" | "key_verification_alloy" | "key_verification_z3_timeout_ms" | "key_other";
-type _O_ReservedConfigKeyVerdict = "config_key_ok" | "config_key_warn_w538";
 export type _O_CloneScanMode = "clone_progressive" | "clone_all" | "clone_off";
 type _O_StepCheckVerdict = "step_ok" | "step_err_e506" | "step_err_e509";
 export type _O_WireOptionMode = "opt_null" | "opt_omit" | "opt_undefined" | "opt_nullish";
@@ -446,13 +434,13 @@ const _mapTo_ActionLivenessVerdict: Readonly<Record<string, _O_ActionLivenessVer
 function _dec_ActionLivenessVerdict(raw: unknown, path: string, errs: DecodeError[]): ActionLivenessVerdict { return _dEnum(raw, path, errs, _mapTo_ActionLivenessVerdict, ACTION_LIVENESS_VERDICT_MEMBERS, "ActionLivenessVerdict") as ActionLivenessVerdict; }
 const _mapTo_OwnsPatternKind: Readonly<Record<string, _O_OwnsPatternKind>> = { dir_prefix_pat: "dir_prefix_pat", glob_pat: "glob_pat", exact_file_pat: "exact_file_pat" };
 function _dec_OwnsPatternKind(raw: unknown, path: string, errs: DecodeError[]): OwnsPatternKind { return _dEnum(raw, path, errs, _mapTo_OwnsPatternKind, OWNS_PATTERN_KIND_MEMBERS, "OwnsPatternKind") as OwnsPatternKind; }
-const _mapTo_ClauseTargetQualifier: Readonly<Record<string, _O_ClauseTargetQualifier>> = { unqualified: "unqualified", for_typescript: "for_typescript", for_python: "for_python", for_rust: "for_rust" };
+const _mapTo_ClauseTargetQualifier: Readonly<Record<string, _O_ClauseTargetQualifier>> = { unqualified: "unqualified", for_typescript: "for_typescript", for_javascript: "for_javascript", for_python: "for_python", for_rust: "for_rust" };
 function _dec_ClauseTargetQualifier(raw: unknown, path: string, errs: DecodeError[]): ClauseTargetQualifier { return _dEnum(raw, path, errs, _mapTo_ClauseTargetQualifier, CLAUSE_TARGET_QUALIFIER_MEMBERS, "ClauseTargetQualifier") as ClauseTargetQualifier; }
-const _mapTo_ActiveTarget: Readonly<Record<string, _O_ActiveTarget>> = { typescript: "typescript", python: "python", rust: "rust" };
+const _mapTo_ActiveTarget: Readonly<Record<string, _O_ActiveTarget>> = { typescript: "typescript", javascript: "javascript", python: "python", rust: "rust" };
 function _dec_ActiveTarget(raw: unknown, path: string, errs: DecodeError[]): ActiveTarget { return _dEnum(raw, path, errs, _mapTo_ActiveTarget, ACTIVE_TARGET_MEMBERS, "ActiveTarget") as ActiveTarget; }
-const _mapTo_TargetFamily: Readonly<Record<string, _O_TargetFamily>> = { fam_ts: "fam_ts", fam_python: "fam_python", fam_rust: "fam_rust" };
+const _mapTo_TargetFamily: Readonly<Record<string, _O_TargetFamily>> = { fam_ts: "fam_ts", fam_js: "fam_js", fam_python: "fam_python", fam_rust: "fam_rust" };
 function _dec_TargetFamily(raw: unknown, path: string, errs: DecodeError[]): TargetFamily { return _dEnum(raw, path, errs, _mapTo_TargetFamily, TARGET_FAMILY_MEMBERS, "TargetFamily") as TargetFamily; }
-const _mapTo_TargetFeature: Readonly<Record<string, _O_TargetFeature>> = { feat_app: "feat_app", feat_zod: "feat_zod", feat_pydantic: "feat_pydantic", feat_serde: "feat_serde", feat_store: "feat_store", feat_oracle: "feat_oracle", feat_adapter: "feat_adapter" };
+const _mapTo_TargetFeature: Readonly<Record<string, _O_TargetFeature>> = { feat_app: "feat_app", feat_validator: "feat_validator", feat_store: "feat_store", feat_port: "feat_port", feat_oracle: "feat_oracle", feat_adapter: "feat_adapter" };
 function _dec_TargetFeature(raw: unknown, path: string, errs: DecodeError[]): TargetFeature { return _dEnum(raw, path, errs, _mapTo_TargetFeature, TARGET_FEATURE_MEMBERS, "TargetFeature") as TargetFeature; }
 const _mapTo_PlanLayer: Readonly<Record<string, _O_PlanLayer>> = { layer_execution: "layer_execution", layer_wire: "layer_wire", layer_transaction: "layer_transaction", layer_validation: "layer_validation", layer_witness: "layer_witness" };
 function _dec_PlanLayer(raw: unknown, path: string, errs: DecodeError[]): PlanLayer { return _dEnum(raw, path, errs, _mapTo_PlanLayer, PLAN_LAYER_MEMBERS, "PlanLayer") as PlanLayer; }
@@ -518,10 +506,6 @@ const _mapTo_ViewAccessSite: Readonly<Record<string, _O_ViewAccessSite>> = { sit
 function _dec_ViewAccessSite(raw: unknown, path: string, errs: DecodeError[]): ViewAccessSite { return _dEnum(raw, path, errs, _mapTo_ViewAccessSite, VIEW_ACCESS_SITE_MEMBERS, "ViewAccessSite") as ViewAccessSite; }
 const _mapTo_ViewTaintVerdict: Readonly<Record<string, _O_ViewTaintVerdict>> = { view_taint_ok: "view_taint_ok", view_reject_e343: "view_reject_e343" };
 function _dec_ViewTaintVerdict(raw: unknown, path: string, errs: DecodeError[]): ViewTaintVerdict { return _dEnum(raw, path, errs, _mapTo_ViewTaintVerdict, VIEW_TAINT_VERDICT_MEMBERS, "ViewTaintVerdict") as ViewTaintVerdict; }
-const _mapTo_ReservedConfigKey: Readonly<Record<string, _O_ReservedConfigKey>> = { key_project_locales: "key_project_locales", key_python_test_runner: "key_python_test_runner", key_verification_alloy: "key_verification_alloy", key_verification_z3_timeout_ms: "key_verification_z3_timeout_ms", key_other: "key_other" };
-function _dec_ReservedConfigKey(raw: unknown, path: string, errs: DecodeError[]): ReservedConfigKey { return _dEnum(raw, path, errs, _mapTo_ReservedConfigKey, RESERVED_CONFIG_KEY_MEMBERS, "ReservedConfigKey") as ReservedConfigKey; }
-const _mapTo_ReservedConfigKeyVerdict: Readonly<Record<string, _O_ReservedConfigKeyVerdict>> = { config_key_ok: "config_key_ok", config_key_warn_w538: "config_key_warn_w538" };
-function _dec_ReservedConfigKeyVerdict(raw: unknown, path: string, errs: DecodeError[]): ReservedConfigKeyVerdict { return _dEnum(raw, path, errs, _mapTo_ReservedConfigKeyVerdict, RESERVED_CONFIG_KEY_VERDICT_MEMBERS, "ReservedConfigKeyVerdict") as ReservedConfigKeyVerdict; }
 const _mapTo_CloneScanMode: Readonly<Record<string, _O_CloneScanMode>> = { clone_progressive: "clone_progressive", clone_all: "clone_all", clone_off: "clone_off" };
 export function _dec_CloneScanMode(raw: unknown, path: string, errs: DecodeError[]): CloneScanMode { return _dEnum(raw, path, errs, _mapTo_CloneScanMode, CLONE_SCAN_MODE_MEMBERS, "CloneScanMode") as CloneScanMode; }
 const _mapTo_StepCheckVerdict: Readonly<Record<string, _O_StepCheckVerdict>> = { step_ok: "step_ok", step_err_e506: "step_err_e506", step_err_e509: "step_err_e509" };

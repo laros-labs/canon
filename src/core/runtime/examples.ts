@@ -30,6 +30,17 @@ export interface ExecutedExampleStep {
   readonly argVals: readonly CanonValue[];
 }
 
+export type ExampleReplayStep =
+  | { readonly kind: 'action'; readonly name: string; readonly argVals: readonly CanonValue[] }
+  | { readonly kind: 'query'; readonly name: string; readonly argVals: readonly CanonValue[] };
+
+export interface ExampleQueryReplayPlan {
+  readonly exampleName: string;
+  readonly hasCustomSetup: boolean;
+  readonly initialState?: RuntimeState;
+  readonly steps: readonly ExampleReplayStep[];
+}
+
 export interface CustomSetupExampleSeed {
   readonly initialState: RuntimeState;
   readonly steps: readonly ExecutedExampleStep[];
@@ -42,6 +53,7 @@ export interface SingleExampleTraceResult {
   readonly hasCustomSetup: boolean;
   readonly executedActions: readonly string[];
   readonly executedSteps?: readonly ExecutedExampleStep[];
+  readonly replaySteps?: readonly ExampleReplayStep[];
   readonly setupState?: RuntimeState;
   readonly reachableStates: readonly RuntimeState[];
   readonly validStates?: readonly RuntimeState[];
@@ -55,6 +67,7 @@ export interface ExampleSeedInfo {
   readonly executedExamples: readonly string[];
   readonly exampleActionTraces?: readonly (readonly ExecutedExampleStep[])[];
   readonly customSetupExamples?: readonly CustomSetupExampleSeed[];
+  readonly queryReplayPlans?: readonly ExampleQueryReplayPlan[];
 }
 
 function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): void {
@@ -69,7 +82,7 @@ function warnSkippedExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample): 
 }
 
 function warnDraftHoleExample(diags: Diagnostic[], area: AreaEnv, ex: IrExample, span: IrExample['span'], detail: string): void {
-  addDiag(diags, 'W414', fileForSpan(area, span), span, `Example "${ex.name}" stopped at open question hole in --draft mode: ${detail}`, {
+  addDiag(diags, 'W404', fileForSpan(area, span), span, `Example "${ex.name}" stopped at open question hole in --draft mode: ${detail}`, {
     severity: 'warning',
     area: area.areaName,
   });
@@ -182,6 +195,7 @@ export function verifySingleExample(
   let curState = state;
   const executedActions: string[] = [];
   const executedSteps: ExecutedExampleStep[] = [];
+  const replaySteps: ExampleReplayStep[] = [];
   const reachableStates: RuntimeState[] = [];
   const validStates: RuntimeState[] = [curState];
   const seedCollection = options?.seedCollection === true;
@@ -275,11 +289,16 @@ export function verifySingleExample(
         executedActions.push(callEntry.name);
         if (res.status === 'ok' || res.status === 'refused') {
           executedSteps.push({ action: callEntry.name, argVals });
+          replaySteps.push({ kind: 'action', name: callEntry.name, argVals });
         }
         if (res.status === 'ok') {
           options?.onTraceHit?.(`act:${area.areaName}::${callEntry.name}:ok`);
           validStates.push(res.nextState);
           if (!hasCustomSetup) reachableStates.push(res.nextState);
+        }
+      } else if (callEntry.kind === 'query' && callEntry.area === area.areaName) {
+        if (res.status === 'ok' || res.status === 'refused') {
+          replaySteps.push({ kind: 'query', name: callEntry.name, argVals });
         }
       }
       const prevState = curState;
@@ -348,6 +367,7 @@ export function verifySingleExample(
     hasCustomSetup,
     executedActions: ok ? executedActions : [],
     executedSteps: ok ? executedSteps : [],
+    replaySteps: ok ? replaySteps : [],
     ...(ok && setupState !== undefined ? { setupState } : {}),
     reachableStates: ok && !hasCustomSetup ? reachableStates : [],
     validStates: ok ? validStates : [],
@@ -370,6 +390,7 @@ export function verifyExamples(
   const executedExamples: string[] = [];
   const exampleActionTraces: (readonly ExecutedExampleStep[])[] = [];
   const customSetupExamples: CustomSetupExampleSeed[] = [];
+  const queryReplayPlans: ExampleQueryReplayPlan[] = [];
 
   for (const ex of irArea.examples) {
     if (options?.onlyExampleNames !== undefined && !options.onlyExampleNames.has(ex.name)) continue;
@@ -387,6 +408,23 @@ export function verifyExamples(
         reachedStates: tr.validStates !== undefined ? tr.validStates.slice(1) : [],
       });
     }
+    if (tr.replaySteps !== undefined && tr.replaySteps.length > 0) {
+      let lastQueryIdx = -1;
+      for (let i = tr.replaySteps.length - 1; i >= 0; i--) {
+        if (tr.replaySteps[i]!.kind === 'query') {
+          lastQueryIdx = i;
+          break;
+        }
+      }
+      if (lastQueryIdx >= 0 && (!tr.hasCustomSetup || tr.setupState !== undefined)) {
+        queryReplayPlans.push({
+          exampleName: ex.name,
+          hasCustomSetup: tr.hasCustomSetup,
+          ...(tr.hasCustomSetup && tr.setupState !== undefined ? { initialState: tr.setupState } : {}),
+          steps: tr.replaySteps.slice(0, lastQueryIdx + 1),
+        });
+      }
+    }
     for (const a of tr.executedActions) {
       exampleProvenActions.add(a);
       if (!tr.hasCustomSetup) s0ReachableActions.add(a);
@@ -401,6 +439,7 @@ export function verifyExamples(
     executedExamples,
     exampleActionTraces,
     customSetupExamples,
+    queryReplayPlans,
   };
 }
 

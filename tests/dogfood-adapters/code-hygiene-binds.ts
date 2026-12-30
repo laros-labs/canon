@@ -76,7 +76,7 @@ pub rule can_export(ctx: OrderCtx, limit: Int) -> Bool
     shares || exact || isExempt
       ? 'export function canExport(ctx: OrderCtx, limit: number): boolean'
       : 'export function unrelatedMath(a: number, b: number, c: number, d: number, e: number): boolean';
-  const targetPath = isExempt ? 'src/gen/orders.gen.ts' : 'src/orders.ts';
+  const targetPath = isExempt ? 'tests/.canon-gen/orders.gen.ts' : 'src/orders.ts';
   const diags = runTsCodeHygiene({ 'specs/orders.canon': spec }, [{ path: targetPath, content: `${sig} {\n  ${body}\n}\n` }], {
     policy_shadow: 'warn',
     adapter_honesty: 'off',

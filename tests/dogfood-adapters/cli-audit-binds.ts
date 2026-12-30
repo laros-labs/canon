@@ -228,20 +228,22 @@ console.log(JSON.stringify({ ok }));`,
             ['test', 'specs/egress.canon', '--adapter', 'live_egress', '--concurrency', '--runs', '10', '--json'],
             { cwd: dir },
           );
+          const parseTestDiags = (stdout: string) =>
+            (JSON.parse(stdout) as { diagnostics: { code: string; area?: string }[] }).diagnostics;
           return (
             singleTest.status === 0 &&
-            JSON.parse(singleTest.stdout).length === 0 &&
+            parseTestDiags(singleTest.stdout).length === 0 &&
             singleChk.status === 0 &&
             JSON.parse(singleChk.stdout).length === 0 &&
             byArea.status === 0 &&
-            JSON.parse(byArea.stdout).length === 0 &&
+            parseTestDiags(byArea.stdout).length === 0 &&
             badArea.status === 2 &&
             adOnly.status === 0 &&
-            JSON.parse(adOnly.stdout).length === 0 &&
+            parseTestDiags(adOnly.stdout).length === 0 &&
             adAll.status === 1 &&
-            (JSON.parse(adAll.stdout) as { code: string; area?: string }[]).some(d => d.code === 'E506' && d.area === 'security_privacy') &&
+            parseTestDiags(adAll.stdout).some(d => d.code === 'E506' && d.area === 'security_privacy') &&
             localMiss.status === 1 &&
-            (JSON.parse(localMiss.stdout) as { code: string }[]).some(d => d.code === 'E509')
+            parseTestDiags(localMiss.stdout).some(d => d.code === 'E509')
           );
         },
         true,

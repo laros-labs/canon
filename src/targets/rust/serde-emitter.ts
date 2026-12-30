@@ -10,7 +10,7 @@
 
 import { disambiguateAppContractTypeNames, pascalAreaName } from '../../core/app-codec.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
@@ -51,7 +51,7 @@ export function generateRustSerdeCode(opts: RustSerdeEmitOptions): string {
     tables.orderedTypes,
     new Set<string>(['DecodeError', 'DecodeResult', 'WireValue', `${pascalAreaName(area.areaName)}State`]),
   );
-  const pubOnlyActive = cfg.pub_only === true || cfg.exports === 'pub_only';
+  const pubOnlyActive = cfg.exports === 'pub_only';
   const wireOnly = cfg.wire_only === true;
   const areaHasPub = disambig.orderedTypes.some(td => td.exported);
   const rsNameByKey = new Map<string, string>(disambig.nameByKey);
@@ -123,7 +123,7 @@ export function generateRustSerdeFiles(
   config?: RustFamilyCodegenConfig,
   outDir?: string,
 ): readonly EmittedFile[] {
-  const suffix = config?.serde_file_suffix ?? '.serde.canon.rs';
+  const suffix = config?.validator_file_suffix ?? '.serde.canon.rs';
   const baseDir = outDir ?? config?.out_dir ?? '';
   return program.areaOrder.filter(a => !isExternalArea(a)).map(area => {
     const dir = config?.areas?.[area.areaName] ?? baseDir;
@@ -134,22 +134,3 @@ export function generateRustSerdeFiles(
     };
   });
 }
-
-/** Built-in Canon emitter producing `<area>.serde.canon.rs` (`rust-serde`). */
-export const rustSerdeEmitter: CanonEmitter = {
-  id: 'rust-serde',
-  aliases: ['rs-serde'],
-  description: 'Rust Edition 2024 serde/serde_json codecs delegating to verified WireValue validators',
-  emitArea(ctx: EmitContext): readonly EmittedFile[] {
-    const opts = (ctx.options ?? {}) as Readonly<Record<string, unknown>>;
-    const cfg = opts.codegen as RustFamilyCodegenConfig | undefined;
-    const suffix = cfg?.serde_file_suffix ?? '.serde.canon.rs';
-    const stem = rsAreaFileStem(ctx.area.areaName);
-    return [
-      {
-        path: `${stem}${suffix}`,
-        content: generateRustSerdeCode({ area: ctx.area, program: ctx.program, config: cfg }),
-      },
-    ];
-  },
-};

@@ -17,7 +17,7 @@ import {
 import {
   buildPythonAreaCoverageReport,
   generatePythonAdapterProgram,
-  pythonAdapterEmitter,
+  pythonFamilyEmitter,
   resolvePythonExecutable,
 } from '../src/targets/python/index.ts';
 
@@ -57,10 +57,11 @@ function withTempDir(fn: (dir: string) => void): void {
 
 describe('v0.9 Track 4 Python general adapter factory', () => {
   test('emitter metadata uses emitProgram only', () => {
-    expect(pythonAdapterEmitter.id).toBe('py-adapter');
-    expect(pythonAdapterEmitter.aliases).toEqual(['python-adapter', 'py-adapter-factory']);
-    expect(typeof pythonAdapterEmitter.emitProgram).toBe('function');
-    expect('emitArea' in pythonAdapterEmitter && pythonAdapterEmitter.emitArea !== undefined).toBe(false);
+    expect(pythonFamilyEmitter.id).toBe('python');
+    expect(pythonFamilyEmitter.aliases).toEqual(['py']);
+    expect(pythonFamilyEmitter.features?.supported).toContain('adapter');
+    expect(typeof pythonFamilyEmitter.emitProgram).toBe('function');
+    expect('emitArea' in pythonFamilyEmitter && pythonFamilyEmitter.emitArea !== undefined).toBe(false);
   });
 
   test('unkeyed stateful area: driver-passing SpecAdapter protocol, fallible ! Err vs unwrapped infallible, hydrate+handles, teardown, replay_trace_twice', () => {
@@ -112,7 +113,7 @@ pub query get_balance() -> Int
     expect(defaultFiles[0]!.content).toContain('"withdraw_internal"');
     expect(defaultFiles[0]!.content).not.toContain('ghost_witnesses');
 
-    const pubFiles = generatePythonAdapterProgram(env, { codegen: { out_dir: 'gen/adapters', pub_only: true, file_suffix: '_adp.py' } });
+    const pubFiles = generatePythonAdapterProgram(env, { codegen: { out_dir: 'gen/adapters', exports: 'pub_only', file_suffix: '_adp.py' } });
     expect(pubFiles[0]!.path).toBe('gen/adapters/wallet_adp.py');
     expect(pubFiles[0]!.content).toContain('"deposit"');
     expect(pubFiles[0]!.content).not.toContain('"withdraw_internal"');

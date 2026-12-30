@@ -514,7 +514,7 @@ entity E bound 2 {
     const pyCode = generatePythonPydanticCode({
       area,
       program,
-      options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {} } },
+      options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { exports: 'pub_only', areas: {} } },
     });
 
     expect(pyCode).not.toContain('secret_g');
@@ -659,7 +659,7 @@ rule fit_wide(x: Decimal(38, 0)) -> Result<Decimal(38, 38), String>
     const pydanticCode = generatePythonPydanticCode({
       area,
       program,
-      options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {} } },
+      options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { exports: 'pub_only', areas: {} } },
     });
     const oracleCode = generatePythonOracleCode(area, program);
 

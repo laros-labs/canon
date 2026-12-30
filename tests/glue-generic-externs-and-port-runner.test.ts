@@ -442,7 +442,7 @@ pub port Payment because "External payment gateway capability." ["PT-01"] {
       );
       const res = runCli(tmp, ['test', '--target', 'ts', '--json']);
       expect(res.status).toBe(0);
-      expect(JSON.parse(res.stdout)).toEqual([]);
+      expect(JSON.parse(res.stdout)).toEqual({ ok: true, diagnostics: [] });
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

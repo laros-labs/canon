@@ -496,7 +496,7 @@ describe('Polish Wave 2 — §5 CLI & Packaging Polish', () => {
       "import { createRequire } from 'node:module';",
       'const req = createRequire(import.meta.url);',
       "const cli = req('./dist/cli/index.js');",
-      "if (typeof cli.main !== 'function' || cli.main !== cli.mainAsync) process.exit(1);",
+      "if (typeof cli.main !== 'function') process.exit(1);",
       "process.stdout.write('loaded-ok');",
     ].join(' ');
     const res = spawnSync(NODE_BIN, ['--input-type=module', '-e', script], { cwd: tmpDistRoot, encoding: 'utf8' });

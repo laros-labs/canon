@@ -67,7 +67,7 @@ async function runSchemaRuntimeChecks(
   const { area, program, config, oracle, workspaceRoot } = ctx;
   for (const clause of area.header.clauses) {
     if (clause.kind !== 'binds_schema') continue;
-    if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+    if (!clauseMatchesTarget(clause.forTarget?.name, ctx.activeTarget ?? 'typescript')) continue;
     const targetName = clause.target.name.name;
     const loaded = await importBoundExport(
       clause.endpoint,
@@ -238,7 +238,7 @@ function normalizeBindsReturnToCanon(
 }
 
 export async function loadBoundExternalFns(
-  ctx: Pick<AreaRunnerContext, 'area' | 'program' | 'config' | 'workspaceRoot'> & {
+  ctx: Pick<AreaRunnerContext, 'area' | 'program' | 'config' | 'workspaceRoot' | 'activeTarget'> & {
     readonly boundModuleCache?: Map<string, Record<string, unknown>>;
   },
   diagnostics: Diagnostic[],
@@ -256,7 +256,7 @@ export async function loadBoundExternalFns(
   for (const ownerArea of program.areaOrder) {
     for (const clause of ownerArea.header.clauses) {
       if (clause.kind !== 'binds_fn') continue;
-      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, ctx.activeTarget ?? 'typescript')) continue;
       const fnName = clause.name.name;
       const fnKey = `${ownerArea.areaName}::${fnName}`;
       const loaded = await importBoundExport(

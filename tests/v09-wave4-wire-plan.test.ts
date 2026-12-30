@@ -7,6 +7,7 @@ import {
   mapKeyModeSpec,
   parse,
   parseAstCodecOpts,
+  parseJsonSchemaCodegenConfig,
   parseManifestCodecConfig,
   parsePythonFamilyCodegenConfig,
   resolveWirePlan,
@@ -25,26 +26,25 @@ function compileArea(src: string, file = 'wave4_wire.canon') {
 }
 
 describe('v0.9 wave4 config codec & python family config', () => {
-  test('[codec] manifest parses and validates json_schema and json_schema_recursion', () => {
-    const cfg = parseManifestCodecConfig({
-      field_case: 'camel',
-      option: 'omit',
-      int: 'number',
-      decimal: 'string',
-      temporal: 'iso_string',
+  test('[codegen.json-schema] parses and validates json_schema and json_schema_recursion (and [codec] rejects them)', () => {
+    const cfg = parseJsonSchemaCodegenConfig({
+      out_dir: 'schemas',
       json_schema: 'strict',
       json_schema_recursion: 'cyclic_ref',
     });
+    expect(cfg.out_dir).toBe('schemas');
     expect(cfg.json_schema).toBe('strict');
     expect(cfg.json_schema_recursion).toBe('cyclic_ref');
 
-    const bestEffort = parseManifestCodecConfig({ json_schema: 'best_effort', json_schema_recursion: 'unroll' });
+    const bestEffort = parseJsonSchemaCodegenConfig({ json_schema: 'best_effort', json_schema_recursion: 'unroll' });
     expect(bestEffort.json_schema).toBe('best_effort');
     expect(bestEffort.json_schema_recursion).toBe('unroll');
 
-    expect(() => parseManifestCodecConfig({ json_schema: 'loose' })).toThrow(/codec\.json_schema/);
-    expect(() => parseManifestCodecConfig({ json_schema: 123 })).toThrow(/codec\.json_schema/);
-    expect(() => parseManifestCodecConfig({ json_schema_recursion: 'infinite' })).toThrow(/codec\.json_schema_recursion/);
+    expect(() => parseJsonSchemaCodegenConfig({ json_schema: 'loose' })).toThrow(/codegen\.json-schema\.json_schema/);
+    expect(() => parseJsonSchemaCodegenConfig({ json_schema: 123 })).toThrow(/codegen\.json-schema\.json_schema/);
+    expect(() => parseJsonSchemaCodegenConfig({ json_schema_recursion: 'infinite' })).toThrow(/codegen\.json-schema\.json_schema_recursion/);
+    expect(() => parseManifestCodecConfig({ json_schema: 'strict' })).toThrow(/codec\.json_schema/);
+    expect(() => parseManifestCodecConfig({ json_schema_recursion: 'cyclic_ref' })).toThrow(/codec\.json_schema_recursion/);
   });
 
   test('variant-only tag_field override is preserved by parseAstCodecOpts', () => {
@@ -62,25 +62,23 @@ pub type Choice =
     expect(parsed.variants?.a?.tag).toBe('a');
   });
 
-  test('[codegen.python] parses and validates adapter_out_dir, json_schema_ids, one_of, enum_strip_prefix, enum_prefixes', () => {
+  test('[codegen.python] parses and validates adapter_out_dir, exports, enum_strip_prefix, enum_prefixes (rejecting dead keys)', () => {
     const cfg = parsePythonFamilyCodegenConfig({
-      features: ['app', 'pydantic', 'adapter'],
+      features: ['app', 'validator', 'adapter'],
       out_dir: 'gen/py',
       adapter_out_dir: 'gen/py_adapters',
-      pub_only: true,
-      json_schema_ids: true,
-      one_of: true,
+      exports: 'pub_only',
       enum_strip_prefix: true,
       enum_prefixes: { Status: 'status_', Priority: 'prio_' },
     });
     expect(cfg.adapter_out_dir).toBe('gen/py_adapters');
-    expect(cfg.json_schema_ids).toBe(true);
-    expect(cfg.one_of).toBe(true);
+    expect(cfg.exports).toBe('pub_only');
     expect(cfg.enum_strip_prefix).toBe(true);
     expect(cfg.enum_prefixes).toEqual({ Status: 'status_', Priority: 'prio_' });
 
-    expect(() => parsePythonFamilyCodegenConfig({ one_of: 12345 })).toThrow(/codegen\.python\.one_of/);
-    expect(() => parsePythonFamilyCodegenConfig({ json_schema_ids: 'yes' })).toThrow(/codegen\.python\.json_schema_ids/);
+    expect(() => parsePythonFamilyCodegenConfig({ one_of: true })).toThrow(/codegen\.python\.one_of/);
+    expect(() => parsePythonFamilyCodegenConfig({ json_schema_ids: true })).toThrow(/codegen\.python\.json_schema_ids/);
+    expect(() => parsePythonFamilyCodegenConfig({ pub_only: true })).toThrow(/codegen\.python\.pub_only/);
     expect(() => parsePythonFamilyCodegenConfig({ enum_strip_prefix: 1 })).toThrow(/codegen\.python\.enum_strip_prefix/);
     expect(() => parsePythonFamilyCodegenConfig({ adapter_out_dir: '../escape' })).toThrow(/codegen\.python\.adapter_out_dir/);
     expect(() => parsePythonFamilyCodegenConfig({ adapter_out_dir: 42 })).toThrow(/codegen\.python\.adapter_out_dir/);

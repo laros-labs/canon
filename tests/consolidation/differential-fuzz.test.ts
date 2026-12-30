@@ -134,15 +134,15 @@ function checkProgramPipeline(prog: GeneratedProgram): { readonly ok: true } | {
       imports: {},
     });
     const tsZod = generateTsZodCode({ area, program: checked.program, options: { codec: prog.codec } });
-    const tsStore = generateTsStoreProgram(checked.program, { codec: prog.codec, pub_only: false });
+    const tsStore = generateTsStoreProgram(checked.program, { codec: prog.codec, exports: 'auto' });
     if (!tsApp || !tsZod || !Array.isArray(tsStore)) return { ok: false, reason: 'Empty TS emission' };
 
     const pyApp = generatePythonAppCode({ area, program: checked.program, options: { codec: prog.codec } });
     const pyPyd = generatePythonPydanticCode({ area, program: checked.program, options: { codec: prog.codec } });
-    const pyStore = generatePythonStoreFiles(checked.program, { codec: prog.codec, pub_only: false });
+    const pyStore = generatePythonStoreFiles(checked.program, { codec: prog.codec, exports: 'auto' });
     if (!pyApp || !pyPyd || !Array.isArray(pyStore)) return { ok: false, reason: 'Empty Python emission' };
 
-    const rsOut = compileRustFamily(checked.program, { features: ['app', 'serde', 'store'], codec: prog.codec, skipRuntimeShake: true });
+    const rsOut = compileRustFamily(checked.program, { features: ['app', 'validator', 'store'], codec: prog.codec, skipRuntimeShake: true });
     if (rsOut.length === 0 || !rsOut.some(f => f.path.endsWith('.serde.canon.rs'))) {
       return { ok: false, reason: 'Empty Rust app/serde/store emission' };
     }
@@ -212,7 +212,7 @@ async function runDifferentialBatch(progs: readonly GeneratedProgram[]): Promise
     });
     tsFiles[`${prog.areaName}.zod.ts`] = generateTsZodCode({ area, program, options: { codec: prog.codec } });
     if (storeSteps.length > 0) {
-      for (const f of generateTsStoreProgram(program, { codec: prog.codec, pub_only: false })) {
+      for (const f of generateTsStoreProgram(program, { codec: prog.codec, exports: 'auto' })) {
         tsFiles[`store_${prog.areaName}/${f.path}`] = f.content;
       }
     }
@@ -221,7 +221,7 @@ async function runDifferentialBatch(progs: readonly GeneratedProgram[]): Promise
     pyFiles[`${prog.areaName}_app.py`] = generatePythonAppCode({ area, program, options: { codec: prog.codec } });
     pyFiles[`${prog.areaName}_pyd.py`] = generatePythonPydanticCode({ area, program, options: { codec: prog.codec } });
     if (storeSteps.length > 0) {
-      for (const f of generatePythonStoreFiles(program, { codec: prog.codec, pub_only: false })) {
+      for (const f of generatePythonStoreFiles(program, { codec: prog.codec, exports: 'auto' })) {
         pyFiles[`store_${prog.areaName}/${f.path}`] = f.content;
       }
     }

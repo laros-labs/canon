@@ -477,7 +477,7 @@ export function buildPythonAdapterFiles(
   options?: Readonly<Record<string, unknown>>,
 ): readonly { readonly path: string; readonly content: string }[] {
   const cfg = readPyAdapterOptions(options);
-  const pubOnly = cfg.pub_only ?? false;
+  const pubOnly = cfg.exports === 'pub_only';
   const fileSuffix = cfg.file_suffix ?? DEFAULT_PY_ADAPTER_FILE_SUFFIX;
   const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
   const defaultDir = cfg.out_dir ?? fallbackOutDir;

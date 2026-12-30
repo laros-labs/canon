@@ -478,15 +478,16 @@ describe('coverage-guided fuzzing CLI (Bun, Node, query probes & JSON compat)', 
     }
   }, 60000);
 
-  test('TOML coverage_guided = true preserves legacy array JSON output when --fuzz is omitted', () => {
+  test('TOML coverage_guided = true emits frozen { ok, diagnostics } JSON envelope without fuzzResults when --fuzz is omitted', () => {
     const root = makeTempWorkspace('canon-fuzz-toml-');
     try {
       writeVaultFuzzFixture(root, { runner: 'bun', coverageGuidedToml: true });
       const res = runCanon(root, ['test', '--seed', '42', '--runs', '60', '--json']);
       expect(res.status).toBe(1);
-      const parsed = JSON.parse(res.stdout) as unknown;
-      expect(Array.isArray(parsed)).toBe(true);
-      expect((parsed as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
+      const parsed = JSON.parse(res.stdout) as { ok: boolean; diagnostics: { code: string }[]; fuzzResults?: unknown };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.fuzzResults).toBeUndefined();
+      expect(parsed.diagnostics.some(d => d.code === 'E506')).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

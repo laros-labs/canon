@@ -2,7 +2,7 @@
 
 Declare `view` projections to expose safe, wire-encoded subsets of entities and records while proving at compile time and runtime that dropped or unauthorized fields never leak.
 
-Canon 0.10 introduces `[pub] view` declarations with static taint checking (`E341`–`E343`), explicit `declassify(...)` rationales, wire-safe outbound encoders, and two-safety non-interference verification across TypeScript, Python 3.12+, Rust (Edition 2024), and Draft 2020-12 JSON Schema.
+Canon 1.0 provides `[pub] view` declarations with static taint checking (`E341`–`E343`), explicit `declassify(...)` rationales, wire-safe outbound encoders, and two-safety non-interference verification (`E352`) across TypeScript, JavaScript, Python 3.12+, Rust (Edition 2024), and Draft 2020-12 JSON Schema.
 
 ## Syntax and Field Clauses
 
@@ -66,4 +66,4 @@ For any equivalence pair `(w1, w2)` and viewer parameters:
 2. `drop`ped fields, `ghost` fields, and unauthorized `redact`ed fields may mutate arbitrarily between `w1` and `w2`.
 3. Every target asserts `wire_T(project_T(w1, viewer)) == wire_T(project_T(w2, viewer))` and matches canonical JSON across Core, TypeScript (Zod 4), Python (Pydantic v2), Rust (Serde), and Draft 2020-12 JSON Schema.
 
-See [Diagnostic Codes](./diagnostics.md) for `E341`–`E343` and [Language and Types](./language-and-types.md) for `const`, `Bytes`, and `mixin` declarations.
+See [Solvers and Z3](./solvers-and-z3.md#view-two-safety-verification-e352) for SMT-backed two-safety verification (`E352`), [Diagnostic Codes](./diagnostics.md) for `E341`–`E343`, and [Language and Types](./language-and-types.md) for `const`, `Bytes`, and `mixin` declarations.

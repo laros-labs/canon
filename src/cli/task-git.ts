@@ -16,6 +16,7 @@ import {
 import { toPosixPath } from '../core/paths.ts';
 import {
   discoverCanonFiles,
+  isJsTargetId,
   isPythonTargetId,
   isRustTargetId,
   parseGitNameStatusZ,
@@ -232,7 +233,8 @@ export async function verifyAdapterReproEntries(params: {
   const wsTargets = resolveWorkspaceTargets(config);
   const wsHasPy = wsTargets.some(t => isPythonTargetId(t));
   const wsHasRs = wsTargets.some(t => isRustTargetId(t));
-  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t) && !isRustTargetId(t));
+  const wsHasJs = wsTargets.some(t => isJsTargetId(t));
+  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t) && !isRustTargetId(t) && !isJsTargetId(t));
   const hasBoundAdapter = (areaName: string, id: string, tgt: string) =>
     headProgram.areas
       .get(areaName)
@@ -240,7 +242,7 @@ export async function verifyAdapterReproEntries(params: {
   const diags: Diagnostic[] = [];
   const pyEntries = [];
   const rsEntries = [];
-  const tsEntries = [];
+  const tsEntries: { readonly entry: (typeof adapterEntries)[number]; readonly activeTarget: 'typescript' | 'javascript' }[] = [];
   for (const entry of adapterEntries) {
     if (entry.target.kind !== 'adapter' || entry.kind === 'law') continue;
     const headArea = headProgram.areas.get(entry.area);
@@ -248,7 +250,9 @@ export async function verifyAdapterReproEntries(params: {
     const id = entry.target.adapterId;
     const forPy = wsHasPy && hasBoundAdapter(entry.area, id, 'python');
     const forRs = wsHasRs && hasBoundAdapter(entry.area, id, 'rust');
-    const forTs = wsHasTs && hasBoundAdapter(entry.area, id, 'typescript');
+    const matchTs = wsHasTs && hasBoundAdapter(entry.area, id, 'typescript');
+    const matchJs = wsHasJs && hasBoundAdapter(entry.area, id, 'javascript');
+    const forTs = matchTs || matchJs;
     if (headArea === undefined || exAst === undefined) {
       diags.push(
         makeDiagnostic('E703', taskFile, entry.span, `Repro example ${entry.area}::"${entry.exampleName}" not found in HEAD.`, {
@@ -262,7 +266,8 @@ export async function verifyAdapterReproEntries(params: {
     } else {
       if (forPy) pyEntries.push(entry);
       if (forRs) rsEntries.push(entry);
-      if (forTs) tsEntries.push(entry);
+      if (matchTs) tsEntries.push({ entry, activeTarget: 'typescript' });
+      if (matchJs) tsEntries.push({ entry, activeTarget: 'javascript' });
     }
   }
   if (pyEntries.length > 0) {
@@ -279,8 +284,8 @@ export async function verifyAdapterReproEntries(params: {
   const tsConfigPath = resolveTsTargetConfig(config).tsconfig;
   const outGenDir = resolve(workspaceRoot, config.project.gen_dir);
 
-  for (const entry of tsEntries) {
-    if (entry.target.kind !== 'adapter') continue;
+  for (const { entry, activeTarget } of tsEntries) {
+    if (entry.target.kind !== 'adapter' || entry.kind === 'law') continue;
     const adapterId = entry.target.adapterId;
     const headArea = headProgram.areas.get(entry.area)!;
     const exAst = headArea.spec.decls.find(d => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName)!;
@@ -374,15 +379,20 @@ export async function verifyAdapterReproEntries(params: {
     }
     if (
       !baseArea.header.clauses.some(
-        c => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+        c => c.kind === 'binds_adapter' && c.name.name === adapterId && clauseMatchesTarget(c.forTarget?.name, activeTarget),
       )
     ) {
       continue;
     }
-    const baseAdapters = await loadAreaBoundAdapters(baseArea, wt.baseWorkspaceRoot, tsConfigPath, [adapterId], undefined, {
-      config,
-      program: baseProgram,
-    });
+    const baseAdapters = await loadAreaBoundAdapters(
+      baseArea,
+      wt.baseWorkspaceRoot,
+      tsConfigPath,
+      [adapterId],
+      undefined,
+      { config, program: baseProgram },
+      activeTarget,
+    );
     if (baseAdapters.diagnostics.length > 0 || baseAdapters.adapters.length === 0) {
       const msg = baseAdapters.diagnostics.map(d => d.message).join('; ') || `Adapter "${adapterId}" not found.`;
       diags.push(

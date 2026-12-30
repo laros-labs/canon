@@ -4,9 +4,9 @@ Configure how Canon values cross binding, adapter, Zod, Pydantic, and JSON Schem
 
 ## Configuration precedence
 
-Canon applies binding-level `with { ... }` options over per-type `codec with { ... }` options, over area-level `codec with { ... }` options, then falls back to workspace `[codec]` defaults. The unified Option A targets — `ts` (`--features app,zod,store,adapter,oracle`), `python` (`--features app,pydantic,store,adapter,oracle`), and direct `json-schema` (`--target json-schema`) — all share the same resolved codec rules.
+Canon applies binding-level `with { ... }` options over per-type `codec with { ... }` options, over area-level `codec with { ... }` options, then falls back to workspace `[codec]` defaults. The unified targets — `ts` (`--features app,validator,store,port,oracle,adapter`), `js` (ESM + JSDoc, same 6 features), `python` (`--features app,validator,store,port,oracle,adapter`), `rust` (`--features app,validator,store,port,oracle,adapter`), and direct `json-schema` (`--target json-schema`) — all share the same resolved codec rules.
 
-The workspace `[codec]` table accepts `field_case`, `option`, `int`, `decimal`, and `temporal`. The remaining keys apply in spec `codec with { ... }` or `binds ... with { ... }` blocks.
+The workspace `[codec]` table accepts `field_case`, `option`, `int`, `decimal`, `temporal`, and `bytes_encoding`. The remaining keys apply in spec `codec with { ... }` or `binds ... with { ... }` blocks.
 
 ## Supported keys
 
@@ -19,7 +19,7 @@ The workspace `[codec]` table accepts `field_case`, `option`, `int`, `decimal`, 
 | `int`                   | `"number"` \| `"bigint"`                                                | Encodes/decodes Canon `Int` as `number` / Python `int` (default; enforces `Number.isSafeInteger` in TS and rejects non-integer floats with `E506`) or `bigint` for arbitrary precision. |
 | `decimal`               | `"string"` \| `"number"`                                                | Wire representation for `Decimal(P, S)`. Defaults to `"string"` so precision is preserved exactly.                                                                                      |
 | `temporal`              | `"iso_string"` \| `"epoch_ms"` \| `"temporal_api"`                      | Wire representation for `Timestamp` and `Duration`. `"iso_string"` enforces strict RFC 3339 offsets (`Z` or `±HH:MM`) across targets.                                                   |
-| `wire`                  | `"string"` \| `"bytes"`                                                 | Wire representation for byte-oriented custom codecs.                                                                                                                                    |
+| `bytes_encoding`        | `"base64"` \| `"base64url"` \| `"hex"` \| `"raw"`                       | Canonical wire encoding for Canon `Bytes` across `app`, `zod`, `pydantic`, `serde`, and JSON Schema (`"base64"`/`"base64url"`/`"hex"` string encodings or `"raw"` byte buffers). |
 | `union_style`           | `"tagged"` \| `"external"` \| `"untagged_exclusive"` \| `"untagged"`    | Discriminated object (`tagged`), wrapper key (`external`), disjoint unlabelled (`untagged_exclusive`, `E312`/`E313`), or non-exclusive `anyOf` (`untagged`).                            |
 | `tag_field`             | String (default `"kind"` / `"tag"`)                                     | Discriminator property name for tagged unions.                                                                                                                                          |
 | `content_field`         | String (default `"args"`)                                               | Payload property name for positional tagged union variants.                                                                                                                             |
@@ -28,8 +28,15 @@ The workspace `[codec]` table accepts `field_case`, `option`, `int`, `decimal`, 
 | `wire_require_defaults` | Boolean                                                                 | When `true`, requires defaulted record/variant fields to be present on the wire.                                                                                                        |
 | `variants`              | `{ tag_field?, var: { tag_field?, tag, fields?, ... } }`                | Maps Canon `union` constructors to custom JS/Python shapes with optional per-variant field maps and codec overrides.                                                                    |
 | `enum_variants`         | Map of Canon members to wire strings                                    | Renames string enum members on the wire (rejected on numeric `enum Name: Int`, `E337`).                                                                                                 |
-| `json_schema`           | `"best_effort"` \| `"strict"`                                           | Under `"best_effort"` (default), unlowerable predicates attach `x-canon-residual-refinements` (`W339`). Under `"strict"`, residuals throw `E338`.                                       |
-| `json_schema_recursion` | `"unroll"` \| `"cyclic_ref"`                                            | Controls recursive `rec ... depth N` JSON Schema emission: exact depth-unrolled `$defs` (`Name_d0`..`Name_dN`) by default, or recursive `$ref` when `"cyclic_ref"` is set.              |
+
+## Direct JSON Schema options (`[codegen.json-schema]`)
+
+Configure Draft 2020-12 JSON Schema options under `[codegen.json-schema]` in `canon.toml` (or per-type/area `codec with { ... }`):
+
+| Key                     | Values                            | Effect                                                                                                                                                                 |
+| ----------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `json_schema`           | `"best_effort"` \| `"strict"`     | Under `"best_effort"` (default), unlowerable predicates attach `x-canon-residual-refinements` (`W339`). Under `"strict"`, residuals throw `E338`.                      |
+| `json_schema_recursion` | `"unroll"` \| `"cyclic_ref"`      | Controls recursive `rec ... depth N` JSON Schema emission: exact depth-unrolled `$defs` (`Name_d0`..`Name_dN`) by default, or recursive `$ref` when `"cyclic_ref"` is set. |
 
 ## Catchall records, maps, and numeric enums
 
@@ -37,13 +44,14 @@ The workspace `[codec]` table accepts `field_case`, `option`, `int`, `decimal`, 
 - **Standalone `Map<K, V>`**: Across `app`, `zod`, `pydantic`, and `json-schema`, standalone `Map<K, V>` encodes on the wire as an array of `[K, V]` 2-tuples (enforcing unique semantic map keys on decode and `minItems`/`maxItems` for `len`/`size` bounds).
 - **Numeric enums (`enum Name: Int`)**: Emit exact integer literals on the wire (`type: "integer", enum: [...]` in JSON Schema; `IntEnum` in Python rejecting `bool`; literal number unions in TS with `Number.isSafeInteger` checks).
 
-## Zod closure boundary (`*WireSchema` vs `*Codec`)
+## Zod closure boundary (`*WireSchema` vs `*Codec`) and JS parity
 
-When `features = ["app", "zod"]` is enabled, each generated `*.zod.canon.ts` separates:
+When `features = ["app", "validator"]` is enabled, each generated `*.zod.canon.ts` (or `*.zod.canon.js` under `--target js`) separates:
 
 - **`*WireSchema`**: Validates raw JSON wire payloads (`*Wire`). Decoded outputs feed pure `app` rules and `decode*`/`assert*` directly without re-coercing domain types.
 - **`*Codec`**: Transforms validated wire values into domain values (`*Domain`, for example `Set`, `Map`, `bigint`) for `store` and domain callers.
-- **Wire-only mode & codec splitting**: Set `[codegen.ts]` `wire_only = true` to omit `*Codec` exports, or configure `zod_codecs = "inline" | "split" | "none"` (using `zod_codec_file_suffix`, default `".zod-codec.canon.ts"`, when `"split"`). Generated Zod exports emit `/* @__PURE__ */` IIFE wrappers for tree-shaking and deduplicated `_depth_*` recursion helpers.
+- **Wire-only mode & codec splitting**: Set `[codegen.ts]` / `[codegen.js]` `wire_only = true` to omit `*Codec` exports, or configure `zod_codecs = "inline" | "split" | "none"` (`zod_codec_file_suffix`, default `".zod-codec.canon.ts"` or `".zod-codec.canon.js"` when `"split"`). Generated Zod exports emit `/* @__PURE__ */` IIFE wrappers for tree-shaking and deduplicated `_depth_*` recursion helpers.
+- **JavaScript (`--target js`) wire codec parity**: `--target js` (aliases `javascript`, `jsdoc`) emits zero-build ESM + JSDoc modules sharing identical `*WireSchema`, `*Codec`, `bytes_encoding`, `enum_variants`, and refinement semantics with `--target ts`, verified clean under `tsc --allowJs --checkJs --strict --noEmit`.
 - **Cross-area modular imports**: Configure `[codegen.ts.areas]` / `[codegen.ts.imports]` (`.zod.canon.ts`) and `[codegen.python]` `wire_only = true`, `[codegen.python.areas]` / `[codegen.python.imports]` (`_pydantic_canon.py`) to share cross-area types by module import rather than re-inlining them. Python modular emission preserves nominal class identity across package and script imports, prunes unreferenced private helper types, and caches `TypeAdapter` instances lazily.
 
 ## Direct JSON Schema Draft 2020-12 (`--target json-schema`)
@@ -53,7 +61,7 @@ Run `canon codegen --target json-schema` (alias `jsonschema`) to emit standalone
 - Sequential `grid` and `match by priority` branches (negating prior arm guards before fallback arms).
 - Quantified collection combinators (`list_all`, `list_any`, `list_count`, `not list_any`).
 - Propositional boolean algebra (`and`, `or`, `not`, `implies`), `size(...)`/`len(...)` bounds, and `Option<T>` `== none`/`!= none`/`== some(<lit>)`/`!= some(<lit>)` respecting effective `option` mode (`dependentRequired` under `"omit"`/`"undefined"`, `not: { type: "null" }` under `"null"`/`"nullish"`).
-- Depth-unrolled `rec ... depth N` types (`maxItems: 0` / `{ type: "null" }` at leaf depth `0`) or cyclic `$ref` when `json_schema_recursion = "cyclic_ref"`.
+- Depth-unrolled `rec ... depth N` types (`maxItems: 0` / `{ type: "null" }` at leaf depth `0`) or cyclic `$ref` when `[codegen.json-schema]` sets `json_schema_recursion = "cyclic_ref"`.
 
 ## Binding example
 

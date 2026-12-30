@@ -353,6 +353,27 @@ export async function runPythonAreaTests(params: {
     initialTrace: serializeRuntimeStateForPy(ex.initialState, area, program),
     steps: ex.steps.map(serializeStepForPy),
   }));
+  const queryReplayPlans = (seedInfo?.queryReplayPlans ?? []).map(qp => ({
+    exampleName: qp.exampleName,
+    hasCustomSetup: qp.hasCustomSetup,
+    ...(qp.hasCustomSetup && qp.initialState !== undefined
+      ? { initialTrace: serializeRuntimeStateForPy(qp.initialState, area, program) }
+      : {}),
+    steps: qp.steps.map(st => {
+      if (st.kind === 'action') {
+        const act = irArea.actions.find(a => a.name === st.name);
+        const args = Object.fromEntries(
+          st.argVals.map((av, idx) => [act?.params[idx]?.name ?? `arg${idx}`, canonValToJson(av, act?.params[idx]?.type)]),
+        );
+        return { kind: 'action', action: st.name, args };
+      }
+      const qry = irArea.queries.find(q => q.name === st.name);
+      const args = Object.fromEntries(
+        st.argVals.map((av, idx) => [qry?.params[idx]?.name ?? `arg${idx}`, canonValToJson(av, qry?.params[idx]?.type)]),
+      );
+      return { kind: 'query', query: st.name, args };
+    }),
+  }));
 
   const lawSpans: Record<string, Span> = {};
   const lawFiles: Record<string, string> = {};
@@ -394,6 +415,7 @@ export async function runPythonAreaTests(params: {
     externalExamples,
     exampleTraces,
     hydrateTraces,
+    queryReplayPlans,
     lawSpans,
     lawFiles,
     pureLawsOrder: irArea.laws.filter(l => l.mode === 'pure').map(l => l.name),

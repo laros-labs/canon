@@ -4,17 +4,19 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkProgram } from '../../src/core/checker.ts';
 import { DEFAULT_CANON_CONFIG } from '../../src/core/config.ts';
+import { buildEmitterProgramBundle } from '../../src/core/emitter.ts';
 import { evalIrRule } from '../../src/core/evaluator.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { parse } from '../../src/core/parser.ts';
 import { createRuntimeInitialState } from '../../src/core/runtime/state.ts';
 import { runRuntimeAction } from '../../src/core/runtime/step.ts';
 import { generatePythonAppCode } from '../../src/targets/python/app-emitter.ts';
-import { pythonPydanticEmitter } from '../../src/targets/python/pydantic-emitter.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
 import { generatePythonStoreFiles } from '../../src/targets/python/store-emitter.ts';
 import { generateTsAppCode } from '../../src/targets/ts/app-emitter.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
 import { generateTsStoreProgram } from '../../src/targets/ts/store-emitter.ts';
-import { generateTsZodCode, tsZodEmitter } from '../../src/targets/ts/zod-emitter.ts';
+import { generateTsZodCode } from '../../src/targets/ts/zod-emitter.ts';
 import { liveCoreClosedDefaultPilot, livePyPilotCase, liveTsPilotCase } from '../dogfood-adapters/consolidation-t1-binds.ts';
 import { livePyIsolationCase, liveTsIsolationCase } from '../dogfood-adapters/consolidation-t1a-binds.ts';
 import {
@@ -223,7 +225,7 @@ pub action remove_task(tid: String) -> Int because "Destroy task." {
     runStep('remove_task', [{ kind: 'string', value: 't2' }]);
 
     const tsFiles: Record<string, string> = {};
-    for (const f of generateTsStoreProgram(prog, { pub_only: false })) tsFiles[f.path] = f.content;
+    for (const f of generateTsStoreProgram(prog, { exports: 'auto' })) tsFiles[f.path] = f.content;
     const tsRun = runTsGeneratedModule(
       tsFiles,
       `import { InMemoryG3TxStorePort } from './g3_tx.inmemory.canon.ts';
@@ -243,7 +245,7 @@ console.log(JSON.stringify({ trace }));`,
     expect((tsRun.parsed as { trace: string[] }).trace).toEqual(coreTrace);
 
     const pyFiles: Record<string, string> = {};
-    for (const f of generatePythonStoreFiles(prog, { pub_only: false })) pyFiles[f.path] = f.content;
+    for (const f of generatePythonStoreFiles(prog, { exports: 'auto' })) pyFiles[f.path] = f.content;
     const pyRun = runPyGeneratedModule(
       pyFiles,
       `import asyncio, json
@@ -397,12 +399,18 @@ pub rule envelope_ok(e: Envelope) -> Bool because "Positive bag amount." = e.bag
     };
 
     // 1. TS Zod wire_only mode: no codec files, no z.codec transforms
-    const wireOnlyFiles = tsZodEmitter.emitProgram!(program, { codec, codegen: { wire_only: true } });
+    const wireOnlyFiles = tsFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(program, codec),
+      options: { features: ['validator'], codec, codegen: { wire_only: true } },
+    });
     expect(wireOnlyFiles.some(f => f.path.includes('.codec.'))).toBe(false);
     for (const f of wireOnlyFiles) expect(f.content).not.toContain('z.codec(');
 
     // 2. TS Zod split mode + TS app closure across both areas
-    const splitFiles = tsZodEmitter.emitProgram!(program, { codec, codegen: { zod_codecs: 'split' } });
+    const splitFiles = tsFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(program, codec),
+      options: { features: ['validator'], codec, codegen: { zod_codecs: 'split' } },
+    });
     const tsFileMap: Record<string, string> = {};
     for (const f of splitFiles) tsFileMap[f.path] = f.content;
     const consumerArea = program.areas.get('g5_consumer')!;
@@ -438,7 +446,10 @@ console.log(JSON.stringify({ okWire, badWhere, badIv, decOk: dec.ok, appRes: dec
     });
 
     // 3. Python modular Pydantic cross-area imports + Python app closure
-    const pydFiles = pythonPydanticEmitter.emitProgram!(program, { codec });
+    const pydFiles = pythonFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(program, codec),
+      options: { features: ['validator'], codec },
+    });
     const consumerPyd = pydFiles.find(f => f.path.includes('g5_consumer'))!;
     expect(consumerPyd.content).toContain('g5_base');
     const pyFileMap: Record<string, string> = {};
@@ -498,7 +509,7 @@ law always_fails_in_domain [pure] because "Fails for all valid Bounds." {
     withTempWorkspace('gate-g6', { 'canon.toml': `[project]\nspecs_dir = "specs"\n`, 'specs/g6_dom.canon': spec }, dir => {
       const res = runSrcCli(['test', '--seed', '13', '--json'], dir);
       expect(res.status).toBe(1);
-      const diags = JSON.parse(res.stdout) as Array<{ code?: string; message?: string }>;
+      const diags = (JSON.parse(res.stdout) as { diagnostics: Array<{ code?: string; message?: string }> }).diagnostics;
       const failDiag = diags.find(d => d.code === 'E506' && d.message?.includes('always_fails_in_domain'));
       expect(failDiag, res.stdout).toBeDefined();
       const match = /falsified \((\{.*\})\)/.exec(failDiag!.message ?? '');
@@ -566,7 +577,10 @@ console.log(JSON.stringify({
     expect(tsRun.parsed).toEqual({ app: expected, zod: expected });
 
     const pyApp = generatePythonAppCode({ area, program: prog, options: { codec } });
-    const pyPyd = pythonPydanticEmitter.emitProgram!(prog, { codec })[0]!.content;
+    const pyPyd = pythonFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(prog, codec),
+      options: { features: ['validator'], codec },
+    })[0]!.content;
     const pyRun = runPyGeneratedModule(
       { 'g7_defs_app.py': pyApp, 'g7_defs_pyd.py': pyPyd },
       `import json
@@ -692,7 +706,7 @@ describe('Canon 0.9.1 — Rust Edition 2024 Differential Release Gates (G1–G7)
       'rs_g57.canon',
     );
     expect(checked.errors).toEqual([]);
-    const out = compileRustFamily(checked.program!, { features: ['app', 'serde'], defaultOutDir: 'gen', skipRuntimeShake: true });
+    const out = compileRustFamily(checked.program!, { features: ['app', 'validator'], defaultOutDir: 'gen', skipRuntimeShake: true });
     const rt = out.find(f => f.path.endsWith('_runtime.canon.rs'))!.content;
     const app = out.find(f => f.path.endsWith('rs_g57.canon.rs'))!.content;
     const run = await runRustGeneratedModule({

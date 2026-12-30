@@ -13,6 +13,7 @@ import {
   formatStateDecl,
   formatTypeDecl,
 } from './formatter/type_decls.ts';
+import { formatWorkflowDecl } from './formatter/workflow.ts';
 import { compareCodePoints } from './tokens.ts';
 
 import { formatExpr, formatParams, formatTypeExpr } from './formatter/expr.ts';
@@ -83,6 +84,8 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
       });
       return `view ${decl.name.name} of ${src}${params}${codecPart} because ${JSON.stringify(decl.because.value)} {\n${clLines.join('\n')}\n}`;
     }
+    case 'WorkflowDecl':
+      return formatWorkflowDecl(decl, cc);
     case 'StateDecl':
       return formatStateDecl(decl, cc);
     case 'AssumeDecl':
@@ -107,6 +110,16 @@ function formatDeclBody(decl: Decl, cc: CommentCursor): string {
       return formatSweepDecl(decl, cc);
     case 'ExampleDecl':
       return formatExampleDecl(decl, cc);
+    case 'SectionDecl':
+      return `${'#'.repeat(decl.depth)} ${decl.title}`;
+    case 'ProseDecl': {
+      if (decl.markdown.length === 0) return 'prose {}';
+      const indented = decl.markdown
+        .split('\n')
+        .map(line => (line.length === 0 ? '' : `  ${line}`))
+        .join('\n');
+      return `prose {\n${indented}\n}`;
+    }
   }
 }
 

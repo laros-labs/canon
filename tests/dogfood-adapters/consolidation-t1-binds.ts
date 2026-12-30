@@ -47,6 +47,9 @@ const ALL_OPS: readonly OperationId[] = [
   'store_transaction',
   'store_choose',
   'witness_decode',
+  'workflow_step',
+  'view_projection',
+  'port_contract',
 ];
 
 const PILOT_SPEC = `

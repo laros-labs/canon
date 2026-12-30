@@ -1,7 +1,7 @@
 {
   "name": "@laros/canon",
-  "version": "0.10.1",
-  "description": "Canon, by Laros Systems — typed, executable specifications, decision grids, and stateful property verification for TypeScript, Python, and Rust.",
+  "version": "1.0.0",
+  "description": "Canon, by Laros Systems — typed, executable specifications, decision grids, and stateful property verification for TypeScript, JavaScript, Python, and Rust.",
   "author": "Martí Bravo",
   "license": "MIT",
   "homepage": "https://github.com/laros-labs/canon#readme",
@@ -27,6 +27,7 @@
     "decision-tables",
     "state-machines",
     "typescript",
+    "javascript",
     "python",
     "rust",
     "hypothesis"
@@ -53,6 +54,10 @@
       "types": "./dist/core/index.d.ts",
       "default": "./dist/core/index.js"
     },
+    "./emitter-sdk": {
+      "types": "./dist/core/emitter-sdk.d.ts",
+      "default": "./dist/core/emitter-sdk.js"
+    },
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "default": "./dist/cli/index.js"
@@ -61,6 +66,10 @@
       "types": "./dist/targets/ts/index.d.ts",
       "default": "./dist/targets/ts/index.js"
     },
+    "./targets/js": {
+      "types": "./dist/targets/js/index.d.ts",
+      "default": "./dist/targets/js/index.js"
+    },
     "./targets/python": {
       "types": "./dist/targets/python/index.d.ts",
       "default": "./dist/targets/python/index.js"
@@ -68,6 +77,14 @@
     "./targets/rust": {
       "types": "./dist/targets/rust/index.d.ts",
       "default": "./dist/targets/rust/index.js"
+    },
+    "./targets/markdown": {
+      "types": "./dist/targets/markdown/emitter.d.ts",
+      "default": "./dist/targets/markdown/emitter.js"
+    },
+    "./targets/json-schema": {
+      "types": "./dist/targets/json-schema/emitter.d.ts",
+      "default": "./dist/targets/json-schema/emitter.js"
     }
   },
   "scripts": {
@@ -98,5 +115,8 @@
   "directories": {
     "example": "examples",
     "test": "tests"
+  },
+  "optionalDependencies": {
+    "z3-solver": "^5.5.0"
   }
 }

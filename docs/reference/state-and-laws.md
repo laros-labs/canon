@@ -47,15 +47,13 @@ Canon reports law verification honestly per obligation (`model_only` vs `adapter
 
 For `[reachable]` laws, directed BFS searches from `s0` first (`stateOrigin: "reached"`), replaying `init()`-rooted `example` prefixes when an adapter lacks `hydrate()`. When `hydrate()` is supported (or an area declares `reads` dependencies), `given`-seeded custom-setup example states and sampled imported worlds are searched strictly under `stateOrigin: "constructed"` so unreachable `given` scenarios never impersonate `s0`-reachable coverage.
 
-For adapter-targeted snapshot laws, implement `hydrate` and `project`. Step laws require `hydrate` and can also require `project` when they read post-state. See [Testing and Adapters](../TESTING_AND_ADAPTERS.md).
-
-The `[inductive]` modifier opts into the static Alloy-subset lint. This lint checks whether the law uses supported constructs. It does not run Alloy or prove the law.
+For adapter-targeted snapshot laws, implement `hydrate` and `project`. Step laws require `hydrate` and can also require `project` when they read post-state. On stateful `live_*` adapters across TypeScript, Python, and Rust, Canon records `query` steps in `example` blocks into deterministic `queryReplayPlans` and schedules uncovered queries round-robin (`src/core/query-schedule.ts`) so large query surfaces are probed at least once even at low `--runs` budgets. See [Testing and Adapters](../TESTING_AND_ADAPTERS.md) and [Solvers and Z3](./solvers-and-z3.md).
 
 See [Language Grammar](./grammar.md#state-actions-checks-and-queries).
 
 ## Bound law input products
 
-Canon warns with `W415` when independent quantifier groups produce more than 256 combinations or a finite Cartesian domain contains more than 1,024 tuples. TypeScript law evaluation can switch to joint sampling for large finite products. Split independent properties into separate laws, or enumerate related scenarios in a single case enum.
+Canon warns with `W413` when independent quantifier groups produce more than 256 combinations or a finite Cartesian domain contains more than 1,024 tuples. TypeScript law evaluation can switch to joint sampling for large finite products. Split independent properties into separate laws, or enumerate related scenarios in a single case enum.
 
 ```canon
 canon 1.0

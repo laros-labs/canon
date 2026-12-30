@@ -73,7 +73,7 @@ extends = "//"
 specs_dir = "specs"
 gen_dir = "gen"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "gen"
 file_suffix = ".canon.ts"
 `,

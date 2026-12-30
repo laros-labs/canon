@@ -272,8 +272,8 @@ target = "typescript"
 [targets.typescript]
 tsconfig = "tsconfig.json"
 
-[hygiene]
-min_clone_nodes = 20
+[hygiene.clones]
+min_nodes = 20
 `,
       'package.json': '{"name":"cache-probe","type":"module"}\n',
       'tsconfig.json': '{"compilerOptions":{"strict":true,"target":"ES2022","module":"ESNext"}}\n',

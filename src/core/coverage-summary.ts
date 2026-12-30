@@ -147,7 +147,7 @@ export function isGeneratedCoverageFile(relPosixPath: string, config: CanonConfi
     relPosixPath.endsWith('_oracle_gen.py') ||
     (pyCfg?.store_file_suffix !== undefined && relPosixPath.endsWith(pyCfg.store_file_suffix)) ||
     (pyCfg?.adapter_file_suffix !== undefined && relPosixPath.endsWith(pyCfg.adapter_file_suffix)) ||
-    (pyCfg?.pydantic_file_suffix !== undefined && relPosixPath.endsWith(pyCfg.pydantic_file_suffix))
+    (pyCfg?.validator_file_suffix !== undefined && relPosixPath.endsWith(pyCfg.validator_file_suffix))
   ) {
     return true;
   }
@@ -160,7 +160,8 @@ export function isGeneratedCoverageFile(relPosixPath: string, config: CanonConfi
     relPosixPath.endsWith('_ports.canon.rs') ||
     relPosixPath.endsWith('_externs.canon.rs') ||
     relPosixPath.endsWith('_oracle.rs') ||
-    (rsCfg?.file_suffix !== undefined && relPosixPath.endsWith(rsCfg.file_suffix))
+    (rsCfg?.file_suffix !== undefined && relPosixPath.endsWith(rsCfg.file_suffix)) ||
+    (rsCfg?.validator_file_suffix !== undefined && relPosixPath.endsWith(rsCfg.validator_file_suffix))
   ) {
     return true;
   }

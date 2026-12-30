@@ -1,6 +1,6 @@
 # Canon (`@laros/canon`) — LLM Offline Reference
 
-Executable specifications, decision grids, wire codecs, JSON Schema Draft 2020-12 generation, and differential verification for **TypeScript** (Bun-first / Node 24+, `fast-check`, Zod 4), **Python 3.12+** (`hypothesis`, Pydantic v2), and **Rust Edition 2024** (zero-dep `std`-only core/store/oracle/adapter, offline `serde`).
+Executable specifications, decision grids, wire codecs, JSON Schema Draft 2020-12 schemas, deterministic Markdown documentation, and differential verification for **TypeScript** (Bun-first / Node 24+, `fast-check`, Zod 4), **JavaScript** (zero-build ESM + JSDoc, `for js`), **Python 3.12+** (`hypothesis`, Pydantic v2), and **Rust Edition 2024** (zero-dep `std`-only core/store/oracle/adapter, offline `serde`).
 Install globally via `curl -fsSL https://github.com/laros-labs/canon/releases/latest/download/install.sh | sh` (standalone native Bun AOT binary) or `bun install -g @laros/canon` / `npm i -g @laros/canon`, or locally (`bun add -d @laros/canon` -> `bunx canon` / `./node_modules/.bin/canon`).
 Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros.systems/llms-full.txt · Agent skill: `skills/canon/SKILL.md`.
 
@@ -10,22 +10,22 @@ Docs: https://docs.laros.systems/canon · Full online corpus: https://docs.laros
 
 | Command                                                                                                                                                                                                                                                                                                              | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `canon check [--json] [--draft] [--codegen] [--changed] [--config <path>] [--target <id>] [-p <member>] [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]`                                                                                                     | Parse, typecheck, decision-grid completeness/disjointness, `example` execution, cached/parallel runtime checks, TS/Python boundary, secret scanning (`E527`), clone & ratchet checks, optional `--codegen` freshness & orphan check (`E523`), `[governance]` pipe.                                                                                                                                                                           |
-| `canon test [--json] [--draft] [--target <id>] [--area <name>]... [--adapter <id>]... [-p <member>] [--all] [--runs <n>] [--seed <n>] [--concurrency] [--replay-witnesses <path>] [--port-provider <Port>=<path>::<export>]... [--coverage-report] [--witness-cache <dir> \| --no-witness-cache] [--quiet-warnings]` | Emit oracles and test `[pure]`/`[any]`/`[reachable]` laws, `binds schema`/`binds fn`, twin adapters, `SpecAdapter` fuzzing + shrinking (`E506` before `E509`), single-file/dir witness replay, 2-way concurrency, automatic TS/Python `port` 6-schedule + `E822` tx-trap runs (and live `--port-provider`), and BigInt-safe JSON `coverageReport`. `W514`/`W515` silenced by default; `--quiet-warnings` hides remaining non-error warnings. |
-| `canon fmt [--check \| --write] [files...]`                                                                                                                                                                                                                                                                          | Deterministic 2-space canonical formatter (`--check` exits `1` on drift; `--write` formats in place as a no-op alias).                                                                                                                                                                                                                                                                                                                       |
-| `canon codegen [--out-dir <dir>] [--target ts\|python\|rust\|json-schema]... [--features <list>]... [--emitter <module>]... [-p <member>] [--list-targets] [--draft] [--check] [files...]`                                                                                                                           | Emit unified TypeScript (`--target ts`), Python (`--target python`), Rust Edition 2024 (`--target rust`, alias `rs`), or direct JSON Schema Draft 2020-12 (`--target json-schema`, alias `jsonschema`) artifacts. Compose `--features` (`app`, `zod`/`pydantic`/`serde`, `store`, `oracle`, `adapter`; defaults to `[codegen.<family>].features` or `oracle`). `--check` exits `1` on missing, stale, or orphaned locked files (`E523`).     |
-| `canon diff [<base_ref>] [--json] [--strict]`                                                                                                                                                                                                                                                                        | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/Python/Rust `code_surface` diff vs `<base_ref>` (default `origin/main`).                                                                                                                                                                                                                                                                                                          |
-| `canon task <init\|status\|context\|lock-spec\|verify\|finish\|abort> [--json] [--draft] [--all] [--task <path>]`                                                                                                                                                                                                    | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--phase <spec\|code>`, `--blind-spec-reads`, `--concurrency`).                                                                                                                                                                                                                                                                  |
-| `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>] [--spec-lock-mode <deny\|ask>]`                                                                                                                                                                                                              | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks.                                                                                                                                                                                                                                                                                                                      |
-| `canon exports [--file <path>]... [--area <name>]... [--json]`                                                                                                                                                                                                                                                       | Catalog exported TypeScript declarations (following barrel re-exports, aliases, `.js` ESM specifiers, `export * as ns`, and `export default`) with compact signatures and leading JSDoc summaries.                                                                                                                                                                                                                                           |
-| `canon docs [--full \| --list \| --skill \| --review \| <page>]`                                                                                                                                                                                                                                                     | Print offline docs from the `canon` binary: compact `LLMS.md` (default), entire `docs/` corpus (`--full`/`--all`), page slugs (`--list`), a single page (`<page>`), `SKILL.md` (`--skill`), or spec-reviewer checklist (`--review`).                                                                                                                                                                                                         |
-| `canon skill [print\|install [--global] [--dir <path>]]`                                                                                                                                                                                                                                                             | Print or install `SKILL.md` into `.agents/skills/canon/` and `.claude/skills/canon/` (or `--global` in `$HOME`).                                                                                                                                                                                                                                                                                                                             |
+| `canon check [--json] [--draft] [--codegen] [--changed] [--solver <native\|z3\|auto>] [--config <path>] [--area <name>]... [--target <id>]... [-p <member>]... [--jobs <n>] [--no-cache] [--profile] [--ratchet] [--ratchet-update] [--ratchet-file <path>] [files...]` | Parse, typecheck, prose reference/leak checks (`E201`/`E320`/`E343`), decision-grid completeness/disjointness (optionally escalated to Z3 via `--solver z3`/`auto`, plus `view` 2-safety `E352`), `example` execution, target boundaries, secret scanning (`E527`), clone & ratchet checks, `--codegen` freshness (`E523`). |
+| `canon test [--json] [--draft] [--target <id>]... [--area <name>]... [--adapter <id>]... [-p <member>]... [--all] [--runs <n>] [--seed <n>] [--solver <native\|z3\|auto>] [--concurrency] [--replay-witnesses <path>] [--replay-mode <exact_live\|cross_target\|recorded_response>] [--port-provider <Port>=<path>::<export>]... [--coverage-report] [--witness-cache <dir> \| --no-witness-cache] [--quiet-warnings]` | Emit oracles and test laws (`--solver z3`/`auto` adds SMT + Z3-BMC escalation), deterministic example `query` replay and round-robin query probing on live adapters, automatic bounded `workflow` checks, `SpecAdapter` fuzzing + shrinking (`E506` before `E509`), 2-way concurrency, `port` schedules + `E822` tx-trap runs. `--json` always emits `{ ok, diagnostics, coverageReport?, portResults?, codeCoverage?, fuzzResults?, mutationReport? }`. |
+| `canon fmt [--check] [-p <member>]... [files...]` | Deterministic 2-space canonical formatter (`--check` exits `1` on drift). |
+| `canon codegen [--out-dir <dir>] [--area <name>]... [--target ts\|js\|python\|rust\|json-schema\|markdown]... [--features <list>]... [--audience <dev\|user\|both>] [--doc-lang <auto\|ts\|js\|python\|rust>] [--emitter <module>]... [-p <member>]... [--list-targets] [--draft] [--check] [files...]` | Emit unified TypeScript (`ts`), ESM + JSDoc JavaScript (`js`, aliases `javascript`/`jsdoc`), Python (`python`), Rust Edition 2024 (`rust`, alias `rs`), direct Draft 2020-12 JSON Schema (`json-schema`, alias `jsonschema`), or deterministic Markdown (`markdown`, alias `md`). Universal features: `app` (default), `validator` (Zod 4 / Pydantic v2 / `serde`), `store`, `port`, `oracle`, `adapter`. `--audience`/`--doc-lang` require `markdown` target. `app` automatically emits `<area>.workflows.canon.{ts,js,rs}` / `<area>_workflows_canon.py` only for areas declaring `workflow` blocks. Custom `--emitter` plugins import `@laros/canon/emitter-sdk` and accept `[codegen.<custom>]` tables. |
+| `canon diff [<base_ref>] [--json] [--strict] [--target <id>]... [-p <member>]...` | Semantic AST, `grid_flips`, `wildcard_absorptions`, and TS/JS/Python/Rust `code_surface` diff vs `<base_ref>` (default `origin/main`). |
+| `canon task <init\|status\|context\|lock-spec\|verify\|finish\|abort> [--json] [--draft] [--all] [--task <path>]` | Manage `.canon/task.canon` contracts (`--mode`, `--area`, `--allow-spec`, `--allow-code`, `--allow-weaken`, `--phase <spec\|code>`, `--blind-spec-reads`, `--concurrency`). |
+| `canon hook pre-tool [--decision <id>] [--format <claude\|antigravity>] [--spec-lock-mode <deny\|ask>]` | `PreToolUse` guardrail for protected specs, active task scopes, heredoc-aware shell commands, and `--no-verify` blocks. |
+| `canon exports [--file <path>]... [--area <name>]... [-p <member>]... [--json]` | Catalog exported TypeScript, JavaScript, Python, or Rust declarations (following barrel re-exports, aliases, `.js` ESM specifiers, `export * as ns`, and `export default`) with compact signatures and leading doc summaries. |
+| `canon docs [--full \| --list \| --skill \| --review \| <page>]` | Print offline docs from the `canon` binary: compact `LLMS.md` (default), entire `docs/` corpus (`--full`/`--all`), page slugs (`--list`), a single page (`<page>`), `SKILL.md` (`--skill`), or spec-reviewer checklist (`--review`). |
+| `canon skill [print\|install [--global] [--out-dir <path>]]` | Print or install `SKILL.md` into `.agents/skills/canon/` and `.claude/skills/canon/` (or `--global` in `$HOME`, or custom `--out-dir`). |
 
 Exit codes: `0` ok (or Antigravity `{ decision: "allow" | "force_ask" | "deny" }` JSON) · `1` spec/test/fmt/strict-diff failure · `2` usage/syntax/blocked Claude hook · `3` runner crash.
 
 ---
 
-## Minimal `canon.toml` (Option A + Workspace)
+## Minimal `canon.toml` (Targets + Workspace)
 
 ```toml
 [project]
@@ -42,22 +42,32 @@ int = "number"                       # default (safe-integer guarded); or "bigin
 
 [codegen.ts]
 out_dir = "src/generated"
-features = ["app", "zod", "store"]   # composable: app, zod, store, oracle, adapter
+features = ["app", "validator", "store"] # composable: app (default), validator, store, port, oracle, adapter
 exports = "pub_only"                 # "auto" | "pub_only" (pub_only excluded from adapter)
 decimal_runtime = "builtin"          # or "metior"
 json_schema_ids = true               # attach $id / schema metadata
 one_of = true                        # emit JSON Schema oneOf for exclusive unions
-# area_features = { ledger = ["app", "zod", "store", "adapter"] }
+# area_features = { ledger = ["app", "validator", "store", "adapter"] }
 # adapter_out_dir = "tests/dogfood-adapters/gen" # route *.adapter.canon.ts outside src/
+
+# [codegen.js]                       # zero-build ESM + JSDoc (--target js, aliases javascript/jsdoc)
+# out_dir = "src/gen_js"
+# features = ["app", "validator"]    # defaults to ["app"]; .canon.js suffixes
+
+# [codegen.markdown]                 # deterministic Markdown (--target markdown, alias md)
+# layout = "repo"                    # or "package"
+# audience = "both"                  # "dev" | "user" | "both"
+# out_dir = "docs/generated"
+# lang = "auto"                      # "auto" | "ts" | "js" | "python" | "rust"
 
 # [codegen.python]
 # out_dir = "src/generated_py"
-# features = ["app", "pydantic", "store"]
+# features = ["app", "validator", "store"]
 # [targets.rust]
 # edition = "2024"                   # Edition 2024 only
 # [codegen.rust]
 # out_dir = "src/gen"
-# features = ["app", "serde", "store", "oracle", "adapter"]
+# features = ["app", "validator", "store", "oracle", "adapter"]
 
 # [workspace]                        # optional monorepo root (members inherit sections via extends = "//")
 # members = ["packages/*"]
@@ -69,6 +79,9 @@ one_of = true                        # emit JSON Schema oneOf for exclusive unio
 
 [verification]
 default_bound = 3
+solver = "native"                    # "native" | "z3" | "auto" (native z3 binary or optional z3-solver WASM)
+# z3_bin = "z3"
+z3_timeout_ms = 5000
 fc_runs = 200
 fc_seed = 42
 max_parallel_slots = 2
@@ -88,16 +101,22 @@ banned_calls = [{ folders = ["src/domain/"], patterns = ["Date.now", "Math.rando
 max_code_lines = 400
 max_spec_lines = 400
 max_adapter_lines = 400
-scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
-# allowlist_fingerprints = ["<64-hex-sha256>"]
-# spec_strictness / code_strictness overrides (W528–W537; docs/reference/spec-hygiene.md & code-hygiene.md)
 # preset = "progressive"             # "none" | "progressive" | "full" | "strict"
-# clone_mode = "progressive"         # "progressive" | "all" | "off" (default floor 50 code / 25 spec, near_clone_pct 80)
-# clone_steps = [80, 70, 60, 50]
-# law_recitation = "warn"            # W528; also spec_islands (W529), domain_opacity (W530), unfactored_laws (W531)
-# example_bloat = "warn"             # W532; witness_redundancy (W533), max_example_lines, max_example_steps
-# policy_shadow = "warn"             # W534; also adapter_honesty (W535), code_islands (W536), test_hygiene (W537)
 # deny = ["W528", "W530"]            # promote listed codes to error consistently with --ratchet / ratchet_file
+
+[hygiene.secrets]                    # enabled defaults to true when section is present (@laros/celo/ci, E527)
+# allowlist_fingerprints = ["<64-hex-sha256>"]
+
+# [hygiene.clones]
+# mode = "progressive"               # "progressive" | "all" | "off" (default floor 50 code / 25 spec, near_pct 80)
+# steps = [80, 70, 60, 50]
+# [hygiene.specs]
+# strictness = "warn"                # "standard" | "warn" | "strict" (W528–W533, W538)
+# law_recitation = "warn"            # W528; spec_islands (W529), domain_opacity (W530), unfactored_laws (W531)
+# example_bloat = "warn"             # W532; witness_redundancy (W533), max_example_lines, max_example_steps
+# [hygiene.code]
+# strictness = "warn"                # "standard" | "warn" | "strict" (W534–W537)
+# policy_shadow = "warn"             # W534; adapter_honesty (W535), code_islands (W536), test_hygiene (W537)
 ```
 
 ---
@@ -105,8 +124,8 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 ## `canon 1.0` Language Cheat Sheet
 
 - **Header**: `canon 1.0` (strictly `1.0`), then `area <snake_case_name>` matching filename stem (`foo.canon` -> `area foo`). Split large areas using `fragment area <name>` (any filename stem; shares namespace, merged `state {}`, and single-writer `E220` boundary; forbids header clauses `E101`).
-- **0.10 highlights**: `[pub] const` (`E231`, usable across areas and in bounds/recursion depth), `Bytes` (`bytes_encoding`: `"base64" | "base64url" | "hex" | "raw"`, unsigned lexicographic ordering, `bytes_*` builtins), canonical `mixin` / `entity ...Mixin` (`E420`, `E331`–`E333`), policy-gated `[pub] view` + `declassify(...)` with `because` (`E341`–`E343`, 2-safety non-interference across Core ≡ TS ≡ Python ≡ Rust ≡ JSON Schema), Rust Edition 2024 `canon test` parity, `W538` reserved config key warning, and `"version": 1` witness stamps.
-- **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter`.
+- **`1.0` highlights**: Literate `#`/`##`/`###` headings + `prose {}` / `pub prose {}` (`@[Symbol]` / `@embed(...)`, `E201`/`E320`/`E343`), deterministic `--target markdown` (`[codegen.markdown]`, `--audience`, `--doc-lang`), first-class ESM + JSDoc `--target js` (`[codegen.js]`, `for js`), pluggable `VerificationBackend` + Z3 SMT / Z3-BMC (`--solver native|z3|auto`, native binary or optional `z3-solver` WASM, `W308`/`W409`/`E352`), bounded `workflow` declarations (`E822`/`E832`/`E320`, crash-stop & stale-worker verifier, TS/Python/Rust codegen), `[pub] const` (`E231`), `Bytes`, canonical `mixin`, and policy-gated `[pub] view` + `declassify(...)`.
+- **Area clauses**: `owns code "dir/"`, `owns enum TypeName`, `imports only a, b`, `imports code c`, `reads other_area`, `codec with { ... }`, `binds schema T [for <target>] = "./path"::Export with?`, `binds fn f(x: T) -> R [for <target>] = "./path"::export with?`, `binds adapter id [for <target>] = "./path"::adapter` (`<target>`: `ts`/`typescript`, `js`/`javascript`/`jsdoc`, `python`/`py`, `rust`/`rs`).
 - **Types**:
   - Primitives & numeric: `Unit`, `Bool`, `Int`, `Decimal(P, S)` (`decimal_from_int`, `round_decimal`, `fit_decimal`, `div_decimal`, `abs_decimal`; `E328`–`E330`), `Timestamp`, `Duration` (`Z`/`±HH:MM` strict ISO parsing), `Interval<T>` (`interval_of`, `interval_is_empty`, `interval_overlaps`, `interval_contains`, `interval_adjacent`, `interval_intersect`, `interval_span`).
   - Refined strings & collections: `String(len: 1.., pattern: "^[a-z]+$", format: iana_timezone | iso_date | uuid | email | slug, alphabet: ascii_printable | utf8 | digits | hex, sample: [...])`, `List<T>(len: 1..)`, `Map<K, V>(len: 1..)`, `Set<T>`, `T?`, `Result<T, E>`, `(A, B)`. Open-ended `len: 1..` bounds omit upper limits.
@@ -121,9 +140,9 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 
 ## Wire Codecs, Direct JSON Schema & Adapters
 
-- **`*WireSchema` vs `*Codec` & modular codegen**: In `--target ts --features app,zod`, `*WireSchema` validates raw wire JSON shape into `app` rules (transform-free, `z.toJSONSchema()`-safe); `*Codec` converts between wire JSON and domain representation (used by `store`/domain boundaries). Configure `[codegen.ts]` with `wire_only = true`, `zod_codecs = "inline" | "split" | "none"`, `zod_codec_file_suffix` (default `".zod-codec.canon.ts"`), `[codegen.ts.areas]`, and `[codegen.ts.imports]` for `/* @__PURE__ */` tree-shaking wrappers, deduplicated `_depth_*` helpers, and cross-area modular imports. Configure `[codegen.python]` with `wire_only = true`, `[codegen.python.areas]`, and `[codegen.python.imports]` for cross-area modular Pydantic imports, unused private type pruning, and lazy `TypeAdapter` caching.
-- **Direct `--target json-schema`** (Draft 2020-12, alias `jsonschema`): Lowers records (`..rest` -> `propertyNames` + `additionalProperties` + `minProperties`), numeric enums (`{ type: "integer", enum: [...] }`), unions (`oneOf` / `anyOf` for `untagged`), `Set` (`uniqueItems`), sequential `grid`/`match` (first-match-wins negation), `list_all`/`list_any`/`list_count`/`not list_any`, `size(...)`, `some(<lit>)`, and `rec ... depth N` (`unroll` up to depth 8, else `cyclic_ref`). Codec options: `json_schema: "best_effort" | "strict"` (`strict` emits `E338` on residuals; `best_effort` emits `x-canon-residual-refinements`) and `json_schema_recursion: "unroll" | "cyclic_ref"`.
-- **`CodecOptions`** (`binds ... with` > `type codec with` > `area codec with` > `[codec]`): `field_case`, `fields`, `option`, `field_options`, `int` (`"number" | "bigint"`), `wire`, `variants` (supports `tag_field`, `content_field`, `fields`), `enum_variants`, `strip_prefix`, `union_style` (`"tagged" | "external" | "untagged_exclusive" | "untagged"`), `extra_keys`, `wire_require_defaults`, `decimal` (`"string" | "number"`), `temporal` (`"iso_string" | "epoch_ms" | "temporal_api"`), `json_schema`, `json_schema_recursion`.
+- **`*WireSchema` vs `*Codec` & modular codegen**: In `--target ts --features app,validator`, `*WireSchema` validates raw wire JSON shape into `app` rules (transform-free, `z.toJSONSchema()`-safe); `*Codec` converts between wire JSON and domain representation (used by `store`/domain boundaries). Configure `[codegen.ts]` with `wire_only = true`, `zod_codecs = "inline" | "split" | "none"`, `zod_codec_file_suffix` (default `".zod-codec.canon.ts"`), `[codegen.ts.areas]`, and `[codegen.ts.imports]` for `/* @__PURE__ */` tree-shaking wrappers, deduplicated `_depth_*` helpers, and cross-area modular imports. Configure `[codegen.python]` with `wire_only = true`, `[codegen.python.areas]`, and `[codegen.python.imports]` for cross-area modular Pydantic imports, unused private type pruning, and lazy `TypeAdapter` caching.
+- **Direct `--target json-schema`** (Draft 2020-12, alias `jsonschema`): Lowers records (`..rest` -> `propertyNames` + `additionalProperties` + `minProperties`), numeric enums (`{ type: "integer", enum: [...] }`), unions (`oneOf` / `anyOf` for `untagged`), `Set` (`uniqueItems`), sequential `grid`/`match` (first-match-wins negation), `list_all`/`list_any`/`list_count`/`not list_any`, `size(...)`, `some(<lit>)`, and `rec ... depth N` (`unroll` up to depth 8, else `cyclic_ref`). Configure under `[codegen.json-schema]`: `json_schema: "best_effort" | "strict"` (`strict` emits `E338` on residuals; `best_effort` emits `x-canon-residual-refinements`) and `json_schema_recursion: "unroll" | "cyclic_ref"`.
+- **`CodecOptions`** (`binds ... with` > `type codec with` > `area codec with` > `[codec]`): `field_case`, `fields`, `option`, `field_options`, `int` (`"number" | "bigint"`), `bytes_encoding` (`"base64" | "base64url" | "hex" | "raw"`), `variants` (supports `tag_field`, `content_field`, `fields`), `enum_variants`, `strip_prefix`, `union_style` (`"tagged" | "external" | "untagged_exclusive" | "untagged"`), `extra_keys`, `wire_require_defaults`, `decimal` (`"string" | "number"`), `temporal` (`"iso_string" | "epoch_ms" | "temporal_api"`).
 - **`<area>.adapter.canon.ts` vs `<area>.adapter-hooks.canon.ts`**: `--features adapter` emits `<area>.adapter.canon.ts` exporting `create<Area>SpecAdapter` (`init(worldSeed, atoms, handles, imported)`, `hydrate(driver, state, handles)`, `actions`/`queries`, `project(driver, handles, audit?)`, `teardown(driver)`), returning a `canon test` `SpecAdapter`. `--features store` emits a separate `<area>.adapter-hooks.canon.ts` bijection helper taking `{ store, inspectPhysicalRows(), hydrateRows(rows), ghostWitnesses? }` and returning `{ store, hydrate(oracle), project(audit?) }`. Automatic wire-enum translation handles `enum_strip_prefix` / `enum_variants` across adapter args/returns/hydrate/project (`binds fn` auto-normalizes disjoint return values and skips overlapping swaps).
 - **Top-level `implies` in `[reachable]` laws**: `unwrapTopImplies` only peels parentheses and `@label:` nodes — do not wrap `implies` inside a `let` block; put `implies` at the top level of `{ ... }`, or factor helpers into a `rule` and use `where` inside `{ for any <quantifiers> where <guard>: <body> }` so guard-hit coverage is tracked accurately.
 - **Handles & witnesses**: `E506` (outcome mismatch) reports before `E509` (created handles). In `hydrate`, bind local entities via `handles.bind(h, realId)`. Cross-area `given` examples seed constructed `hydrate()` runs without inflating `s0` `[reachable]` coverage. Failures shrink to `<gen_dir>/witnesses/<area>.<adapter>.failure.witness.json` (`--replay-witnesses <path>`).
@@ -133,12 +152,12 @@ scan_secrets = true                  # @laros/celo/ci secret scanning (E527)
 ## Diagnostics Summary
 
 - **`1xx` Syntax**: `E101`–`E109` (`E104` keyword, `E105` area/file mismatch, `E108` casing, `E109` pipe/lambda).
-- **`2xx` Types & Purity**: `E201`–`E229`, `W230` (`return` reads mutated field without `next`).
-- **`3xx` Decisions, Wire, Ghost, Decimal, Mixins & Enums**: `E301`–`E306`, `W307`–`W309`, `E310`–`E315` (`ghost`, `untagged_exclusive`, `where`, tag collision), `E320` (ghost erasure), `E322`–`E327` (combinators), `E328`–`E330` (decimals/folds), `E331`–`E333` (record/variant mixins), `E334`–`E337` (numeric enums), `E338`/`W339` (JSON Schema strict residual / warning).
-- **`4xx` State, StorePort & Laws**: `E401`–`E405`, `W406` vacuity, `E407`–`E408`, `E410`, `W411`–`W415` (`W415` Cartesian product), `E420`–`E427` / `W431` (keyed entities & index prefix).
-- **`5xx` Bindings, Hygiene & Secrets**: `E501`–`E513`, `W514` line limit, `W515` duplicate AST skeleton, `E516` cycles, `E517` barrel, `W518`/`E518` Zod-aware `unused_pub`, `E519`–`E522` extended boundaries, `E523`/`W524` stale/orphan codegen lockfile, `W525`/`W526` duplicate contract type / member array, `E527` secret leak (`@laros/celo/ci`).
+- **`2xx` Types & Purity**: `E201`–`E229`, `W230` (`return` reads mutated field without `next`), `E231` (invalid `const`).
+- **`3xx` Decisions, Wire, Ghost, Decimal, Mixins, Views & Enums**: `E301`–`E306`, `W307`, `W308` (solver timeout), `W309`, `E310`–`E315`, `E320` (ghost erasure), `E322`–`E327` (combinators), `E328`–`E330` (decimals/folds), `E331`–`E333` (record/variant mixins), `E334`–`E337` (numeric enums), `E338`/`W339` (JSON Schema strict residual / warning), `E341`–`E343` (`view` / `pub prose` leak), `E352` (`view` 2-safety non-interference).
+- **`4xx` State, StorePort & Laws**: `E401`–`E403`, `W404` (draft statement hole hit), `E405`, `W406` vacuity, `E407`–`E408`, `W409` (solver int bitwidth saturation), `E410`, `W411`–`W412`, `W413` (Cartesian law quantifier product), `E420`–`E427` / `W431` (keyed entities & index prefix).
+- **`5xx` Bindings, Hygiene & Secrets**: `E501`–`E513`, `W514` line limit, `W515` duplicate AST skeleton, `E516` cycles, `E517` barrel, `W518`/`E518` Zod-aware `unused_pub`, `E519`–`E522` extended boundaries, `E523`/`W524` stale/orphan codegen lockfile, `W525`/`W526` duplicate contract type / member array, `E527` secret leak (`@laros/celo/ci`), `W528`–`W537` spec/code hygiene, `W538` spec-modeling anti-pattern.
 - **`7xx` Governance & Tasks**: `E701`/`W702`, `E703`–`E709` (task contract, scope, weakening, `repro` base/head, clone reimplementation).
-- **`8xx` Host Glue & Ports (1.0)**: `E820`–`E828`, `W829`–`W831` (live extern injection/probes, async port telemetry, demand-driven `node:sqlite` SQL Store Driver, `exact_live_replay` provenance, Gates #8/#10/#11; native Rust C-ABI & UI deferred — see `reference/host-glue`).
+- **`8xx` Host Glue, Ports & Workflows**: `E820`–`E828`, `W829`–`W831`, `E832` (workflow cycle / missing return / unbound step). See `reference/host-glue`.
 
 ---
 
@@ -158,4 +177,4 @@ The full `docs/` corpus is embedded in the `canon` binary:
 
 - `canon docs --full` (alias `--all`): print `LLMS.md` followed by every page listed in `docs/docs.manifest.json`.
 - `canon docs --list`: list all embedded page slugs and labels.
-- `canon docs <page>`: print one page by full slug or basename (e.g. `reference/language-and-types`, `reference/decision-grids`, `reference/built-in-functions`, `reference/state-and-laws`, `reference/grammar`, `reference/diagnostics`, `reference/wire-codecs`, `reference/cli-and-manifest`, `reference/task-contracts`, `reference/host-glue`, `testing-and-adapters`, `task-workflow`, `spec-review`, `architecture`, `getting-started`, `case-studies/python-limits`).
+- `canon docs <page>`: print one page by full slug or basename (e.g. `reference/language-and-types`, `reference/decision-grids`, `reference/built-in-functions`, `reference/state-and-laws`, `reference/grammar`, `reference/diagnostics`, `reference/wire-codecs`, `reference/cli-and-manifest`, `reference/task-contracts`, `reference/host-glue`, `reference/literate-and-markdown`, `reference/solvers-and-z3`, `reference/workflows`, `testing-and-adapters`, `task-workflow`, `spec-review`, `architecture`, `getting-started`, `case-studies/python-limits`).

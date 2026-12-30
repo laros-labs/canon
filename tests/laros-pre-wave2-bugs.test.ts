@@ -344,7 +344,7 @@ example "score_vectors"
         });
         const res = runCli(tmp, ['test', '--json']);
         expect(res.status, `[${cfg.label}] ${res.stdout}\n${res.stderr}`).toBe(0);
-        const diags = JSON.parse(res.stdout) as Diagnostic[];
+        const diags = (JSON.parse(res.stdout) as { diagnostics: Diagnostic[] }).diagnostics;
         expect(diags.filter(d => d.severity === 'error')).toEqual([]);
       } finally {
         rmSync(tmp, { recursive: true, force: true });
@@ -692,7 +692,7 @@ export function describeRole(role: string | null | undefined): string {
       });
       const res = runCli(tmp, ['test', '--json']);
       expect(res.status, res.stdout + res.stderr).toBe(0);
-      const diags = JSON.parse(res.stdout) as Diagnostic[];
+      const diags = (JSON.parse(res.stdout) as { diagnostics: Diagnostic[] }).diagnostics;
       expect(diags.filter(d => d.severity === 'error')).toEqual([]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });

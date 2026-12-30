@@ -10,6 +10,8 @@ import type { CodecOptions } from '../config-codec.ts';
 import type { SemType } from '../types.ts';
 import type { IrExpr } from './types.ts';
 
+export type IrParam = ParamInfo;
+
 export interface IrConst {
   readonly name: string;
   readonly area: string;
@@ -63,5 +65,57 @@ export interface IrView {
   readonly declassifyExprs?: readonly IrViewDeclassify[];
   readonly outputFields: ReadonlyMap<string, SemType>;
   readonly wireNames: ReadonlyMap<string, string>;
+  readonly span: Span;
+}
+
+export type IrWorkflowStmt =
+  | { readonly kind: 'wf_let'; readonly name: string; readonly value: IrExpr; readonly type: SemType; readonly span: Span }
+  | {
+      readonly kind: 'wf_step_action';
+      readonly bind?: string;
+      readonly area: string;
+      readonly action: string;
+      readonly args: readonly IrExpr[];
+      readonly resultType: SemType;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_step_query';
+      readonly bind: string;
+      readonly area: string;
+      readonly query: string;
+      readonly args: readonly IrExpr[];
+      readonly resultType: SemType;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_step_port';
+      readonly bind: string;
+      readonly area: string;
+      readonly port: string;
+      readonly op: string;
+      readonly args: readonly IrExpr[];
+      readonly resultType: SemType;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_if';
+      readonly cond: IrExpr;
+      readonly thenStmts: readonly IrWorkflowStmt[];
+      readonly elseStmts: readonly IrWorkflowStmt[];
+      readonly span: Span;
+    }
+  | { readonly kind: 'wf_return'; readonly value: IrExpr; readonly span: Span };
+
+export interface IrWorkflow {
+  readonly name: string;
+  readonly isPub: boolean;
+  readonly params: readonly IrParam[];
+  readonly returnType: SemType;
+  readonly requires: readonly IrExpr[];
+  readonly refuses: readonly { readonly cond: IrExpr; readonly error: IrExpr; readonly rationale?: string; readonly span: Span }[];
+  readonly ensures: readonly { readonly binder?: string; readonly pred: IrExpr; readonly span: Span }[];
+  readonly body: readonly IrWorkflowStmt[];
+  readonly rationale?: string;
   readonly span: Span;
 }

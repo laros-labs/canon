@@ -55,7 +55,7 @@ export function rsAreaFilePath(dir: string, areaName: string, suffix: string): s
 
 export interface RsStoreCodegenOptions {
   readonly out_dir?: string;
-  readonly pub_only?: boolean;
+  readonly exports?: 'auto' | 'pub_only';
   readonly file_suffix?: string;
   readonly areas?: Readonly<Record<string, string>>;
   readonly int?: 'bigint' | 'number';

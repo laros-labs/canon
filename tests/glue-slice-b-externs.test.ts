@@ -418,7 +418,7 @@ describe('Host Glue Slice B: multi-target codegen parity & defensive Bytes copy 
       // E821 enforced on canon test (non-draft)
       const missingBindTest = runCli(['test', '--json']);
       expect(missingBindTest.status).toBe(1);
-      const testDiags = JSON.parse(missingBindTest.stdout || '[]') as { code: string }[];
+      const testDiags = (JSON.parse(missingBindTest.stdout || '{}') as { diagnostics?: { code: string }[] }).diagnostics ?? [];
       expect(testDiags.some(d => d.code === 'E821')).toBe(true);
 
       // Offline stub failures: E820 missing on taken branch, E824 contradictory, E506 contract violation
@@ -628,7 +628,7 @@ fn main() {
       expect(chk.some(d => d.code === 'W831' && d.message.includes('unreachable_unused'))).toBe(true);
 
       // #3 E821 skips unreachable_unused and reports reachable inc_exact
-      const tst = JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '[]') as { code: string; message: string }[];
+      const tst = (JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '{}') as { diagnostics?: { code: string; message: string }[] }).diagnostics ?? [];
       expect(tst.some(d => d.code === 'E821' && d.message.includes('inc_exact'))).toBe(true);
       expect(tst.some(d => d.code === 'E821' && d.message.includes('unreachable_unused'))).toBe(false);
 
@@ -882,7 +882,7 @@ fn main() {
       );
       const chk3 = JSON.parse(runCli(['check', '--json']).stdout || '[]') as { code: string; message: string }[];
       expect(chk3.some(d => d.code === 'W831' && d.message.includes('pkg_used'))).toBe(false);
-      const tst3 = JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '[]') as { code: string; message: string }[];
+      const tst3 = (JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '{}') as { diagnostics?: { code: string; message: string }[] }).diagnostics ?? [];
       expect(tst3.some(d => d.code === 'E821' && d.message.includes('ex_only'))).toBe(true);
 
       // 4. #5 inc_plus(n) = ex_only(n) + 1 AND #6 TS structural Bytes equality (`new Uint8Array([1,2])`)
@@ -1103,7 +1103,7 @@ if (_canonEq(new Map([['a', new Uint8Array([1])]]), new Map([['a', new Uint8Arra
       );
       const chk21 = JSON.parse(runCli(['check', '--json']).stdout || '[]') as { code: string; message: string }[];
       expect(chk21.some(d => d.code === 'W831' && d.message.includes('str_ex_ext'))).toBe(false); // spec consumer in example
-      const tst21 = JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '[]') as { code: string; message: string }[];
+      const tst21 = (JSON.parse(runCli(['test', '--target', 'typescript', '--json']).stdout || '{}') as { diagnostics?: { code: string; message: string }[] }).diagnostics ?? [];
       expect(tst21.some(d => d.code === 'E821' && d.message.includes('str_ex_ext'))).toBe(true);
 
       // #7 mixed witness dir rejects recorded_response when any witness lacks externProvenance

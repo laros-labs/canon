@@ -9,10 +9,11 @@
  * Plus a shared `_store_runtime.canon.ts` with zero W515 duplicates.
  */
 
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
+import type { IrProgram } from '../../core/ir/types.ts';
 import { emitAdapterHooksFile } from './codegen/store-adapter-hooks.ts';
 import { emitStoreCommandsFile } from './codegen/store-commands.ts';
 import { emitInMemoryStoreFile } from './codegen/store-inmemory.ts';
@@ -40,17 +41,20 @@ function deriveSiblingSuffix(baseSuffix: string, replacement: string): string {
 }
 
 /** Generates all `ts-store` files across a Canon `ProgramEnv`. */
-export function generateTsStoreProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
+export function generateTsStoreProgram(
+  program: ProgramEnv,
+  options?: Readonly<Record<string, unknown>>,
+  irProgram?: IrProgram,
+): readonly EmittedFile[] {
   const cfg = resolveTsStoreConfig(options);
   const defaultOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
   const storeSuffix = cfg?.file_suffix ?? DEFAULT_TS_STORE_FILE_SUFFIX;
   const commandsSuffix = deriveSiblingSuffix(storeSuffix, '.commands.canon.ts');
   const inMemorySuffix = deriveSiblingSuffix(storeSuffix, '.inmemory.canon.ts');
   const adapterHooksSuffix = deriveSiblingSuffix(storeSuffix, '.adapter-hooks.canon.ts');
-  const pubOnly = cfg?.pub_only ?? true;
   const decimalRuntime = cfg?.decimal_runtime ?? 'builtin';
 
-  const fullProgram = lowerProgram(program);
+  const fullProgram = irProgram ?? lowerProgram(program);
   const strippedProgram = stripGhostIr(fullProgram);
 
   const plans: StoreAreaPlan[] = [];
@@ -87,6 +91,10 @@ export function generateTsStoreProgram(program: ProgramEnv, options?: Readonly<R
       depInMemoryImports.set(depArea, relativeImportPath(dir, storeAreaFilePath(depDir, depArea, inMemorySuffix)));
     }
 
+    const hasPub = plan.area.spec.decls.some(
+      d => (d.kind === 'ActionDecl' || d.kind === 'QueryDecl' || d.kind === 'RuleDecl') && d.isPub === true,
+    );
+    const pubOnly = cfg?.exports === 'pub_only' || hasPub;
     files.push({ path: storePath, content: emitStorePortFile(plan, runtimeImport, depStoreImports) });
     files.push({
       path: storeAreaFilePath(dir, plan.area.areaName, commandsSuffix),
@@ -104,13 +112,3 @@ export function generateTsStoreProgram(program: ProgramEnv, options?: Readonly<R
 
   return files;
 }
-
-/** Built-in Canon emitter producing TypeScript StorePort ports, commands, in-memory stores, and Track 4B adapter hooks (`ts-store`). */
-export const tsStoreEmitter: CanonEmitter = {
-  id: 'ts-store',
-  aliases: ['store', 'ts-storeport'],
-  description: 'TypeScript StorePort interfaces, commands, in-memory stores, and adapter hooks',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    return generateTsStoreProgram(program, options);
-  },
-};

@@ -2,8 +2,6 @@ import type {
   BytesEncoding,
   ConstDeclVerdict,
   EntityMixinVerdict,
-  ReservedConfigKey,
-  ReservedConfigKeyVerdict,
   SpreadHostKind,
   SpreadSourceKind,
   ViewAccessSite,
@@ -87,10 +85,9 @@ const CFG_TO_BYTES: Readonly<Record<CodecBytesEncoding, BytesEncoding>> = {
   raw: 'bytes_raw',
 };
 
-export function liveResolveBytesEncoding(explicit: BytesEncoding | null, hasLegacyWireBytes: boolean): BytesEncoding {
+export function liveResolveBytesEncoding(explicit: BytesEncoding | null): BytesEncoding {
   const out = resolveCodecBytesEncoding({
     ...(explicit !== null ? { bytes_encoding: BYTES_TO_CFG[explicit] } : {}),
-    ...(hasLegacyWireBytes ? { wire: 'bytes' } : {}),
   });
   return CFG_TO_BYTES[out];
 }
@@ -276,25 +273,6 @@ export function liveClassifyViewTaintAccess(fieldClass: ViewSourceFieldClass, si
   return taintProbe(`${fieldClass}|${site}`);
 }
 
-const reservedKeyProbe = createMemoProbe((key: string): ReservedConfigKeyVerdict => {
-  const [rk, authoredS] = key.split('|') as [ReservedConfigKey, string];
-  const authored = authoredS === 'true';
-  let toml = `[project]\n`;
-  if (authored) {
-    if (rk === 'key_project_locales') toml += `locales = ["en"]\n`;
-    else if (rk === 'key_python_test_runner') toml += `[targets.python]\ntest_runner = "pytest"\n`;
-    else if (rk === 'key_verification_alloy') toml += `[verification]\nalloy_solver = "sat4j"\n`;
-    else if (rk === 'key_verification_z3_timeout_ms') toml += `[verification]\nz3_timeout_ms = 5000\n`;
-    else toml += `[verification]\nfc_runs = 100\n`;
-  }
-  const cfg = parseCanonConfig(toml);
-  return (cfg.explicitReservedKeys?.length ?? 0) > 0 ? 'config_key_warn_w538' : 'config_key_ok';
-});
-
-export function liveReservedConfigKeyVerdict(key: ReservedConfigKey, explicitlyAuthored: boolean): ReservedConfigKeyVerdict {
-  return reservedKeyProbe(`${key}|${explicitlyAuthored}`);
-}
-
 const PRESET_TO_TOML: Readonly<Record<HygienePreset, string>> = {
   preset_none: 'none',
   preset_progressive: 'progressive',
@@ -323,19 +301,19 @@ export function liveResolveHygienePresetModes(
 ): ResolvedHygienePresetModes {
   let toml = `[project]\n[hygiene]\n`;
   if (preset !== null) toml += `preset = "${PRESET_TO_TOML[preset]}"\n`;
-  if (specOv !== null) toml += `spec_strictness = "${STRICT_TO_TOML[specOv]}"\n`;
-  if (codeOv !== null) toml += `code_strictness = "${STRICT_TO_TOML[codeOv]}"\n`;
+  if (specOv !== null) toml += `[hygiene.specs]\nstrictness = "${STRICT_TO_TOML[specOv]}"\n`;
+  if (codeOv !== null) toml += `[hygiene.code]\nstrictness = "${STRICT_TO_TOML[codeOv]}"\n`;
   const cfg = parseCanonConfig(toml);
   return resolveEffectiveHygienePreset(cfg.hygiene, hasCodegenFamily, unusedPubOv !== null ? MODE_TO_CFG[unusedPubOv] : undefined);
 }
 
 export function liveResolveDefaultCloneFloor(explicitMinNodes: number | null): number {
-  const toml = explicitMinNodes === null ? `[project]\n` : `[project]\n[hygiene]\nmin_clone_nodes = ${explicitMinNodes}\n`;
+  const toml = explicitMinNodes === null ? `[project]\n` : `[project]\n[hygiene.clones]\nmin_nodes = ${explicitMinNodes}\n`;
   return parseCanonConfig(toml).hygiene.min_clone_nodes!;
 }
 
 export function liveResolveDefaultNearClonePct(explicitNearPct: number | null): number {
-  const toml = explicitNearPct === null ? `[project]\n` : `[project]\n[hygiene]\nnear_clone_pct = ${explicitNearPct}\n`;
+  const toml = explicitNearPct === null ? `[project]\n` : `[project]\n[hygiene.clones]\nnear_pct = ${explicitNearPct}\n`;
   return parseCanonConfig(toml).hygiene.near_clone_pct!;
 }
 

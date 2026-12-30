@@ -6,9 +6,10 @@
  */
 
 import type { CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
+import type { IrProgram } from '../../core/ir/types.ts';
 import { DEFAULT_TS_ADAPTER_FILE_SUFFIX, emitGeneralAdapterFile, type TsAdapterCodegenOptions } from './codegen/adapter-factory.ts';
 import { storeAreaDir, storeAreaFilePath } from './codegen/store-types.ts';
 
@@ -19,12 +20,17 @@ function resolveAdapterCfg(options?: Readonly<Record<string, unknown>>): TsAdapt
 }
 
 /** Generates `<area>.adapter.canon.ts` files across a Canon `ProgramEnv`. */
-export function generateTsAdapterProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
+export function generateTsAdapterProgram(
+  program: ProgramEnv,
+  options?: Readonly<Record<string, unknown>>,
+  irProgram?: IrProgram,
+): readonly EmittedFile[] {
   const cfg = resolveAdapterCfg(options);
   const manifestCodec = options?.codec as CodecOptions | undefined;
   const defaultOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
+  const targetFlavor: 'typescript' | 'javascript' = options?.targetFlavor === 'javascript' ? 'javascript' : 'typescript';
   const suffix = cfg?.file_suffix ?? DEFAULT_TS_ADAPTER_FILE_SUFFIX;
-  const fullProgram = lowerProgram(program);
+  const fullProgram = irProgram ?? lowerProgram(program);
 
   const files: EmittedFile[] = [];
   for (const area of program.areaOrder) {
@@ -34,18 +40,8 @@ export function generateTsAdapterProgram(program: ProgramEnv, options?: Readonly
     const dir = storeAreaDir(area.areaName, cfg, defaultOutDir);
     files.push({
       path: storeAreaFilePath(dir, area.areaName, suffix),
-      content: emitGeneralAdapterFile(area, fullIrArea, program, manifestCodec, cfg),
+      content: emitGeneralAdapterFile(area, fullIrArea, program, manifestCodec, cfg, targetFlavor),
     });
   }
   return files;
 }
-
-/** Built-in Canon emitter producing general TypeScript SpecAdapter factories (`ts-adapter`). */
-export const tsAdapterEmitter: CanonEmitter = {
-  id: 'ts-adapter',
-  aliases: ['adapter', 'ts-adapter-factory'],
-  description: 'General TypeScript SpecAdapter factories for any keyed or unkeyed Canon area',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    return generateTsAdapterProgram(program, options);
-  },
-};

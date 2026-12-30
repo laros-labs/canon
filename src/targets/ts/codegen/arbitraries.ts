@@ -306,9 +306,13 @@ export function emitCallArbitrary(
   lines.push(`  if (arbs.length === 0) throw new Error('No callable calls available in current state');`);
   lines.push('  return fc.oneof(...arbs);');
   lines.push('}');
-  if (fnName === 'arbActionCall') {
+  if (fnName === 'arbActionCall' || fnName === 'arbQueryCall') {
+    const isAction = fnName === 'arbActionCall';
+    const canSampleName = isAction ? 'canSampleAction' : 'canSampleQuery';
+    const byNameMap = isAction ? 'arbActionByName' : 'arbQueryByName';
+    const kindWord = isAction ? 'action' : 'query';
     lines.push('');
-    lines.push('export const canSampleAction: Readonly<Record<string, (state: AreaOracleState) => boolean>> = {');
+    lines.push(`export const ${canSampleName}: Readonly<Record<string, (state: AreaOracleState) => boolean>> = {`);
     for (const { name, guards } of entries) {
       if (guards.length > 0) {
         lines.push(`  ${JSON.stringify(name)}: (state: AreaOracleState): boolean => ${guards.join(' && ')},`);
@@ -318,11 +322,11 @@ export function emitCallArbitrary(
     }
     lines.push('};');
     lines.push('');
-    lines.push(`export const arbActionByName: Readonly<Record<string, (state: AreaOracleState) => fc.Arbitrary<${callType}>>> = {`);
+    lines.push(`export const ${byNameMap}: Readonly<Record<string, (state: AreaOracleState) => fc.Arbitrary<${callType}>>> = {`);
     for (const { name, guards, calArb } of entries) {
       if (guards.length > 0) {
         lines.push(
-          `  ${JSON.stringify(name)}: (state: AreaOracleState): fc.Arbitrary<${callType}> => { if (!(${guards.join(' && ')})) throw new Error(${JSON.stringify(`Empty entity or atom pool for action ${name}`)}); return ${calArb}; },`,
+          `  ${JSON.stringify(name)}: (state: AreaOracleState): fc.Arbitrary<${callType}> => { if (!(${guards.join(' && ')})) throw new Error(${JSON.stringify(`Empty entity or atom pool for ${kindWord} ${name}`)}); return ${calArb}; },`,
         );
       } else {
         const paramName = hasIdentUsage(calArb, 'state') ? 'state' : '_state';

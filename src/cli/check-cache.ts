@@ -5,6 +5,7 @@ import {
   attachCloneMembers,
   attachContractRatchetKey,
   attachSpecHygieneRatchetKey,
+  canonicalTargetId,
   collectBoundAdapterCandidatePaths,
   extractRawCodecOpts,
   formatDeclWithoutComments,
@@ -20,6 +21,7 @@ import {
   VERSION,
   type AreaEnv,
   type CanonConfig,
+  type CanonTargetPlugin,
   type Diagnostic,
   type ProgramEnv,
   type SourceFileInput,
@@ -259,17 +261,23 @@ export function computeTargetHygieneCacheKey(
   program: ProgramEnv,
   workspaceRoot?: string,
   depDigestInputs?: readonly DepDigestInput[],
+  plugin?: Pick<CanonTargetPlugin, 'cacheInputFingerprint' | 'runtime'>,
 ): string {
-  const normId = targetId.trim().toLowerCase();
-  const isPython = normId === 'python' || normId === 'py';
-  const isRust = normId === 'rust' || normId === 'rs';
-  const adapters = [...collectBoundAdapterCandidatePaths(program, isRust ? 'rust' : isPython ? 'python' : 'typescript')].sort();
+  const canonTarget = plugin?.runtime?.bindsQualifier ?? canonicalTargetId(targetId);
+  const isPython = canonTarget === 'python';
+  const isRust = canonTarget === 'rust';
+  const isJs = canonTarget === 'javascript';
+  const adapters = [...collectBoundAdapterCandidatePaths(program, canonTarget)].sort();
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lockPath = workspaceRoot !== undefined ? join(workspaceRoot, GENERATED_LOCK_REL_PATH) : undefined;
   const lockText = lockPath !== undefined && existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
+  const pluginFingerprint =
+    workspaceRoot !== undefined && plugin?.cacheInputFingerprint !== undefined
+      ? plugin.cacheInputFingerprint({ program, config, workspaceRoot, files: sortedFiles })
+      : [];
   const parts = [
     VERSION,
-    normId,
+    canonTarget,
     JSON.stringify(config.hygiene),
     JSON.stringify(config.hygiene.preset ?? null),
     config.hygiene.clone_mode ?? 'progressive',
@@ -284,6 +292,7 @@ export function computeTargetHygieneCacheKey(
     JSON.stringify(config.codegen),
     hashDepDigestInputs(depDigestInputs),
     lockText,
+    ...pluginFingerprint,
     ...adapters,
   ];
   const pushHeaderClauseKeys = (prefix: string, a: ProgramEnv['areaOrder'][number], includeSchemaOpts: boolean): void => {
@@ -314,7 +323,7 @@ export function computeTargetHygieneCacheKey(
       parts.push(`glue_budget_owns:${a.areaName}:${c.paths.map(p => p.value).join(',')}:implements:${roles}`);
     }
   }
-  if (!isPython && !isRust && config.codegen.ts !== undefined) {
+  if ((!isPython && !isRust && !isJs && config.codegen.ts !== undefined) || (isJs && config.codegen.js !== undefined)) {
     parts.push(JSON.stringify(config.codec));
     for (const a of program.areaOrder) {
       const areaCodec = parseAstCodecOpts(extractRawCodecOpts(a.header.clauses.find(c => c.kind === 'codec')));
@@ -328,8 +337,17 @@ export function computeTargetHygieneCacheKey(
   const codeHygieneOn = hasAnyCodeHygieneEnabled(config.hygiene);
   const presetUnusedPub = resolvePresetUnusedPubMode(
     config.hygiene,
-    config.codegen.ts !== undefined || config.codegen.python !== undefined || config.codegen.rust !== undefined,
-    isRust ? config.codegen.rust?.unused_pub : isPython ? config.codegen.python?.unused_pub : config.codegen.ts?.unused_pub,
+    config.codegen.ts !== undefined ||
+      config.codegen.js !== undefined ||
+      config.codegen.python !== undefined ||
+      config.codegen.rust !== undefined,
+    isRust
+      ? config.codegen.rust?.unused_pub
+      : isPython
+        ? config.codegen.python?.unused_pub
+        : isJs
+          ? config.codegen.js?.unused_pub
+          : config.codegen.ts?.unused_pub,
   );
   if (
     codeHygieneOn ||
@@ -337,6 +355,8 @@ export function computeTargetHygieneCacheKey(
     presetUnusedPub === 'error' ||
     config.codegen.ts?.unused_pub === 'warn' ||
     config.codegen.ts?.unused_pub === 'error' ||
+    config.codegen.js?.unused_pub === 'warn' ||
+    config.codegen.js?.unused_pub === 'error' ||
     config.codegen.python?.unused_pub === 'warn' ||
     config.codegen.python?.unused_pub === 'error' ||
     config.codegen.rust?.unused_pub === 'warn' ||
@@ -415,9 +435,10 @@ export function computeTargetBoundariesCacheKey(
   files: readonly SourceFileInput[],
   program: ProgramEnv,
   depDigestInputs?: readonly DepDigestInput[],
+  plugin?: Pick<CanonTargetPlugin, 'cacheInputFingerprint' | 'runtime'>,
 ): string {
   const tsCfgPaths: string[] = [];
-  for (const key of ['typescript', 'ts'] as const) {
+  for (const key of ['typescript', 'ts', 'javascript', 'js'] as const) {
     const tsTable = config.targets[key];
     if (tsTable === undefined) continue;
     if (typeof tsTable.tsconfig === 'string') tsCfgPaths.push(tsTable.tsconfig);
@@ -432,14 +453,16 @@ export function computeTargetBoundariesCacheKey(
   const sortedFiles = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   const lockText = existsSync(lockPath) ? `1:${readOptionalText(lockPath)}` : '0';
-  const extraInputs = collectExtraBoundaryCacheInputs(workspaceRoot, config, program, targetId, tsCfgPaths);
+  const pluginFingerprint =
+    plugin?.cacheInputFingerprint !== undefined ? plugin.cacheInputFingerprint({ program, config, workspaceRoot, files: sortedFiles }) : [];
+  const extraInputs = [...pluginFingerprint, ...collectExtraBoundaryCacheInputs(workspaceRoot, config, program, targetId, tsCfgPaths)];
   const wsPkgInputs: string[] = [];
   if (config.boundaries.workspace_packages !== undefined) {
     const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot, config.boundaries.workspace_packages.roots);
     for (const [rel, raw] of [...pkgFiles.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
       wsPkgInputs.push(`ws_pkg:${rel}:${raw}`);
     }
-  } else if (config.codegen.ts?.auto_imports === true) {
+  } else if (config.codegen.ts?.auto_imports === true || config.codegen.js?.auto_imports === true) {
     const pkgFiles = collectDiskPackageJsonFiles(workspaceRoot);
     for (const [rel, raw] of [...pkgFiles.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
       wsPkgInputs.push(`auto_imp_pkg:${rel}:${raw}`);

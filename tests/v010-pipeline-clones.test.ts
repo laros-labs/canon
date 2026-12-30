@@ -148,10 +148,10 @@ describe('Canon 0.10.0 unified hygiene pipeline & Type-3 / pipeline clone detect
 
   test('Detector 2: shared-upstream call-sequence alignment fires across TS, Python, and Rust; honors progressive bands, off, and error', () => {
     const program = minimalProgram();
-    const warnCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\npipeline_clones = "warn"\n`);
-    const progCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "progressive"\npipeline_clones = "warn"\n`);
-    const offCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\npipeline_clones = "off"\n`);
-    const errCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\npipeline_clones = "error"\n`);
+    const warnCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.clones]\npipeline = "warn"\n`);
+    const progCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "progressive"\n\n[hygiene.clones]\npipeline = "warn"\n`);
+    const offCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.clones]\npipeline = "off"\n`);
+    const errCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.clones]\npipeline = "error"\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-pipe-d2-'));
     try {
       const seq7 = ['stage_one', 'stage_two', 'stage_three', 'stage_four', 'stage_five', 'stage_six', 'stage_seven'];
@@ -227,7 +227,7 @@ describe('Canon 0.10.0 unified hygiene pipeline & Type-3 / pipeline clone detect
   test('Phase A/B polish: nested sub-block dedup, parentName clone_allowlist, K>=3 clustering, and direct-sibling-root hook scoping', () => {
     const program = minimalProgram();
     const fullCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n`);
-    const allowCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\nclone_allowlist = ["alpha_fn|beta_fn"]\n`);
+    const allowCfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.clones]\nallowlist = ["alpha_fn|beta_fn"]\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-pipe-polish-'));
     try {
       // 1. Nested child sub-block suppressed when enclosing sub-block already matches

@@ -31,11 +31,12 @@ export interface OperationInventoryEntry {
 
 const ALL_SUPPORTED: Readonly<Record<TargetFamily, OpCapabilityStatus>> = Object.freeze({
   fam_ts: 'cap_supported',
+  fam_js: 'cap_supported',
   fam_python: 'cap_supported',
   fam_rust: 'cap_supported',
 });
 
-/** Single source of truth for all 12 tracked Canon 0.9 semantic operations. */
+/** Single source of truth for all 15 tracked Canon 1.0 semantic operations. */
 export const OPERATION_INVENTORY: Readonly<Record<OperationId, OperationInventoryEntry>> = Object.freeze({
   enum_ordering: {
     id: 'enum_ordering',
@@ -157,6 +158,36 @@ export const OPERATION_INVENTORY: Readonly<Record<OperationId, OperationInventor
     capabilities: ALL_SUPPORTED,
     remediation: 'Decode witness envelopes strictly with version === 1 and no implicit coercion.',
   },
+  workflow_step: {
+    id: 'workflow_step',
+    layer: 'layer_execution',
+    semanticsOwner: 'src/core/workflow/eval.ts',
+    specSymbols: ['IrWorkflow', 'IrWorkflowStmt', 'evalWorkflow'],
+    gates: ['G3'],
+    findings: ['W01'],
+    capabilities: ALL_SUPPORTED,
+    remediation: 'Lower and emit workflow step orchestrations cleanly alongside app code.',
+  },
+  view_projection: {
+    id: 'view_projection',
+    layer: 'layer_wire',
+    semanticsOwner: 'src/core/ir/view-wire-plan.ts',
+    specSymbols: ['IrView', 'classifyViewFieldPartition', 'classifyViewTaintAccess'],
+    gates: ['G8'],
+    findings: ['V01'],
+    capabilities: ALL_SUPPORTED,
+    remediation: 'Enforce view two-safety non-interference and explicit declassify projections across targets.',
+  },
+  port_contract: {
+    id: 'port_contract',
+    layer: 'layer_execution',
+    semanticsOwner: 'src/core/glue/port-plan.ts',
+    specSymbols: ['PortPlan', 'PortOpPlan', 'ensureAreaPortPlans'],
+    gates: ['G3'],
+    findings: ['P01'],
+    capabilities: ALL_SUPPORTED,
+    remediation: 'Generate typed port interfaces and enforce transaction-boundary isolation on port operations.',
+  },
 });
 
 const ORDERED_OP_IDS: readonly OperationId[] = Object.freeze(Object.keys(OPERATION_INVENTORY).sort() as OperationId[]);
@@ -219,12 +250,12 @@ export function checkTargetCapabilities(usedOps: readonly PlanOpUsage[], capabil
 /** Renders a deterministic Markdown capability matrix derived directly from `OPERATION_INVENTORY`. */
 export function deriveSupportMatrix(): string {
   const header = [
-    '| Operation | Layer | TS (`fam_ts`) | Python (`fam_python`) | Rust (`fam_rust`) | Owner | Findings | Gates |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| Operation | Layer | TS (`fam_ts`) | JS (`fam_js`) | Python (`fam_python`) | Rust (`fam_rust`) | Owner | Findings | Gates |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   const rows = ORDERED_OP_IDS.map(opId => {
     const entry = OPERATION_INVENTORY[opId];
-    return `| \`${entry.id}\` | \`${entry.layer}\` | \`${entry.capabilities.fam_ts}\` | \`${entry.capabilities.fam_python}\` | \`${entry.capabilities.fam_rust}\` | \`${entry.semanticsOwner}\` | ${entry.findings.join(', ')} | ${entry.gates.join(', ')} |`;
+    return `| \`${entry.id}\` | \`${entry.layer}\` | \`${entry.capabilities.fam_ts}\` | \`${entry.capabilities.fam_js}\` | \`${entry.capabilities.fam_python}\` | \`${entry.capabilities.fam_rust}\` | \`${entry.semanticsOwner}\` | ${entry.findings.join(', ')} | ${entry.gates.join(', ')} |`;
   });
   return [...header, ...rows].join('\n');
 }

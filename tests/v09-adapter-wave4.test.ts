@@ -188,8 +188,8 @@ query get_count() -> Int because "Returns count." { return state.count }
     });
 
     const emitted = compileTsFamily(program, {
-      features: ['app', 'zod', 'adapter'],
-      codegen: { pub_only: true, int: 'number' },
+      features: ['app', 'validator', 'adapter'],
+      codegen: { exports: 'pub_only', int: 'number' },
       defaultOutDir: 'out',
     });
     const adapterFile = emitted.find(f => f.path.endsWith('inv.adapter.canon.ts'));
@@ -267,10 +267,10 @@ pub enum Role = viewer | editor | admin
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
-[hygiene]
+[hygiene.clones]
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 `);

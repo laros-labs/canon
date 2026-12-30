@@ -475,7 +475,7 @@ fn main() {
       const vArea = vProg.areas.get('vw')!;
       const vApp = generateRustAppFiles({ area: vArea, program: vProg, runtimeModPath: 'super::_runtime' }).files[0]!.content;
       const vAppLeaked = vApp.replace(
-        'secret_val: if is_admin { Some(self_.secret_val.clone()) } else { None },',
+        'secret_val: if is_admin { Some(self_.secret_val.clone()) } else { Option::<String>::None },',
         'secret_val: Some(self_.secret_val.clone()),',
       );
       expect(vAppLeaked).not.toBe(vApp);

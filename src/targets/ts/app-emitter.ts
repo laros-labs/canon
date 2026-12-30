@@ -1,7 +1,7 @@
 import { validateTsAppBigintTypes } from '../../core/app-codec.ts';
 import { DEFAULT_TS_APP_FILE_SUFFIX, type TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { IrExpr, IrProgram } from '../../core/ir/types.ts';
 import type { IrView } from '../../core/ir/types-v010.ts';
@@ -212,6 +212,7 @@ export function generateTsAppCode(
   manifestCodec?: CodecOptions,
   functionCase: 'snake' | 'camel' = 'snake',
   tsAppCfg?: TsFamilyCodegenConfig,
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): string {
   validateTsAppBigintTypes(program, tsAppCfg);
   const {
@@ -232,7 +233,7 @@ export function generateTsAppCode(
     reservedPublicNames,
     companions,
     shouldEmitType,
-  } = resolveInlineAreaSurface(area, program, manifestCodec, tsAppCfg);
+  } = resolveInlineAreaSurface(area, program, manifestCodec, tsAppCfg, targetFlavor);
 
   const crossViews = collectCrossAreaViewsForInline(area, program, irProgram, irArea.views);
   const codecOut = emitAppWireDecls(orderedTypes, wireCtx, oracleCtx, oracleTsNameByKey, meta, area.areaName, {
@@ -333,31 +334,27 @@ export function generateTsAppCode(
   return [bodyLines[0]!, bodyLines[1]!, ...metiorImports, ...preambleLines, ...bodyLines.slice(2)].join('\n');
 }
 
-/** Built-in Canon emitter producing zero-test-dependency TypeScript application contracts (`ts-app`). */
-export const tsAppEmitter: CanonEmitter = {
-  id: 'ts-app',
-  aliases: ['ts-contract', 'ts-contracts', 'typescript-app'],
-  description: 'TypeScript application contracts, strict wire decoders, pure decisions, and immutable state transitions',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    const manifestCodec = options?.codec as CodecOptions | undefined;
-    const codegenCfg = options?.codegen as TsFamilyCodegenConfig | undefined;
-    validateTsAppBigintTypes(program, codegenCfg);
-    const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
-    const skipRuntimeShake = options?.skipRuntimeShake === true;
-    const ensureCanonResultForRoots = options?.ensureCanonResultForRoots as ReadonlySet<string> | undefined;
-    if (codegenCfg !== undefined && codegenCfg.runtime !== 'inline') {
-      return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir, skipRuntimeShake, ensureCanonResultForRoots);
-    }
-    const fnCase = codegenCfg?.function_case ?? 'snake';
-    const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
-    const inlineAreas = resolveInlineEmittedAreas(program, codegenCfg);
-    return inlineAreas.map(area => {
-      const dir = codegenCfg?.areas?.[area.areaName] ?? defaultDir;
-      const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;
-      return {
-        path: dir.length > 0 ? `${dir}/${file}` : file,
-        content: generateTsAppCode(area, program, manifestCodec, fnCase, codegenCfg),
-      };
-    });
-  },
-};
+/** Generates TypeScript application contracts, strict wire decoders, pure decisions, and immutable state transitions. */
+export function generateTsAppProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
+  const manifestCodec = options?.codec as CodecOptions | undefined;
+  const codegenCfg = options?.codegen as TsFamilyCodegenConfig | undefined;
+  validateTsAppBigintTypes(program, codegenCfg);
+  const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
+  const skipRuntimeShake = options?.skipRuntimeShake === true;
+  const ensureCanonResultForRoots = options?.ensureCanonResultForRoots as ReadonlySet<string> | undefined;
+  const targetFlavor: 'typescript' | 'javascript' = options?.targetFlavor === 'javascript' ? 'javascript' : 'typescript';
+  if (codegenCfg !== undefined && codegenCfg.runtime !== 'inline') {
+    return emitTsAppProgram(program, manifestCodec, codegenCfg, fallbackOutDir, skipRuntimeShake, ensureCanonResultForRoots, targetFlavor);
+  }
+  const fnCase = codegenCfg?.function_case ?? 'snake';
+  const defaultDir = codegenCfg?.out_dir ?? fallbackOutDir;
+  const inlineAreas = resolveInlineEmittedAreas(program, codegenCfg);
+  return inlineAreas.map(area => {
+    const dir = codegenCfg?.areas?.[area.areaName] ?? defaultDir;
+    const file = `${area.areaName}.contract${codegenCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX}`;
+    return {
+      path: dir.length > 0 ? `${dir}/${file}` : file,
+      content: generateTsAppCode(area, program, manifestCodec, fnCase, codegenCfg, targetFlavor),
+    };
+  });
+}

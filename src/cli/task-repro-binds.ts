@@ -15,7 +15,7 @@ import {
   type TaskContractFile,
 } from '../core/index.ts';
 import { ensureCachedBaseWorktree } from './task-git.ts';
-import { isPythonTargetId, isRustTargetId } from './workspace.ts';
+import { getTargetHostRunner } from './target-host.ts';
 
 /** Returns `true` when `entry` uses external TS bindings (`on binds`, or `on spec` with `binds fn` / `binds schema`). */
 export function isBindsReproCandidate(
@@ -60,26 +60,36 @@ export async function verifyBindsReproEntries(params: {
   readonly draft?: boolean;
   readonly resolvedW411ByArea?: Map<string, Set<string>>;
 }): Promise<readonly Diagnostic[]> {
-  const { contract, headProgram, baseSpecFiles, config, workspaceRoot, repoRoot, baseSha, taskFile, draft, resolvedW411ByArea } = params;
+  const { contract, headProgram, config, taskFile } = params;
   const hasBindsOrSpec = contract.repro.some(r => r.target.kind === 'binds' || r.target.kind === 'spec');
   if (!hasBindsOrSpec) return [];
-  const { exampleUsesBoundSchema, loadBoundExternalFns, resolveTsTargetConfig, validateExampleBoundSchemas } =
-    await import('../targets/ts/index.ts');
+  const { exampleUsesBoundSchema, resolveTsTargetConfig } = await import('../targets/ts/index.ts');
   void resolveTsTargetConfig(config);
-  const wsTargets = resolveWorkspaceTargets(config);
-  const wsHasPy = wsTargets.some(t => isPythonTargetId(t));
-  const wsHasRs = wsTargets.some(t => isRustTargetId(t));
-  const wsHasTs = wsTargets.some(t => !isPythonTargetId(t) && !isRustTargetId(t));
+
+  const runners = [];
+  const seenIds = new Set<string>();
+  for (const t of resolveWorkspaceTargets(config)) {
+    const runner = getTargetHostRunner(t);
+    if (runner?.verifyRepro !== undefined && !seenIds.has(runner.id)) {
+      seenIds.add(runner.id);
+      runners.push(runner);
+    }
+  }
+
   const diags: Diagnostic[] = [];
-  const pyEntries: ReproEntry[] = [];
-  const rsEntries: ReproEntry[] = [];
-  const tsEntries: ReproEntry[] = [];
+  const entriesByRunner = new Map<string, ReproEntry[]>();
   for (const r of contract.repro) {
     if (r.kind === 'law' || (r.target.kind !== 'binds' && r.target.kind !== 'spec')) continue;
-    const forPy = wsHasPy && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'python');
-    const forRs = wsHasRs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'rust');
-    const forTs = wsHasTs && isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, 'typescript');
-    if (r.target.kind === 'binds' && !forPy && !forRs && !forTs) {
+    let matchedAny = false;
+    for (const runner of runners) {
+      if (isBindsReproCandidate(r, headProgram, exampleUsesBoundSchema, runner.id)) {
+        matchedAny = true;
+        const list = entriesByRunner.get(runner.id) ?? [];
+        list.push(r);
+        entriesByRunner.set(runner.id, list);
+      }
+    }
+    if (r.target.kind === 'binds' && !matchedAny) {
       diags.push(
         makeDiagnostic(
           'E703',
@@ -89,23 +99,37 @@ export async function verifyBindsReproEntries(params: {
           { area: r.area },
         ),
       );
-    } else {
-      if (forPy) pyEntries.push(r);
-      if (forRs) rsEntries.push(r);
-      if (forTs) tsEntries.push(r);
     }
   }
-  if (pyEntries.length > 0) {
-    const { verifyPythonReproEntries } = await import('./task-repro-python.ts');
-    diags.push(...(await verifyPythonReproEntries({ ...params, mode: 'binds', onlyEntries: pyEntries })));
-  }
-  if (rsEntries.length > 0) {
-    const { verifyRustReproEntries } = await import('./task-repro-rust.ts');
-    diags.push(...(await verifyRustReproEntries({ ...params, mode: 'binds', onlyEntries: rsEntries })));
-  }
-  if (tsEntries.length === 0) return diags;
 
-  for (const entry of tsEntries) {
+  for (const runner of runners) {
+    const onlyEntries = entriesByRunner.get(runner.id);
+    if (onlyEntries === undefined || onlyEntries.length === 0) continue;
+    diags.push(...(await runner.verifyRepro!({ ...params, onlyEntries })));
+  }
+  return diags;
+}
+
+/** Verifies TS or JS `binds` repro entries for a single active target (`typescript` or `javascript`). */
+export async function verifyTsFamilyBindsReproEntries(params: {
+  readonly contract: TaskContractFile;
+  readonly headProgram: ProgramEnv;
+  readonly baseSpecFiles: readonly SourceFileInput[];
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly repoRoot: string;
+  readonly baseSha: string;
+  readonly taskFile: string;
+  readonly draft?: boolean;
+  readonly resolvedW411ByArea?: Map<string, Set<string>>;
+  readonly onlyEntries: readonly ReproEntry[];
+  readonly activeTarget: 'typescript' | 'javascript';
+}): Promise<readonly Diagnostic[]> {
+  const { headProgram, baseSpecFiles, config, workspaceRoot, repoRoot, baseSha, taskFile, draft, resolvedW411ByArea, onlyEntries, activeTarget } = params;
+  const { exampleUsesBoundSchema, loadBoundExternalFns, validateExampleBoundSchemas } = await import('../targets/ts/index.ts');
+  const diags: Diagnostic[] = [];
+
+  for (const entry of onlyEntries) {
     if (entry.kind === 'law') continue;
     const headArea = headProgram.areas.get(entry.area);
     const exAst = headArea?.spec.decls.find((d): d is ExampleDecl => d.kind === 'ExampleDecl' && d.name.value === entry.exampleName);
@@ -131,8 +155,8 @@ export async function verifyBindsReproEntries(params: {
       continue;
     }
 
-    const usesExtFn = exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, 'typescript');
-    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram, undefined, 'typescript');
+    const usesExtFn = exampleUsesExternalBindsFnForTarget(headIrEx, headIr, headProgram, activeTarget);
+    const usesBoundSchema = exampleUsesBoundSchema(headIrEx, headArea, headProgram, undefined, activeTarget);
     if (entry.target.kind === 'binds' && !usesExtFn && !usesBoundSchema) {
       diags.push(
         makeDiagnostic(
@@ -151,7 +175,10 @@ export async function verifyBindsReproEntries(params: {
       | undefined = undefined;
     if (usesExtFn) {
       const headLoadDiags: Diagnostic[] = [];
-      const headLoaded = await loadBoundExternalFns({ area: headArea, program: headProgram, config, workspaceRoot }, headLoadDiags);
+      const headLoaded = await loadBoundExternalFns(
+        { area: headArea, program: headProgram, config, workspaceRoot, activeTarget },
+        headLoadDiags,
+      );
       if (exampleUsesExternalBindsFn(headIrEx, headIr, headProgram, headLoaded.failedFns) || headLoaded.callExternalFn === undefined) {
         const msg = headLoadDiags.map(d => d.message).join('; ') || 'missing bound export';
         diags.push(
@@ -242,10 +269,10 @@ export async function verifyBindsReproEntries(params: {
     try {
       const baseExDiags: Diagnostic[] = [];
       let baseCallExt: typeof headCallExt = undefined;
-      if (exampleUsesExternalBindsFnForTarget(baseIrEx, baseIr, baseProg, 'typescript')) {
+      if (exampleUsesExternalBindsFnForTarget(baseIrEx, baseIr, baseProg, activeTarget)) {
         const baseLoadDiags: Diagnostic[] = [];
         const baseLoaded = await loadBoundExternalFns(
-          { area: baseArea, program: baseProg, config, workspaceRoot: wt.baseWorkspaceRoot },
+          { area: baseArea, program: baseProg, config, workspaceRoot: wt.baseWorkspaceRoot, activeTarget },
           baseLoadDiags,
         );
         if (exampleUsesExternalBindsFn(baseIrEx, baseIr, baseProg, baseLoaded.failedFns) || baseLoaded.callExternalFn === undefined) {
@@ -265,7 +292,7 @@ export async function verifyBindsReproEntries(params: {
       if (
         baselineErr === undefined &&
         basePassed &&
-        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram, 'typescript'))
+        (usesBoundSchema || exampleUsesBoundSchema(baseIrEx, baseArea, baseProg, headProgram, activeTarget))
       ) {
         const baseSchemaRes = await validateExampleBoundSchemas({
           irEx: baseIrEx,

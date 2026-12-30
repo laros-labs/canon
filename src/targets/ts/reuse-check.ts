@@ -4,12 +4,12 @@ import { collectCodegenOutputDirs } from '../../core/config-codegen.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { matchesGlobPattern, toPosixPath } from '../../core/paths.ts';
 import {
-  clauseMatchesTarget,
   type SourceFileInput,
   type TargetReuseContext,
   type TargetReuseResult,
   type TargetReuseSuggestion,
 } from '../../core/target.ts';
+import { clauseMatchesTsFamilyTarget, type TsFamilyTargetFlavor } from './target-match.ts';
 import { duplicatePromotionVerdict } from '../../core/task/canon_task.rules.canon.ts';
 import { extractFunctionSkeletons, isClonePairAllowed, multisetJaccard, type FunctionSkeleton } from './ast-skeleton.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
@@ -104,6 +104,7 @@ function findSatisfiedTsMustReuse(
   ws: TsTargetWorkspace,
   codegenDirs: readonly string[],
   lockMap: ReadonlyMap<string, string> | null,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
 ): string[] {
   const targets: { readonly key: string; readonly targetFile: string; readonly exportName: string }[] = [];
   for (const ref of ctx.mustReuseRefs) {
@@ -111,7 +112,7 @@ function findSatisfiedTsMustReuse(
     if (areaEnv === undefined) continue;
     for (const cl of areaEnv.header.clauses) {
       if (cl.kind !== 'binds_fn' || cl.name.name !== ref.symbol) continue;
-      if (!clauseMatchesTarget(cl.forTarget?.name, 'typescript')) continue;
+      if (!clauseMatchesTsFamilyTarget(cl.forTarget?.name, targetFlavor)) continue;
       const resolved = ws.resolveModule(areaEnv.file, cl.endpoint.module.value, true, true);
       if (resolved !== null) {
         targets.push({ key: `${ref.area}::${ref.symbol}`, targetFile: toPosixPath(resolved), exportName: cl.endpoint.exportName.name });
@@ -172,7 +173,11 @@ function findSatisfiedTsMustReuse(
  * Performs TypeScript `ts.TypeChecker` reuse discovery, `binds fn` call-graph checks (`must_reuse`),
  * and AST-skeleton / domain-signature duplicate detection (`W515` / `E709`).
  */
-export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
+export function analyzeTsReuse(
+  ctx: TargetReuseContext,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): TargetReuseResult {
+  const codeFileRe = targetFlavor === 'javascript' ? /\.(?:js|jsx|mjs|cjs)$/ : /\.(ts|tsx|mts|cts)$/;
   const filesWithChanged: SourceFileInput[] = [...ctx.files];
   const fileSet = new Set(ctx.files.map(f => toPosixPath(f.path)));
   for (const c of ctx.changedFiles) {
@@ -185,7 +190,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
     config: ctx.config,
     workspaceRoot: ctx.workspaceRoot,
     files: filesWithChanged,
-  });
+  }, targetFlavor);
   const ownedFolders = buildOwnedFolders({
     program: ctx.program,
     config: ctx.config,
@@ -205,7 +210,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
     }
   }
 
-  const satisfiedMustReuseKeys = findSatisfiedTsMustReuse(ctx, ws, codegenDirs, lockMap);
+  const satisfiedMustReuseKeys = findSatisfiedTsMustReuse(ctx, ws, codegenDirs, lockMap, targetFlavor);
   const diagnostics: Diagnostic[] = [];
   const isDuplicateError = duplicatePromotionVerdict(ctx.forbidReimplementation) === 'duplicate_error_e709';
   const diagCode = isDuplicateError ? 'E709' : 'W515';
@@ -215,7 +220,7 @@ export function analyzeTsReuse(ctx: TargetReuseContext): TargetReuseResult {
   for (const changed of ctx.changedFiles) {
     const relPath = toPosixPath(changed.path);
     const rawSf = ws.sourceFiles.get(relPath);
-    if (!/\.(ts|tsx|mts|cts)$/.test(relPath) || rawSf === undefined) continue;
+    if (!codeFileRe.test(relPath) || rawSf === undefined) continue;
     const sf = getBoundSourceFile(ws, rawSf);
     if (isTestOrGenFile(relPath, sf.text, ctx, codegenDirs, lockMap)) continue;
 

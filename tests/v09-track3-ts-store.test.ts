@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { checkProgram } from '../src/core/checker.ts';
 import type { EmittedFile } from '../src/core/emitter.ts';
 import { parse } from '../src/core/parser.ts';
-import { tsStoreEmitter } from '../src/targets/ts/index.ts';
+import { generateTsStoreProgram, tsFamilyEmitter } from '../src/targets/ts/index.ts';
 
 function compileSpec(files: readonly { file: string; source: string }[]) {
   const inputs = files.map(f => ({ file: f.file, parsed: parse(f.source, f.file, { checkFileName: false }) }));
@@ -162,17 +162,18 @@ pub action create_report(id: String, code: String) -> Unit because "Create repor
 
 describe('Canon 0.9 Track 3 + 4B — TypeScript StorePort & AdapterHooks emitter', () => {
   test('emitter exposes emitProgram only (never emitArea) and matches aliases', () => {
-    expect(tsStoreEmitter.id).toBe('ts-store');
-    expect(tsStoreEmitter.aliases).toEqual(['store', 'ts-storeport']);
-    expect(typeof tsStoreEmitter.emitProgram).toBe('function');
-    expect(tsStoreEmitter.emitArea).toBeUndefined();
+    expect(tsFamilyEmitter.id).toBe('ts');
+    expect(tsFamilyEmitter.aliases).toEqual(['typescript']);
+    expect(typeof tsFamilyEmitter.emitProgram).toBe('function');
+    expect(tsFamilyEmitter.emitArea).toBeUndefined();
+    expect(tsFamilyEmitter.features?.supported).toContain('store');
   });
 
   test('record_locking: strict tsc, ghost erasure, cross-area reads/use, runtime execution, rollback, duplicate write, unique, mutex, and Track 4B adapter hooks', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'canon-ts-store-rl-'));
     try {
       const prog = compileSpec(RECORD_LOCKING_FILES);
-      const emitted = tsStoreEmitter.emitProgram!(prog, { codegen: { pub_only: true } });
+      const emitted = generateTsStoreProgram(prog, { codegen: { exports: 'pub_only' } });
       expect(emitted.some(f => f.path === '_store_runtime.canon.ts')).toBe(true);
       expect(emitted.some(f => f.path === 'records.store.canon.ts')).toBe(true);
       expect(emitted.some(f => f.path === 'records.commands.canon.ts')).toBe(true);
@@ -384,7 +385,7 @@ pub action update_body(n: Note, text: String) -> Unit because "Update note." {
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, { codegen: { pub_only: true } });
+      const emitted = generateTsStoreProgram(prog, { codegen: { exports: 'pub_only' } });
       const hooksFile = emitted.find(f => f.path === 'notes.adapter-hooks.canon.ts')!;
       expect(hooksFile.content).not.toContain('ghostWitnesses');
       writeEmitted(dir, emitted);
@@ -421,7 +422,7 @@ pub action credit(a: Account, amount: Decimal(12, 2)) -> Decimal(12, 2) because 
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, { codegen: { pub_only: true, decimal_runtime: 'metior' } });
+      const emitted = generateTsStoreProgram(prog, { codegen: { exports: 'pub_only', decimal_runtime: 'metior' } });
       expect(emitted.find(f => f.path === '_store_runtime.canon.ts')!.content).toContain("from '@laros/metior/decimal'");
       expect(emitted.find(f => f.path === 'ledger.store.canon.ts')!.content).toContain('Dec');
       writeEmitted(dir, emitted);
@@ -460,7 +461,7 @@ pub query list_tenant(t: String) -> Set<Item> because "Merged fragment query." {
 `,
       },
     ]);
-    const emitted = tsStoreEmitter.emitProgram!(prog, { codegen: { pub_only: true } });
+    const emitted = generateTsStoreProgram(prog, { codegen: { exports: 'pub_only' } });
     expect(emitted.filter(f => f.path.endsWith('.store.canon.ts')).map(f => f.path)).toEqual(['app.store.canon.ts']);
     const cmds = emitted.find(f => f.path === 'app.commands.canon.ts')!.content;
     expect(cmds).toContain('export async function listTenant');
@@ -535,7 +536,7 @@ pub query map_by_prio(p: Priority) -> Map<String, Int> because "Verify map_of co
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, { codegen: { pub_only: true } });
+      const emitted = generateTsStoreProgram(prog, { codegen: { exports: 'pub_only' } });
       writeEmitted(dir, emitted);
       runStrictTsc(
         dir,

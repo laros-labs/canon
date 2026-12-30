@@ -102,10 +102,10 @@ describe('Canon 0.10.0 progressive W515 clone scanning', () => {
     const ws = mkdtempSync(join(tmpdir(), 'canon-prog-clones-'));
     try {
       const defaultCfg = parseCanonConfig(`[project]\n`);
-      const allCfg = parseCanonConfig(`[project]\n[hygiene]\nclone_mode = "all"\nmin_clone_nodes = 40\n`);
-      const offCfg = parseCanonConfig(`[project]\n[hygiene]\nclone_mode = "off"\n`);
-      const zeroCfg = parseCanonConfig(`[project]\n[hygiene]\nmin_clone_nodes = 0\n`);
-      const customStepsCfg = parseCanonConfig(`[project]\n[hygiene]\nclone_steps = [120, 90, 50]\nnear_clone_pct = 100\n`);
+      const allCfg = parseCanonConfig(`[project]\n[hygiene.clones]\nmode = "all"\nmin_nodes = 40\n`);
+      const offCfg = parseCanonConfig(`[project]\n[hygiene.clones]\nmode = "off"\n`);
+      const zeroCfg = parseCanonConfig(`[project]\n[hygiene.clones]\nmin_nodes = 0\n`);
+      const customStepsCfg = parseCanonConfig(`[project]\n[hygiene.clones]\nsteps = [120, 90, 50]\nnear_pct = 100\n`);
 
       const targets = [
         { name: 'ts', run: analyzeTsHygiene, big: tsBig, mid: tsMid, clean: [{ path: 'src/ok.ts', content: 'export const ok = 1;\n' }] },

@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { clauseMatchesTarget } from '../core/target.ts';
 import { toPosixPath, type ProgramEnv } from '../core/index.ts';
 
-const CANDIDATE_SUFFIXES = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '/index.ts', '/index.tsx', '/index.js'];
+const CANDIDATE_SUFFIXES = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.js', '/index.mjs', '/index.cjs'];
 
 function resolveExistingDiskTarget(containingAbs: string, modSpec: string): string | null {
   if (!modSpec.startsWith('.')) return null;
@@ -19,7 +19,12 @@ function resolveExistingDiskTarget(containingAbs: string, modSpec: string): stri
  * Generates `<outGenDir>/canon-binds.gen.ts` re-exporting every `binds fn`, `binds schema`,
  * and `binds adapter` endpoint resolved on disk so tools like `knip` recognize Canon-bound exports.
  */
-export function emitWorkspaceBindsBarrel(program: ProgramEnv, outGenDir: string, workspaceRoot: string): string | null {
+export function emitWorkspaceBindsBarrel(
+  program: ProgramEnv,
+  outGenDir: string,
+  workspaceRoot: string,
+  activeTarget: 'typescript' | 'javascript' = 'typescript',
+): string | null {
   const absOutDir = resolve(workspaceRoot, outGenDir);
   const seen = new Set<string>();
   const lines: string[] = [
@@ -34,7 +39,7 @@ export function emitWorkspaceBindsBarrel(program: ProgramEnv, outGenDir: string,
       if (clause.kind !== 'binds_fn' && clause.kind !== 'binds_schema' && clause.kind !== 'binds_adapter') {
         continue;
       }
-      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+      if (!clauseMatchesTarget(clause.forTarget?.name, activeTarget)) continue;
       const targetAbs = resolveExistingDiskTarget(areaAbs, clause.endpoint.module.value);
       if (targetAbs === null) continue;
       let relFromGen = toPosixPath(relative(absOutDir, targetAbs));
@@ -50,7 +55,8 @@ export function emitWorkspaceBindsBarrel(program: ProgramEnv, outGenDir: string,
 
   if (idx === 0) return null;
   mkdirSync(absOutDir, { recursive: true });
-  const barrelPath = resolve(absOutDir, 'canon-binds.gen.ts');
+  const barrelName = activeTarget === 'javascript' ? 'canon-binds.gen.js' : 'canon-binds.gen.ts';
+  const barrelPath = resolve(absOutDir, barrelName);
   writeFileSync(barrelPath, `${lines.join('\n')}\n`, 'utf8');
   return barrelPath;
 }

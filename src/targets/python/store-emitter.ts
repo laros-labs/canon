@@ -1,4 +1,4 @@
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import { joinDir } from '../../core/target.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
@@ -10,10 +10,9 @@ import { collectStoreAreaMeta, emitStoreTypesPy } from './codegen/store-types.ts
 
 export interface PyStoreEmitterConfig {
   readonly out_dir?: string;
-  readonly pub_only?: boolean;
+  readonly exports?: 'auto' | 'pub_only';
   readonly file_suffix?: string;
   readonly areas?: Readonly<Record<string, string>>;
-  readonly int?: 'bigint' | 'number';
 }
 
 function readPyStoreConfig(options?: Readonly<Record<string, unknown>>): PyStoreEmitterConfig {
@@ -34,7 +33,6 @@ function readPyStoreConfig(options?: Readonly<Record<string, unknown>>): PyStore
  */
 export function generatePythonStoreFiles(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
   const cfg = readPyStoreConfig(options);
-  const pubOnly = cfg.pub_only ?? true;
   const fileSuffix = cfg.file_suffix ?? '_store_canon.py';
   const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
   const defaultDir = cfg.out_dir ?? fallbackOutDir;
@@ -50,6 +48,8 @@ export function generatePythonStoreFiles(program: ProgramEnv, options?: Readonly
     if (unstrippedIrArea === undefined || strippedIrArea === undefined) continue;
     if (unstrippedIrArea.isStorePort !== true) continue;
 
+    const hasPub = area.spec.decls.some(d => (d.kind === 'ActionDecl' || d.kind === 'QueryDecl' || d.kind === 'RuleDecl') && d.isPub === true);
+    const pubOnly = cfg.exports === 'pub_only' || hasPub;
     const meta = collectStoreAreaMeta(area, strippedIrArea, unstrippedIrArea, program, fileSuffix);
     const dir = cfg.areas?.[area.areaName] ?? defaultDir;
 
@@ -62,13 +62,3 @@ export function generatePythonStoreFiles(program: ProgramEnv, options?: Readonly
   }
   return files;
 }
-
-/** Built-in Canon emitter producing Python 3.12+ StorePort, commands, InMemory store, and Track 4B AdapterHooks (`py-store`). */
-export const pythonStoreEmitter: CanonEmitter = {
-  id: 'py-store',
-  aliases: ['python-store', 'py-storeport'],
-  description: 'Python 3.12+ StorePort Protocol, async commands, InMemory store, and AdapterHooks',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    return generatePythonStoreFiles(program, options);
-  },
-};

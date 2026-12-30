@@ -1,7 +1,7 @@
 /**
- * CLI option parsing and orchestration for coverage-guided fuzzing (`--fuzz` /
- * `--coverage-guided`) and mutation testing (`--mutation`, `--mutation-min`,
- * `--mutation-max`, `--mutation-timeout`).
+ * CLI option parsing and orchestration for coverage-guided fuzzing (`--fuzz`)
+ * and mutation testing (`--mutation`, `--mutation-min`, `--mutation-max`,
+ * `--mutation-timeout`).
  */
 
 import {
@@ -34,12 +34,12 @@ export interface FuzzAndMutationCliOptions {
 
 const TS_JS_SOURCE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/i;
 
-/** Parses and validates `--fuzz`/`--coverage-guided` and `--mutation*` CLI options. */
+/** Parses and validates `--fuzz` and `--mutation*` CLI options. */
 export function resolveFuzzAndMutationOptions(
   values: Readonly<Record<string, unknown>>,
   config: CanonConfig,
 ): { readonly ok: true; readonly options: FuzzAndMutationCliOptions } | { readonly ok: false; readonly error: string } {
-  const explicitFuzzFlag = values.fuzz === true || values['coverage-guided'] === true;
+  const explicitFuzzFlag = values.fuzz === true;
   const coverageGuided = explicitFuzzFlag || config.verification.coverage_guided === true;
 
   let fuzzCorpusMax = config.verification.fuzz_corpus_max;
@@ -186,7 +186,13 @@ export async function finalizeTestMutationRun(params: {
     ...(params.opts.fuzzCorpusMax !== undefined ? { fuzzCorpusMax: params.opts.fuzzCorpusMax } : {}),
     strictImportsOnly: params.strictImportsOnly,
     witnesses: params.witnesses,
-    emitBindsBarrel: (outGenDir, rootDir) => emitWorkspaceBindsBarrel(params.program, outGenDir, rootDir),
+    emitBindsBarrel: (outGenDir, rootDir) =>
+      emitWorkspaceBindsBarrel(
+        params.program,
+        outGenDir,
+        rootDir,
+        params.config.project.target === 'javascript' || params.config.project.target === 'js' ? 'javascript' : 'typescript',
+      ),
     ...(!params.json
       ? {
           onProgress: (area, index, total, site, outcome) => {

@@ -132,14 +132,14 @@ action tick() -> Int
       }
       expect(dirIdxRes.status).toBe(0);
 
-      // 3. test_runner = "vitest" fails closed with clear message
+      // 3. test_runner = "vitest" is rejected at config validation time (exit 2)
       writeFileSync(
         join(dir, 'canon.toml'),
         `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[targets.typescript]\ntest_runner = "vitest"\n`,
         'utf8',
       );
       const vitestRes = runCanon(dir, ['test', '--json']);
-      expect(vitestRes.status).toBe(3);
+      expect(vitestRes.status).toBe(2);
       expect(vitestRes.stderr).toContain('vitest');
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -4,7 +4,8 @@ import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireM
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
-import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
+import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTsFamilyTarget, type TsFamilyTargetFlavor } from './target-match.ts';
 import { enumBranchAllowed } from './canon_typescript.rules.canon.ts';
 import { spanFromTsNode, unwrapTsExpr, type TsTargetWorkspace } from './ts-program.ts';
 
@@ -15,7 +16,11 @@ interface OwnedEnumEntry {
   readonly allowedPrefixes: readonly string[];
 }
 
-function buildOwnedEnums(ctx: TargetAnalysisContext, prefixesByArea: ReadonlyMap<string, readonly string[]>): readonly OwnedEnumEntry[] {
+function buildOwnedEnums(
+  ctx: TargetAnalysisContext,
+  prefixesByArea: ReadonlyMap<string, readonly string[]>,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): readonly OwnedEnumEntry[] {
   const { program, config } = ctx;
   const ownedEnums: OwnedEnumEntry[] = [];
   for (const area of program.areaOrder) {
@@ -27,7 +32,7 @@ function buildOwnedEnums(ctx: TargetAnalysisContext, prefixesByArea: ReadonlyMap
       const t = area.types.get(enumName);
       if (t !== undefined && t.semType.kind === 'enum') {
         const schemaClause = area.header.clauses.find(
-          c => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+          c => c.kind === 'binds_schema' && c.target.name.name === enumName && clauseMatchesTsFamilyTarget(c.forTarget?.name, targetFlavor),
         );
         const schemaCodec = parseAstCodecOpts(extractRawCodecOpts(schemaClause));
         const codecOpts = mergeCodecOptions(config.codec, areaCodec, schemaCodec);
@@ -280,8 +285,9 @@ export function checkOwnedEnumBranching(
   ws: TsTargetWorkspace,
   prefixesByArea: ReadonlyMap<string, readonly string[]>,
   diags: Diagnostic[],
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
 ): void {
-  const ownedEnums = buildOwnedEnums(ctx, prefixesByArea);
+  const ownedEnums = buildOwnedEnums(ctx, prefixesByArea, targetFlavor);
   if (ownedEnums.length === 0) return;
 
   const allowRules = (ctx.config.boundaries.enum_branch_allow ?? []).map(r => ({

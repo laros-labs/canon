@@ -1,0 +1,75 @@
+canon 1.0
+
+fragment area canon_targets
+
+-- Composable English verbalization idioms and multi-language API surface policy.
+pub enum DocTargetLang = doc_lang_ts | doc_lang_js | doc_lang_python | doc_lang_rust
+
+pub enum DocAudienceMode = doc_aud_dev | doc_aud_user
+
+pub enum RuleIdiomKind = idiom_clamp_bounds | idiom_guard_delegate | idiom_filter_map | idiom_fold_count_or_sum | idiom_match_cases | idiom_general_expr
+
+pub grid select_rule_verbalization_idiom(is_clamp_pattern: Bool, is_guard_else_call: Bool, is_filter_or_map_pipe: Bool, is_fold_agg: Bool, is_top_match: Bool) -> RuleIdiomKind
+  because "Rule verbalization picks the highest-priority recognized idiom: clamp bounds, guard-then-delegate, filter/map pipeline, fold aggregate, top-level match, or general expression."
+{
+  | is_clamp_pattern | is_guard_else_call | is_filter_or_map_pipe | is_fold_agg | is_top_match | => idiom                  |
+  | true             | _                  | _                     | _           | _            | => idiom_clamp_bounds     |
+  | false            | true               | _                     | _           | _            | => idiom_guard_delegate   |
+  | false            | false              | true                  | _           | _            | => idiom_filter_map       |
+  | false            | false              | false                 | true        | _            | => idiom_fold_count_or_sum |
+  | false            | false              | false                 | false       | true         | => idiom_match_cases      |
+  | false            | false              | false                 | false       | false        | => idiom_general_expr     |
+}
+
+pub grid doc_surface_visibility(audience: DocAudienceMode, is_pub_decl: Bool, is_ghost_or_dropped: Bool) -> Bool
+  because "User-facing docs expose only public non-ghost, non-dropped declarations; developer docs retain the full surface."
+{
+  | audience     | is_pub_decl | is_ghost_or_dropped | => visible |
+  | doc_aud_dev  | _           | _                   | => true    |
+  | doc_aud_user | true        | false               | => true    |
+  | doc_aud_user | false       | _                   | => false   |
+  | doc_aud_user | true        | true                | => false   |
+}
+
+law doc_surface_user_never_leaks_internal [pure]
+  because "User-facing documentation never admits private declarations or ghost/dropped fields, while developer documentation always admits every item."
+{
+  for any aud: DocAudienceMode, is_pub: Bool, is_hidden: Bool:
+    ((aud == doc_aud_user and doc_surface_visibility(aud, is_pub, is_hidden)) implies (is_pub and not is_hidden)) and ((aud == doc_aud_dev) implies doc_surface_visibility(aud, is_pub, is_hidden))
+}
+
+law doc_surface_user_admits_public_visible [pure]
+  because "Visibility is strictly monotone: developer docs are a superset of user docs, and public non-hidden items always appear in both audiences."
+{
+  for any is_pub: Bool, is_hidden: Bool:
+    (doc_surface_visibility(doc_aud_user, is_pub, is_hidden) implies doc_surface_visibility(doc_aud_dev, is_pub, is_hidden)) and ((is_pub and not is_hidden) implies doc_surface_visibility(doc_aud_user, is_pub, is_hidden))
+}
+
+law rule_idiom_fallback_and_precedence [pure]
+  because "Clamp bounds take top precedence, general expression fallback occurs strictly when no idiom matches, and every specialized idiom requires its own detector flag."
+{
+  for any c: Bool, g: Bool, f: Bool, a: Bool, m: Bool:
+    (c implies select_rule_verbalization_idiom(c, g, f, a, m) == idiom_clamp_bounds) and ((select_rule_verbalization_idiom(c, g, f, a, m) == idiom_general_expr) == (not c and not g and not f and not a and not m)) and ((select_rule_verbalization_idiom(c, g, f, a, m) == idiom_guard_delegate) implies (g and not c)) and ((select_rule_verbalization_idiom(c, g, f, a, m) == idiom_filter_map) implies (f and not c and not g)) and ((select_rule_verbalization_idiom(c, g, f, a, m) == idiom_fold_count_or_sum) implies (a and not c and not g and not f)) and ((select_rule_verbalization_idiom(c, g, f, a, m) == idiom_match_cases) implies (m and not c and not g and not f and not a))
+}
+
+law live_english_and_surface_conformance [pure]
+  because "The live composable English verbalizer and multi-language API surface compiler satisfy visibility, idiom lowering, and target-syntax invariants across every language and audience."
+{
+  for any lang: DocTargetLang, aud: DocAudienceMode:
+    live_english_and_surface_ok(lang, aud) == true
+}
+
+example "english verbalization idiom precedence and audience visibility"
+  because "Exercises key idiom-priority cutoffs and dev vs user visibility gating."
+{
+  expect select_rule_verbalization_idiom(true, true, true, true, true) == idiom_clamp_bounds
+  expect select_rule_verbalization_idiom(false, true, true, false, false) == idiom_guard_delegate
+  expect select_rule_verbalization_idiom(false, false, true, true, false) == idiom_filter_map
+  expect select_rule_verbalization_idiom(false, false, false, true, true) == idiom_fold_count_or_sum
+  expect select_rule_verbalization_idiom(false, false, false, false, true) == idiom_match_cases
+  expect select_rule_verbalization_idiom(false, false, false, false, false) == idiom_general_expr
+  expect doc_surface_visibility(doc_aud_dev, false, true) == true
+  expect doc_surface_visibility(doc_aud_user, true, false) == true
+  expect doc_surface_visibility(doc_aud_user, false, false) == false
+  expect doc_surface_visibility(doc_aud_user, true, true) == false
+}

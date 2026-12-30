@@ -11,9 +11,10 @@ import { CanonConfigError, type TomlTable, type TomlValue } from './toml.ts';
 export type TsAppSplitKind = 'types' | 'rules' | 'transitions' | 'machine';
 
 export const DEFAULT_TS_APP_SPLITS: readonly TsAppSplitKind[] = Object.freeze(['types', 'rules', 'transitions', 'machine']);
-export const DEFAULT_TS_APP_FILE_SUFFIX = '.gen.ts';
+export const DEFAULT_TS_APP_FILE_SUFFIX = '.canon.ts';
 export const DEFAULT_TS_ZOD_PUB_ONLY = true;
 export const DEFAULT_TS_ZOD_FILE_SUFFIX = '.zod.canon.ts';
+export const DEFAULT_PY_APP_FILE_SUFFIX = '_contract.py';
 export const DEFAULT_PY_PYDANTIC_PUB_ONLY = true;
 export const DEFAULT_PY_PYDANTIC_FILE_SUFFIX = '_pydantic_canon.py';
 export const DEFAULT_TS_STORE_PUB_ONLY = true;

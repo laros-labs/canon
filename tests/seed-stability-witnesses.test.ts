@@ -249,7 +249,7 @@ fc_max_steps = 8
       '--json',
     ]);
     expect(replayOnFrags.status).toBe(1);
-    const replayDiags = JSON.parse(replayOnFrags.stdout) as { code: string; message: string; hint?: string }[];
+    const replayDiags = (JSON.parse(replayOnFrags.stdout) as { diagnostics: { code: string; message: string; hint?: string }[] }).diagnostics;
     expect(replayDiags.some(d => d.code === 'E506' && (d.hint?.includes('Witness ') ?? false))).toBe(true);
   }, 45_000);
 
@@ -298,7 +298,7 @@ export const gameAdapter = {
 
     const failRun = runCli(dir, ['test', '--json']);
     expect(failRun.status).toBe(1);
-    const diags = JSON.parse(failRun.stdout) as { code: string; hint?: string }[];
+    const diags = (JSON.parse(failRun.stdout) as { diagnostics: { code: string; hint?: string }[] }).diagnostics;
     const errDiag = diags.find(d => d.code === 'E506');
     expect(errDiag?.hint).toContain('Witness saved to gen/witnesses/pick_game.game.failure.witness.json');
 
@@ -366,7 +366,7 @@ mem_adapter = MemCounter()
 
     const failRes = runCli(dir, ['test', '--json']);
     expect(failRes.status).toBe(1);
-    const diags = JSON.parse(failRes.stdout) as { code: string; hint?: string }[];
+    const diags = (JSON.parse(failRes.stdout) as { diagnostics: { code: string; hint?: string }[] }).diagnostics;
     const err = diags.find(d => d.code === 'E506');
     const rel = 'gen/witnesses/py_counter.mem.failure.witness.json';
     expect(err?.hint).toContain(`Witness saved to ${rel}`);
@@ -384,7 +384,7 @@ mem_adapter = MemCounter()
 
     const replayBuggy = runCli(dir, ['test', '--replay-witnesses', rel, '--runs', '1', '--json']);
     expect(replayBuggy.status).toBe(1);
-    const rDiags = JSON.parse(replayBuggy.stdout) as { code: string; message: string }[];
+    const rDiags = (JSON.parse(replayBuggy.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
     expect(rDiags.some(d => d.code === 'E506' && d.message.startsWith("Witness '"))).toBe(true);
 
     const replayFixed = runCli(dir, ['test', '--replay-witnesses', rel, '--runs', '1'], { FIXED: '1' });

@@ -86,6 +86,8 @@ export interface OracleModuleLike {
   readonly canSampleAction?: Readonly<Record<string, (state: OracleStateLike) => boolean>>;
   readonly arbActionByName?: Readonly<Record<string, (state: OracleStateLike) => unknown>>;
   arbQueryCall?(state: OracleStateLike): unknown;
+  readonly canSampleQuery?: Readonly<Record<string, (state: OracleStateLike) => boolean>>;
+  readonly arbQueryByName?: Readonly<Record<string, (state: OracleStateLike) => unknown>>;
   arbValidWorld(bounds?: Partial<Record<string, number>>): unknown;
   canonEq(a: unknown, b: unknown): boolean;
   serializeCanonJson(val: unknown): string;

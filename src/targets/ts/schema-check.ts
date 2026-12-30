@@ -12,7 +12,8 @@ import {
 import { makeDiagnostic, type Diagnostic, type DiagnosticCode, type Severity, type Span } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { toPosixPath } from '../../core/paths.ts';
-import { clauseMatchesTarget, type SourceFileInput, type TargetAnalysisContext } from '../../core/target.ts';
+import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTsFamilyTarget, type TsFamilyTargetFlavor } from './target-match.ts';
 import { unwrapType, type SemType } from '../../core/types.ts';
 import { resolveImportCandidates, type TsTargetWorkspace } from './ts-program.ts';
 import { checkZodFieldCompatibility, checkZodUnionShape, evalZodEnumMembers, evalZodObjectShape, scanZodRefinements } from './zod-deep.ts';
@@ -241,22 +242,42 @@ export function emitTargetDiag(
   diags.push(makeDiagnostic(code, file, span, message, { severity, area }));
 }
 
+function collectMatchingSchemaEntries(
+  program: TargetAnalysisContext['program'],
+  targetFlavor: TsFamilyTargetFlavor,
+) {
+  const entries: {
+    readonly area: TargetAnalysisContext['program']['areaOrder'][number];
+    readonly areaCodecLayer: CodecOptions;
+    readonly clause: Extract<TargetAnalysisContext['program']['areaOrder'][number]['header']['clauses'][number], { kind: 'binds_schema' }>;
+  }[] = [];
+  for (const area of program.areaOrder) {
+    if (isExternalArea(area)) continue;
+    const areaCodecClause = area.header.clauses.find(c => (c as { kind: string }).kind === 'codec');
+    const areaCodecLayer = parseAstCodecOpts(extractRawCodecOpts(areaCodecClause));
+    for (const clause of area.header.clauses) {
+      if (clause.kind === 'binds_schema' && clauseMatchesTsFamilyTarget(clause.forTarget?.name, targetFlavor)) {
+        entries.push({ area, areaCodecLayer, clause });
+      }
+    }
+  }
+  return entries;
+}
+
 /** Verifies Canon `binds schema` endpoints and deep Zod enum/lattice/subset/record/union shapes (`E501`, `E502`, `W503`). */
-export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorkspace, diags: Diagnostic[]): void {
+export function checkBindsSchemas(
+  ctx: TargetAnalysisContext,
+  ws: TsTargetWorkspace,
+  diags: Diagnostic[],
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): void {
   const manifestLayer: CodecOptions = {
     field_case: ctx.config.codec.field_case,
     option: ctx.config.codec.option,
     int: ctx.config.codec.int,
   };
 
-  for (const area of ctx.program.areaOrder) {
-    if (isExternalArea(area)) continue;
-    const areaCodecClause = area.header.clauses.find(c => (c as { kind: string }).kind === 'codec');
-    const areaCodecLayer = parseAstCodecOpts(extractRawCodecOpts(areaCodecClause));
-
-    for (const clause of area.header.clauses) {
-      if (clause.kind !== 'binds_schema') continue;
-      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+  for (const { area, areaCodecLayer, clause } of collectMatchingSchemaEntries(ctx.program, targetFlavor)) {
       const modSpec = clause.endpoint.module.value;
       const exportName = clause.endpoint.exportName.name;
       const boundFile = loadBoundModuleFile(modSpec, area.file, ws, true);
@@ -386,6 +407,5 @@ export function checkBindsSchemas(ctx: TargetAnalysisContext, ws: TsTargetWorksp
           );
         }
       }
-    }
   }
 }

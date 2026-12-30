@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { buildSpecPolicyEgraphIndex } from '../src/core/code-hygiene/code-egraph.ts';
-import { checkProgram, parse, parseCanonConfig } from '../src/core/index.ts';
+import { buildEmitterProgramBundle, checkProgram, parse, parseCanonConfig } from '../src/core/index.ts';
 import { analyzePythonContractHygiene } from '../src/targets/python/py-contract-hygiene.ts';
 import { analyzeRustHygiene } from '../src/targets/rust/hygiene.ts';
 import { analyzeTsHygiene, tsFamilyEmitter } from '../src/targets/ts/index.ts';
@@ -162,9 +162,12 @@ pub view GatedSpeakerView of RawSpeaker for (is_admin: Bool)
     const program = checkSources([{ file: 'specs/speaker_wire.canon', source: spec }], {
       manifestCodec: { int: 'number', option: 'undefined' },
     });
-    const emitted = tsFamilyEmitter.emitProgram!(program, {
-      codec: { int: 'number', option: 'undefined' },
-      codegen: { features: ['app', 'zod'], function_case: 'camel', enum_strip_prefix: true },
+    const emitted = tsFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(program, { int: 'number', option: 'undefined' }),
+      options: {
+        codec: { int: 'number', option: 'undefined' },
+        codegen: { features: ['app', 'validator'], function_case: 'camel', enum_strip_prefix: true },
+      },
     });
     const combined = emitted.map(f => f.content).join('\n');
     expect(combined).toContain('export const BLOB_FRAME_PLAINTEXT_BYTES = 65536 as const;');
@@ -207,7 +210,7 @@ pub view GatedSpeakerView of RawSpeaker for (is_admin: Bool)
     const branches = Array.from({ length: 80 }, (_, i) => `  when x == ${i} and y == ${i % 5} => ${i + 10}`).join('\n');
     const spec = `canon 1.0\narea deep_grid\npub rule huge_priority(x: Int, y: Int) -> Int by priority because "Deep grid." {\n${branches}\n  otherwise => 0\n}\n`;
     const program = checkSources([{ file: 'specs/deep_grid.canon', source: spec }]);
-    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\npolicy_shadow = "warn"\n`);
+    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.code]\npolicy_shadow = "warn"\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-r2-b4-'));
     try {
       const t0 = performance.now();

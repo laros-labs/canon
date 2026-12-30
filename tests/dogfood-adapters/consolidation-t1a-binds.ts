@@ -1,6 +1,5 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { LegacyTargetName } from '../../src/cli/canon_cli.types.canon.ts';
 import { checkProgram } from '../../src/core/checker.ts';
 import type { EmittedFile } from '../../src/core/emitter.ts';
 import type { ProgramEnv } from '../../src/core/env.ts';
@@ -13,17 +12,17 @@ import { runCanonCli, withTempWorkspace } from './probe-helpers.ts';
 
 export type CliTargetProbe =
   | 'probe_ts_full'
+  | 'probe_js_full'
   | 'probe_py_full'
-  | 'probe_ts_app_only'
-  | 'probe_py_app_only'
-  | 'probe_ts_reject_pydantic'
-  | 'probe_py_reject_zod'
   | 'probe_rust_full'
+  | 'probe_ts_app_only'
+  | 'probe_js_app_only'
+  | 'probe_py_app_only'
   | 'probe_rust_app_only'
-  | 'probe_rust_reject_zod'
-  | 'probe_rust_reject_pydantic'
-  | 'probe_ts_reject_serde'
-  | 'probe_py_reject_serde';
+  | 'probe_ts_reject_legacy_zod'
+  | 'probe_py_reject_legacy_pydantic'
+  | 'probe_rust_reject_legacy_serde'
+  | 'probe_js_reject_unknown';
 
 export type TsIsolationCase =
   | 'ts_iso_app_only_zero_dep'
@@ -44,16 +43,6 @@ export type PyIsolationCase =
   | 'py_iso_family_import_boundaries';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-
-const LEGACY_NAME_MAP: Readonly<Record<LegacyTargetName, string>> = {
-  leg_ts_app: 'ts-app',
-  leg_ts_zod: 'ts-zod',
-  leg_ts_store: 'ts-store',
-  leg_python_app: 'python-app',
-  leg_py_app: 'py-app',
-  leg_py_pydantic: 'py-pydantic',
-  leg_py_store: 'py-store',
-};
 
 const CLI_MINI_SPEC = `
 canon 1.0
@@ -117,51 +106,51 @@ export function liveCliTargetResolution(p: CliTargetProbe): boolean {
   const ok = withTempWorkspace('t1a-cli-res', { 'specs/mini.canon': CLI_MINI_SPEC }, dir => {
     const cases: Readonly<Record<CliTargetProbe, { args: string[]; expectOk: boolean }>> = {
       probe_ts_full: {
-        args: ['codegen', '--target', 'ts', '--features', 'app,zod,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        args: ['codegen', '--target', 'ts', '--features', 'app,validator,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_js_full: {
+        args: ['codegen', '--target', 'js', '--features', 'app,validator,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: true,
       },
       probe_py_full: {
-        args: ['codegen', '--target', 'python', '--features', 'app,pydantic,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        args: ['codegen', '--target', 'python', '--features', 'app,validator,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+        expectOk: true,
+      },
+      probe_rust_full: {
+        args: ['codegen', '--target', 'rust', '--features', 'app,validator,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: true,
       },
       probe_ts_app_only: {
         args: ['codegen', '--target', 'ts', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: true,
       },
-      probe_py_app_only: {
-        args: ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
+      probe_js_app_only: {
+        args: ['codegen', '--target', 'js', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: true,
       },
-      probe_ts_reject_pydantic: {
-        args: ['codegen', '--target', 'ts', '--features', 'pydantic', '--out-dir', 'gen', 'specs/mini.canon'],
-        expectOk: false,
-      },
-      probe_py_reject_zod: {
-        args: ['codegen', '--target', 'python', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'],
-        expectOk: false,
-      },
-      probe_rust_full: {
-        args: ['codegen', '--target', 'rust', '--features', 'app,serde,oracle', '--out-dir', 'gen', 'specs/mini.canon'],
+      probe_py_app_only: {
+        args: ['codegen', '--target', 'python', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: true,
       },
       probe_rust_app_only: {
         args: ['codegen', '--target', 'rust', '--features', 'app', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: true,
       },
-      probe_rust_reject_zod: {
-        args: ['codegen', '--target', 'rust', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'],
+      probe_ts_reject_legacy_zod: {
+        args: ['codegen', '--target', 'ts', '--features', 'zod', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: false,
       },
-      probe_rust_reject_pydantic: {
-        args: ['codegen', '--target', 'rust', '--features', 'pydantic', '--out-dir', 'gen', 'specs/mini.canon'],
+      probe_py_reject_legacy_pydantic: {
+        args: ['codegen', '--target', 'python', '--features', 'pydantic', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: false,
       },
-      probe_ts_reject_serde: {
-        args: ['codegen', '--target', 'ts', '--features', 'serde', '--out-dir', 'gen', 'specs/mini.canon'],
+      probe_rust_reject_legacy_serde: {
+        args: ['codegen', '--target', 'rust', '--features', 'serde', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: false,
       },
-      probe_py_reject_serde: {
-        args: ['codegen', '--target', 'python', '--features', 'serde', '--out-dir', 'gen', 'specs/mini.canon'],
+      probe_js_reject_unknown: {
+        args: ['codegen', '--target', 'js', '--features', 'unknown_feat', '--out-dir', 'gen', 'specs/mini.canon'],
         expectOk: false,
       },
     };
@@ -174,30 +163,15 @@ export function liveCliTargetResolution(p: CliTargetProbe): boolean {
   return ok;
 }
 
-const legacyRejectCache = new Map<LegacyTargetName, boolean>();
-/** Spawns live CLI `canon codegen` asserting every legacy target alias is rejected. */
-export function liveCliRejectsLegacyTarget(l: LegacyTargetName): boolean {
-  const cached = legacyRejectCache.get(l);
-  if (cached !== undefined) return cached;
-  const legacy = LEGACY_NAME_MAP[l];
-  const ok = withTempWorkspace('t1a-cli-legacy', { 'specs/mini.canon': CLI_MINI_SPEC }, dir => {
-    const res = runCanonCli(['codegen', '--target', legacy, '--out-dir', 'gen', 'specs/mini.canon'], { cwd: dir });
-    const msg = `${res.stderr}\n${res.stdout}`;
-    return res.status !== 0 && (msg.includes('--target ts') || msg.includes('--target python'));
-  });
-  legacyRejectCache.set(l, ok);
-  return ok;
-}
-
 let tsIsoCache: Record<TsIsolationCase, boolean> | null = null;
 function runTsIsoSuite(): Record<TsIsolationCase, boolean> {
   if (tsIsoCache !== null) return tsIsoCache;
   const program = compileSpec(ISOLATION_SPEC);
   const codec = { field_case: 'preserve', option: 'null', int: 'bigint', temporal: 'iso_string' } as const;
   const appOnly = compileTsFamily(program, { features: ['app'], codec });
-  const zodOnly = compileTsFamily(program, { features: ['zod'], codec });
-  const appZod = compileTsFamily(program, { features: ['app', 'zod'], codec });
-  const zodApp = compileTsFamily(program, { features: ['zod', 'app'], codec });
+  const zodOnly = compileTsFamily(program, { features: ['validator'], codec });
+  const appZod = compileTsFamily(program, { features: ['app', 'validator'], codec });
+  const zodApp = compileTsFamily(program, { features: ['validator', 'app'], codec });
   const appStore = compileTsFamily(program, { features: ['app', 'store'], codec });
 
   const appFile = appOnly.find(

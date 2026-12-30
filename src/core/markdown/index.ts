@@ -1,0 +1,10 @@
+export * from './types.ts';
+export * from './pretty.ts';
+export * from './classify.ts';
+export * from './decl-render.ts';
+export * from './prose-render.ts';
+export * from './chapters-model.ts';
+export * from './chapters-behavior.ts';
+export type { DocTargetLangId } from './target-surface.ts';
+export type { EnglishAudience } from './english-idioms.ts';
+export * from './render.ts';

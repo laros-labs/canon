@@ -163,6 +163,8 @@ export function checkDeclRationales(area: AreaEnv, diags: Diagnostic[]): void {
       case 'ExampleDecl':
         checkBecause(decl.because, decl.name.value, f, area.areaName, diags, decl.decisions);
         break;
+      case 'SectionDecl':
+      case 'ProseDecl':
       default:
         break;
     }

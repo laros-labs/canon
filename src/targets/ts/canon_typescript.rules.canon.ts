@@ -66,9 +66,6 @@ export function tsAppGridLoweringPolicy(is_grid: boolean, has_skips: boolean, ha
   }
   return "grid_flat_if";
 }
-export function tsAppHygieneExempt(is_gen_suffix: boolean, in_codegen_dir: boolean): boolean {
-  return is_gen_suffix || in_codegen_dir;
-}
 export function tsAppIdentityCodecPolicy(dir: CodecDir, is_branded_handle: boolean, requires_sorting: boolean, representation_matches: boolean): boolean {
   switch (dir) {
     case "codec_to": return !is_branded_handle && !requires_sorting && representation_matches;

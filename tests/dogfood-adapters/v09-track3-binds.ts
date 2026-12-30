@@ -1,6 +1,6 @@
-import { checkProgram, EmitterRegistry, emitProgram, parse } from '../../src/core/index.ts';
-import { pythonStoreEmitter } from '../../src/targets/python/store-emitter.ts';
-import { tsStoreEmitter } from '../../src/targets/ts/store-emitter.ts';
+import { checkProgram, EmitterRegistry, emitProgram, parse, type CanonEmitter } from '../../src/core/index.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
 import { checkInline } from './v09-track2-binds.ts';
 
 function checkMulti(files: readonly { readonly file: string; readonly src: string }[]) {
@@ -62,17 +62,17 @@ function storeGhostProgram(hasGhostEntity: boolean, hasGhostState: boolean) {
 }
 
 export function liveTsStoreGhostWitness(hasGhostEntity: boolean, hasGhostState: boolean): boolean {
-  const reg = new EmitterRegistry().register(tsStoreEmitter);
+  const reg = new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter);
   const program = storeGhostProgram(hasGhostEntity, hasGhostState);
-  const out = emitProgram(program, { registry: reg, targets: ['ts-store'] });
+  const out = emitProgram(program, { registry: reg, targets: ['ts'], targetOptions: { ts: { features: ['store'] } } });
   const hooksFile = out[0]?.files.find(f => f.path.includes('items.adapter-hooks.canon.ts'))?.content ?? '';
   return hooksFile.includes('readonly ghostWitnesses:');
 }
 
 export function livePyStoreGhostWitness(hasGhostEntity: boolean, hasGhostState: boolean): boolean {
-  const reg = new EmitterRegistry().register(pythonStoreEmitter);
+  const reg = new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter);
   const program = storeGhostProgram(hasGhostEntity, hasGhostState);
-  const out = emitProgram(program, { registry: reg, targets: ['py-store'] });
+  const out = emitProgram(program, { registry: reg, targets: ['python'], targetOptions: { python: { features: ['store'] } } });
   const hooksFile = out[0]?.files.find(f => f.path.includes('items_adapter_hooks_canon.py'))?.content ?? '';
   return hooksFile.includes('ghost_witnesses: Callable[[Any], Any]');
 }
@@ -87,11 +87,13 @@ export function liveTsStoreConfigOk(hasReads: boolean, useMetior: boolean): bool
   const key = `${hasReads}|${useMetior}`;
   const cached = tsStoreCfgCache.get(key);
   if (cached !== undefined) return cached;
-  const reg = new EmitterRegistry().register(tsStoreEmitter);
+  const reg = new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter);
   const program = hasReads ? storeGhostProgram(false, false) : standaloneStoreProgram();
   if (program === null) return false;
-  const opts = useMetior ? { 'ts-store': { codegen: { pub_only: true, areas: {}, imports: {}, decimal_runtime: 'metior' } } } : undefined;
-  const out = emitProgram(program, { registry: reg, targets: ['ts-store'], ...(opts ? { targetOptions: opts } : {}) });
+  const tsOpts = useMetior
+    ? { features: ['store'], codegen: { exports: 'pub_only', areas: {}, imports: {}, decimal_runtime: 'metior' } }
+    : { features: ['store'] };
+  const out = emitProgram(program, { registry: reg, targets: ['ts'], targetOptions: { ts: tsOpts } });
   const files = out[0]?.files ?? [];
   const storeFile = files.find(f => f.path.includes('items.store.canon.ts'))?.content ?? '';
   const rtFile = files.find(f => f.path.includes('_store_runtime.canon.ts'))?.content ?? '';
@@ -112,10 +114,10 @@ const pyStoreCfgCache = new Map<boolean, boolean>();
 export function livePyStoreConfigOk(hasReads: boolean): boolean {
   const cached = pyStoreCfgCache.get(hasReads);
   if (cached !== undefined) return cached;
-  const reg = new EmitterRegistry().register(pythonStoreEmitter);
+  const reg = new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter);
   const program = hasReads ? storeGhostProgram(false, false) : standaloneStoreProgram();
   if (program === null) return false;
-  const out = emitProgram(program, { registry: reg, targets: ['py-store'] });
+  const out = emitProgram(program, { registry: reg, targets: ['python'], targetOptions: { python: { features: ['store'] } } });
   const files = out[0]?.files ?? [];
   const storeFile = files.find(f => f.path.includes('items_store_canon.py'))?.content ?? '';
   const ok = hasReads

@@ -27,12 +27,11 @@ import { loadTargetPlugin, runTargetAnalysisChecks, shouldRunTargetAnalysis } fr
 import type { checkInMemorySpecs } from './cmd-diff.ts';
 import { runGovernanceVerify } from './governance.ts';
 import { withWorkspaceLockSlot } from './lockdir-node.ts';
-import { executeTsAreasTestRun } from './target-select.ts';
+import { getTargetHostRunner } from './target-host.ts';
 import { verifyAdapterReproEntries, type TaskGitSnapshot } from './task-git.ts';
 import { verifyBindsReproEntries } from './task-repro-binds.ts';
-import { executePythonAreasTestRun } from './test-python.ts';
-import { executeRustAreasTestRun } from './test-rust.ts';
-import { collectWorkspaceTargetFiles, isPythonTargetId, isRustTargetId } from './workspace.ts';
+import { runAreaWorkflowVerification } from './workflow-runner.ts';
+import { collectWorkspaceTargetFiles } from './workspace.ts';
 
 export interface LoadedTaskSession {
   readonly workspaceRoot: string;
@@ -97,48 +96,9 @@ async function runVerifyAreasTests(
 
   await withWorkspaceLockSlot(workspaceRoot, config.verification.max_parallel_slots, async () => {
     for (const targetId of resolveWorkspaceTargets(config)) {
-      if (isRustTargetId(targetId)) {
-        totalRuns += await executeRustAreasTestRun({
-          program: headChecked.program,
-          activeAreaNames: verifyAreaNames,
-          config,
-          workspaceRoot,
-          outGenDir,
-          selectedAdapters: [],
-          ...(session.draft ? { draft: true } : {}),
-          ...(contract.verify.concurrency ? { concurrency: true } : {}),
-          allDiags: diags,
-          crashes,
-          onResolvedW411(areaName, resolved) {
-            const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
-            for (const name of resolved) set.add(`Example "${name}" skipped`);
-            resolvedW411ByArea.set(areaName, set);
-          },
-        });
-        continue;
-      }
-      if (isPythonTargetId(targetId)) {
-        totalRuns += await executePythonAreasTestRun({
-          program: headChecked.program,
-          activeAreaNames: verifyAreaNames,
-          config,
-          workspaceRoot,
-          outGenDir,
-          selectedAdapters: [],
-          ...(session.draft ? { draft: true } : {}),
-          ...(contract.verify.concurrency ? { concurrency: true } : {}),
-          allDiags: diags,
-          crashes,
-          onResolvedW411(areaName, resolved) {
-            const set = resolvedW411ByArea.get(areaName) ?? new Set<string>();
-            for (const name of resolved) set.add(`Example "${name}" skipped`);
-            resolvedW411ByArea.set(areaName, set);
-          },
-        });
-        continue;
-      }
-
-      totalRuns += await executeTsAreasTestRun({
+      const runner = getTargetHostRunner(targetId);
+      if (runner === undefined) continue;
+      totalRuns += await runner.runTests({
         program: headChecked.program,
         contents: headChecked.contents,
         activeAreaNames: verifyAreaNames,
@@ -162,6 +122,15 @@ async function runVerifyAreasTests(
           // Task verify does not report concurrency trial telemetry separately.
         },
       });
+    }
+    for (const areaName of verifyAreaNames) {
+      const areaEnv = headChecked.program.areas.get(areaName);
+      if (areaEnv === undefined) continue;
+      const wfRes = runAreaWorkflowVerification(areaEnv, headChecked.program);
+      if (wfRes.workflowsChecked > 0) {
+        totalRuns += wfRes.workflowsChecked;
+        diags.push(...wfRes.diagnostics);
+      }
     }
   });
 

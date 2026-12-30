@@ -11,7 +11,17 @@ import type { IrCreateField, IrEffect, IrPreEffect } from '../../../core/ir/type
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { escapeRustIdent, nextTmp, rsCodecStem, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
 import { emitRustExpr } from './expr.ts';
+import { emitOwnedRustExpr, isConcreteRsType } from './expr-ownership.ts';
 import { rsType } from './types-state.ts';
+
+function maybeLetTypeAnnotation(t: SemType | undefined, ctx: RsCompileContext): string {
+  if (!t || !isConcreteRsType(t)) return '';
+  const u = unwrapType(t);
+  if (u.kind === 'result' || u.kind === 'option' || u.kind === 'list' || u.kind === 'set' || u.kind === 'map') {
+    return `: ${rsType(t, ctx)}`;
+  }
+  return '';
+}
 
 export interface SavedScope {
   readonly vars: Map<string, string | undefined>;
@@ -74,8 +84,7 @@ function emitCreateRowExpr(
   const rendered: string[] = [];
   for (const f of fields) {
     if (ghostFields.has(f.name)) continue;
-    const val = emitRustExpr(f.value, ctx);
-    rendered.push(`${rsSnakeName(f.name)}: ${f.value.kind === 'local' ? `${val}.clone()` : val}`);
+    rendered.push(`${rsSnakeName(f.name)}: ${emitOwnedRustExpr(f.value, emitRustExpr, ctx)}`);
   }
   return `${rowType} { ${rendered.join(', ')} }`;
 }
@@ -94,10 +103,9 @@ export function emitRustPreEffects(
   for (const pe of preEffects) {
     switch (pe.kind) {
       case 'let_expr': {
-        const rawVal = emitRustExpr(pe.value, ctx);
-        const val = pe.value.kind === 'local' ? `${rawVal}.clone()` : rawVal;
+        const val = emitOwnedRustExpr(pe.value, emitRustExpr, ctx);
         const rName = escapeRustIdent(pe.name);
-        lines.push(`${pad}let ${rName} = ${val};`);
+        lines.push(`${pad}let ${rName}${maybeLetTypeAnnotation(pe.type, ctx)} = ${val};`);
         bindInScope(ctx, scope, pe.name, rName, pe.type);
         break;
       }
@@ -253,16 +261,14 @@ export function emitRustEffects(
   for (const eff of effects) {
     switch (eff.kind) {
       case 'assign_state': {
-        const rawVal = emitRustExpr(eff.value, ctx);
-        const val = eff.value.kind === 'local' ? `${rawVal}.clone()` : rawVal;
+        const val = emitOwnedRustExpr(eff.value, emitRustExpr, ctx);
         lines.push(`${pad}if !_written_state.insert(${rsStrLit(eff.field)}) { return StepOutcome::Disabled; }`);
         lines.push(`${pad}_next.${rsSnakeName(eff.field)} = ${val};`);
         break;
       }
       case 'assign_entity': {
         const target = ctx.vars.get(eff.targetVar) ?? escapeRustIdent(eff.targetVar);
-        const rawVal = emitRustExpr(eff.value, ctx);
-        const val = eff.value.kind === 'local' ? `${rawVal}.clone()` : rawVal;
+        const val = emitOwnedRustExpr(eff.value, emitRustExpr, ctx);
         const valTmp = nextTmp(ctx, '_val');
         const tgtTmp = nextTmp(ctx, '_tgt');
         const entTy = ctx.varTypes.get(eff.targetVar);
@@ -294,10 +300,9 @@ export function emitRustEffects(
         const scope = createSavedScope();
         lines.push(`${pad}{`);
         for (const b of eff.bindings) {
-          const rawVal = emitRustExpr(b.value, ctx);
-          const val = b.value.kind === 'local' ? `${rawVal}.clone()` : rawVal;
+          const val = emitOwnedRustExpr(b.value, emitRustExpr, ctx);
           const rName = escapeRustIdent(b.name);
-          lines.push(`${pad}    let ${rName} = ${val};`);
+          lines.push(`${pad}    let ${rName}${maybeLetTypeAnnotation(b.type, ctx)} = ${val};`);
           bindInScope(ctx, scope, b.name, rName, b.type);
         }
         emitRustEffects(lines, eff.effects, ctx, `${pad}    `);

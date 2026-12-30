@@ -15,6 +15,7 @@ import {
   type TsFamilyCodegenConfig,
   type TsFeatureName,
 } from './config-codegen-family.ts';
+import type { JsFamilyCodegenConfig } from './config-codegen-js.ts';
 import { isExternalArea, type ProgramEnv } from './env.ts';
 import { toPosixPath } from './paths.ts';
 import { clauseMatchesTarget } from './target.ts';
@@ -204,7 +205,7 @@ export function resolveEffectiveTsCodegenConfig(
   const imports = needImports ? deriveAutoCodegenImportsFromPackages(areas, tsCfg.imports, packageJsonFiles) : tsCfg.imports;
   let areaFeatures = tsCfg.area_features;
   if (needFeatures) {
-    const defaultFeatures = (tsCfg.features ?? ['oracle']) as readonly TsFeatureName[];
+    const defaultFeatures = (tsCfg.features ?? ['app']) as readonly TsFeatureName[];
     const explicitMap = new Map<string, readonly TsFeatureName[]>(Object.entries(tsCfg.area_features ?? {}));
     const derivedMap = deriveAutoCodegenAreaFeatures(program, defaultFeatures, explicitMap, TS_FEATURE_NAMES, 'typescript');
     areaFeatures = Object.fromEntries(derivedMap.entries());
@@ -243,7 +244,7 @@ export function resolveEffectivePythonCodegenConfig(
   pyCfg: PythonFamilyCodegenConfig | undefined,
   program: ProgramEnv,
 ): PythonFamilyCodegenConfig | undefined {
-  return resolveEffectiveFamilyCodegenConfig(pyCfg, program, PY_FEATURE_NAMES, 'python', 'oracle');
+  return resolveEffectiveFamilyCodegenConfig(pyCfg, program, PY_FEATURE_NAMES, 'python', 'app');
 }
 
 /** Resolves effective `[codegen.rust]` config with `auto_areas` and `auto_features`. */
@@ -252,4 +253,28 @@ export function resolveEffectiveRustCodegenConfig(
   program: ProgramEnv,
 ): RustFamilyCodegenConfig | undefined {
   return resolveEffectiveFamilyCodegenConfig(rsCfg, program, RUST_FEATURE_NAMES, 'rust', 'app');
+}
+
+/** Returns effective `[codegen.js.areas]`, deriving from single-folder `owns code` when `auto_areas = true`. */
+export function resolveEffectiveJsAreas(
+  config: { readonly codegen: { readonly js?: JsFamilyCodegenConfig } },
+  program: ProgramEnv,
+): Readonly<Record<string, string>> | undefined {
+  const jsCfg = config.codegen.js;
+  if (jsCfg === undefined) return undefined;
+  return jsCfg.auto_areas === true ? deriveAutoCodegenAreas(program, jsCfg.areas) : jsCfg.areas;
+}
+
+/** Resolves effective `[codegen.js]` config with `auto_areas`, `auto_features`, and `auto_imports`. */
+export function resolveEffectiveJsCodegenConfig(
+  config: { readonly codegen: { readonly js?: JsFamilyCodegenConfig } },
+  program: ProgramEnv,
+  packageJsonFiles?: ReadonlyMap<string, string>,
+): JsFamilyCodegenConfig | undefined {
+  const jsCfg = config.codegen.js;
+  if (jsCfg === undefined) return undefined;
+  const base = resolveEffectiveFamilyCodegenConfig(jsCfg, program, TS_FEATURE_NAMES, 'javascript', 'app')!;
+  if (jsCfg.auto_imports !== true || packageJsonFiles === undefined) return base;
+  const imports = deriveAutoCodegenImportsFromPackages(base.areas, jsCfg.imports, packageJsonFiles);
+  return { ...base, imports };
 }

@@ -29,10 +29,6 @@ routing = ["src/routing/"]
 
 [verification]
 default_bound = 4
-alloy_steps = "3..8"
-alloy_int_bitwidth = 7
-alloy_jar = "/opt/alloy.jar"
-alloy_solver = "minisat"
 z3_timeout_ms = 8000
 fc_runs = 200
 fc_max_steps = 25
@@ -52,7 +48,9 @@ banned_calls = [{ folders = ["src/core/"], patterns = ["Date.now", "Math.random"
 max_code_lines = 450
 max_test_lines = 600
 test_patterns = ["**/*.test.ts", "tests/**"]
-scan_secrets = false
+
+[hygiene.secrets]
+enabled = false
 
 [governance]
 enabled = true
@@ -73,7 +71,7 @@ function evalConfigCase(c: string): string {
         tsCfg.tsconfig === 'tsconfig.app.json' &&
         tsCfg.test_runner === 'node' &&
         cfg.verification.default_bound === 4 &&
-        cfg.verification.alloy_solver === 'minisat' &&
+        cfg.verification.z3_timeout_ms === 8000 &&
         cfg.verification.adapters.postgres?.concurrency_trials === 5 &&
         cfg.boundaries.siblings_isolated.length === 1 &&
         cfg.hygiene.max_code_lines === 450 &&
@@ -163,12 +161,12 @@ record Item { item_id: String }
     case 'secrets_enabled_ok': {
       const fp = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
       const cfg = parseCanonConfig(
-        `[hygiene]\nscan_secrets = true\n[hygiene.secrets]\nignore_paths = ["fixtures/**"]\nallowlist_fingerprints = ["${fp}"]\n`,
+        `[hygiene.secrets]\nignore_paths = ["fixtures/**"]\nallowlist_fingerprints = ["${fp}"]\n`,
       );
       return cfg.hygiene.scan_secrets === true && cfg.hygiene.secrets?.allowlist_fingerprints[0] === fp ? 'config_ok' : 'config_error';
     }
     case 'secrets_bad_fingerprint':
-      return expectThrowsConfigError('[hygiene]\nscan_secrets = true\n[hygiene.secrets]\nallowlist_fingerprints = ["raw-secret"]\n')
+      return expectThrowsConfigError('[hygiene.secrets]\nallowlist_fingerprints = ["raw-secret"]\n')
         ? 'config_error'
         : 'config_ok';
     case 'secrets_unknown_key':

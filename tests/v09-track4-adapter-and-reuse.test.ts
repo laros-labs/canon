@@ -10,7 +10,7 @@ import { checkProgram } from '../src/core/checker.ts';
 import { parseCanonConfig } from '../src/core/config.ts';
 import type { EmittedFile } from '../src/core/emitter.ts';
 import { parse } from '../src/core/parser.ts';
-import { analyzeTsHygiene, generateOracleCode, tsAdapterEmitter } from '../src/targets/ts/index.ts';
+import { analyzeTsHygiene, generateOracleCode, generateTsAdapterProgram } from '../src/targets/ts/index.ts';
 
 function compileSpec(files: readonly { file: string; source: string }[]) {
   const inputs = files.map(f => ({ file: f.file, parsed: parse(f.source, f.file, { checkFileName: false }) }));
@@ -84,7 +84,7 @@ action add_item(qty: Int) -> CartItem
       },
     ]);
 
-    const files = tsAdapterEmitter.emitProgram!(program, { codegen: { int: 'number' } });
+    const files = generateTsAdapterProgram(program, { codegen: { int: 'number' } });
     expect(files.map(f => f.path)).toEqual(['cart.adapter.canon.ts']);
     const code = files[0]!.content;
     expect(code).not.toContain('as unknown as');
@@ -194,7 +194,7 @@ action log_entry(amount: Int) -> Entry
       },
     ]);
 
-    const files = tsAdapterEmitter.emitProgram!(program, { codegen: { int: 'number' } });
+    const files = generateTsAdapterProgram(program, { codegen: { int: 'number' } });
     const code = files[0]!.content;
     expect(code).toContain('export interface LedgerGhostWitnesses');
     expect(code).toContain('readonly ghostWitnesses: LedgerGhostWitnesses<Driver, RawAudit>;');
@@ -278,7 +278,7 @@ action debit(w: Wallet, amount: Int) -> Int ! WalletErr
       },
     ]);
     const area = program.areaOrder[0]!;
-    const adapterFiles = tsAdapterEmitter.emitProgram!(program, { codegen: { int: 'number', enum_strip_prefix: true } });
+    const adapterFiles = generateTsAdapterProgram(program, { codegen: { int: 'number', enum_strip_prefix: true } });
     expect(adapterFiles[0]!.content).toContain('WalletWireCodec');
     expect(adapterFiles[0]!.content).toContain('{ readonly ok: false; readonly value: E }');
     const oracleCode = generateOracleCode(area, program);
@@ -403,12 +403,13 @@ gen_dir = "gen"
 target = "typescript"
 
 [hygiene]
-generated_type_clones = "warn"
-generated_member_clones = "warn"
 ${extraToml}
 
+[hygiene.clones]
+generated_type_clones = "warn"
+generated_member_clones = "warn"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "gen"
 file_suffix = ".canon.ts"
 `);
@@ -536,12 +537,11 @@ specs_dir = "specs"
 gen_dir = "gen"
 target = "typescript"
 
-[hygiene]
+[hygiene.clones]
 generated_type_clones = "warn"
 generated_member_clones = "warn"
-
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 out_dir = "gen"
 `);
     const zodDiags = analyzeTsHygiene({

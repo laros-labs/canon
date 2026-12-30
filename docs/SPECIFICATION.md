@@ -1,18 +1,21 @@
 # Canon Reference
 
-Find the language, command, and verification references for Canon.
+Find the complete Canon 1.0 language, verification, codegen, and tooling reference pages.
 
 ## Language
 
 - [Language and types](./reference/language-and-types.md)
 - [Decision grids and rules](./reference/decision-grids.md)
 - [Built-in functions](./reference/built-in-functions.md)
+- [Literate docs and Markdown](./reference/literate-and-markdown.md)
+- [Bounded workflows](./reference/workflows.md)
 - [Language grammar](./reference/grammar.md)
 
 ## Verification
 
 - [State and laws](./reference/state-and-laws.md)
 - [Policy-gated views](./reference/views.md)
+- [Solvers and Z3](./reference/solvers-and-z3.md)
 - [Diagnostic codes](./reference/diagnostics.md)
 - [Semantic spec hygiene](./reference/spec-hygiene.md)
 - [Semantic code hygiene](./reference/code-hygiene.md)
@@ -22,13 +25,11 @@ Find the language, command, and verification references for Canon.
 - [Wire codecs](./reference/wire-codecs.md)
 - [CLI and manifest](./reference/cli-and-manifest.md)
 - [Task contracts](./reference/task-contracts.md)
-- [Host glue and ports (1.0 draft)](./reference/host-glue.md)
+- [Host glue and ports](./reference/host-glue.md)
 
-## Canon 0.10 Highlights
+## Canon 1.0 Capabilities
 
-- **`canon 1.0` header:** strictly requires `canon 1.0` (task contracts require `canon task 1.0`, manifests require `spec_version = "1.0"`).
-- **`[pub] const`:** compile-time constants usable across areas, type/length/recursion bounds, and emitted as `as const` (TS), `Final[...]` (Python), and `pub const` / `std::sync::LazyLock` (Rust) (`E231`).
-- **`Bytes` scalar:** immutable binary type with unsigned lexicographic ordering, `bytes_*` builtins, and `codec.bytes_encoding` (`"base64"`, `"base64url"`, `"hex"`, or `"raw"`).
-- **Canonical `mixin`:** reusable `static`/`var`/`ghost` entity field groups mixed via `entity E { ...Mixin }` (`E420`, `E331`–`E333`).
-- **Policy-gated `[pub] view`:** static taint checking (`E341`–`E343`), explicit `declassify(...)` with `because`, wire-safe encoders, and two-safety non-interference across all targets.
-- **Rust Edition 2024 `canon test` parity:** deterministic `CanonRng`/`ValueTree` shrinking, `version: 1` witness stamps and replay, live `SpecAdapter` checks (`E506` before `E509`), and `std::thread::scope` concurrency testing.
+- **`canon 1.0` specification language:** requires `canon 1.0` headers (task contracts use `canon task 1.0`, manifests use `spec_version = "1.0"`), `[pub] const` (`E231`), `Bytes` (`bytes_encoding` of `"base64"`, `"base64url"`, `"hex"`, or `"raw"`), structural `mixin` / `entity ...Mixin` (`E420`, `E331`–`E333`), policy-gated `[pub] view` with `declassify` (`E341`–`E343`, `E352`), and bounded `workflow` orchestration (`E822`, `E832`, `E320`).
+- **Six built-in codegen targets:** TypeScript (`ts`), JavaScript ESM + JSDoc (`js` / `for js`), Python 3.12+ (`python`), Rust Edition 2024 (`rust`), direct Draft 2020-12 JSON Schema (`json-schema`), and deterministic literate Markdown (`markdown` with `#`/`##`/`###` headings and `prose {}`/`pub prose {}`).
+- **Pluggable `VerificationBackend` with Z3 SMT and Z3-BMC:** native fast path with optional `--solver z3|auto` escalation for oversized grids, unbounded `[pure]` laws, `view` 2-safety non-interference (`E352`), and bounded multi-step reachability (`W308`/`W409`), always replaying witnesses through Canon's runtime.
+- **Multi-target stateful testing:** shrinking `SpecAdapter` oracles across TypeScript, JavaScript, Python 3.12+, and Rust Edition 2024 with deterministic `example` query replay and non-starving query coverage scheduling (`src/core/query-schedule.ts`), twin checks, `--concurrency` linearizability, and `CanonicalTrace` witness replay.

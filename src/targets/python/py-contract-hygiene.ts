@@ -286,14 +286,15 @@ function buildCatalog(ctx: TargetAnalysisContext): {
   const types: CatalogType[] = [];
   const rules: CatalogRule[] = [];
   const manifestCodec: CodecOptions = ctx.config.codec;
-  const pydanticSuffix = (ctx.config.codegen.python?.pydantic_file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX).replace(/\.py$/, '');
+  const appSuffix = (ctx.config.codegen.python?.file_suffix ?? '_contract.py').replace(/\.py$/, '');
+  const pydanticSuffix = (ctx.config.codegen.python?.validator_file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX).replace(/\.py$/, '');
 
   for (const area of ctx.program.areaOrder) {
     if (isExternalArea(area)) continue;
     const areaCodec = parseAstCodecOpts(extractRawCodecOpts(area.header.clauses.find(c => c.kind === 'codec')));
     const stem = pyModuleName(area.areaName);
     const baseStem = stem.replace(/_oracle_gen$/, '');
-    const moduleStems = [stem, `${baseStem}_canon`, `${baseStem}_contract`, `${baseStem}${pydanticSuffix}`];
+    const moduleStems = [stem, `${baseStem}_canon`, `${baseStem}_contract`, `${baseStem}${appSuffix}`, `${baseStem}${pydanticSuffix}`];
 
     const pubTypes = new Set<string>();
     const pubRules = new Set<string>();

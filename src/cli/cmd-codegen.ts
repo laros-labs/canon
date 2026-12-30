@@ -6,8 +6,10 @@ import {
   createDefaultEmitterRegistry,
   emitProgram,
   isCanonEmitter,
+  isExternalArea,
   parse,
   resolveWorkspaceTargets,
+  validateEmitterFeatures,
   type CheckedFileInput,
   type CodecOptions,
   type Diagnostic,
@@ -22,19 +24,22 @@ import {
   resolveExplicitDiskPath,
   subcommandUsage,
 } from './args.ts';
-import { emitWorkspaceBindsBarrel } from './binds-barrel.ts';
+import { createBuiltInEmitterRegistry } from './builtin-registry.ts';
 import { codegenOutputDir } from './canon_cli.rules.canon.ts';
 import {
   applyCliCodegenFeatures,
-  buildCodegenTargetOptions,
   findOrphanedLockedFiles,
   isRoutedCodegenTarget,
+  resolveCodegenOptionsForRegistry,
   resolveRequestedCodegenTargets,
+  validateCustomCodegenTables,
 } from './codegen-check.ts';
 import { buildTargetLockEntries, resolveCodegenLockTargetKey, verifyCodegenOutputs, writeCodegenOutputs } from './generated-lock.ts';
 import { loadWorkspaceDependencies, mergeLoadedWorkspaceDependencies } from './dependencies.ts';
-import { parseCliFeaturesFlag, resolveCliCodegenTarget, validateFeaturesForTarget } from './target-resolve.ts';
-import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
+import { CODEGEN_CLI_OPTIONS } from './option-schemas.ts';
+import { getTargetHostRunner } from './target-host.ts';
+import { parseCliFeaturesFlag, validateFeaturesForTarget } from './target-resolve.ts';
+import { expandExplicitSpecsWithWorkspaceDeps, parseCsvCliFlag, type ParsedSpecEntry } from './test-selection.ts';
 import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
@@ -42,8 +47,12 @@ import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 export interface ParsedCodegenArgs {
   readonly outDir: string;
   readonly usedExplicitOutDir: boolean;
+  readonly usedExplicitTargets?: boolean;
+  readonly areas?: readonly string[];
   readonly targets: readonly string[];
   readonly features?: readonly string[];
+  readonly audience?: 'dev' | 'user' | 'both';
+  readonly docLang?: 'auto' | 'ts' | 'js' | 'python' | 'rust';
   readonly emitters: readonly string[];
   readonly listTargets: boolean;
   readonly draft?: boolean;
@@ -70,17 +79,31 @@ export function parseCodegenArgs(
   discoverFiles: () => readonly string[],
   hasConfigFile = false,
 ): ParsedCodegenArgs | null {
-  const parsed = parseCliWithNodeUtil('codegen', args, {
-    'out-dir': { type: 'string' },
-    target: { type: 'string', multiple: true },
-    features: { type: 'string', multiple: true },
-    emitter: { type: 'string', multiple: true },
-    'list-targets': { type: 'boolean' },
-    draft: { type: 'boolean' },
-    check: { type: 'boolean' },
-  });
+  const parsed = parseCliWithNodeUtil('codegen', args, CODEGEN_CLI_OPTIONS);
   if (parsed === null) return null;
 
+  const rawAudience = typeof parsed.values.audience === 'string' ? parsed.values.audience.trim().toLowerCase() : undefined;
+  if (rawAudience !== undefined && rawAudience !== 'dev' && rawAudience !== 'user' && rawAudience !== 'both') {
+    console.error(formatCliUsageError('codegen', `invalid "--audience" value "${rawAudience}" (expected dev, user, or both)`));
+    return null;
+  }
+  const rawDocLang = typeof parsed.values['doc-lang'] === 'string' ? parsed.values['doc-lang'].trim().toLowerCase() : undefined;
+  if (
+    rawDocLang !== undefined &&
+    rawDocLang !== 'auto' &&
+    rawDocLang !== 'ts' &&
+    rawDocLang !== 'js' &&
+    rawDocLang !== 'python' &&
+    rawDocLang !== 'rust'
+  ) {
+    console.error(
+      formatCliUsageError('codegen', `invalid "--doc-lang" value "${rawDocLang}" (expected auto, ts, js, python, or rust)`),
+    );
+    return null;
+  }
+
+  const areas = parseCsvCliFlag(parsed.values.area, 'codegen', '--area');
+  if (areas === null) return null;
   const outDir = typeof parsed.values['out-dir'] === 'string' ? parsed.values['out-dir'] : undefined;
   const targets: string[] = [];
   const rawTargets = Array.isArray(parsed.values.target) ? parsed.values.target : [];
@@ -126,8 +149,12 @@ export function parseCodegenArgs(
   return {
     outDir: codegenOutputDir(outDir ?? null, defaultOutDir),
     usedExplicitOutDir: outDir !== undefined,
+    usedExplicitTargets: targets.length > 0,
+    ...(areas.length > 0 ? { areas } : {}),
     targets,
     ...(featuresRes.features !== undefined ? { features: featuresRes.features } : {}),
+    ...(rawAudience !== undefined ? { audience: rawAudience } : {}),
+    ...(rawDocLang !== undefined ? { docLang: rawDocLang } : {}),
     emitters,
     listTargets,
     draft,
@@ -215,13 +242,42 @@ export function executeCodegen(
   }
   const resolvedTargetIds = resolved.ids;
 
+  if ((parsed.audience !== undefined || parsed.docLang !== undefined) && !resolvedTargetIds.includes('markdown')) {
+    console.error(
+      formatCliUsageError(
+        'codegen',
+        `"--audience" and "--doc-lang" require "--target markdown" (resolved targets: ${resolvedTargetIds.join(', ')})`,
+      ),
+    );
+    return 2;
+  }
+
+  const customValidation = validateCustomCodegenTables(parsed.config, registry);
+  if (!customValidation.ok) {
+    console.error(`canon codegen: ${customValidation.error}`);
+    return 2;
+  }
+
   if (parsed.features !== undefined) {
+    const anyFeatureCapable = resolvedTargetIds.some(id => {
+      const e = registry.get(id);
+      return id === 'ts' || id === 'js' || id === 'python' || id === 'rust' || e?.features !== undefined;
+    });
     for (const id of resolvedTargetIds) {
-      if (id !== 'ts' && id !== 'python' && id !== 'rust') continue;
-      const featCheck = validateFeaturesForTarget(id, parsed.features);
-      if (!featCheck.ok) {
-        console.error(`canon codegen: ${featCheck.error}`);
-        return 2;
+      const emitter = registry.get(id);
+      if (id === 'ts' || id === 'js' || id === 'python' || id === 'rust') {
+        const featCheck = validateFeaturesForTarget(id, parsed.features);
+        if (!featCheck.ok) {
+          console.error(`canon codegen: ${featCheck.error}`);
+          return 2;
+        }
+      } else if (emitter !== undefined && (emitter.features !== undefined || parsed.usedExplicitTargets === true || !anyFeatureCapable)) {
+        try {
+          validateEmitterFeatures(emitter, parsed.features);
+        } catch (err) {
+          console.error(`canon codegen: ${err instanceof Error ? err.message : String(err)}`);
+          return 2;
+        }
       }
     }
   }
@@ -265,7 +321,9 @@ export function executeCodegen(
   const originByFile = depRes?.ok ? depRes.originByFile : undefined;
   mergeLoadedWorkspaceDependencies(depRes, parsedSpecs, contents, allDiags);
 
-  const manifestCodec = targetOptions?.ts?.codec as CodecOptions | undefined;
+  const manifestCodec = (parsed.config?.codec ?? (targetOptions?.ts?.codec as CodecOptions | undefined)) as
+    | CodecOptions
+    | undefined;
   const checkRes = checkProgram(parsedSpecs, {
     draft: parsed.draft === true,
     strictImportsOnly: parsed.hasConfigFile && !parsed.usedExplicitFiles,
@@ -278,11 +336,79 @@ export function executeCodegen(
     return 1;
   }
 
-  const effectiveTargetOpts = applyCliCodegenFeatures(targetOptions, resolvedTargetIds, parsed.features, parsed.usedExplicitFiles);
+  let emitProgramEnv = checkRes.program;
+  const hasAreaFilter = parsed.areas !== undefined && parsed.areas.length > 0;
+  if (hasAreaFilter) {
+    const selected = new Set(parsed.areas);
+    for (const areaName of selected) {
+      const env = checkRes.program.areas.get(areaName);
+      if (env === undefined || isExternalArea(env)) {
+        console.error(`canon codegen: unknown area "${areaName}"`);
+        return 2;
+      }
+    }
+    emitProgramEnv = {
+      ...checkRes.program,
+      areaOrder: checkRes.program.areaOrder.filter(a => isExternalArea(a) || selected.has(a.areaName)),
+    };
+  }
+  const isPartialEmit = parsed.usedExplicitFiles || hasAreaFilter;
+
+  const cliOverrides =
+    parsed.audience !== undefined || parsed.docLang !== undefined
+      ? {
+          ...(parsed.audience !== undefined ? { audience: parsed.audience } : {}),
+          ...(parsed.docLang !== undefined ? { docLang: parsed.docLang, lang: parsed.docLang } : {}),
+        }
+      : undefined;
+
+  let effectiveTargetOpts: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined;
+  let routedByTarget: ReadonlyMap<string, boolean> | undefined;
+  let lockKeyByTarget: ReadonlyMap<string, string> | undefined;
+
+  if (parsed.config !== undefined) {
+    const resolvedOpts = resolveCodegenOptionsForRegistry({
+      config: parsed.config,
+      program: emitProgramEnv,
+      registry,
+      targetIds: resolvedTargetIds,
+      usedExplicitOutDir: parsed.usedExplicitOutDir,
+      usedExplicitFiles: isPartialEmit,
+      defaultOutDir: parsed.outDir,
+      ...(parsed.usedExplicitOutDir ? { cliOutDir: parsed.outDir } : {}),
+      ...(parsed.features !== undefined ? { cliFeatures: parsed.features } : {}),
+      ...(cliOverrides !== undefined ? { cliOverrides } : {}),
+      ...(parsed.workspaceRoot !== undefined ? { workspaceRoot: parsed.workspaceRoot } : {}),
+      ...(targetOptions !== undefined ? { fallbackTargetOptions: targetOptions } : {}),
+    });
+    effectiveTargetOpts = resolvedOpts.targetOptions;
+    routedByTarget = resolvedOpts.routedByTarget;
+    lockKeyByTarget = resolvedOpts.lockKeyByTarget;
+  } else {
+    const baseTargetOpts = applyCliCodegenFeatures(targetOptions, resolvedTargetIds, parsed.features, parsed.usedExplicitFiles);
+    effectiveTargetOpts = baseTargetOpts;
+    if (cliOverrides !== undefined) {
+      const next = baseTargetOpts ? Object.fromEntries(Object.entries(baseTargetOpts).map(([k, v]) => [k, { ...v }])) : {};
+      const prevMd = (next.markdown ?? {}) as Record<string, unknown>;
+      const prevCg = (typeof prevMd.codegen === 'object' && prevMd.codegen !== null ? prevMd.codegen : {}) as Record<string, unknown>;
+      next.markdown = {
+        ...prevMd,
+        ...(parsed.audience !== undefined ? { audience: parsed.audience } : {}),
+        ...(parsed.docLang !== undefined ? { lang: parsed.docLang } : {}),
+        codegen: {
+          ...prevCg,
+          ...(parsed.audience !== undefined ? { audience: parsed.audience } : {}),
+          ...(parsed.docLang !== undefined ? { lang: parsed.docLang } : {}),
+        },
+      };
+      effectiveTargetOpts = next;
+    }
+  }
   let outputs;
   try {
-    outputs = emitProgram(checkRes.program, {
+    outputs = emitProgram(emitProgramEnv, {
       registry,
+      ...(manifestCodec !== undefined ? { codec: manifestCodec } : {}),
       targets: resolvedTargetIds,
       ...(effectiveTargetOpts !== undefined ? { targetOptions: effectiveTargetOpts } : {}),
     });
@@ -292,7 +418,7 @@ export function executeCodegen(
   }
 
   const resolveFileOutPath = (targetId: string, relPath: string): string => {
-    const base = isRoutedCodegenTarget(targetId, targetOptions, parsed.usedExplicitOutDir)
+    const base = isRoutedCodegenTarget(targetId, effectiveTargetOpts ?? targetOptions, parsed.usedExplicitOutDir, routedByTarget)
       ? (parsed.workspaceRoot ?? parsed.outDir)
       : parsed.outDir;
     return join(base, relPath);
@@ -301,9 +427,12 @@ export function executeCodegen(
   const lockTargetByOrig = new Map<string, string>();
   const origTargetByLock = new Map<string, string>();
   for (const o of outputs) {
-    const rawCg = targetOptions?.[o.targetId]?.codegen as { readonly features?: unknown } | undefined;
+    const resolvedLockKey = lockKeyByTarget?.get(o.targetId);
+    const rawCg = (effectiveTargetOpts ?? targetOptions)?.[o.targetId]?.codegen as { readonly features?: unknown } | undefined;
     const manifestFeatures = Array.isArray(rawCg?.features) ? rawCg.features.filter((f): f is string => typeof f === 'string') : undefined;
-    const lockKey = resolveCodegenLockTargetKey(o.targetId, parsed.features, manifestFeatures, parsed.usedExplicitOutDir);
+    const lockKey =
+      resolvedLockKey ??
+      resolveCodegenLockTargetKey(o.targetId, parsed.features, manifestFeatures, parsed.usedExplicitOutDir, registry.get(o.targetId));
     lockTargetByOrig.set(o.targetId, lockKey);
     origTargetByLock.set(lockKey, o.targetId);
   }
@@ -323,7 +452,7 @@ export function executeCodegen(
     resolveLockAbsOutPath,
     lockWorkspaceRoot,
     parsed.projectGenDir,
-    parsed.usedExplicitFiles,
+    isPartialEmit,
   );
   if (parsed.check === true) {
     const verified = verifyCodegenOutputs(
@@ -331,7 +460,7 @@ export function executeCodegen(
       resolveLockFileOutPath,
       lockWorkspaceRoot,
       parsed.projectGenDir,
-      parsed.usedExplicitFiles,
+      isPartialEmit,
       resolveLockAbsOutPath,
     );
     const diffs = [...verified.diffs, ...orphans.map(p => `stale: ${p}`)];
@@ -357,15 +486,26 @@ export function executeCodegen(
     resolveLockFileOutPath,
     lockWorkspaceRoot,
     parsed.projectGenDir,
-    parsed.usedExplicitFiles,
+    isPartialEmit,
     resolveLockAbsOutPath,
   )) {
     console.log(`generated ${outPath}`);
   }
-  if (resolvedTargetIds.includes('ts')) {
-    const barrelOutDir = parsed.usedExplicitOutDir ? resolve(parsed.cwd ?? process.cwd(), parsed.outDir) : parsed.outDir;
-    const barrelPath = emitWorkspaceBindsBarrel(checkRes.program, barrelOutDir, parsed.filesBaseDir);
-    if (barrelPath !== null) console.log(`generated ${barrelPath}`);
+  const emittedArtifactPaths = new Set<string>();
+  const barrelOutDir = parsed.usedExplicitOutDir ? resolve(parsed.cwd ?? process.cwd(), parsed.outDir) : parsed.outDir;
+  for (const targetId of resolvedTargetIds) {
+    const runner = getTargetHostRunner(targetId);
+    if (runner?.emitWorkspaceArtifacts === undefined) continue;
+    for (const artifactPath of runner.emitWorkspaceArtifacts({
+      program: emitProgramEnv,
+      outDir: barrelOutDir,
+      baseDir: parsed.filesBaseDir,
+    })) {
+      if (!emittedArtifactPaths.has(artifactPath)) {
+        emittedArtifactPaths.add(artifactPath);
+        console.log(`generated ${artifactPath}`);
+      }
+    }
   }
   return 0;
 }
@@ -422,29 +562,6 @@ async function runCodegenSingle(args: readonly string[]): Promise<number> {
     }
   }
   const effectiveTargets = parsed.targets.length > 0 ? parsed.targets : [...new Set([...defaultTargets, ...loadedIds])];
-  const resolvedSet = new Set(
-    effectiveTargets.map(t => {
-      const res = resolveCliCodegenTarget(t);
-      return res.ok ? res.id : '';
-    }),
-  );
-  if ((parsed.listTargets || resolvedSet.has('ts')) && !registry.has('ts')) {
-    const { tsFamilyEmitter } = await import('../targets/ts/family.ts');
-    registry.register(tsFamilyEmitter);
-  }
-  if ((parsed.listTargets || resolvedSet.has('python')) && !registry.has('python')) {
-    const { pythonFamilyEmitter } = await import('../targets/python/family.ts');
-    registry.register(pythonFamilyEmitter);
-  }
-  if ((parsed.listTargets || resolvedSet.has('rust')) && !registry.has('rust')) {
-    const { rustFamilyEmitter } = await import('../targets/rust/family.ts');
-    registry.register(rustFamilyEmitter);
-  }
-  const lowerTargets = new Set(effectiveTargets.map(t => t.trim().toLowerCase()));
-  if ((parsed.listTargets || lowerTargets.has('json-schema') || lowerTargets.has('jsonschema')) && !registry.has('json-schema')) {
-    const { jsonSchemaEmitter } = await import('../targets/json-schema/emitter.ts');
-    registry.register(jsonSchemaEmitter);
-  }
-  const targetOptions = buildCodegenTargetOptions(cfgRes.config, parsed.usedExplicitOutDir, parsed.usedExplicitFiles, cfgRes.workspaceRoot);
-  return executeCodegen({ ...parsed, targets: effectiveTargets }, registry, loadedIds, targetOptions);
+  await createBuiltInEmitterRegistry(parsed.listTargets ? undefined : effectiveTargets, registry);
+  return executeCodegen({ ...parsed, targets: effectiveTargets }, registry, loadedIds);
 }

@@ -1,0 +1,123 @@
+canon 1.0
+
+fragment area canon_targets
+
+-- Readable deterministic Markdown specification compiler (--target markdown, alias md).
+pub enum MarkdownChapter = md_ch_state_entities | md_ch_data_model | md_ch_decision_grids | md_ch_operations | md_ch_views_boundaries | md_ch_rules | md_ch_invariants_laws | md_ch_decision_traceability | md_ch_verification_examples
+
+pub rule markdown_chapter_order(ch: MarkdownChapter) -> Int
+  because "Deterministic Markdown specifications emit chapters in one fixed narrative order: state and entities, data model, decision grids, operations, views and boundaries, rules, invariants and laws, decision traceability, and verification and examples."
+  = match ch {
+    | md_ch_state_entities => 0
+    | md_ch_data_model => 1
+    | md_ch_decision_grids => 2
+    | md_ch_operations => 3
+    | md_ch_views_boundaries => 4
+    | md_ch_rules => 5
+    | md_ch_invariants_laws => 6
+    | md_ch_decision_traceability => 7
+    | md_ch_verification_examples => 8
+  }
+
+pub rule markdown_chapter_title(ch: MarkdownChapter) -> String
+  because "Each canonical Markdown chapter maps to a stable title using 'and' so GFM and Astro anchor slugs stay uniform."
+  = match ch {
+    | md_ch_state_entities => "State and Entities"
+    | md_ch_data_model => "Data Model"
+    | md_ch_decision_grids => "Decision Grids"
+    | md_ch_operations => "Operations"
+    | md_ch_views_boundaries => "Views and Boundaries"
+    | md_ch_rules => "Rules"
+    | md_ch_invariants_laws => "Invariants and Laws"
+    | md_ch_decision_traceability => "Decision Traceability"
+    | md_ch_verification_examples => "Verification and Examples"
+  }
+
+pub rule markdown_should_emit_chapter(item_count: Int, include_empty: Bool) -> Bool
+  because "Empty chapters are omitted unless include_empty is explicitly enabled."
+  = item_count > 0 or include_empty
+
+pub enum MarkdownLawRole = md_law_domain | md_law_host_conformance
+
+pub grid classify_markdown_law_role(is_pure_mode: Bool, has_step_quantifier: Bool, calls_internal_binds_fn: Bool) -> MarkdownLawRole
+  because "Pure non-step laws calling internal binds fn harnesses belong in the verification appendix; all stateful, step, and domain laws remain in Invariants and Laws."
+{
+  | is_pure_mode | has_step_quantifier | calls_internal_binds_fn | => role                    |
+  | false        | _                   | _                       | => md_law_domain           |
+  | true         | true                | _                       | => md_law_domain           |
+  | true         | false               | true                    | => md_law_host_conformance |
+  | true         | false               | false                   | => md_law_domain           |
+}
+
+pub enum MarkdownTypeLayout = md_type_domain_card | md_type_domain_table | md_type_harness_appendix
+
+pub grid classify_markdown_type_layout(is_structured_composite: Bool, is_pub: Bool, referenced_in_domain: Bool, referenced_in_harness: Bool) -> MarkdownTypeLayout
+  because "Private types referenced only by test harnesses move to the verification appendix; domain records and unions render as cards; enums, lattices, aliases, and atoms compact into tables."
+{
+  | is_structured_composite | is_pub | referenced_in_domain | referenced_in_harness | => layout                   |
+  | _                       | false  | false                | true                  | => md_type_harness_appendix |
+  | true                    | true   | _                    | _                     | => md_type_domain_card      |
+  | true                    | false  | true                 | _                     | => md_type_domain_card      |
+  | true                    | false  | false                | false                 | => md_type_domain_card      |
+  | false                   | true   | _                    | _                     | => md_type_domain_table     |
+  | false                   | false  | true                 | _                     | => md_type_domain_table     |
+  | false                   | false  | false                | false                 | => md_type_domain_table     |
+}
+
+pub enum MarkdownExprStyle = md_expr_inline | md_expr_fenced_block
+
+pub grid classify_markdown_expr_style(is_multiline: Bool, exceeds_inline_cap: Bool, is_branching_expr: Bool) -> MarkdownExprStyle
+  because "Only short, single-line, non-branching expressions render inline; multi-line, long, or branching expressions render inside fenced canon blocks."
+{
+  | is_multiline | exceeds_inline_cap | is_branching_expr | => style                |
+  | false        | false              | false             | => md_expr_inline       |
+  | true         | _                  | _                 | => md_expr_fenced_block |
+  | false        | true               | _                 | => md_expr_fenced_block |
+  | false        | false              | true              | => md_expr_fenced_block |
+}
+
+law markdown_chapter_order_bijection [pure]
+  because "Every chapter has a distinct ordinal in 0..8 and a non-empty title."
+{
+  for any a: MarkdownChapter, b: MarkdownChapter:
+    markdown_chapter_order(a) >= 0 and markdown_chapter_order(a) <= 8 and ((a == b) == (markdown_chapter_order(a) == markdown_chapter_order(b))) and markdown_chapter_title(a) != ""
+}
+
+law markdown_domain_types_never_demoted [pure]
+  because "Public or domain-referenced types are never demoted to the harness appendix, and domain composites always render as cards."
+{
+  for any comp: Bool, is_pub: Bool, in_dom: Bool, in_har: Bool:
+    ((is_pub or in_dom) implies classify_markdown_type_layout(comp, is_pub, in_dom, in_har) != md_type_harness_appendix) and ((comp and (is_pub or in_dom or not in_har)) implies classify_markdown_type_layout(comp, is_pub, in_dom, in_har) == md_type_domain_card)
+}
+
+law markdown_stateful_laws_stay_domain [pure]
+  because "Non-pure and step-quantified laws always remain domain laws; host conformance applies solely to pure non-step laws calling internal binds fn."
+{
+  for any is_pure: Bool, has_step: Bool, calls_bind: Bool:
+    ((not is_pure or has_step) implies classify_markdown_law_role(is_pure, has_step, calls_bind) == md_law_domain) and ((classify_markdown_law_role(is_pure, has_step, calls_bind) == md_law_host_conformance) == (is_pure and not has_step and calls_bind))
+}
+
+law markdown_expr_inline_only_when_simple [pure]
+  because "An expression renders inline iff it is single-line, within the inline cap, and non-branching."
+{
+  for any ml: Bool, long: Bool, br: Bool:
+    (classify_markdown_expr_style(ml, long, br) == md_expr_inline) == (not ml and not long and not br)
+}
+
+law live_markdown_compiler_conformance [pure]
+  because "The live readable Markdown compiler emits all chapters in canonical narrative order without host paths or single-column enum bloat."
+{
+  for any ch: MarkdownChapter:
+    live_markdown_chapter_ok(ch) == true
+}
+
+example "markdown policy chapters, layouts, law roles, and expression styles"
+  because "Verifies representative chapter ordinals, titles, empty gating, type layouts, law roles, and inline vs block styling."
+{
+  expect markdown_chapter_order(md_ch_state_entities) == 0 and markdown_chapter_order(md_ch_data_model) == 1 and markdown_chapter_order(md_ch_decision_grids) == 2 and markdown_chapter_order(md_ch_verification_examples) == 8
+  expect markdown_chapter_title(md_ch_state_entities) == "State and Entities" and markdown_chapter_title(md_ch_invariants_laws) == "Invariants and Laws" and markdown_chapter_title(md_ch_verification_examples) == "Verification and Examples"
+  expect markdown_should_emit_chapter(0, false) == false and markdown_should_emit_chapter(0, true) == true and markdown_should_emit_chapter(2, false) == true
+  expect classify_markdown_law_role(true, false, true) == md_law_host_conformance and classify_markdown_law_role(false, false, true) == md_law_domain and classify_markdown_law_role(true, true, true) == md_law_domain
+  expect classify_markdown_type_layout(false, false, false, true) == md_type_harness_appendix and classify_markdown_type_layout(true, true, false, true) == md_type_domain_card and classify_markdown_type_layout(false, true, false, true) == md_type_domain_table
+  expect classify_markdown_expr_style(false, false, false) == md_expr_inline and classify_markdown_expr_style(true, false, false) == md_expr_fenced_block and classify_markdown_expr_style(false, false, true) == md_expr_fenced_block
+}

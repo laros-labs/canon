@@ -225,6 +225,7 @@ export async function loadAreaBoundAdapters(
   selectedAdapterIds?: readonly string[],
   moduleCache?: Map<string, Record<string, unknown>>,
   codecCtx?: { readonly config: CanonConfig; readonly program: ProgramEnv },
+  activeTarget: 'typescript' | 'javascript' = 'typescript',
 ): Promise<{ readonly adapters: readonly LoadedBoundAdapter[]; readonly diagnostics: readonly Diagnostic[] }> {
   const adapters: LoadedBoundAdapter[] = [];
   const diagnostics: Diagnostic[] = [];
@@ -232,7 +233,7 @@ export async function loadAreaBoundAdapters(
 
   for (const clause of area.header.clauses) {
     if (clause.kind !== 'binds_adapter') continue;
-    if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+    if (!clauseMatchesTarget(clause.forTarget?.name, activeTarget)) continue;
     const loaded = await importBoundExport(clause.endpoint, area, workspaceRoot, tsconfigRel, 'adapter', clause.name.name, moduleCache);
     if (!loaded.ok) {
       diagnostics.push(loaded.diagnostic);

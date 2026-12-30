@@ -19,6 +19,7 @@ export interface AreaRunnerContext {
   readonly area: AreaEnv;
   readonly program: ProgramEnv;
   readonly config: CanonConfig;
+  readonly activeTarget?: 'typescript' | 'javascript';
   readonly workspaceRoot: string;
   readonly oracle: OracleModuleLike;
   readonly oraclePath: string;

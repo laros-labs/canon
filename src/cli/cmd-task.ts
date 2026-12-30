@@ -24,8 +24,9 @@ import { effectiveTaskDraft } from '../core/task/canon_task.rules.canon.ts';
 function loadTaskSession(
   subcmd: string,
   restArgs: readonly string[],
-  json: boolean,
-): { readonly ok: true; readonly session: LoadedTaskSession; readonly all: boolean } | { readonly ok: false; readonly exitCode: number } {
+):
+  | { readonly ok: true; readonly session: LoadedTaskSession; readonly all: boolean; readonly json: boolean }
+  | { readonly ok: false; readonly exitCode: number } {
   const cwd = process.cwd();
   const cfgRes = resolveCliWorkspaceConfig(restArgs, cwd);
   if (!cfgRes.ok) {
@@ -43,6 +44,7 @@ function loadTaskSession(
     console.error(formatCliUsageError(subcmd, `unexpected argument "${parsedFlags.positionals[0]}"`));
     return { ok: false, exitCode: 2 };
   }
+  const json = parsedFlags.values.json === true;
 
   const workspaceRoot = cfgRes.workspaceRoot;
   const taskArg = typeof parsedFlags.values.task === 'string' ? parsedFlags.values.task : undefined;
@@ -72,6 +74,7 @@ function loadTaskSession(
   return {
     ok: true,
     all: parsedFlags.values.all === true,
+    json,
     session: {
       workspaceRoot,
       hasConfigFile: cfgRes.hasConfigFile,
@@ -103,7 +106,7 @@ function formatCommitTrailers(contract: TaskContractFile, shortSha: string, area
   return lines.join('\n');
 }
 
-function runTaskAbort(restArgs: readonly string[], json: boolean): number {
+function runTaskAbort(restArgs: readonly string[]): number {
   if (hasHelpFlag(restArgs)) {
     console.log(subcommandUsage('task abort'));
     return 0;
@@ -120,6 +123,7 @@ function runTaskAbort(restArgs: readonly string[], json: boolean): number {
     console.error(formatCliUsageError('task abort', `unexpected argument "${parsed.positionals[0]}"`));
     return 2;
   }
+  const json = parsed.values.json === true;
   const taskArg = typeof parsed.values.task === 'string' ? parsed.values.task : undefined;
   const taskDiskPath = taskArg !== undefined ? resolve(cwd, taskArg) : resolve(cfgRes.workspaceRoot, '.canon/task.canon');
   if (!existsSync(taskDiskPath)) {
@@ -151,7 +155,7 @@ export async function runTask(args: readonly string[]): Promise<number> {
     return 0;
   }
   if (subcmd === 'init') return runTaskInit(rest);
-  if (subcmd === 'abort') return runTaskAbort(rest, rest.includes('--json'));
+  if (subcmd === 'abort') return runTaskAbort(rest);
   if (subcmd !== 'status' && subcmd !== 'context' && subcmd !== 'lock-spec' && subcmd !== 'verify' && subcmd !== 'finish') {
     console.error(`canon task: unknown subcommand "${subcmd ?? ''}"\n${subcommandUsage('task')}`);
     return 2;
@@ -161,10 +165,9 @@ export async function runTask(args: readonly string[]): Promise<number> {
     return 0;
   }
 
-  const json = rest.includes('--json');
-  const loaded = loadTaskSession(`task ${subcmd}`, rest, json);
+  const loaded = loadTaskSession(`task ${subcmd}`, rest);
   if (!loaded.ok) return loaded.exitCode;
-  const session = loaded.session;
+  const { session, json } = loaded;
 
   if (subcmd === 'status') {
     const resolveDiags = resolveTaskContract(

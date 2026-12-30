@@ -2,6 +2,7 @@ import { posix as pathPosix } from 'node:path';
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
 import { extractRawCodecOpts, mergeCodecOptions, parseAstCodecOpts, resolveWireMemberName } from '../../core/config-codec.ts';
 import { matchesBarrelDirPattern } from '../../core/config-boundaries-ergonomics.ts';
+import { resolvePresetUnusedPubMode } from '../../core/config-hygiene.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { isPathOwnedOrGlue, type GlueOwnershipIndex } from '../../core/glue/ownership-index.ts';
@@ -428,9 +429,8 @@ export function checkRustUnusedPub(
   parsed: readonly ParsedRustFile[],
   sortedAreas: readonly { readonly name: string; readonly patterns: readonly string[] }[],
 ): Diagnostic[] {
-  const rsCfg = (ctx.config.codegen as Record<string, unknown> | undefined)?.rust as
-    { unused_pub?: string; unused_pub_ignore_areas?: readonly string[] } | undefined;
-  const rawMode = rsCfg?.unused_pub ?? 'off';
+  const rsCfg = ctx.config.codegen.rust;
+  const rawMode = resolvePresetUnusedPubMode(ctx.config.hygiene, rsCfg !== undefined, rsCfg?.unused_pub);
   const mode: RsUnusedPubMode = rawMode === 'error' ? 'rs_unused_error' : rawMode === 'warn' ? 'rs_unused_warn' : 'rs_unused_off';
   if (mode === 'rs_unused_off') return [];
   const ignoreAreas = new Set(rsCfg?.unused_pub_ignore_areas ?? []);

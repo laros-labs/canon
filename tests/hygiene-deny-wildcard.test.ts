@@ -76,7 +76,7 @@ describe('hygiene deny wildcards and Rust Ord bounds helper', () => {
 
   test('hygiene mode resolvers promote warn to error under "W*" / "*" while keeping standard/off disabled', () => {
     for (const deny of [['W*'], ['*']]) {
-      const warnCfg = parseHygieneConfig({ spec_strictness: 'warn', code_strictness: 'warn', deny });
+      const warnCfg = parseHygieneConfig({ specs: { strictness: 'warn' }, code: { strictness: 'warn' }, deny });
       expect(resolvePipelineClonesMode(warnCfg)).toBe('error');
       expect(effectiveSpecHygieneMode(warnCfg, 'chk_law_recitation', 'W528')).toBe('hygiene_error');
       expect(effectiveCodeHygieneMode(warnCfg, 'chk_policy_shadow', 'W534')).toBe('hygiene_error');
@@ -86,10 +86,8 @@ describe('hygiene deny wildcards and Rust Ord bounds helper', () => {
       expect(effectiveCodeHygieneMode(stdCfg, 'chk_policy_shadow', 'W534')).toBe('hygiene_off');
 
       const offCfg = parseHygieneConfig({
-        spec_strictness: 'warn',
-        code_strictness: 'warn',
-        law_recitation: 'off',
-        policy_shadow: 'off',
+        specs: { strictness: 'warn', law_recitation: 'off' },
+        code: { strictness: 'warn', policy_shadow: 'off' },
         deny,
       });
       expect(effectiveSpecHygieneMode(offCfg, 'chk_law_recitation', 'W528')).toBe('hygiene_off');
@@ -103,7 +101,7 @@ describe('hygiene deny wildcards and Rust Ord bounds helper', () => {
       mkdirSync(join(tmp, 'specs'), { recursive: true });
       writeFileSync(
         join(tmp, 'canon.toml'),
-        `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "warn"\ndeny = ["W*"]\n`,
+        `[project]\nspecs_dir = "specs"\n[hygiene]\ndeny = ["W*"]\n\n[hygiene.specs]\nstrictness = "warn"\n`,
         'utf8',
       );
       writeFileSync(

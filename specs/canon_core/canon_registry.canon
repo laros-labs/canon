@@ -3,10 +3,42 @@ canon 1.0
 area canon_registry
   imports only canon_core
   binds fn live_emitted_path_ok(path: String) -> Bool = "../../tests/dogfood-adapters/core-binds.ts"::liveEmittedPathOk
+  binds fn live_emitter_supports_features(kind: EmitterKind) -> Bool = "../../tests/dogfood-adapters/core-binds.ts"::liveEmitterSupportsFeatures
+  binds fn live_emitter_is_feature_scoped_lock(kind: EmitterKind, has_explicit_features: Bool) -> Bool = "../../tests/dogfood-adapters/core-binds.ts"::liveEmitterIsFeatureScopedLock
+  binds fn live_emitter_accepts_manifest_custom(is_builtin: Bool, has_registered_emitter: Bool) -> Bool = "../../tests/dogfood-adapters/core-binds.ts"::liveEmitterAcceptsManifestCustom
   binds adapter emitter_registry = "../../tests/dogfood-adapters/core-adapters.ts"::emitterRegistryAdapter
   binds adapter target_registry = "../../tests/dogfood-adapters/core-adapters.ts"::targetRegistryAdapter
+  binds adapter verification_backend_registry = "../../tests/dogfood-adapters/core-adapters.ts"::verificationBackendRegistryAdapter
 
 enum EmitterError = id_conflicts_with_alias | already_registered | alias_taken_by_other
+
+pub enum EmitterKind = emitter_language | emitter_schema | emitter_docs | emitter_custom
+
+pub grid emitter_supports_features(kind: EmitterKind) -> Bool
+  because "Language and custom emitters may expose composable feature flags; schema and docs emitters produce fixed artifact shapes."
+{
+  | kind                             | => supports |
+  | emitter_language, emitter_custom | => true     |
+  | emitter_schema, emitter_docs     | => false    |
+}
+
+pub grid emitter_is_feature_scoped_lock(kind: EmitterKind, has_explicit_features: Bool) -> Bool
+  because "Generated lock keys are feature-scoped strictly when the emitter supports features and explicit features were selected."
+{
+  | kind                             | has_explicit_features | => scoped |
+  | emitter_language, emitter_custom | true                  | => true   |
+  | emitter_language, emitter_custom | false                 | => false  |
+  | emitter_schema, emitter_docs     | _                     | => false  |
+}
+
+pub grid emitter_accepts_manifest_custom(is_builtin: Bool, has_registered_emitter: Bool) -> Bool
+  because "Open [codegen.<id>] manifest tables route through config.codegen.custom strictly for non-builtin keys claimed by a registered emitter."
+{
+  | is_builtin | has_registered_emitter | => accepted |
+  | true       | _                      | => false    |
+  | false      | true                   | => true     |
+  | false      | false                  | => false    |
+}
 
 atom TargetName bound 3
 
@@ -147,4 +179,56 @@ example "emitted paths reject duplicates and traversal"
   expect emitted_path_ok("gen/core.ts", ["gen", "core.ts"], false)
   expect not emitted_path_ok("gen/../core.ts", ["gen", "..", "core.ts"], false)
   expect not emitted_paths_unique(["gen/core.ts", "gen/core.ts"])
+}
+
+law emitter_feature_scoped_lock_sound [pure]
+  because "Lock keys are feature-scoped if and only if the emitter kind supports features and explicit features were requested."
+{
+  for any k: EmitterKind, has_explicit: Bool:
+    emitter_is_feature_scoped_lock(k, has_explicit) == (emitter_supports_features(k) and has_explicit)
+}
+
+law emitter_manifest_custom_sound [pure]
+  because "Custom manifest tables are accepted if and only if the key is non-builtin and claimed by a registered emitter."
+{
+  for any is_builtin: Bool, has_reg: Bool:
+    emitter_accepts_manifest_custom(is_builtin, has_reg) == (not is_builtin and has_reg)
+}
+
+law live_emitter_supports_features_parity [pure]
+  because "Live Core emitterSupportsFeatureFlags matches emitter_supports_features across all EmitterKind values."
+{
+  for any k: EmitterKind:
+    live_emitter_supports_features(k) == emitter_supports_features(k)
+}
+
+law live_emitter_lock_scope_parity [pure]
+  because "Live Core isEmitterLockFeatureScoped matches emitter_is_feature_scoped_lock across all EmitterKind and feature-flag combinations."
+{
+  for any k: EmitterKind, has_explicit: Bool:
+    live_emitter_is_feature_scoped_lock(k, has_explicit) == emitter_is_feature_scoped_lock(k, has_explicit)
+}
+
+law live_emitter_manifest_custom_parity [pure]
+  because "Live Core acceptsManifestCustomEmitter matches emitter_accepts_manifest_custom across builtin and registration flags."
+{
+  for any is_builtin: Bool, has_reg: Bool:
+    live_emitter_accepts_manifest_custom(is_builtin, has_reg) == emitter_accepts_manifest_custom(is_builtin, has_reg)
+}
+
+example "emitter kind capability, lock scoping, and custom manifest routing"
+  because "Verify EmitterKind feature support, feature-scoped lock keys, and open [codegen.<custom>] acceptance."
+{
+  expect emitter_supports_features(emitter_language)
+  expect emitter_supports_features(emitter_custom)
+  expect not emitter_supports_features(emitter_schema)
+  expect not emitter_supports_features(emitter_docs)
+  expect emitter_is_feature_scoped_lock(emitter_language, true)
+  expect not emitter_is_feature_scoped_lock(emitter_language, false)
+  expect emitter_is_feature_scoped_lock(emitter_custom, true)
+  expect not emitter_is_feature_scoped_lock(emitter_schema, true)
+  expect not emitter_is_feature_scoped_lock(emitter_docs, true)
+  expect emitter_accepts_manifest_custom(false, true)
+  expect not emitter_accepts_manifest_custom(true, true)
+  expect not emitter_accepts_manifest_custom(false, false)
 }

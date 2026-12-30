@@ -25,6 +25,7 @@ import { startIncrementalV8Coverage, writeV8CoveragePayloadToDir } from './v8-co
 export interface TsWorkerPayload {
   readonly specFiles: readonly { readonly file: string; readonly content: string }[];
   readonly config: CanonConfig;
+  readonly activeTarget?: 'typescript' | 'javascript';
   readonly tsconfig: string | readonly string[];
   readonly workspaceRoot: string;
   readonly outGenDir: string;
@@ -106,6 +107,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
         payload.selectedAdapters,
         boundModuleCache,
         { config: payload.config, program: checkRes.program },
+        payload.activeTarget ?? 'typescript',
       );
       allDiags.push(...loadedAdapters.diagnostics);
       if (payload.failFast && hasFailed()) break;
@@ -114,6 +116,7 @@ async function runWorker(payload: TsWorkerPayload): Promise<TsWorkerResult> {
         area,
         program: checkRes.program,
         config: payload.config,
+        ...(payload.activeTarget !== undefined ? { activeTarget: payload.activeTarget } : {}),
         workspaceRoot: payload.workspaceRoot,
         oracle,
         oraclePath,

@@ -86,7 +86,7 @@ law comp_law_b [pure] because "Comp B law." {
   for any xs: List<Int>, n: Int: comp_b(xs, n) >= 0 and len([x * 9 for x in xs where x < n + 5]) >= 0
 }
 `;
-    const diags = runHygiene({ 'binders.canon': spec }, `[hygiene]\nspec_strictness = "warn"\nmin_canon_clone_nodes = 6\n`);
+    const diags = runHygiene({ 'binders.canon': spec }, `[hygiene.clones]\nmin_canon_nodes = 6\n[hygiene.specs]\nstrictness = "warn"\n`);
     expect(diags.filter(d => d.code === 'W515')).toEqual([]);
     expect(diags.filter(d => d.code === 'W528' && d.message.includes('any_ckv_ok'))).toEqual([]);
     expect(diags.filter(d => d.code === 'W531')).toEqual([]);
@@ -114,7 +114,7 @@ pub rule p2(p: Pair) -> Int because "Pair false." = match by priority p {
   | _ => 0
 }
 `;
-    const diags = runHygiene({ 'shapes.canon': spec }, `[hygiene]\nspec_strictness = "warn"\nmin_canon_clone_nodes = 6\n`);
+    const diags = runHygiene({ 'shapes.canon': spec }, `[hygiene.clones]\nmin_canon_nodes = 6\n[hygiene.specs]\nstrictness = "warn"\n`);
     expect(diags.filter(d => d.code === 'W515')).toEqual([]);
   });
 
@@ -180,7 +180,7 @@ pub rule r2(y: Int) -> Int because "Second copy." = (y + 1) * (y + 2) + (y + 3)
     withTemp(
       'deny',
       {
-        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\nmin_canon_clone_nodes = 6\nratchet_file = ".canon/ratchet.json"\n`,
+        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\nratchet_file = ".canon/ratchet.json"\n\n[hygiene.clones]\nmin_canon_nodes = 6\n`,
         'specs/dup_a.canon': cloneSpec,
       },
       dir => {
@@ -188,7 +188,7 @@ pub rule r2(y: Int) -> Int because "Second copy." = (y + 1) * (y + 2) + (y + 3)
 
         writeFileSync(
           join(dir, 'canon.toml'),
-          `[project]\nspecs_dir = "specs"\n[hygiene]\nmin_canon_clone_nodes = 6\ndeny = ["W515"]\nratchet_file = ".canon/ratchet.json"\n`,
+          `[project]\nspecs_dir = "specs"\n[hygiene]\ndeny = ["W515"]\nratchet_file = ".canon/ratchet.json"\n\n[hygiene.clones]\nmin_canon_nodes = 6\n`,
           'utf8',
         );
         expect(runCanon(['check', '--no-cache', '--ratchet-update'], dir).status).toBe(2);

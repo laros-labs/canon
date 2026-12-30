@@ -37,6 +37,7 @@ area canon_guardrails
   binds fn live_fuzz_schedule_strategy(has_corpus: Bool, bucket: FuzzSlotBucket) -> FuzzScheduleStrategy = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveFuzzScheduleStrategy
   binds fn live_mutation_score_verdict(killed: Int, timeouts: Int, survived: Int, compile_errs: Int, has_min: Bool, min_tenths: Int) -> MutationScoreVerdict = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveMutationScoreVerdict
   binds fn live_classify_mutant_worker_result(timed_out: Bool, has_infra_crash: Bool, has_compile_error: Bool, has_test_failure: Bool) -> MutantRunAction = "../../tests/dogfood-adapters/fuzz-mutation-binds.ts"::liveClassifyMutantWorkerResult
+  binds fn live_prose_check_ok(aud: ProseAudience, tgt: ProseRefTargetKind) -> Bool = "../../tests/dogfood-adapters/prose-binds.ts"::liveProseCheckOk
 
 enum ImportTargetKind = self_area | duplicate_area | known_area | unknown_area
 
@@ -68,7 +69,7 @@ enum RatchetLineDelta = delta_lower | delta_equal | delta_higher
 
 enum RatchetVerdict = pass_clean | pass_improved | fail_regression
 
-enum RatchetCloneRelation = clone_absent | clone_exact_match | clone_new_or_expanded | clone_shrunk | clone_shrunk_from_5_group | clone_legacy_2_member_exact | clone_legacy_truncated_unchanged | clone_unrelated_with_unrecorded_slots | clone_duplicate_name_same_file_unrelated
+enum RatchetCloneRelation = clone_absent | clone_exact_match | clone_new_or_expanded | clone_shrunk | clone_shrunk_from_5_group | clone_unrelated_with_unrecorded_slots | clone_duplicate_name_same_file_unrelated
 
 enum RatchetHookAction = edit_ratchet_file | edit_dot_slash_ratchet | edit_symlink_ratchet | bash_ratchet_update | edit_allowed_code
   partition RatchetActionClass {
@@ -175,7 +176,7 @@ pub grid ratchet_clone_group_verdict(relation: RatchetCloneRelation) -> RatchetV
 {
   | relation                                                                                                             | => verdict         |
   | clone_absent, clone_new_or_expanded, clone_unrelated_with_unrecorded_slots, clone_duplicate_name_same_file_unrelated | => fail_regression |
-  | clone_exact_match, clone_legacy_2_member_exact, clone_legacy_truncated_unchanged                                     | => pass_clean      |
+  | clone_exact_match                                                                                                    | => pass_clean      |
   | clone_shrunk, clone_shrunk_from_5_group                                                                              | => pass_improved   |
 }
 
@@ -258,7 +259,7 @@ law live_hook_firewall_parity [pure]
 }
 
 law live_core_rough_edge_cases_ok [pure]
-  because "W415 disjoint/large Cartesian quantifier checks and heredoc-aware hook parsing enforce static & shell guardrails cleanly."
+  because "W413 disjoint/large Cartesian quantifier checks and heredoc-aware hook parsing enforce static & shell guardrails cleanly."
 {
   for any c: CoreRoughEdgeCase:
     live_core_rough_edge_case(c)

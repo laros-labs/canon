@@ -1,0 +1,60 @@
+canon 1.0
+
+fragment area canon_guardrails
+
+pub enum ProseAudience = prose_dev_internal | prose_pub_user
+
+pub enum ProseRefTargetKind =
+  | pref_pub_const
+  | pref_pub_symbol
+  | pref_private_symbol
+  | pref_ghost_symbol
+  | pref_dropped_view_field
+  | pref_pub_safe_example
+  | pref_ghost_example
+  | pref_private_example
+  | pref_unresolved
+
+pub enum ProseRefCheckVerdict =
+  | pref_ok
+  | pref_error_unresolved_e201
+  | pref_error_ghost_leak_e320
+  | pref_error_private_leak_e343
+
+pub grid classify_prose_ref_access(audience: ProseAudience, target: ProseRefTargetKind) -> ProseRefCheckVerdict
+  because "Unresolved prose references always emit E201; internal prose permits any resolved target; public prose rejects ghost targets with E320 and private or dropped targets with E343."
+{
+  | audience           | target                                                                  | => verdict                   |
+  | _                  | pref_unresolved                                                         | => pref_error_unresolved_e201 |
+  | prose_dev_internal | pref_pub_const, pref_pub_symbol, pref_private_symbol, pref_ghost_symbol | => pref_ok                   |
+  | prose_dev_internal | pref_dropped_view_field, pref_pub_safe_example                          | => pref_ok                   |
+  | prose_dev_internal | pref_ghost_example, pref_private_example                                | => pref_ok                   |
+  | prose_pub_user     | pref_ghost_symbol, pref_ghost_example                                   | => pref_error_ghost_leak_e320 |
+  | prose_pub_user     | pref_private_symbol, pref_dropped_view_field, pref_private_example      | => pref_error_private_leak_e343 |
+  | prose_pub_user     | pref_pub_const, pref_pub_symbol, pref_pub_safe_example                  | => pref_ok                   |
+}
+
+pub rule valid_section_heading_depth(depth: Int) -> Bool
+  because "Top-level Canon section headings support Markdown levels H1 through H3 only."
+  = depth >= 1 and depth <= 3
+
+law pub_prose_never_admits_non_public [pure]
+  because "Public prose blocks must reject private symbols, ghost symbols, dropped view fields, ghost examples, and private examples."
+{
+  for any target: ProseRefTargetKind:
+    (target == pref_private_symbol or target == pref_ghost_symbol or target == pref_dropped_view_field or target == pref_ghost_example or target == pref_private_example) implies classify_prose_ref_access(prose_pub_user, target) != pref_ok
+}
+
+law unresolved_prose_ref_always_e201 [pure]
+  because "Every unresolved prose reference fails with E201 regardless of block audience."
+{
+  for any aud: ProseAudience:
+    classify_prose_ref_access(aud, pref_unresolved) == pref_error_unresolved_e201
+}
+
+law live_prose_check_conformance [pure]
+  because "Live checker prose reference verification agrees with classify_prose_ref_access across every audience and target kind."
+{
+  for any aud: ProseAudience, tgt: ProseRefTargetKind:
+    live_prose_check_ok(aud, tgt)
+}

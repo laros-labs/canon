@@ -1,8 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HandleTable } from '../../../src/core/adapter.ts';
-import { pythonStoreEmitter } from '../../../src/targets/python/store-emitter.ts';
-import { tsStoreEmitter } from '../../../src/targets/ts/index.ts';
+import { buildEmitterProgramBundle } from '../../../src/core/emitter.ts';
+import { pythonFamilyEmitter } from '../../../src/targets/python/family.ts';
+import { tsFamilyEmitter } from '../../../src/targets/ts/family.ts';
 import { createSubprocessSpecAdapter } from '../../../src/targets/ts/protocol-adapter.ts';
 import { checkInlineSpec, makeObservation, runPyGeneratedModule, runTsGeneratedModule, withTempDir } from '../observation-runner.ts';
 import type { FindingExecutionResult, FindingSpec, ObservationRecord } from '../observation-types.ts';
@@ -65,7 +66,12 @@ async function runF06(): Promise<FindingExecutionResult> {
   const title = 'TS StorePort named union field match reads positional args';
   const checked = checkInlineSpec(F06_SPEC, 'f06_named_union.canon');
   if (checked.program === null || checked.errors.length > 0) return specCheckFail('F06', 'T5', ['G3', 'G4'], title, checked.errors);
-  const files = emitRecord(tsStoreEmitter.emitProgram!(checked.program, { defaultOutDir: 'gen' }));
+  const files = emitRecord(
+    tsFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(checked.program),
+      options: { features: ['store'], defaultOutDir: 'gen' },
+    }),
+  );
   const tsRes = runTsGeneratedModule(
     files,
     `
@@ -141,7 +147,12 @@ async function runF07(): Promise<FindingExecutionResult> {
   if (bugChecked.program === null || ctrlChecked.program === null)
     return specCheckFail('F07', 'T5', ['G3', 'G4'], title, [...bugChecked.errors, ...ctrlChecked.errors]);
   const bugRes = runPyGeneratedModule(
-    emitRecord(pythonStoreEmitter.emitProgram!(bugChecked.program, { out_dir: 'gen' })),
+    emitRecord(
+      pythonFamilyEmitter.emitProgram!({
+        bundle: buildEmitterProgramBundle(bugChecked.program),
+        options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } },
+      }),
+    ),
     `
 import asyncio, json
 from gen.f07_enum_set_ops_inmemory_canon import InMemoryF07EnumSetOpsStorePort
@@ -153,7 +164,12 @@ asyncio.run(main())
 `,
   );
   const ctrlRes = runPyGeneratedModule(
-    emitRecord(pythonStoreEmitter.emitProgram!(ctrlChecked.program, { out_dir: 'gen' })),
+    emitRecord(
+      pythonFamilyEmitter.emitProgram!({
+        bundle: buildEmitterProgramBundle(ctrlChecked.program),
+        options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } },
+      }),
+    ),
     `
 import asyncio, json
 from gen.f07_enum_set_ctrl_inmemory_canon import InMemoryF07EnumSetCtrlStorePort
@@ -231,7 +247,12 @@ async function runF08(): Promise<FindingExecutionResult> {
   const checked = checkInlineSpec(F08_SPEC, 'f08_choose.canon');
   if (checked.program === null || checked.errors.length > 0) return specCheckFail('F08', 'T5', ['G3'], title, checked.errors);
   const tsRes = runTsGeneratedModule(
-    emitRecord(tsStoreEmitter.emitProgram!(checked.program, { defaultOutDir: 'gen' })),
+    emitRecord(
+      tsFamilyEmitter.emitProgram!({
+        bundle: buildEmitterProgramBundle(checked.program),
+        options: { features: ['store'], defaultOutDir: 'gen' },
+      }),
+    ),
     `
 import { InMemoryF08ChooseStorePort } from './gen/f08_choose.inmemory.canon.ts';
 import { pickPos, firstItem } from './gen/f08_choose.commands.canon.ts';
@@ -246,7 +267,12 @@ console.log(JSON.stringify({ ctrl: String(ctrl), picked, pickErr }));
   const tsParsed = (tsRes.parsed ?? {}) as { ctrl?: string; picked?: string | null; pickErr?: string | null };
 
   const pyRes = runPyGeneratedModule(
-    emitRecord(pythonStoreEmitter.emitProgram!(checked.program, { out_dir: 'gen' })),
+    emitRecord(
+      pythonFamilyEmitter.emitProgram!({
+        bundle: buildEmitterProgramBundle(checked.program),
+        options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } },
+      }),
+    ),
     `
 import asyncio, json
 from gen.f08_choose_inmemory_canon import InMemoryF08ChooseStorePort
@@ -316,7 +342,12 @@ async function runF09(): Promise<FindingExecutionResult> {
   const checked = checkInlineSpec(F09_SPEC, 'f09_enum_order.canon');
   if (checked.program === null || checked.errors.length > 0) return specCheckFail('F09', 'T5', ['G3', 'G4'], title, checked.errors);
   const pyRes = runPyGeneratedModule(
-    emitRecord(pythonStoreEmitter.emitProgram!(checked.program, { out_dir: 'gen' })),
+    emitRecord(
+      pythonFamilyEmitter.emitProgram!({
+        bundle: buildEmitterProgramBundle(checked.program),
+        options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } },
+      }),
+    ),
     `
 import asyncio, json
 from gen.f09_enum_order_inmemory_canon import InMemoryF09EnumOrderStorePort

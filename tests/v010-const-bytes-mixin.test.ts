@@ -248,7 +248,7 @@ entity Order {
     expect(coll.diags.some(d => d.code === 'E333')).toBe(true);
 
     // Pure TS hygiene check on shared mixin doesn't emit bogus W536 errors for distinct entities
-    const cfg = parseCanonConfig(`[project]\n[hygiene]\ncode_strictness = "warn"\n`);
+    const cfg = parseCanonConfig(`[project]\n[hygiene.code]\nstrictness = "warn"\n`);
     const diags = analyzeTsHygiene({
       program: ok.program!,
       config: cfg,

@@ -16,10 +16,60 @@ export interface AnonRecordDef {
   readonly fields: readonly { readonly name: string; readonly type: SemType }[];
 }
 
-/** Deterministic key for an anonymous record `SemType` (sorted field names + count). */
+function canonicalTypeKey(t: SemType, seen: WeakSet<object> = new WeakSet()): string {
+  if (seen.has(t)) return 'rec';
+  seen.add(t);
+  if (t.kind === 'refined_alias') return `alias:${t.area}.${t.name}`;
+  const u = unwrapType(t);
+  if (u !== t && seen.has(u)) return 'rec';
+  if (u !== t) seen.add(u);
+  switch (u.kind) {
+    case 'refined':
+      return `refined:${u.base}`;
+    case 'decimal':
+      return `decimal:${u.precision},${u.scale}`;
+    case 'atom':
+    case 'entity':
+    case 'enum':
+    case 'subset':
+    case 'lattice':
+    case 'union':
+      return `${u.kind}:${u.area}.${u.name}`;
+    case 'option':
+    case 'list':
+    case 'set':
+    case 'interval':
+      return `${u.kind}<${canonicalTypeKey(u.elem, seen)}>`;
+    case 'map':
+      return `map<${canonicalTypeKey(u.key, seen)},${canonicalTypeKey(u.value, seen)}>`;
+    case 'result':
+      return `result<${canonicalTypeKey(u.ok, seen)},${canonicalTypeKey(u.err, seen)}>`;
+    case 'tuple':
+      return `tuple(${u.elems.map(el => canonicalTypeKey(el, seen)).join(',')})`;
+    case 'record':
+      if (u.name && u.area) return `record:${u.area}.${u.name}`;
+      return anonRecordKeyWithSeen(u, seen);
+    default:
+      return u.kind;
+  }
+}
+
+function anonRecordKeyWithSeen(
+  t: Extract<SemType, { readonly kind: 'record' }>,
+  seen: WeakSet<object>,
+): string {
+  const entries = [...t.fields.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, ft]) => `${name}:${canonicalTypeKey(ft, seen)}`);
+  const rest = t.restField
+    ? `;rest:${canonicalTypeKey(t.restField.keyType, seen)}=>${canonicalTypeKey(t.restField.valueType, seen)}`
+    : '';
+  return `anon:${entries.join(',')}${rest}`;
+}
+
+/** Deterministic key for an anonymous record `SemType` (sorted field names + canonical field types). */
 export function anonRecordKey(t: Extract<SemType, { readonly kind: 'record' }>): string {
-  const names = [...t.fields.keys()].sort();
-  return `anon:${names.join(',')}`;
+  return anonRecordKeyWithSeen(t, new WeakSet());
 }
 
 /** Deterministic Rust struct name for an anonymous record `SemType`. */

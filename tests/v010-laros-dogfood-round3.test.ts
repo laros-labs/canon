@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { analyzeCanonSpecHygiene, checkProgram, parse, parseCanonConfig } from '../src/core/index.ts';
+import { analyzeCanonSpecHygiene, buildEmitterProgramBundle, checkProgram, parse, parseCanonConfig } from '../src/core/index.ts';
 import { tsFamilyEmitter } from '../src/targets/ts/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -157,9 +157,12 @@ pub const RAW_BYTES: Bytes = bytes_hex("0a0b0c0d")
       ['number', ''],
       ['bigint', 'n'],
     ] as const) {
-      const emitted = tsFamilyEmitter.emitProgram!(checked.program!, {
-        codec: { int: intMode, bytes_encoding: 'base64' },
-        codegen: { features: ['app'] },
+      const emitted = tsFamilyEmitter.emitProgram!({
+        bundle: buildEmitterProgramBundle(checked.program!, { int: intMode, bytes_encoding: 'base64' }),
+        options: {
+          codec: { int: intMode, bytes_encoding: 'base64' },
+          codegen: { features: ['app'] },
+        },
       });
       const combined = emitted.map(f => f.content).join('\n');
       expect(combined).toContain(`export const BLOB_FRAME_OVERHEAD_BYTES = 28${suf} as const;`);

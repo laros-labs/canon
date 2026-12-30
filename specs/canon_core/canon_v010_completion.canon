@@ -16,9 +16,9 @@ pub grid classify_const_decl(is_constant_expr: Bool, has_cycle: Bool, satisfies_
 
 pub enum BytesEncoding = bytes_base64 | bytes_base64url | bytes_hex | bytes_raw
 
-pub rule resolve_bytes_encoding(explicit: BytesEncoding?, has_legacy_wire_bytes: Bool) -> BytesEncoding
-  because "Explicit bytes_encoding wins; otherwise legacy wire: \"bytes\" falls back to raw, and the default is base64."
-  = unwrap_or(explicit, if has_legacy_wire_bytes then bytes_raw else bytes_base64)
+pub rule resolve_bytes_encoding(explicit: BytesEncoding?) -> BytesEncoding
+  because "Explicit bytes_encoding wins; otherwise the default is base64."
+  = unwrap_or(explicit, bytes_base64)
 
 pub enum SpreadSourceKind = spread_src_mixin_pure | spread_src_mixin_stateful | spread_src_record | spread_src_other
 
@@ -71,10 +71,6 @@ pub grid classify_view_taint_access(field_class: ViewSourceFieldClass, site: Vie
   | view_field_redacted | site_own_redact_when, site_own_redact_else, site_other_field_clause, site_compute_unguarded                                                          | => view_reject_e343 |
 }
 
-pub enum ReservedConfigKey = key_project_locales | key_python_test_runner | key_verification_alloy | key_verification_z3_timeout_ms | key_other
-
-pub enum ReservedConfigKeyVerdict = config_key_ok | config_key_warn_w538
-
 pub enum CloneScanMode = clone_progressive | clone_all | clone_off
 
 pub rule resolve_default_clone_floor(explicit_min_nodes: Int?) -> Int
@@ -84,15 +80,6 @@ pub rule resolve_default_clone_floor(explicit_min_nodes: Int?) -> Int
 pub rule resolve_default_near_clone_pct(explicit_near_pct: Int?) -> Int
   because "Default near-clone similarity threshold is 80% when omitted; explicit near_clone_pct overrides it (100 = exact-only)."
   = unwrap_or(explicit_near_pct, 80)
-
-pub grid reserved_config_key_verdict(key: ReservedConfigKey, explicitly_authored: Bool) -> ReservedConfigKeyVerdict
-  because "Reserved solver and locale config keys emit W538 when explicitly authored by the user; omitted defaults and active keys remain clean."
-{
-  | key                                                                                                 | explicitly_authored | => verdict              |
-  | key_other                                                                                           | _                   | => config_key_ok        |
-  | key_project_locales, key_python_test_runner, key_verification_alloy, key_verification_z3_timeout_ms | false               | => config_key_ok        |
-  | key_project_locales, key_python_test_runner, key_verification_alloy, key_verification_z3_timeout_ms | true                | => config_key_warn_w538 |
-}
 
 pub grid auto_area_dir_eligible(is_external: Bool, has_explicit_override: Bool, single_unambiguous_dir: Bool) -> Bool
   because "auto_areas derives a codegen directory only for local areas without an explicit override that declare exactly one unambiguous owns code directory."
@@ -131,15 +118,14 @@ law auto_codegen_rules_sound [pure]
 }
 
 example "canon 1.0.0 core completion decision policies"
-  because "Verify const, Bytes encoding, entity mixin spread, view partition and taint, and reserved config key W538 policies."
+  because "Verify const, Bytes encoding, entity mixin spread, and view partition and taint policies."
 {
   expect classify_const_decl(true, false, true) == const_ok
   expect classify_const_decl(false, false, true) == const_reject_e231
   expect classify_const_decl(true, true, true) == const_reject_e231
   expect classify_const_decl(true, false, false) == const_reject_e205
-  expect resolve_bytes_encoding(some(bytes_base64url), true) == bytes_base64url
-  expect resolve_bytes_encoding(none, true) == bytes_raw
-  expect resolve_bytes_encoding(none, false) == bytes_base64
+  expect resolve_bytes_encoding(some(bytes_base64url)) == bytes_base64url
+  expect resolve_bytes_encoding(none) == bytes_base64
   expect classify_entity_mixin_spread(true, spread_src_mixin_pure, spread_host_entity, false, false) == mixin_reject_e420
   expect classify_entity_mixin_spread(false, spread_src_other, spread_host_entity, false, false) == mixin_reject_e331
   expect classify_entity_mixin_spread(false, spread_src_mixin_stateful, spread_host_record, false, false) == mixin_reject_e331
@@ -160,9 +146,6 @@ example "canon 1.0.0 core completion decision policies"
   expect classify_view_taint_access(view_field_redacted, site_compute_unguarded) == view_reject_e343
   expect classify_view_taint_access(view_field_redacted, site_compute_guarded_by_same_when) == view_taint_ok
   expect classify_view_taint_access(view_field_redacted, site_child_view_projection) == view_taint_ok
-  expect reserved_config_key_verdict(key_project_locales, true) == config_key_warn_w538
-  expect reserved_config_key_verdict(key_verification_alloy, false) == config_key_ok
-  expect reserved_config_key_verdict(key_other, true) == config_key_ok
   expect resolve_default_clone_floor(none) == 50
   expect resolve_default_clone_floor(some(30)) == 30
   expect resolve_default_clone_floor(some(0)) == 0
@@ -179,10 +162,10 @@ law live_classify_const_decl_matches [pure]
 }
 
 law live_resolve_bytes_encoding_matches [pure]
-  because "Live resolveCodecBytesEncoding matches resolve_bytes_encoding across all explicit and legacy wire states."
+  because "Live resolveCodecBytesEncoding matches resolve_bytes_encoding across all explicit and omitted states."
 {
-  for any exp: BytesEncoding?, leg: Bool:
-    live_resolve_bytes_encoding(exp, leg) == resolve_bytes_encoding(exp, leg)
+  for any exp: BytesEncoding?:
+    live_resolve_bytes_encoding(exp) == resolve_bytes_encoding(exp)
 }
 
 law live_classify_entity_mixin_spread_matches [pure]
@@ -204,13 +187,6 @@ law live_classify_view_taint_access_matches [pure]
 {
   for any fc: ViewSourceFieldClass, site: ViewAccessSite:
     live_classify_view_taint_access(fc, site) == classify_view_taint_access(fc, site)
-}
-
-law live_reserved_config_key_verdict_matches [pure]
-  because "Live canon.toml parser explicitReservedKeys tracking matches reserved_config_key_verdict."
-{
-  for any k: ReservedConfigKey, ex: Bool:
-    live_reserved_config_key_verdict(k, ex) == reserved_config_key_verdict(k, ex)
 }
 
 law live_resolve_default_clone_floor_matches [pure]

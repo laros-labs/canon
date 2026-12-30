@@ -5,7 +5,7 @@ import { CommentCursor, appendComments, escapeString, suffixTrailing } from './c
 import { formatExpr, formatFieldInitsInline, formatTypeExpr } from './expr.ts';
 import { formatQualifiedName, formatTypeRef } from './patterns.ts';
 
-function formatQuantItem(q: QuantItem, indent = '', cc?: CommentCursor): string {
+export function formatQuantItem(q: QuantItem, indent = '', cc?: CommentCursor): string {
   if (q.kind === 'step') {
     let s = 'step';
     if (q.action !== undefined) {

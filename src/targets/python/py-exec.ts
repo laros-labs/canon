@@ -5,15 +5,11 @@ import { join } from 'node:path';
 import { CanonConfigError, type CanonConfig } from '../../core/config.ts';
 import type { TomlValue } from '../../core/toml.ts';
 
-export const RESERVED_PYTHON_TARGET_KEYS = ['test_runner'] as const;
-
 export interface PythonTargetConfig {
   readonly python?: string;
-  /** @remarks Reserved for external test-framework wrappers; `canon test` executes Canon's built-in runner. */
-  readonly test_runner: 'pytest' | 'unittest';
 }
 
-const ALLOWED_PYTHON_TARGET_KEYS = new Set(['python', 'test_runner']);
+const ALLOWED_PYTHON_TARGET_KEYS = new Set(['python']);
 
 /** Validates and resolves `[targets.python]` / `[targets.py]` settings from `config`. */
 export function resolvePythonTargetConfig(config: CanonConfig): PythonTargetConfig {
@@ -37,12 +33,7 @@ export function resolvePythonTargetConfig(config: CanonConfig): PythonTargetConf
     pythonBin = merged.python;
   }
 
-  const rawRunner = merged.test_runner ?? 'pytest';
-  if (rawRunner !== 'pytest' && rawRunner !== 'unittest') {
-    throw new CanonConfigError(`Invalid "targets.python.test_runner": expected "pytest" or "unittest", got "${String(rawRunner)}".`);
-  }
-
-  return { ...(pythonBin !== undefined ? { python: pythonBin } : {}), test_runner: rawRunner };
+  return pythonBin !== undefined ? { python: pythonBin } : {};
 }
 
 export type PythonExecResult<T> =
@@ -50,7 +41,7 @@ export type PythonExecResult<T> =
 
 /** Returns `true` when `targetId` names or aliases the built-in Python target. */
 export function isPythonTargetId(targetId: string): boolean {
-  return targetId === 'python' || targetId === 'py' || targetId === 'py-oracle';
+  return targetId === 'python' || targetId === 'py';
 }
 
 /**

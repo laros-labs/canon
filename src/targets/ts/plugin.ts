@@ -1,24 +1,34 @@
-import type { CanonConfig } from '../../core/config.ts';
-import { TargetRegistry, type CanonTargetPlugin } from '../../core/target.ts';
+import { TargetRegistry, type CanonTargetPlugin, type CanonConfig } from '../../core/emitter-sdk.ts';
 import { analyzeTsBoundaries } from './boundaries.ts';
-import { RESERVED_TS_TARGET_KEYS, resolveTsTargetConfig, type TsTargetConfig } from './config.ts';
+import { resolveTsTargetConfig, type TsTargetConfig } from './config.ts';
 import { validateTsContractAllowlist } from './contract-index-ts.ts';
-import { tsOracleEmitter } from './emitter.ts';
+import { tsFamilyEmitter, type TsFamilyCompileOptions } from './family.ts';
+import { buildScriptCacheFingerprint } from './family-glue.ts';
 import { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
 import { analyzeTsReuse } from './reuse-check.ts';
 import { assertTsAstBackendAvailable } from './ts-ast.ts';
 
-export { RESERVED_TS_TARGET_KEYS, resolveTsTargetConfig, type TsTargetConfig };
+export { resolveTsTargetConfig, type TsTargetConfig };
 
 /**
- * Built-in TypeScript target plugin encapsulating codegen (`tsOracleEmitter`),
- * boundary & schema checks, file hygiene, and AST structural surface diffs.
+ * Built-in TypeScript target plugin pairing `tsFamilyEmitter` with runtime
+ * capabilities, cache fingerprinting, import boundaries, hygiene, and AST surface diffs.
  */
-export const tsTargetPlugin: CanonTargetPlugin = {
+export const tsTargetPlugin: CanonTargetPlugin<TsFamilyCompileOptions> = {
   id: 'typescript',
   aliases: ['ts'],
-  description: 'TypeScript oracle codegen, import boundaries, Zod schema checks, and code hygiene',
-  emitter: tsOracleEmitter,
+  description: 'TypeScript family codegen, import boundaries, Zod schema checks, and code hygiene',
+  emitter: tsFamilyEmitter,
+  runtime: {
+    bindsQualifier: 'typescript',
+    sourceExtensions: ['.ts', '.tsx', '.mts', '.cts'],
+    skipDirs: ['node_modules', 'dist', '.git'],
+    supportsLiveTests: true,
+    supportsAdapters: true,
+    supportsWorkflows: true,
+    supportsConcurrency: true,
+  },
+  cacheInputFingerprint: ctx => buildScriptCacheFingerprint(ctx, 'typescript', 'ts'),
   validateConfig(config: CanonConfig): void {
     resolveTsTargetConfig(config);
     validateTsContractAllowlist(config);

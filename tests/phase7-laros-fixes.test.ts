@@ -291,7 +291,7 @@ action add_widget() -> Int
 
     const res = spawnSync(process.env['NODE'] ?? 'node', [binJs, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.stderr).toBe('');
-    expect(JSON.parse(res.stdout)).toEqual([]);
+    expect(JSON.parse(res.stdout)).toEqual({ ok: true, diagnostics: [] });
     expect(res.status).toBe(0);
   }, 20_000);
 

@@ -53,7 +53,7 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
     const srcToken = fakeGhToken('Ab12');
     const specToken = fakeAwsKey('Z9X8');
     const dir = makeTempWorkspace({
-      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene]\nscan_secrets = true\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene.secrets]\nenabled = true\n',
       'specs/sample.canon': `canon 1.0\narea sample\n-- leaked ${specToken}\nrule id(x: Int) -> Int because "Identity." = x\n`,
       'src/app.ts': `export const token = "${srcToken}";\n`,
     });
@@ -83,7 +83,7 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
     const tokenA = fakeGhToken('Cd34');
     const tokenB = fakeGhToken('Ef56');
     const dir = makeTempWorkspace({
-      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene]\nscan_secrets = true\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene.secrets]\nenabled = true\n',
       'specs/sample.canon': CLEAN_SPEC,
       'src/a.ts': `export const a = "${tokenA}";\n`,
     });
@@ -96,7 +96,7 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
 
     writeFileSync(
       join(dir, 'canon.toml'),
-      `[project]\nspec_version = "1.0"\n[hygiene]\nscan_secrets = true\n[hygiene.secrets]\nallowlist_fingerprints = ["${fp}"]\n`,
+      `[project]\nspec_version = "1.0"\n[hygiene.secrets]\nenabled = true\nallowlist_fingerprints = ["${fp}"]\n`,
     );
     expect(runCanon(dir, ['check']).status).toBe(0);
 
@@ -111,7 +111,7 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
 
   test('(c) catches forbidden filenames including binary .p12, .env, and dangling .age symlink while allowing .env.example/.env.test', () => {
     const dir = makeTempWorkspace({
-      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene]\nscan_secrets = true\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene.secrets]\nenabled = true\n',
       'specs/sample.canon': CLEAN_SPEC,
       '.env': 'PORT=3000\n',
       '.env.example': 'PORT=3000\n',
@@ -147,7 +147,7 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
   test('(e) rejects non-64-hex allowlist_fingerprints entries in canon.toml', () => {
     const rawSecret = fakeGhToken('Ij90');
     const dir = makeTempWorkspace({
-      'canon.toml': `[project]\nspec_version = "1.0"\n[hygiene]\nscan_secrets = true\n[hygiene.secrets]\nallowlist_fingerprints = ["${rawSecret}"]\n`,
+      'canon.toml': `[project]\nspec_version = "1.0"\n[hygiene.secrets]\nenabled = true\nallowlist_fingerprints = ["${rawSecret}"]\n`,
       'specs/sample.canon': CLEAN_SPEC,
     });
 
@@ -160,7 +160,7 @@ describe('hygiene.scan_secrets (@laros/celo/ci)', () => {
     const oldToken = fakeGhToken('Kl12');
     const newToken = fakeGhToken('Mn34');
     const dir = makeTempWorkspace({
-      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene]\nscan_secrets = true\n',
+      'canon.toml': '[project]\nspec_version = "1.0"\n[hygiene.secrets]\nenabled = true\n',
       'specs/sample.canon': CLEAN_SPEC,
       'src/old.ts': `export const legacy = "${oldToken}";\n`,
     });

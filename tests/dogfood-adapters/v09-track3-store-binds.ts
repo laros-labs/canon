@@ -6,8 +6,9 @@ import {
   stepRuntimeQuery,
   type CanonValue,
 } from '../../src/core/index.ts';
-import { pythonStoreEmitter } from '../../src/targets/python/store-emitter.ts';
-import { tsStoreEmitter } from '../../src/targets/ts/store-emitter.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
+import type { CanonEmitter } from '../../src/core/index.ts';
 import { checkInline, execPyDriver, execTsDriver, runInTempDir } from './v09-track2-binds.ts';
 
 function emitStoreTargets(src: string, areaName: string) {
@@ -17,15 +18,13 @@ function emitStoreTargets(src: string, areaName: string) {
   if (!area) return null;
   const tsFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(tsStoreEmitter),
-      targets: ['ts-store'],
-      targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+      registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['store'], codegen: { exports: 'pub_only' } } },
     })[0]?.files ?? [];
   const pyFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(pythonStoreEmitter),
-      targets: ['py-store'],
-      targetOptions: { 'py-store': { pub_only: true } },
+      registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter),
+      targets: ['python'],
+      targetOptions: { python: { features: ['store'], codegen: { exports: 'pub_only' } } },
     })[0]?.files ?? [];
   return { program: res.program, area, tsFiles, pyFiles };
 }

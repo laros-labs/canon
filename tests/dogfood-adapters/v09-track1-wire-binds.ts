@@ -2,11 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EmitterRegistry, emitProgram } from '../../src/core/index.ts';
-import { tsAppEmitter } from '../../src/targets/ts/app-emitter.ts';
-import { tsZodEmitter } from '../../src/targets/ts/zod-emitter.ts';
-import { pythonAppEmitter } from '../../src/targets/python/app-emitter.ts';
-import { pythonPydanticEmitter } from '../../src/targets/python/pydantic-emitter.ts';
+import { EmitterRegistry, emitProgram, type CanonEmitter } from '../../src/core/index.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
 import { checkInline, evaluateCoreDefaults } from './v09-track1-binds.ts';
 import { linkZodIntoDir, resolveTscBin, runPython } from '../helpers/runtime-env.ts';
 
@@ -190,12 +188,15 @@ function writeTsConfig(dir: string, outDir: string): void {
 function emitFiles(src: string, area: string, target: 'ts-app' | 'ts-zod' | 'python-app' | 'py-pydantic', outDir: string): string[] {
   const checked = checkInline(src, `${area}.canon`);
   if (checked.program === null) return [];
-  const reg = new EmitterRegistry()
-    .register(tsAppEmitter)
-    .register(tsZodEmitter)
-    .register(pythonAppEmitter)
-    .register(pythonPydanticEmitter);
-  const out = emitProgram(checked.program, { registry: reg, targets: [target] });
+  const isTs = target.startsWith('ts-');
+  const feat = target.endsWith('-app') ? 'app' : 'validator';
+  const id = isTs ? 'ts' : 'python';
+  const reg = new EmitterRegistry().register((isTs ? tsFamilyEmitter : pythonFamilyEmitter) as unknown as CanonEmitter);
+  const out = emitProgram(checked.program, {
+    registry: reg,
+    targets: [id],
+    targetOptions: { [id]: { features: [feat] } },
+  });
   const written: string[] = [];
   for (const f of out[0]?.files ?? []) {
     const abs = join(outDir, f.path);

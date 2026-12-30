@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { generateJsonSchemaForArea } from '../src/targets/json-schema/emitter.ts';
+import {
+  buildEmitterProgramBundle,
+  EmitterRegistry,
+  emitWithRegistry,
+  parseCanonConfig,
+} from '../src/core/emitter-sdk.ts';
+import { generateJsonSchemaForArea, jsonSchemaEmitter } from '../src/targets/json-schema/emitter.ts';
 import { checkInlineSpec } from './consolidation/observation-runner.ts';
 
 type DefsMap = Record<string, Record<string, unknown>>;
@@ -250,5 +256,42 @@ pub record RestRec {
     expect(defs.PassthroughRec!.additionalProperties).toBe(true);
     // restField still lowers its value schema instead of boolean true
     expect(defs.RestRec!.additionalProperties).toEqual({ type: 'integer' });
+  });
+
+  test('CanonEmitter 1.0 contract: kind, isConfigured, resolveOptions, and emitWithRegistry via EmitProgramInput', () => {
+    expect(jsonSchemaEmitter.kind).toBe('emitter_schema');
+    expect(jsonSchemaEmitter.manifestKey).toBe('json-schema');
+
+    const cfg = parseCanonConfig(`[project]\nspec_version = "1.0"\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "ts"\n`);
+    expect(jsonSchemaEmitter.isConfigured!(cfg)).toBe(false);
+
+    const checked = checkInlineSpec(
+      `canon 1.0\narea js_contract\npub record Item { id: Int }\n`,
+      'js_contract.canon',
+    );
+    expect(checked.errors).toEqual([]);
+    const program = checked.program!;
+
+    const resolved = jsonSchemaEmitter.resolveOptions!({
+      config: cfg,
+      program,
+      usedExplicitOutDir: false,
+    });
+    expect(resolved.routedToWorkspace).toBe(false);
+    expect(resolved.lockKey).toBe('json-schema');
+    expect(resolved.options.defaultOutDir).toBeUndefined();
+
+    const bundle = buildEmitterProgramBundle(program, cfg.codec, 'json-schema');
+    const directFiles = jsonSchemaEmitter.emitProgram!({ bundle, options: resolved.options });
+    expect(directFiles.map(f => f.path)).toEqual(['js_contract.schema.json']);
+
+    const registry = new EmitterRegistry().register(jsonSchemaEmitter);
+    const viaRegistry = emitWithRegistry(program, registry, {
+      targets: ['jsonschema'],
+      targetOptions: { 'json-schema': resolved.options },
+    });
+    expect(viaRegistry).toHaveLength(1);
+    expect(viaRegistry[0]!.targetId).toBe('json-schema');
+    expect(viaRegistry[0]!.files).toEqual(directFiles);
   });
 });

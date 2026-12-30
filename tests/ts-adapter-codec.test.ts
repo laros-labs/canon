@@ -242,7 +242,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       );
       const badRes = runCanon(dir, ['test', '--json']);
       expect(badRes.status).toBe(1);
-      const diags = JSON.parse(badRes.stdout) as { code: string; message: string }[];
+      const diags = (JSON.parse(badRes.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
       expect(diags.some(d => d.code === 'E506' && d.message.includes('safe integer'))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -279,7 +279,7 @@ action add_item(payload: ItemPayload) -> AddOutcome
       );
       const unsafeRes = runCanon(dir, ['test', '--area', 'unsafe_fn', '--json']);
       expect(unsafeRes.status).toBe(1);
-      const unsafeDiags = JSON.parse(unsafeRes.stdout) as { code: string; message: string }[];
+      const unsafeDiags = (JSON.parse(unsafeRes.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
       expect(unsafeDiags.some(d => d.message.includes('safe integer'))).toBe(true);
 
       // 3 & 4. P2: Boxed Option<Option<Int>> distinguishes none vs some(none) AND hydrate marshals atomFields
@@ -643,7 +643,7 @@ action get_bad_map() -> Map<String, Int>
       );
       const badRes = runCanon(dir, ['test', '--area', 'bad_map', '--json']);
       expect(badRes.status).toBe(1);
-      const badDiags = JSON.parse(badRes.stdout) as { code: string; message: string }[];
+      const badDiags = (JSON.parse(badRes.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
       expect(badDiags.some(d => d.code === 'E506')).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });

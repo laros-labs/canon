@@ -1,0 +1,104 @@
+canon 1.0
+
+area canon_glue_workflows
+  binds fn live_workflow_isolation(ctx: WorkflowCallContext, has_mutation: Bool, has_cycle: Bool) -> WorkflowIsolationVerdict = "../../tests/dogfood-adapters/workflow-binds.ts"::liveClassifyWorkflowIsolation
+  binds fn live_workflow_crash_stop(inv_ok: Bool, is_idem: Bool, is_ro: Bool, retried: Bool) -> WorkflowFaultVerdict = "../../tests/dogfood-adapters/workflow-binds.ts"::liveClassifyWorkflowCrashStop
+  binds fn live_workflow_stale_worker(inv_ok: Bool, ens_ok: Bool) -> WorkflowFaultVerdict = "../../tests/dogfood-adapters/workflow-binds.ts"::liveClassifyWorkflowStaleWorker
+  binds fn live_workflow_step_requires_binding(step_kind: WorkflowStepKind) -> Bool = "../../tests/dogfood-adapters/workflow-binds.ts"::liveWorkflowStepRequiresBinding
+
+pub enum WorkflowStepKind = wf_step_let | wf_step_action | wf_step_query | wf_step_port | wf_step_if | wf_step_return
+
+pub enum WorkflowCallContext = wf_ctx_top_level | wf_ctx_workflow | wf_ctx_action_or_effect | wf_ctx_query_or_rule
+
+pub enum WorkflowIsolationVerdict = wf_iso_ok | wf_iso_reject_e822 | wf_iso_reject_cycle_e832
+
+pub enum WorkflowFaultVerdict = wf_fault_ok | wf_fault_invariant_e506 | wf_fault_ensures_e506 | wf_fault_non_idempotent_retry
+
+pub grid classify_workflow_isolation(ctx: WorkflowCallContext, has_direct_mutation: Bool, has_cycle: Bool) -> WorkflowIsolationVerdict
+  because "Workflows cannot be called from actions, effects, queries, or rules (E822), cannot mutate state directly (E822), and cannot form call cycles (E832)."
+{
+  | ctx                                           | has_direct_mutation | has_cycle | => verdict                  |
+  | wf_ctx_action_or_effect, wf_ctx_query_or_rule | _                   | _         | => wf_iso_reject_e822       |
+  | wf_ctx_workflow                               | true                | _         | => wf_iso_reject_e822       |
+  | wf_ctx_workflow                               | false               | true      | => wf_iso_reject_cycle_e832 |
+  | wf_ctx_workflow                               | false               | false     | => wf_iso_ok                |
+  | wf_ctx_top_level                              | true                | _         | => wf_iso_reject_e822       |
+  | wf_ctx_top_level                              | false               | true      | => wf_iso_reject_cycle_e832 |
+  | wf_ctx_top_level                              | false               | false     | => wf_iso_ok                |
+}
+
+pub grid workflow_step_requires_binding(step_kind: WorkflowStepKind) -> Bool
+  because "Port and query steps produce observable values that must be explicitly bound; action, control-flow, and return steps do not require a binding."
+{
+  | step_kind                                  | => required |
+  | wf_step_let, wf_step_query, wf_step_port   | => true     |
+  | wf_step_action, wf_step_if, wf_step_return | => false    |
+}
+
+pub grid classify_workflow_crash_stop(invariant_holds: Bool, port_is_idempotent: Bool, port_is_read_only: Bool, retried_after_crash: Bool) -> WorkflowFaultVerdict
+  because "A crash after a port step must preserve area invariants (E506) and must not replay non-idempotent mutating port calls."
+{
+  | invariant_holds | port_is_idempotent | port_is_read_only | retried_after_crash | => verdict                       |
+  | false           | _                  | _                 | _                   | => wf_fault_invariant_e506       |
+  | true            | false              | false             | true                | => wf_fault_non_idempotent_retry |
+  | true            | false              | false             | false               | => wf_fault_ok                   |
+  | true            | true               | _                 | _                   | => wf_fault_ok                   |
+  | true            | false              | true              | _                   | => wf_fault_ok                   |
+}
+
+pub grid classify_workflow_stale_worker(invariant_holds: Bool, ensures_holds: Bool) -> WorkflowFaultVerdict
+  because "Resuming a stale worker after concurrent commits must preserve both area invariants and workflow ensures postconditions (E506)."
+{
+  | invariant_holds | ensures_holds | => verdict                 |
+  | false           | _             | => wf_fault_invariant_e506 |
+  | true            | false         | => wf_fault_ensures_e506   |
+  | true            | true          | => wf_fault_ok             |
+}
+
+example "workflow isolation, step binding, crash-stop, and stale-worker classifications"
+  because "Pin baseline decisions for workflow static isolation and dynamic fault classification."
+{
+  expect classify_workflow_isolation(wf_ctx_workflow, false, false) == wf_iso_ok
+  expect classify_workflow_isolation(wf_ctx_workflow, true, false) == wf_iso_reject_e822
+  expect classify_workflow_isolation(wf_ctx_workflow, false, true) == wf_iso_reject_cycle_e832
+  expect classify_workflow_isolation(wf_ctx_action_or_effect, false, false) == wf_iso_reject_e822
+  expect classify_workflow_isolation(wf_ctx_query_or_rule, false, false) == wf_iso_reject_e822
+  expect workflow_step_requires_binding(wf_step_port) == true
+  expect workflow_step_requires_binding(wf_step_query) == true
+  expect workflow_step_requires_binding(wf_step_action) == false
+  expect classify_workflow_crash_stop(false, true, false, false) == wf_fault_invariant_e506
+  expect classify_workflow_crash_stop(true, false, false, true) == wf_fault_non_idempotent_retry
+  expect classify_workflow_crash_stop(true, true, false, true) == wf_fault_ok
+  expect classify_workflow_crash_stop(true, false, true, true) == wf_fault_ok
+  expect classify_workflow_stale_worker(false, true) == wf_fault_invariant_e506
+  expect classify_workflow_stale_worker(true, false) == wf_fault_ensures_e506
+  expect classify_workflow_stale_worker(true, true) == wf_fault_ok
+}
+
+law live_isolation_parity [pure]
+  because "Generated workflow isolation grid matches live runtime wrapper across all contexts and flags."
+{
+  for any ctx: WorkflowCallContext, has_mut: Bool, has_cyc: Bool:
+    live_workflow_isolation(ctx, has_mut, has_cyc) == classify_workflow_isolation(ctx, has_mut, has_cyc)
+}
+
+law live_crash_stop_parity [pure]
+  because "Generated crash-stop fault grid matches live runtime wrapper across all fault flags."
+{
+  for any inv: Bool, idem: Bool, ro: Bool, retried: Bool:
+    live_workflow_crash_stop(inv, idem, ro, retried) == classify_workflow_crash_stop(inv, idem, ro, retried)
+}
+
+law live_stale_worker_parity [pure]
+  because "Generated stale-worker fault grid matches live runtime wrapper across all invariant/ensures combinations."
+{
+  for any inv: Bool, ens: Bool:
+    live_workflow_stale_worker(inv, ens) == classify_workflow_stale_worker(inv, ens)
+}
+
+law live_step_binding_parity [pure]
+  because "Generated workflow step binding requirement grid matches live runtime wrapper for every step kind."
+{
+  for any sk: WorkflowStepKind:
+    live_workflow_step_requires_binding(sk) == workflow_step_requires_binding(sk)
+}

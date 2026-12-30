@@ -140,11 +140,11 @@ pub enum Role = viewer | editor | admin
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
-${zodSuffix !== undefined ? `zod_file_suffix = "${zodSuffix}"` : ''}
-[hygiene]
+${zodSuffix !== undefined ? `validator_file_suffix = "${zodSuffix}"` : ''}
+[hygiene.clones]
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 `);

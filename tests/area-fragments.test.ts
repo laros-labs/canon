@@ -41,9 +41,14 @@ function runCli(cwd: string, args: readonly string[]) {
 
 function parseJsonDiags(stdout: string, stderr: string): Diagnostic[] {
   const txt = stdout.trim() || stderr.trim();
-  const idx = txt.indexOf('[');
-  if (idx < 0) return [];
-  return JSON.parse(txt.slice(idx)) as Diagnostic[];
+  const objIdx = txt.indexOf('{');
+  const arrIdx = txt.indexOf('[');
+  if (objIdx >= 0 && (arrIdx < 0 || objIdx < arrIdx)) {
+    const parsed = JSON.parse(txt.slice(objIdx)) as { diagnostics?: Diagnostic[] };
+    return parsed.diagnostics ?? [];
+  }
+  if (arrIdx < 0) return [];
+  return JSON.parse(txt.slice(arrIdx)) as Diagnostic[];
 }
 
 const SINGLE_DATA_SPEC = `canon 1.0
@@ -345,7 +350,7 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
     const genFiles = readdirSync(join(dir, 'gen')).sort();
     expect(genFiles).toContain('data.oracle.gen.ts');
     expect(genFiles).toContain('data_oracle_gen.py');
-    expect(genFiles).toContain('data.contract.gen.ts');
+    expect(genFiles).toContain('data.contract.canon.ts');
     expect(genFiles).toContain('data_contract.py');
     // Only one model per target (no fragment filenames leaked as modules)
     expect(genFiles.some(f => f.includes('ledger') || f.includes('undo'))).toBe(false);
@@ -355,7 +360,7 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
       join(dir, 'gen/tsconfig.json'),
       JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true },
-        include: ['data.contract.gen.ts'],
+        include: ['data.contract.canon.ts'],
       }),
     );
     const tsChkRes = spawnSync(process.execPath, ['check', '-p', join(dir, 'gen/tsconfig.json')], { encoding: 'utf8' });
@@ -369,7 +374,7 @@ describe('Multi-file area fragments (fragment area <name>)', () => {
     const singleChk = runCli(dir, ['check', 'specs/data/undo.canon', '--json']);
     expect(singleChk.status).toBe(0);
 
-    const singleCodegen = runCli(dir, ['codegen', 'specs/data/undo.canon', '--target', 'ts', '--out-dir', 'gen_single']);
+    const singleCodegen = runCli(dir, ['codegen', 'specs/data/undo.canon', '--target', 'ts', '--features', 'oracle', '--out-dir', 'gen_single']);
     expect(singleCodegen.status).toBe(0);
     expect(existsSync(join(dir, 'gen_single/data.oracle.gen.ts'))).toBe(true);
 
@@ -386,7 +391,8 @@ gen_dir = "gen"
 
 [hygiene]
 max_spec_lines = 10
-min_canon_clone_nodes = 15
+[hygiene.clones]
+min_canon_nodes = 15
 `,
       'specs/base.canon': `canon 1.0
 

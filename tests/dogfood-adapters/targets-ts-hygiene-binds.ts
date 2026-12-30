@@ -197,10 +197,10 @@ function evalTsHygieneCase(c: string): boolean {
         `def ${name}(xs):\n    acc = 0\n    for x in xs:\n        if x > 1:\n            acc += x * 2\n    return acc\n`;
       const files = Array.from({ length: 50 }, (_, i) => ({ path: `src/p_${i}.py`, content: body(`clone_py_${i}`) }));
       const triad = ['anchor_fn', 'peer_fn', 'third_fn'].map((name, i) => ({ path: `src/p_${i}.py`, content: body(name) }));
-      return withTempWorkspace('py-w515', { 'canon.toml': '[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n' }, pyDir => {
+      return withTempWorkspace('py-w515', { 'canon.toml': '[project]\ntarget = "python"\n[hygiene.clones]\nmin_nodes = 15\n' }, pyDir => {
         const pyW515 = pythonTargetPlugin.analyzeHygiene!({
           program: emptyProg,
-          config: parseCanonConfig('[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n'),
+          config: parseCanonConfig('[project]\ntarget = "python"\n[hygiene.clones]\nmin_nodes = 15\n'),
           workspaceRoot: pyDir,
           files,
         }).filter(d => d.code === 'W515');
@@ -208,7 +208,7 @@ function evalTsHygieneCase(c: string): boolean {
         for (const allowed of ['anchor_fn|third_fn', 'anchor_fn|peer_fn']) {
           const pyDiags = pythonTargetPlugin.analyzeHygiene!({
             program: emptyProg,
-            config: parseCanonConfig(`[project]\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\nclone_allowlist = ["${allowed}"]\n`),
+            config: parseCanonConfig(`[project]\ntarget = "python"\n[hygiene.clones]\nmin_nodes = 15\nallowlist = ["${allowed}"]\n`),
             workspaceRoot: pyDir,
             files: triad,
           });

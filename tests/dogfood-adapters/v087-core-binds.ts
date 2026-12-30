@@ -106,23 +106,6 @@ export const liveRatchetCloneGroup = memoTuple((relation: string): string => {
     if (res.improvements > 0) return 'pass_improved';
     return 'pass_clean';
   }
-  if (relation === 'clone_legacy_2_member_exact') {
-    const base = { version: 1 as const, line_budgets: {}, clones: ['src/f0.ts::fnA|src/f1.ts::fnB'] };
-    const cur = makeAttachedW515(['src/f0.ts::fnA', 'src/f1.ts::fnB']);
-    const res = applyHygieneRatchet([cur], base);
-    if (res.regressions > 0) return 'fail_regression';
-    if (res.improvements > 0) return 'pass_improved';
-    return 'pass_clean';
-  }
-  if (relation === 'clone_legacy_truncated_unchanged') {
-    const base = { version: 1 as const, line_budgets: {}, clones: ['n=5|src/a.ts::f1|src/b.ts::f2|src/c.ts::f3|src/d.ts::f4'] };
-    const unchanged = makeAttachedW515(['src/a.ts::f1', 'src/b.ts::f2', 'src/c.ts::f3', 'src/d.ts::f4', 'src/e.ts::f5']);
-    const unrelated = makeAttachedW515(['src/x.ts::u1', 'src/x.ts::u2', 'src/x.ts::u3', 'src/x.ts::u4', 'src/x.ts::u5']);
-    const resSame = applyHygieneRatchet([unchanged], base);
-    const resOther = applyHygieneRatchet([unrelated], base);
-    if (resSame.regressions === 0 && resSame.improvements === 0 && resOther.regressions === 1) return 'pass_clean';
-    return 'fail_regression';
-  }
   if (relation === 'clone_unrelated_with_unrecorded_slots') {
     const base = { version: 1 as const, line_budgets: {}, clones: ['n=5|src/a.ts::f1|src/b.ts::f2|src/c.ts::f3'] };
     const cur = makeAttachedW515(['src/x.ts::u1', 'src/y.ts::u2']);

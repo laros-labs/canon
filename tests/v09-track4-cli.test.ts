@@ -68,8 +68,8 @@ features = ["adapter"]
 `);
     expect(cfg.codegen.ts?.features).toEqual(['adapter']);
     expect(cfg.codegen.python?.features).toEqual(['adapter']);
-    expect(() => parseCanonConfig(`[codegen.ts_adapter]\nout_dir = "adapters/ts"`)).toThrow();
-    expect(() => parseCanonConfig(`[codegen.py_adapter]\nout_dir = "adapters/py"`)).toThrow();
+    expect(parseCanonConfig(`[codegen.ts_adapter]\nout_dir = "adapters/ts"`).codegen.custom?.ts_adapter).toEqual({ out_dir: 'adapters/ts' });
+    expect(parseCanonConfig(`[codegen.py_adapter]\nout_dir = "adapters/py"`).codegen.custom?.py_adapter).toEqual({ out_dir: 'adapters/py' });
   });
 
   test('parses full adapter codegen configs and collects output directories', () => {
@@ -81,7 +81,7 @@ gen_dir = "generated"
 [codegen.ts]
 features = ["adapter"]
 out_dir = "tests/adapters/ts"
-pub_only = true
+exports = "pub_only"
 adapter_file_suffix = ".harness.canon.ts"
 int = "bigint"
 bigint_types = ["Cents"]
@@ -94,16 +94,17 @@ billing = "./billing"
 [codegen.python]
 features = ["adapter"]
 out_dir = "tests/adapters/py"
-pub_only = true
+exports = "pub_only"
 adapter_file_suffix = "_harness_canon.py"
 [codegen.python.areas]
 billing = "tests/adapters/py_billing"
 `);
     expect(cfg.codegen.ts?.out_dir).toBe('tests/adapters/ts');
-    expect(cfg.codegen.ts?.pub_only).toBe(true);
+    expect(cfg.codegen.ts?.exports).toBe('pub_only');
     expect(cfg.codegen.ts?.adapter_file_suffix).toBe('.harness.canon.ts');
     expect(cfg.codegen.ts?.int).toBe('bigint');
     expect(cfg.codegen.python?.out_dir).toBe('tests/adapters/py');
+    expect(cfg.codegen.python?.exports).toBe('pub_only');
     expect(cfg.codegen.python?.adapter_file_suffix).toBe('_harness_canon.py');
 
     expect(collectCodegenOutputDirs(cfg)).toEqual([
@@ -145,7 +146,7 @@ adapter_file_suffix = ".adapter.py"
     for (const legacy of ['ts-adapter', 'adapter', 'ts-adapter-factory', 'py-adapter', 'python-adapter', 'py-adapter-factory']) {
       const res = resolveCliCodegenTarget(legacy);
       expect(res.ok).toBe(false);
-      expect(res.resolution).toBe('res_rejected_legacy');
+      expect(res.resolution).toBe('res_unknown');
     }
 
     const split = splitCheckAndCodegenTargets(['ts', 'python'], true);
@@ -277,10 +278,12 @@ law bounded_threshold [pure]
 `,
     });
 
-    // Plain --json without --coverage-report preserves the JSON array format.
+    // Plain --json emits the frozen { ok, diagnostics } envelope.
     const plainJsonRes = runCli(['test', '--json', '--no-witness-cache'], ws);
     expect(plainJsonRes.status, `${plainJsonRes.stdout}\n${plainJsonRes.stderr}`).toBe(0);
-    expect(Array.isArray(JSON.parse(plainJsonRes.stdout))).toBe(true);
+    const plainPayload = JSON.parse(plainJsonRes.stdout) as { readonly ok: boolean; readonly diagnostics: unknown[] };
+    expect(plainPayload.ok).toBe(true);
+    expect(Array.isArray(plainPayload.diagnostics)).toBe(true);
 
     const cacheDir = join(ws, 'custom-witness-cache');
     const jsonRes = runCli(['test', '--json', '--coverage-report', '--witness-cache', cacheDir], ws);

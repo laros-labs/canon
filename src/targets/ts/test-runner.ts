@@ -13,13 +13,20 @@ import { resolveEffectiveFcRuns } from '../../core/config.ts';
 import { makeDiagnostic, type Diagnostic } from '../../core/diagnostics.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { LawCoverageObservation } from '../../core/law-coverage.ts';
+import { createQueryCoverageTracker } from '../../core/query-schedule.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
 import { buildFailureCanonicalTrace, makeActionTraceStep, serializeOracleValueForTrace } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
 import { runCoverageGuidedAdapterTests } from './fuzz-runner.ts';
 import { assertInitialLaws, executeLiveQueryProbe, finalizeAdapterModelRun } from './model-finalize.ts';
 import type { AreaRunnerContext, LoadedBoundAdapter, SuiteRunSummary } from './runner-types.ts';
-import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
+import {
+  buildAdaptiveCandidateBatchArb,
+  collectAreaExampleSeeds,
+  pickCoverageFirstQueryCall,
+  pickFirstEnabledCall,
+  type ExampleQueryReplay,
+} from './example-seeds.ts';
 import { createAdapterProgressReporter } from './progress.ts';
 import { resolveEffectiveSeed } from './runner-utils.ts';
 
@@ -97,6 +104,24 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
   let testsRun = 0;
   let actionsRun = 0;
   let queriesRun = 0;
+  const queryTracker = createQueryCoverageTracker(irArea.queries.map(q => q.name));
+  let queryCursor = 0;
+  let shrinking = false;
+  const pickNextQuery = (state: OracleStateLike, fallback?: QueryCallLike): QueryCallLike | undefined => {
+    if (shrinking) return fallback;
+    const picked = pickCoverageFirstQueryCall({
+      tracker: queryTracker,
+      cursor: queryCursor,
+      state,
+      area,
+      program,
+      oracle,
+      seed,
+      fallback,
+    });
+    queryCursor = picked.nextCursor;
+    return picked.call;
+  };
 
   const runLiveQueryProbe = async (
     driver: unknown,
@@ -105,8 +130,8 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
     qCand: QueryCallLike,
     hint: string,
     setPendingQuery?: (step: CanonicalTraceStep | undefined) => void,
-  ): Promise<void> => {
-    await executeLiveQueryProbe({
+  ): Promise<boolean> => {
+    const executed = await executeLiveQueryProbe({
       adapter,
       oracle,
       area,
@@ -121,11 +146,93 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
         queriesRun++;
       },
     });
+    if (executed && !shrinking) queryTracker.markProbed(qCand.query);
+    return executed;
+  };
+
+  const recordRunFailure = (err: unknown, world: OracleStateLike, model?: ModelState): void => {
+    if (err instanceof AdapterDiagnosticError) {
+      lastDiagnostic = err;
+      const steps = model !== undefined ? [...model.steps, ...(model.pendingStep !== undefined ? [model.pendingStep] : [])] : [];
+      lastFailureTrace = buildFailureCanonicalTrace({ areaName: area.areaName, world, oracle, steps });
+    } else lastCrash = err instanceof Error ? err.message : String(err);
+  };
+
+  const runExampleQueryReplays = async (
+    replays: readonly ExampleQueryReplay[],
+    execStep?: (m: ModelState, r: RealState, effCall: ActionCallLike) => Promise<void>,
+  ): Promise<void> => {
+    if (!hasLiveQueries || replays.length === 0) return;
+    for (const qr of replays) {
+      if (qr.hasCustomSetup && adapter.hydrate === undefined) continue;
+      let initState: OracleStateLike;
+      if (qr.hasCustomSetup) {
+        if (qr.initialState === undefined) continue;
+        initState = qr.initialState;
+      } else {
+        try {
+          initState = oracle.createInitialState();
+        } catch {
+          continue;
+        }
+      }
+      testsRun++;
+      const runIdx = testsRun;
+      progress.onRunStart();
+      const handles = new HandleTable();
+      let driver: unknown;
+      let active = false;
+      let model: ModelState | undefined;
+      try {
+        if (qr.hasCustomSetup) {
+          driver = await adapter.hydrate!(initState, handles.createInitHandles(initState));
+          active = true;
+          handles.finalizeHydrate(initState);
+        } else {
+          driver = await adapter.init(initState.atoms, handles.createInitHandles(initState), initState.imported);
+          active = true;
+          handles.finalizeInit(initState);
+        }
+        const mem0 = oracle.initLawMemory(initState);
+        assertInitialLaws(oracle, initState, mem0, hits, cov, adapter.name);
+        model = { state: initState, mem: mem0, handles, trace: [], steps: [], stepsExecuted: 0, queriesExecuted: 0 };
+        for (const st of qr.steps) {
+          if (st.kind === 'action') {
+            if (execStep === undefined) break;
+            const effCall = resolveActionCallForState(st.call, model.state, area, program, oracle.canonEq);
+            if (!oracle.canRunAction(model.state, effCall)) break;
+            model.stepsExecuted++;
+            await execStep(model, { driver }, effCall);
+          } else {
+            model.queriesExecuted++;
+            await runLiveQueryProbe(
+              driver,
+              model.state,
+              model.handles,
+              st.call,
+              `Example "${qr.exampleName}"${model.trace.length > 0 ? ` (${model.trace.join(' -> ')})` : ''}`,
+              s => {
+                model!.pendingStep = s;
+              },
+            );
+          }
+        }
+        progress.onRunOk(runIdx);
+      } catch (err) {
+        progress.onRunFail(runIdx);
+        recordRunFailure(err, initState, model);
+        throw err;
+      } finally {
+        if (active && adapter.teardown !== undefined) await adapter.teardown(driver);
+      }
+    }
   };
 
   let fallbackError: unknown;
   try {
     if (!hasRunnableActions) {
+      const exampleSeeds = collectAreaExampleSeeds(area, program, oracle, allowEnv);
+      await runExampleQueryReplays(exampleSeeds.queryReplays);
       const readOnlyArb: fc.Arbitrary<readonly [OracleStateLike, readonly QueryCallLike[]]> = hasLiveQueries
         ? worldArb.chain(w => {
             try {
@@ -159,12 +266,27 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
               );
             }
             for (const qCand of qCalls) {
-              await runLiveQueryProbe(driver, world, handles, qCand, 'Read-only query probe', s => {
+              const chosen = pickNextQuery(world, qCand);
+              if (chosen === undefined) continue;
+              await runLiveQueryProbe(driver, world, handles, chosen, 'Read-only query probe', s => {
                 pendingQueryStep = s;
               });
             }
+            if (hasLiveQueries && queryTracker.uncoveredCount > 0) {
+              const tried = new Set<string>();
+              const maxSweep = queryTracker.uncoveredCount;
+              for (let i = 0; i < maxSweep && queryTracker.uncoveredCount > 0; i++) {
+                const chosen = pickNextQuery(world);
+                if (chosen === undefined || tried.has(chosen.query)) break;
+                tried.add(chosen.query);
+                await runLiveQueryProbe(driver, world, handles, chosen, 'Read-only query coverage sweep', s => {
+                  pendingQueryStep = s;
+                });
+              }
+            }
             progress.onRunOk(runIdx);
           } catch (err) {
+            shrinking = true;
             progress.onRunFail(runIdx);
             if (err instanceof AdapterDiagnosticError) {
               lastDiagnostic = err;
@@ -187,7 +309,12 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
         .map(a => a.name)
         .filter(name => allowEnv || !(oracle.ACTION_META[name]?.isEnv ?? false))
         .sort(compareCodePoints);
-      const { prefixes: examplePrefixes, hydrateStates, hydrateTraces } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
+      const {
+        prefixes: examplePrefixes,
+        hydrateStates,
+        hydrateTraces,
+        queryReplays,
+      } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
       const executeSingleStep = async (m: ModelState, r: RealState, effCall: ActionCallLike): Promise<void> => {
         const stepText = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
         const nextTrace = [...m.trace, stepText];
@@ -222,6 +349,8 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
         m.mem = nextMem;
         m.trace.push(stepText);
       };
+
+      await runExampleQueryReplays(queryReplays, executeSingleStep);
 
       const scenarioArb = worldArb.chain(world => {
         const template = buildFullPoolTemplateState(world, maxSteps);
@@ -259,6 +388,8 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
             let chosenLabel = batch.calls[batch.offset % batch.calls.length]
               ? `${batch.calls[batch.offset % batch.calls.length]!.action}(...)`
               : 'step(...)';
+            let pinnedQuery: QueryCallLike | undefined;
+            let hasPinnedQuery = false;
             return {
               check: (m: Readonly<ModelState>): boolean => {
                 if (m.stepsExecuted >= maxSteps) return false;
@@ -270,8 +401,17 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
                 chosenLabel = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;
                 m.stepsExecuted++;
                 await executeSingleStep(m, r, effCall);
-                if (probeQuery !== undefined) {
-                  await runLiveQueryProbe(r.driver, m.state, m.handles, probeQuery, `Trace: ${m.trace.join(' -> ')}`, s => {
+                const chosenQuery = hasPinnedQuery
+                  ? pinnedQuery
+                  : hasLiveQueries && (probeQuery !== undefined || queryTracker.uncoveredCount > 0)
+                    ? pickNextQuery(m.state, probeQuery)
+                    : undefined;
+                if (!hasPinnedQuery) {
+                  pinnedQuery = chosenQuery;
+                  hasPinnedQuery = true;
+                }
+                if (chosenQuery !== undefined) {
+                  await runLiveQueryProbe(r.driver, m.state, m.handles, chosenQuery, `Trace: ${m.trace.join(' -> ')}`, s => {
                     m.pendingStep = s;
                   });
                 }
@@ -282,16 +422,26 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
 
         const cmdArbs: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>>[] = [stepCmdGen];
         if (rawQueryArb !== null) {
-          const queryCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = rawQueryArb.map(qCand => ({
-            check: (m: Readonly<ModelState>): boolean => m.queriesExecuted < Math.max(2, maxSteps),
-            run: async (m: ModelState, r: RealState): Promise<void> => {
-              m.queriesExecuted++;
-              await runLiveQueryProbe(r.driver, m.state, m.handles, qCand, `Trace: ${m.trace.join(' -> ') || '(init)'}`, s => {
-                m.pendingStep = s;
-              });
-            },
-            toString: () => `query:${qCand.query}`,
-          }));
+          const queryCmdGen: fc.Arbitrary<fc.AsyncCommand<ModelState, RealState>> = rawQueryArb.map(qCand => {
+            let pinnedQuery: QueryCallLike | undefined;
+            let hasPinnedQuery = false;
+            return {
+              check: (m: Readonly<ModelState>): boolean => m.queriesExecuted < Math.max(2, maxSteps),
+              run: async (m: ModelState, r: RealState): Promise<void> => {
+                m.queriesExecuted++;
+                const chosenQuery = hasPinnedQuery ? pinnedQuery : pickNextQuery(m.state, qCand);
+                if (!hasPinnedQuery) {
+                  pinnedQuery = chosenQuery;
+                  hasPinnedQuery = true;
+                }
+                if (chosenQuery === undefined) return;
+                await runLiveQueryProbe(r.driver, m.state, m.handles, chosenQuery, `Trace: ${m.trace.join(' -> ') || '(init)'}`, s => {
+                  m.pendingStep = s;
+                });
+              },
+              toString: () => `query:${qCand.query}`,
+            };
+          });
           cmdArbs.push(queryCmdGen);
         }
 
@@ -335,10 +485,23 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
               }
               const model: ModelState = { state: world, mem: mem0, handles, trace: [], steps: [], stepsExecuted: 0, queriesExecuted: 0 };
               activeRef.model = model;
+              if (hasLiveQueries && queryTracker.uncoveredCount > 0) {
+                const tried = new Set<string>();
+                const maxSweep = queryTracker.uncoveredCount;
+                for (let i = 0; i < maxSweep && queryTracker.uncoveredCount > 0; i++) {
+                  const chosen = pickNextQuery(world);
+                  if (chosen === undefined || tried.has(chosen.query)) break;
+                  tried.add(chosen.query);
+                  await runLiveQueryProbe(driver, world, handles, chosen, 'Query coverage sweep', s => {
+                    model.pendingStep = s;
+                  });
+                }
+              }
               return { model, real: { driver } };
             }, allCmds);
             progress.onRunOk(runIdx);
           } catch (err) {
+            shrinking = true;
             progress.onRunFail(runIdx);
             if (err instanceof AdapterDiagnosticError) {
               lastDiagnostic = err;
@@ -402,12 +565,9 @@ export async function runAdapterModelTests(ctx: AreaRunnerContext, bound: Loaded
             }
             progress.onRunOk(runIdx);
           } catch (err) {
+            shrinking = true;
             progress.onRunFail(runIdx);
-            if (err instanceof AdapterDiagnosticError) {
-              lastDiagnostic = err;
-              const steps = model !== undefined ? [...model.steps, ...(model.pendingStep !== undefined ? [model.pendingStep] : [])] : [];
-              lastFailureTrace = buildFailureCanonicalTrace({ areaName: area.areaName, world: hr.initialState, oracle, steps });
-            } else lastCrash = err instanceof Error ? err.message : String(err);
+            recordRunFailure(err, hr.initialState, model);
             throw err;
           } finally {
             if (active && adapter.teardown !== undefined) await adapter.teardown(driver);

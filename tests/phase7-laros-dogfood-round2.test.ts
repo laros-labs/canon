@@ -202,7 +202,7 @@ export function normalizeReason(r: 'secret' | 'private_needs_allowPrivate' | 'ty
     rmSync(join(dir, 'other'), { recursive: true, force: true });
     const cliTest = spawnSync(process.execPath, [CLI_TS, 'test', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(cliTest.status).toBe(0);
-    expect(JSON.parse(cliTest.stdout)).toEqual([]);
+    expect(JSON.parse(cliTest.stdout)).toEqual({ ok: true, diagnostics: [] });
   });
 
   test('3. per-field option overrides (null vs undefined vs omit vs nullish) handle mixed fields in AccessSubject/VaultRow', () => {
@@ -287,7 +287,7 @@ export function echoSubject(s: { tokenId: string | null; allowedTypes?: string[]
 
     const cliTest = spawnSync(process.execPath, [CLI_TS, 'test', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(cliTest.status).toBe(0);
-    expect(JSON.parse(cliTest.stdout)).toEqual([]);
+    expect(JSON.parse(cliTest.stdout)).toEqual({ ok: true, diagnostics: [] });
   });
 
   test('4. multi-tsconfig in canon.toml + sub-package #services/* imports work in check and test', () => {
@@ -351,7 +351,7 @@ export function handleDoor(p: { requestId: string; okFlag: boolean }): boolean {
 
     const bunTest = spawnSync(process.execPath, [CLI_TS, 'test', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(bunTest.status).toBe(0);
-    expect(JSON.parse(bunTest.stdout)).toEqual([]);
+    expect(JSON.parse(bunTest.stdout)).toEqual({ ok: true, diagnostics: [] });
 
     const autoDir = makeWorkspace({
       'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\n\n[verification]\nfc_runs = 6\nfc_max_steps = 4\n`,
@@ -392,7 +392,7 @@ law auto_door_ok [pure] because "Auto nearest tsconfig + package.json #imports w
     expect(JSON.parse(autoCheck.stdout)).toEqual([]);
     const autoTest = spawnSync(process.execPath, [CLI_TS, 'test', '--json'], { cwd: autoDir, encoding: 'utf8' });
     expect(autoTest.status).toBe(0);
-    expect(JSON.parse(autoTest.stdout)).toEqual([]);
+    expect(JSON.parse(autoTest.stdout)).toEqual({ ok: true, diagnostics: [] });
   });
 
   test('5. ?("...") holes parse inside if/then/else, match, and rule = bodies, fmt cleanly, fail without --draft, and pass test --draft', () => {
@@ -482,6 +482,6 @@ law ok_reason [pure] because "Remapped enum reaches Node sub-tsconfig binds fn."
     });
     const nodeRes = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(nodeRes.status).toBe(0);
-    expect(JSON.parse(nodeRes.stdout)).toEqual([]);
+    expect(JSON.parse(nodeRes.stdout)).toEqual({ ok: true, diagnostics: [] });
   });
 });

@@ -320,10 +320,10 @@ assert g.fmt_trace("x", ["x"]) == "00-aa-ff"`,
     expect(shadow.diagnostics.some(d => d.code === 'E824')).toBe(true);
 
     // #9: preset="none" + explicit spec_strictness="warn" honors warn
-    const cfg = parseCanonConfig('[project]\n[hygiene]\npreset = "none"\nspec_strictness = "warn"\n');
+    const cfg = parseCanonConfig('[project]\n[hygiene]\npreset = "none"\n\n[hygiene.specs]\nstrictness = "warn"\n');
     const { effectiveSpecHygieneMode } =
       require('../src/core/config-hygiene-modes.ts') as typeof import('../src/core/config-hygiene-modes.ts');
-    expect(effectiveSpecHygieneMode(cfg.hygiene, 'chk_spec_modeling', 'W539')).toBe('hygiene_warn');
+    expect(effectiveSpecHygieneMode(cfg.hygiene, 'chk_spec_modeling', 'W538')).toBe('hygiene_warn');
     expect(effectiveSpecHygieneMode(cfg.hygiene, 'chk_law_recitation', 'W528')).toBe('hygiene_warn');
 
     // #3: per-type HexHash (hex) and NonEmptyRaw (raw) inside default-base64 area

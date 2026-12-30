@@ -6,7 +6,7 @@ import {
   checkProgram,
   collectCitedDecisions,
   formatDiagnosticsJson,
-  makeDiagnostic,
+  isExternalArea,
   parse,
   toPosixPath,
   type CheckedFileInput,
@@ -47,9 +47,16 @@ import {
 } from './canon_cli.rules.canon.ts';
 import { checkWorkspaceCodegenFreshness, splitCheckAndCodegenTargets } from './codegen-check.ts';
 import { loadWorkspaceDependencies, mergeLoadedWorkspaceDependencies } from './dependencies.ts';
+import { CHECK_CLI_OPTIONS } from './option-schemas.ts';
 import { runWorkspaceSecretScan } from './secret-scan.ts';
+import {
+  createCliVerificationSetup,
+  emitSolverSetupWarnings,
+  parseSolverCliFlag,
+  resolveCliCheckDiagnostics,
+} from './solver-setup.ts';
 import { parseTargetListFlag } from './target-select.ts';
-import { expandExplicitSpecsWithWorkspaceDeps, type ParsedSpecEntry } from './test-selection.ts';
+import { expandExplicitSpecsWithWorkspaceDeps, parseCsvCliFlag, type ParsedSpecEntry } from './test-selection.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
 import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
@@ -104,20 +111,10 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     console.error(formatCliUsageError('check', cfgRes.error));
     return 2;
   }
-  const parsed = parseCliWithNodeUtil('check', cfgRes.restArgs, {
-    json: { type: 'boolean' },
-    draft: { type: 'boolean' },
-    codegen: { type: 'boolean' },
-    changed: { type: 'boolean' },
-    jobs: { type: 'string' },
-    profile: { type: 'boolean' },
-    'no-cache': { type: 'boolean' },
-    ratchet: { type: 'boolean' },
-    'ratchet-update': { type: 'boolean' },
-    'ratchet-file': { type: 'string' },
-    target: { type: 'string', multiple: true },
-  });
+  const parsed = parseCliWithNodeUtil('check', cfgRes.restArgs, CHECK_CLI_OPTIONS);
   if (parsed === null) return 2;
+  const cliSolver = parseSolverCliFlag(parsed.values.solver, 'check');
+  if (cliSolver === null) return 2;
   const jobs = resolveCheckJobCount(parsed.values.jobs);
   if (jobs === null) {
     console.error(formatCliUsageError('check', '"--jobs" requires a positive integer'));
@@ -128,6 +125,8 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
   const profile = parsed.values.profile === true || process.env.CANON_PROFILE === '1';
   const noCache = parsed.values['no-cache'] === true || process.env.CANON_NO_CACHE === '1';
   const tTotalStart = profile ? Date.now() : 0;
+  const cliAreas = parseCsvCliFlag(parsed.values.area, 'check', '--area');
+  if (cliAreas === null) return 2;
   const cliTargets = parseTargetListFlag(parsed.values.target, 'check');
   if (cliTargets === null) return 2;
   const targetSplit = splitCheckAndCodegenTargets(cliTargets, codegenFlag);
@@ -170,17 +169,6 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       : undefined;
 
   const allDiags: Diagnostic[] = [];
-  if (cfgRes.hasConfigFile && cfgRes.config.explicitReservedKeys !== undefined && cfgRes.config.explicitReservedKeys.length > 0) {
-    const zeroPos = { line: 1, col: 1, offset: 0 };
-    const cfgSpan = { start: zeroPos, end: zeroPos };
-    for (const key of cfgRes.config.explicitReservedKeys) {
-      allDiags.push(
-        makeDiagnostic('W538', cfgRes.configFileName, cfgSpan, `Config key "${key}" is reserved and currently has no runtime effect.`, {
-          severity: 'warning',
-        }),
-      );
-    }
-  }
   const tParseStart = profile ? Date.now() : 0;
   const explicitEntries: ParsedSpecEntry[] = [];
   for (const file of targetFiles) {
@@ -229,6 +217,8 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     const rootPosix = toPosixPath(canonicalDiskPath(workspaceRoot)).replace(/\/+$/, '');
     return canon.startsWith(`${rootPosix}/`) ? canon.slice(rootPosix.length + 1) : posix;
   };
+  const solverSetup = await createCliVerificationSetup({ config: cfgRes.config, cliSolver });
+  emitSolverSetupWarnings(solverSetup, cfgRes.configFileName, allDiags);
   const staticRes = checkProgram(parsedSpecs, {
     draft,
     strictImportsOnly,
@@ -237,8 +227,29 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
     manifestCodec: cfgRes.config.codec,
     codeAreas: cfgRes.config.code_areas,
     resolveRealPath,
+    verificationBackends: solverSetup.registry,
+    ...(solverSetup.solverBackendId !== undefined ? { solverBackendId: solverSetup.solverBackendId } : {}),
+    verificationBudget: solverSetup.budget,
     ...(originByFile !== undefined && originByFile.size > 0 ? { originByFile } : {}),
   });
+  const resolvedStaticDiags = await resolveCliCheckDiagnostics({
+    setup: solverSetup,
+    program: staticRes.program,
+    staticDiags: staticRes.diagnostics,
+    ...(staticRes.collectedMatches !== undefined ? { collectedMatches: staticRes.collectedMatches } : {}),
+    includeView2Safety: true,
+  });
+
+  if (cliAreas.length > 0) {
+    for (const areaName of cliAreas) {
+      const env = staticRes.program.areas.get(areaName);
+      if (env === undefined || isExternalArea(env)) {
+        console.error(`canon check: unknown area "${areaName}"`);
+        return 2;
+      }
+    }
+    requestedAreas = new Set(cliAreas);
+  }
 
   const glueIdxForW831 = buildGlueOwnershipIndex(staticRes.program, cfgRes.config, { resolveRealPath });
   const hasAnyExternFn = staticRes.program.areaOrder.some(a => a.spec.decls.some(d => d.kind === 'ExternFnDecl' || d.kind === 'PortDecl'));
@@ -382,7 +393,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
       program: staticRes.program,
       parsedSpecs,
       contents,
-      staticDiags: staticRes.diagnostics,
+      staticDiags: resolvedStaticDiags,
       draft,
       strictImportsOnly,
       jobs,
@@ -403,6 +414,7 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
           workspaceRoot,
           contents,
           targets: targetSplit.analyzerTargets,
+          skipImportBoundaries: cliAreas.length > 0,
           cache: checkCache,
           ...(depDigestInputs !== undefined && depDigestInputs.length > 0 ? { depDigestInputs } : {}),
         }).then(r => {
@@ -411,14 +423,17 @@ async function runCheckSingle(args: readonly string[]): Promise<number> {
         }),
   ]);
   if (checkCache !== undefined) saveCheckCache(workspaceRoot, checkCache);
-  for (const d of [...staticRes.diagnostics, ...runtimeRes.diagnostics]) {
-    if (requestedAreas !== undefined && d.severity !== 'error' && d.area !== undefined && !requestedAreas.has(d.area)) {
-      continue;
+  for (const d of [...resolvedStaticDiags, ...runtimeRes.diagnostics]) {
+    if (requestedAreas !== undefined && d.area !== undefined && !requestedAreas.has(d.area)) {
+      if (cliAreas.length > 0 || d.severity !== 'error') continue;
     }
     allDiags.push(d);
   }
   const tHygieneStart = profile ? Date.now() : 0;
-  allDiags.push(...analyzeCanonSpecHygiene(staticRes.program, cfgRes.config, contents));
+  for (const d of analyzeCanonSpecHygiene(staticRes.program, cfgRes.config, contents)) {
+    if (cliAreas.length > 0 && d.area !== undefined && !requestedAreas!.has(d.area)) continue;
+    allDiags.push(d);
+  }
   if (cfgRes.config.hygiene.scan_secrets) {
     const secretRes = await runWorkspaceSecretScan({
       workspaceRoot,

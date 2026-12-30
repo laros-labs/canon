@@ -42,12 +42,29 @@ export function parseTargetListFlag(rawVal: unknown, subcmd: string): readonly s
   return out;
 }
 
-/** Runs TypeScript area tests (subprocess worker or in-process) for active areas. */
+/** Returns `true` when `targetId` is supported by `canon test`. */
+export function isSupportedTestTargetId(targetId: string): boolean {
+  const clean = targetId.trim().toLowerCase();
+  return (
+    clean === 'typescript' ||
+    clean === 'ts' ||
+    clean === 'javascript' ||
+    clean === 'js' ||
+    clean === 'jsdoc' ||
+    clean === 'python' ||
+    clean === 'py' ||
+    clean === 'rust' ||
+    clean === 'rs'
+  );
+}
+
+/** Runs TypeScript/JavaScript area tests (subprocess worker or in-process) for active areas. */
 export async function executeTsAreasTestRun(params: {
   readonly program: ProgramEnv;
   readonly contents: ReadonlyMap<string, string>;
   readonly activeAreaNames: ReadonlySet<string>;
   readonly config: CanonConfig;
+  readonly activeTarget?: 'typescript' | 'javascript';
   readonly workspaceRoot: string;
   readonly outGenDir: string;
   readonly selectedAdapters: readonly string[];
@@ -80,6 +97,7 @@ export async function executeTsAreasTestRun(params: {
     contents,
     activeAreaNames,
     config,
+    activeTarget,
     workspaceRoot,
     outGenDir,
     selectedAdapters,
@@ -108,7 +126,8 @@ export async function executeTsAreasTestRun(params: {
     onTelemetry,
   } = params;
 
-  emitWorkspaceBindsBarrel(program, outGenDir, workspaceRoot);
+  const resolvedActiveTarget: 'typescript' | 'javascript' = activeTarget ?? 'typescript';
+  emitWorkspaceBindsBarrel(program, outGenDir, workspaceRoot, resolvedActiveTarget);
   const { shouldUseTsSubprocessWorker, executeTsAreasInSubprocess } = await import('../targets/ts/ts-exec.ts');
   const { readV8CoverageFilesFromDir, startIncrementalV8Coverage, writeV8CoveragePayloadToDir } =
     await import('../targets/ts/v8-coverage.ts');
@@ -124,6 +143,7 @@ export async function executeTsAreasTestRun(params: {
       const subRes = executeTsAreasInSubprocess({
         specFiles,
         config,
+        activeTarget: resolvedActiveTarget,
         workspaceRoot,
         outGenDir,
         activeAreaNames: [...activeAreaNames],
@@ -202,16 +222,22 @@ export async function executeTsAreasTestRun(params: {
     for (const area of program.areaOrder) {
       if (!activeAreaNames.has(area.areaName)) continue;
       const { oraclePath, oracle } = await writeAndLoadAreaOracle(area, program, outGenDir, workspaceRoot, tsConfigPath);
-      const loadedAdapters = await loadAreaBoundAdapters(area, workspaceRoot, tsConfigPath, selectedAdapters, boundModuleCache, {
-        config,
-        program,
-      });
+      const loadedAdapters = await loadAreaBoundAdapters(
+        area,
+        workspaceRoot,
+        tsConfigPath,
+        selectedAdapters,
+        boundModuleCache,
+        { config, program },
+        resolvedActiveTarget,
+      );
       allDiags.push(...loadedAdapters.diagnostics);
 
       const areaCtx: AreaRunnerContext = {
         area,
         program,
         config,
+        activeTarget: resolvedActiveTarget,
         workspaceRoot,
         oracle,
         oraclePath,

@@ -15,6 +15,7 @@ import type {
   SpecFile,
   StringNode,
   ViewDecl,
+  WorkflowDecl,
 } from './ast.ts';
 import { crossPackageImportPolicy } from './canon_core.rules.canon.ts';
 import type { AreaOrigin, CrossPackageImportVerdict, DepSymbolSurface } from './canon_core.types.canon.ts';
@@ -51,6 +52,15 @@ export interface ViewInfo {
   readonly wireNames: Map<string, string>;
   readonly declassifyExprs?: { readonly field: string; readonly because: string; readonly expr: Expr }[];
   readonly decl: ViewDecl;
+}
+
+export interface WorkflowSigInfo {
+  readonly name: string;
+  readonly area: string;
+  readonly isPub: boolean;
+  params: readonly ParamInfo[];
+  returnType: SemType;
+  readonly decl: WorkflowDecl;
 }
 
 export * from './env-lookup.ts';
@@ -202,6 +212,8 @@ export type AreaEnv = {
   readonly constInts?: Map<string, number>;
   readonly mixins?: Map<string, MixinInfo>;
   readonly views?: Map<string, ViewInfo>;
+  readonly workflows: Map<string, WorkflowDecl>;
+  readonly workflowSigs?: Map<string, WorkflowSigInfo>;
   readonly adapters: Map<string, Span>;
   readonly bindsSchemaTargets: Set<string>;
   readonly importsOnly: Set<string> | null;

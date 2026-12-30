@@ -1,0 +1,255 @@
+canon 1.0
+
+area canon_verification_backend
+  imports only canon_core
+  binds fn live_unknown_reason_diagnostic(reason: UnknownReason) -> String? = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveUnknownReasonDiagnostic
+  binds fn live_proof_strength_unbounded(kind: ProofStrengthKind) -> Bool = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveProofStrengthUnbounded
+  binds fn live_witness_replay_verdict(question_is_guard: Bool, replay_valid_inputs: Bool, guard_hit: Bool, property_holds: Bool, adapter_agrees: Bool) -> WitnessReplayVerdict = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveWitnessReplayVerdict
+  binds fn live_decision_escalation_check(native_verdict: VerdictKind, native_unknown: UnknownReason?, has_solver: Bool) -> EscalationAction = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveDecisionEscalationCheck
+  binds fn live_decision_solver_outcome(verdict: VerdictKind, strength: ProofStrengthKind?, replay: WitnessReplayVerdict) -> DecisionSolverOutcome = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveDecisionSolverOutcome
+  binds fn live_obligation_escalation_action(native_status: ObligationStatus, context: EvidenceContext, has_solver_with_cap: Bool, has_adapter_check: Bool) -> EscalationAction = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveObligationEscalationAction
+  binds fn live_obligation_escalation_status(verdict: VerdictKind, replay: WitnessReplayVerdict, stripped_still_hits: Bool, unknown_reason: UnknownReason?) -> ObligationStatus = "../../tests/dogfood-adapters/verification-backend-binds.ts"::liveObligationEscalationStatus
+  binds fn live_prefix_redundant_trace_status() -> ObligationStatus = "../../tests/dogfood-adapters/verification-backend-binds.ts"::livePrefixRedundantTraceStatus
+
+use canon_core::{ EvidenceContext, ObligationStatus }
+
+pub enum VerificationCapability = check_decision | solve_guard | reach_trace | prove_pure
+
+pub enum ProofStrengthKind = strength_exhaustive_finite | strength_smt_unsat | strength_bounded
+
+-- int_bits: 0 denotes unbounded SMT Int (e.g. Z3-BMC); positive values denote finite bitwidth bounds.
+pub type ProofStrength = exhaustive_finite | smt_unsat | bounded { steps: Int(min: 0), atoms: Int(min: 0), int_bits: Int(min: 0) }
+
+pub enum UnknownReason = timeout | int_bitwidth_saturated | budget_exhausted | unsupported_fragment
+
+pub enum VerdictKind = verdict_witness | verdict_proved | verdict_unknown
+
+pub enum WitnessReplayVerdict = replay_confirmed_violation | replay_confirmed_guard_hit | replay_spurious_witness | replay_adapter_mismatch
+
+pub enum EscalationAction = escalate_to_solver | keep_native_result | emit_unknown_diagnostic
+
+pub enum DecisionSolverOutcome = decision_proved_clean | decision_keep_bounded_fallback | decision_confirmed_violation | decision_reject_spurious | decision_unknown_fallback
+
+pub rule proof_strength_kind(s: ProofStrength) -> ProofStrengthKind
+  because "Classifies a proof strength value into its coarse strength category for portfolio and reporting policies."
+  = match s {
+    | exhaustive_finite => strength_exhaustive_finite
+    | smt_unsat => strength_smt_unsat
+    | bounded { .. } => strength_bounded
+  }
+
+pub grid proof_strength_is_unbounded(kind: ProofStrengthKind) -> Bool
+  because "Only exhaustive_finite and smt_unsat proofs establish unbounded validity; bounded proofs remain scoped to explicit step, atom, and bitwidth bounds."
+{
+  | kind                                           | => unbounded |
+  | strength_exhaustive_finite, strength_smt_unsat | => true      |
+  | strength_bounded                               | => false     |
+}
+
+pub grid unknown_reason_diagnostic(reason: UnknownReason) -> String?
+  because "Solver timeout maps to W308 and integer bitwidth saturation maps to W409; budget_exhausted and unsupported_fragment carry no separate warning code."
+{
+  | reason                                 | => code         |
+  | timeout                                | => some("W308") |
+  | int_bitwidth_saturated                 | => some("W409") |
+  | budget_exhausted, unsupported_fragment | => none         |
+}
+
+pub grid classify_witness_replay(question_is_guard: Bool, replay_valid_inputs: Bool, guard_hit: Bool, property_holds: Bool, adapter_agrees: Bool) -> WitnessReplayVerdict
+  because "Every solver witness must be replayed through Canon's runtime and SpecAdapter; invalid inputs or non-hitting witnesses are rejected as spurious, adapter divergence reports mismatch, and only confirmed guard hits or violations are accepted."
+{
+  | question_is_guard | replay_valid_inputs | guard_hit | property_holds | adapter_agrees | => verdict                    |
+  | _                 | false               | _         | _              | _              | => replay_spurious_witness    |
+  | _                 | true                | _         | _              | false          | => replay_adapter_mismatch    |
+  | true              | true                | false     | _              | true           | => replay_spurious_witness    |
+  | true              | true                | true      | false          | true           | => replay_confirmed_violation |
+  | true              | true                | true      | true           | true           | => replay_confirmed_guard_hit |
+  | false             | true                | _         | false          | true           | => replay_confirmed_violation |
+  | false             | true                | _         | true           | true           | => replay_spurious_witness    |
+}
+
+pub grid classify_decision_solver_outcome(verdict: VerdictKind, strength: ProofStrengthKind?, replay: WitnessReplayVerdict) -> DecisionSolverOutcome
+  because "Only unbounded decision proofs (exhaustive_finite or smt_unsat) clear native E306 fallback; bounded proofs keep fallback diagnostics, confirmed violations emit E302/E303, and spurious witnesses are rejected."
+{
+  | verdict         | strength                                                   | replay                                                                       | => outcome                        |
+  | verdict_proved  | some(strength_exhaustive_finite), some(strength_smt_unsat) | _                                                                            | => decision_proved_clean          |
+  | verdict_proved  | some(strength_bounded), none                               | _                                                                            | => decision_keep_bounded_fallback |
+  | verdict_witness | _                                                          | replay_confirmed_violation                                                   | => decision_confirmed_violation   |
+  | verdict_witness | _                                                          | replay_confirmed_guard_hit, replay_spurious_witness, replay_adapter_mismatch | => decision_reject_spurious       |
+  | verdict_unknown | _                                                          | _                                                                            | => decision_unknown_fallback      |
+}
+
+pub grid obligation_escalation_action(native_status: ObligationStatus, context: EvidenceContext, has_solver_with_cap: Bool, has_adapter_check: Bool) -> EscalationAction
+  because "Portfolio escalation keeps covered, failed, and missing_adapter_capability native results on the fast path, and escalates adapter_observed obligations only when both a capable solver and a live SpecAdapter check are present."
+{
+  | native_status                                        | context              | has_solver_with_cap | has_adapter_check | => action             |
+  | ob_covered, ob_failed, ob_missing_adapter_capability | _                    | _                   | _                 | => keep_native_result |
+  | ob_budget_exhausted, ob_unsupported                  | ctx_model_only       | true                | _                 | => escalate_to_solver |
+  | ob_budget_exhausted, ob_unsupported                  | ctx_adapter_observed | true                | true              | => escalate_to_solver |
+  | ob_budget_exhausted, ob_unsupported                  | ctx_adapter_observed | true                | false             | => keep_native_result |
+  | ob_budget_exhausted, ob_unsupported                  | _                    | false               | _                 | => keep_native_result |
+}
+
+pub grid decision_escalation_action(native_verdict: VerdictKind, native_unknown: UnknownReason?, has_solver_with_cap: Bool) -> EscalationAction
+  because "Native decision proofs and counterexamples stay on the fast path; unknown verdicts escalate to a registered check_decision solver or emit W308/W409 warnings when no solver is available."
+{
+  | native_verdict  | native_unknown                                           | has_solver_with_cap | => action                  |
+  | verdict_witness | _                                                        | _                   | => keep_native_result      |
+  | verdict_proved  | _                                                        | _                   | => keep_native_result      |
+  | verdict_unknown | _                                                        | true                | => escalate_to_solver      |
+  | verdict_unknown | some(timeout), some(int_bitwidth_saturated)              | false               | => emit_unknown_diagnostic |
+  | verdict_unknown | some(budget_exhausted), some(unsupported_fragment), none | false               | => keep_native_result      |
+}
+
+pub grid solver_verdict_to_obligation_status(verdict: VerdictKind, replay: WitnessReplayVerdict, stripped_still_hits: Bool, unknown_reason: UnknownReason?) -> ObligationStatus
+  because "An escalated solver verdict yields ob_covered only on a minimal replayed guard hit; violations and adapter mismatches fail, spurious witnesses or proved-UNSAT guards never count as covered, and unsupported fragments stay ob_unsupported."
+{
+  | verdict         | replay                                              | stripped_still_hits | unknown_reason                                                            | => status              |
+  | verdict_witness | replay_confirmed_violation, replay_adapter_mismatch | _                   | _                                                                         | => ob_failed           |
+  | verdict_witness | replay_confirmed_guard_hit                          | false               | _                                                                         | => ob_covered          |
+  | verdict_witness | replay_confirmed_guard_hit                          | true                | _                                                                         | => ob_budget_exhausted |
+  | verdict_witness | replay_spurious_witness                             | _                   | _                                                                         | => ob_budget_exhausted |
+  | verdict_proved  | _                                                   | _                   | _                                                                         | => ob_budget_exhausted |
+  | verdict_unknown | _                                                   | _                   | some(unsupported_fragment)                                                | => ob_unsupported      |
+  | verdict_unknown | _                                                   | _                   | some(timeout), some(int_bitwidth_saturated), some(budget_exhausted), none | => ob_budget_exhausted |
+}
+
+law solver_coverage_requires_minimal_replayed_witness [pure]
+  because "Release Gate #2 & #6: a solver escalation counts as ob_covered only when a valid replayed witness hits the guard minimally."
+{
+  for any verdict: VerdictKind, replay: WitnessReplayVerdict, stripped: Bool, reason: UnknownReason?:
+    (solver_verdict_to_obligation_status(verdict, replay, stripped, reason) == ob_covered) == (verdict == verdict_witness and replay == replay_confirmed_guard_hit and not stripped)
+}
+
+law bounded_proof_never_clears_decision_fallback [pure]
+  because "Release Gate #1: bounded decision proofs never silently suppress native E306 fallback diagnostics."
+{
+  for any replay: WitnessReplayVerdict:
+    classify_decision_solver_outcome(verdict_proved, some(strength_bounded), replay) == decision_keep_bounded_fallback
+}
+
+law adapter_observed_never_escalates_without_adapter_check [pure]
+  because "Release Gate #2: adapter_observed obligations never escalate or promote to covered without a live SpecAdapter check."
+{
+  for any st: ObligationStatus, has_solver: Bool:
+    obligation_escalation_action(st, ctx_adapter_observed, has_solver, false) == keep_native_result
+}
+
+law spurious_witness_never_succeeds_or_fails [pure]
+  because "Invalid inputs or spurious solver witnesses are never promoted to ob_covered or ob_failed."
+{
+  for any stripped: Bool, reason: UnknownReason?:
+    solver_verdict_to_obligation_status(verdict_witness, replay_spurious_witness, stripped, reason) == ob_budget_exhausted
+}
+
+law invalid_replay_inputs_always_spurious [pure]
+  because "Out-of-domain or malformed solver witnesses are always rejected regardless of claimed guard or property outcomes."
+{
+  for any is_guard, guard_hit, prop_holds, adapter_ok: Bool:
+    classify_witness_replay(is_guard, false, guard_hit, prop_holds, adapter_ok) == replay_spurious_witness
+}
+
+law adapter_disagreement_always_surfaces_mismatch [pure]
+  because "Whenever a domain-valid witness causes SpecAdapter divergence, replay reports replay_adapter_mismatch rather than covering or discarding it."
+{
+  for any is_guard, guard_hit, prop_holds: Bool:
+    classify_witness_replay(is_guard, true, guard_hit, prop_holds, false) == replay_adapter_mismatch
+}
+
+law resolved_native_never_escalates [pure]
+  because "Once native verification proves a decision or finds a counterexample, portfolio routing never invokes a slower solver backend."
+{
+  for any reason: UnknownReason?, has_solver: Bool:
+    decision_escalation_action(verdict_proved, reason, has_solver) == keep_native_result and decision_escalation_action(verdict_witness, reason, has_solver) == keep_native_result
+}
+
+law timeout_and_bitwidth_have_distinct_warnings [pure]
+  because "W308 (timeout) and W409 (int_bitwidth_saturated) are distinct warning diagnostics while budget exhaustion and unsupported fragments emit neither."
+{
+  unknown_reason_diagnostic(timeout) == some("W308") and unknown_reason_diagnostic(int_bitwidth_saturated) == some("W409") and unknown_reason_diagnostic(budget_exhausted) == none and unknown_reason_diagnostic(unsupported_fragment) == none
+}
+
+example "verification backend proof strength, diagnostics, replay, and escalation policies"
+  because "Exercise ProofStrength classification, W308/W409 mapping, witness replay trust boundary, bounded fallback preservation, and portfolio escalation decisions."
+{
+  expect proof_strength_kind(exhaustive_finite) == strength_exhaustive_finite
+  expect proof_strength_kind(smt_unsat) == strength_smt_unsat
+  expect proof_strength_kind(bounded { steps: 12, atoms: 4, int_bits: 16 }) == strength_bounded
+  expect proof_strength_is_unbounded(strength_exhaustive_finite)
+  expect proof_strength_is_unbounded(strength_smt_unsat)
+  expect not proof_strength_is_unbounded(strength_bounded)
+  expect classify_decision_solver_outcome(verdict_proved, some(strength_smt_unsat), replay_spurious_witness) == decision_proved_clean
+  expect classify_decision_solver_outcome(verdict_proved, some(strength_bounded), replay_spurious_witness) == decision_keep_bounded_fallback
+  expect unknown_reason_diagnostic(timeout) == some("W308")
+  expect unknown_reason_diagnostic(int_bitwidth_saturated) == some("W409")
+  expect unknown_reason_diagnostic(budget_exhausted) == none
+  expect unknown_reason_diagnostic(unsupported_fragment) == none
+  expect classify_witness_replay(true, true, true, true, true) == replay_confirmed_guard_hit
+  expect classify_witness_replay(true, true, true, false, true) == replay_confirmed_violation
+  expect classify_witness_replay(true, true, false, true, true) == replay_spurious_witness
+  expect classify_witness_replay(false, true, false, false, true) == replay_confirmed_violation
+  expect classify_witness_replay(false, true, false, true, true) == replay_spurious_witness
+  expect obligation_escalation_action(ob_covered, ctx_model_only, true, true) == keep_native_result
+  expect obligation_escalation_action(ob_budget_exhausted, ctx_model_only, true, false) == escalate_to_solver
+  expect obligation_escalation_action(ob_budget_exhausted, ctx_adapter_observed, true, false) == keep_native_result
+  expect obligation_escalation_action(ob_budget_exhausted, ctx_adapter_observed, true, true) == escalate_to_solver
+  expect decision_escalation_action(verdict_unknown, some(timeout), false) == emit_unknown_diagnostic
+  expect decision_escalation_action(verdict_unknown, some(budget_exhausted), true) == escalate_to_solver
+  expect solver_verdict_to_obligation_status(verdict_proved, replay_spurious_witness, false, none) == ob_budget_exhausted
+  expect solver_verdict_to_obligation_status(verdict_unknown, replay_spurious_witness, false, some(unsupported_fragment)) == ob_unsupported
+}
+
+law live_unknown_reason_matches_spec [pure]
+  because "Live makeUnknownVerdict maps timeout to W308, int_bitwidth_saturated to W409, and other unknown reasons to none."
+{
+  for any r: UnknownReason:
+    live_unknown_reason_diagnostic(r) == unknown_reason_diagnostic(r)
+}
+
+law live_proof_strength_unbounded_matches_spec [pure]
+  because "Live isUnboundedProofStrength agrees with proof_strength_is_unbounded across all proof strength kinds."
+{
+  for any k: ProofStrengthKind:
+    live_proof_strength_unbounded(k) == proof_strength_is_unbounded(k)
+}
+
+law live_witness_replay_matches_spec [pure]
+  because "Live replayIrBindingWitness agrees with classify_witness_replay over all 32 input validity, guard hit, property, and adapter agreement combinations."
+{
+  for any is_guard, valid_inputs, guard_hit, prop_holds, adapter_ok: Bool:
+    live_witness_replay_verdict(is_guard, valid_inputs, guard_hit, prop_holds, adapter_ok) == classify_witness_replay(is_guard, valid_inputs, guard_hit, prop_holds, adapter_ok)
+}
+
+law live_decision_escalation_matches_spec [pure]
+  because "Live escalateDecisionCheck agrees with decision_escalation_action across proved, witness, timeout (W308), int_bitwidth_saturated (W409), budget_exhausted, and unsupported_fragment."
+{
+  for any v: VerdictKind, u: UnknownReason?, has_solver: Bool:
+    live_decision_escalation_check(v, u, has_solver) == decision_escalation_action(v, u, has_solver)
+}
+
+law live_decision_solver_outcome_matches_spec [pure]
+  because "Live escalateDecisionCheck clears E306 only for unbounded proofs, preserves E306 for bounded proofs, confirms replayed violations, and rejects spurious witnesses."
+{
+  for any v: VerdictKind, s: ProofStrengthKind?, r: WitnessReplayVerdict:
+    live_decision_solver_outcome(v, s, r) == classify_decision_solver_outcome(v, s, r)
+}
+
+law live_obligation_escalation_action_matches_spec [pure]
+  because "Live escalateLawObligation escalates adapter_observed obligations only when both a capable solver and a live SpecAdapter check are supplied."
+{
+  for any st: ObligationStatus, ctx: EvidenceContext, has_solver, has_adapter: Bool:
+    live_obligation_escalation_action(st, ctx, has_solver, has_adapter) == obligation_escalation_action(st, ctx, has_solver, has_adapter)
+}
+
+law live_obligation_escalation_matches_spec [pure]
+  because "Live escalateLawObligation agrees with solver_verdict_to_obligation_status across witness replay outcomes, minimality, proved UNSAT, and unknown reasons."
+{
+  for any v: VerdictKind, r: WitnessReplayVerdict, stripped: Bool, reason: UnknownReason?:
+    live_obligation_escalation_status(v, r, stripped, reason) == solver_verdict_to_obligation_status(v, r, stripped, reason)
+}
+
+law live_prefix_redundant_trace_not_covered [pure]
+  because "A trace with a redundant prefix step ([noop, inc]) fails full step-minimality and yields ob_budget_exhausted rather than ob_covered."
+{
+  live_prefix_redundant_trace_status() == ob_budget_exhausted
+}

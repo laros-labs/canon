@@ -62,6 +62,7 @@ export function buildCatalogEntry(
   hasRulesSplit: boolean,
   fallbackOutDir = '',
   externalDepExports?: ExternalDepExportTable,
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): AreaModularEntry {
   const areaPascal = pascalAreaName(area.areaName);
   const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
@@ -102,7 +103,7 @@ export function buildCatalogEntry(
     decimalRuntime: tsAppCfg?.decimal_runtime ?? 'builtin',
     stripGhost: true,
   };
-  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
+  const meta = resolveAreaAppCodec(area, manifestCodec, targetFlavor, program, tsAppCfg);
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
   const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey, externCodecMeta: meta };
   const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);

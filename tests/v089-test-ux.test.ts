@@ -215,7 +215,7 @@ export const fastAdapter = {
     });
     expect(jsonTst.status).toBe(0);
     expect(jsonTst.stderr).not.toContain('[1/2] ok');
-    const jsonDiags = JSON.parse(jsonTst.stdout) as { code: string }[];
+    const jsonDiags = (JSON.parse(jsonTst.stdout) as { diagnostics: { code: string }[] }).diagnostics;
     expect(jsonDiags.some(d => d.code === 'W406')).toBe(true);
     expect(jsonDiags.some(d => d.code === 'W514' || d.code === 'W515')).toBe(false);
     expect(readFileSync(join(ws, 'slow-runs.log'), 'utf8').trim().split('\n').length).toBe(2);

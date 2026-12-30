@@ -31,6 +31,10 @@ function runCli(cwd: string, args: readonly string[], bin = BIN, cmd: 'bun' | 'n
   return spawnSync(cmd, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', CANON_PYTHON: PY_BIN } });
 }
 
+function parseTestDiags(stdout: string): { code: string; message: string }[] {
+  return (JSON.parse(stdout) as { ok: boolean; diagnostics: { code: string; message: string }[] }).diagnostics;
+}
+
 function initGit(dir: string): void {
   spawnSync('git', ['init', '-b', 'main'], { cwd: dir });
   spawnSync('git', ['config', 'user.email', 'test@laros.systems'], { cwd: dir });
@@ -57,7 +61,7 @@ law stuck_zero [reachable] because "False reachable claim." {
     });
     const rRes = runCli(reachDir, ['test', '--json']);
     expect(rRes.status).toBe(1);
-    const rDiags = JSON.parse(rRes.stdout) as { code: string; message: string }[];
+    const rDiags = parseTestDiags(rRes.stdout);
     expect(rDiags.some(d => d.code === 'E506' && d.message.includes('stuck_zero'))).toBe(true);
 
     const anyDir = makeWs({
@@ -76,7 +80,7 @@ law always_zero [any] because "False any-state claim." {
     });
     const aRes = runCli(anyDir, ['test', '--json']);
     expect(aRes.status).toBe(1);
-    const aDiags = JSON.parse(aRes.stdout) as { code: string; message: string }[];
+    const aDiags = parseTestDiags(aRes.stdout);
     expect(aDiags.some(d => d.code === 'E506' && d.message.includes('always_zero'))).toBe(true);
   });
 
@@ -108,7 +112,7 @@ action set_ten() -> Int because "Sets 10." {
       });
       const res = runCli(dir, ['test', '--json']);
       expect(res.status).toBe(1);
-      const diags = JSON.parse(res.stdout) as { code: string }[];
+      const diags = parseTestDiags(res.stdout);
       expect(diags.some(d => d.code === 'E506')).toBe(true);
     }
   });
@@ -262,7 +266,7 @@ class NumAdapter:
     utimesSync(helperPath, mtimeSec, mtimeSec);
     const res = runCli(dir, ['test', '--json']);
     expect(res.status).toBe(1);
-    const diags = JSON.parse(res.stdout) as { code: string }[];
+    const diags = parseTestDiags(res.stdout);
     expect(diags.some(d => d.code === 'E506')).toBe(true);
   });
 
@@ -295,7 +299,7 @@ action inc(d: Int) -> Int because "Adds d." {
     });
     const wrongOutcome = runCli(dir, ['test', '--json', '--replay-witnesses', 'witnesses']);
     expect(wrongOutcome.status).toBe(1);
-    expect((JSON.parse(wrongOutcome.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
+    expect(parseTestDiags(wrongOutcome.stdout).some(d => d.code === 'E506')).toBe(true);
 
     writeFileSync(
       join(dir, 'witnesses/w_bad_outcome.json'),
@@ -311,7 +315,7 @@ action inc(d: Int) -> Int because "Adds d." {
     writeFileSync(join(dir, 'witnesses/w_bad_outcome.json'), JSON.stringify({ area: 'countr_typo', steps: [] }));
     const typoRes = runCli(dir, ['test', '--json', '--replay-witnesses', 'witnesses']);
     expect(typoRes.status).toBe(1);
-    expect((JSON.parse(typoRes.stdout) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
+    expect(parseTestDiags(typoRes.stdout).some(d => d.code === 'E506')).toBe(true);
 
     // Custom codec wire remapping + record/enum action expectedOutcome compares canonical witness cleanly
     const codecDir = makeWs({
@@ -382,20 +386,14 @@ class BankAdapter:
     // Broken query must fail normal canon test (without witnesses)
     const qRes = runCli(dir, ['test', '--json']);
     expect(qRes.status).toBe(1);
-    expect(
-      (JSON.parse(qRes.stdout) as { code: string; message: string }[]).some(d => d.code === 'E506' && d.message.includes('query')),
-    ).toBe(true);
+    expect(parseTestDiags(qRes.stdout).some(d => d.code === 'E506' && d.message.includes('query'))).toBe(true);
 
     // Fix query, keep async race across await asyncio.sleep(0) -> passes sequential, fails --concurrency
     writeFileSync(join(dir, 'src/impl.py'), readFileSync(join(dir, 'src/impl.py'), 'utf8').replace('999', 'drv["bal"]'));
     expect(runCli(dir, ['test']).status).toBe(0);
     const concRes = runCli(dir, ['test', '--concurrency', '--json']);
     expect(concRes.status).toBe(1);
-    expect(
-      (JSON.parse(concRes.stdout) as { code: string; message: string }[]).some(
-        d => d.code === 'E506' && d.message.includes('linearizable'),
-      ),
-    ).toBe(true);
+    expect(parseTestDiags(concRes.stdout).some(d => d.code === 'E506' && d.message.includes('linearizable'))).toBe(true);
 
     // Missing hydrate/project on --concurrency -> E510
     writeFileSync(
@@ -404,7 +402,7 @@ class BankAdapter:
     );
     const capRes = runCli(dir, ['test', '--concurrency', '--json']);
     expect(capRes.status).toBe(1);
-    expect((JSON.parse(capRes.stdout) as { code: string }[]).some(d => d.code === 'E510')).toBe(true);
+    expect(parseTestDiags(capRes.stdout).some(d => d.code === 'E510')).toBe(true);
   });
 
   test('[P2-3 & P2-4a] Python joint quantifier budget O(runs) and persistent asyncio loop across adapter lifecycle', () => {
@@ -532,7 +530,7 @@ export const lazyAdapter = {
       for (const area of ['fixed_window', 'moving_window', 'sliding_window'] as const) {
         const res = runCli(limitsDir, ['test', '--area', area, '--json']);
         expect(res.status).toBe(1);
-        const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
+        const diags = parseTestDiags(res.stdout);
         expect(diags.some(d => d.code === 'E506' && d.message.includes('witness='))).toBe(true);
       }
     },

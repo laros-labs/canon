@@ -10,10 +10,11 @@ import {
   lowerProgram,
   parse,
   parseManifestCodegenConfig,
+  type CanonEmitter,
 } from '../../src/core/index.ts';
 import { subcommandUsage } from '../../src/cli/usage.ts';
-import { tsAdapterEmitter } from '../../src/targets/ts/adapter-emitter.ts';
-import { pythonAdapterEmitter } from '../../src/targets/python/adapter-emitter.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
 import { createMemoProbe, ROOT, withTempWorkspace } from './probe-helpers.ts';
 
 function checkInline(src: string, file = 'p.canon') {
@@ -194,14 +195,14 @@ export function liveTsAdapterContractOk(isKeyed: boolean, hasGhostEntity: boolea
   const key = `${isKeyed}|${hasGhostEntity}|${hasGhostState}`;
   const cached = tsAdapCache.get(key);
   if (cached !== undefined) return cached;
-  const reg = new EmitterRegistry().register(tsAdapterEmitter);
+  const reg = new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter);
   const res = checkInline(buildAdapterSample(isKeyed, hasGhostEntity, hasGhostState), 'unkeyed_bag.canon');
   if (!res.program) return false;
-  const out = emitProgram(res.program, { registry: reg, targets: ['ts-adapter'] });
+  const out = emitProgram(res.program, { registry: reg, targets: ['ts'], targetOptions: { ts: { features: ['adapter'] } } });
   const code = out[0]?.files.find(f => f.path.includes('unkeyed_bag.adapter.canon.ts'))?.content ?? '';
   const needsGhost = hasGhostEntity || hasGhostState;
   const ok =
-    tsAdapterEmitter.emitArea === undefined &&
+    tsFamilyEmitter.emitArea === undefined &&
     code.includes('export async function replayTraceTwice') &&
     code.includes('{ readonly ok: false; readonly value: E }') &&
     !code.includes('readonly error: E') &&
@@ -215,15 +216,15 @@ export function livePyAdapterContractOk(isKeyed: boolean, hasGhostEntity: boolea
   const key = `${isKeyed}|${hasGhostEntity}|${hasGhostState}`;
   const cached = pyAdapCache.get(key);
   if (cached !== undefined) return cached;
-  const reg = new EmitterRegistry().register(pythonAdapterEmitter);
+  const reg = new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter);
   const res = checkInline(buildAdapterSample(isKeyed, hasGhostEntity, hasGhostState), 'unkeyed_bag.canon');
   if (!res.program) return false;
   const code =
-    emitProgram(res.program, { registry: reg, targets: ['py-adapter'] })[0]?.files.find(f => f.path.includes('adapter_canon.py'))
+    emitProgram(res.program, { registry: reg, targets: ['python'], targetOptions: { python: { features: ['adapter'] } } })[0]?.files.find(f => f.path.includes('adapter_canon.py'))
       ?.content ?? '';
   const needsGhost = hasGhostEntity || hasGhostState;
   const ok =
-    pythonAdapterEmitter.emitArea === undefined &&
+    pythonFamilyEmitter.emitArea === undefined &&
     code.includes('def step(self, driver') &&
     code.includes('def project(self, driver') &&
     code.includes('def replay_trace_twice(') &&

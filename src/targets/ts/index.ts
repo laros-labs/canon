@@ -1,13 +1,16 @@
-export { generateOracleCode, tsOracleEmitter } from './emitter.ts';
+export { generateOracleCode } from './emitter.ts';
 export { compileTsFamily, tsFamilyEmitter, type TsFamilyCompileOptions, type TsFeature } from './family.ts';
 export { TS_ISO_DURATION_RE, TS_SHARED_TEMPORAL_HELPER_SRC } from './shared/temporal.ts';
-export { generateTsAppCode, tsAppEmitter } from './app-emitter.ts';
-export { generateTsZodCode, tsZodEmitter, type TsZodCodegenOptions } from './zod-emitter.ts';
-export { generateTsStoreProgram, tsStoreEmitter } from './store-emitter.ts';
+export { generateTsAppCode, generateTsAppProgram } from './app-emitter.ts';
+export { generateTsZodCode, generateTsZodProgram, type TsZodCodegenOptions } from './zod-emitter.ts';
+export { generateTsStoreProgram } from './store-emitter.ts';
 export type { TsStoreCodegenOptions } from './codegen/store-types.ts';
-export { generateTsAdapterProgram, tsAdapterEmitter, type TsAdapterCodegenOptions } from './adapter-emitter.ts';
+export { generateTsAdapterProgram, type TsAdapterCodegenOptions } from './adapter-emitter.ts';
 export { analyzeTsBoundaries } from './boundaries.ts';
 export { analyzeTsCodeSurface, analyzeTsHygiene } from './hygiene.ts';
+export { analyzeJsBoundaries, analyzeJsCodeSurface, analyzeJsHygiene, analyzeJsReuse, resolveJsTargetConfig, type JsTargetConfig } from './js-plugin-bridge.ts';
+export { compileJsFamily, emitJsFromProgram, transpileTsToJsWithJsDoc, type JsFamilyCompileOptions } from './js-emit-helper.ts';
+export { typecheckEmittedJsFiles } from './js-checkjs-verify.ts';
 export { analyzeTsReuse } from './reuse-check.ts';
 export { runConcurrencyTests } from './concurrency-runner.ts';
 export { loadBoundExternalFns, runAreaLawTests } from './law-runners.ts';
@@ -37,7 +40,6 @@ export {
 export { importBoundExport, loadAreaBoundAdapters, writeAndLoadAreaOracle } from './oracle-loader.ts';
 export {
   createDefaultTargetRegistry,
-  RESERVED_TS_TARGET_KEYS,
   resolveTsTargetConfig,
   tsTargetPlugin,
   type TsTargetConfig,

@@ -209,19 +209,31 @@ def _proj_to_oracle_state(om, base_st, projected, payload: dict, codec: dict):
     p_ent = {ek: {h: _revive_row_fields(om, ek, _extract_dict(row), ent_meta) for h, row in _extract_dict(pool).items()} for ek, pool in _extract_dict(_get(projected, "entities", default={})).items()}
     return dataclasses.replace(base_st, state=p_st, entities=p_ent) if dataclasses.is_dataclass(base_st) else om.AreaOracleState(atoms=_get(base_st, "atoms"), atom_fields=_get(base_st, "atom_fields"), entities=p_ent, next_id=_get(base_st, "next_id"), state=p_st, imported=_get(base_st, "imported"), bounds=_get(base_st, "bounds"))
 
-def _sample_query_call(om, state, rng: random.Random, payload: dict):
+def _sample_query_call(om, state, rng: random.Random, payload: dict, probed_queries: set | None = None):
+    q_types = payload.get("queryArgTypes") or {}
+    if probed_queries is not None and q_types:
+        pending = sorted(qn for qn in q_types.keys() if qn not in probed_queries)
+        for qn in pending:
+            pts = q_types.get(qn) or []
+            for _ in range(8):
+                args = {pn: _sample_fallback(pt, om, rng, 0, state) for pn, pt in pts}
+                if any(args.get(pn) is None and _unwrap_type(pt).get("kind") in ("entity", "atom", "interval") for pn, pt in pts): continue
+                cand = om.QueryCall(query=qn, args=args) if hasattr(om, "QueryCall") else {"query": qn, "args": args}
+                try:
+                    if hasattr(om, "can_run_query") and om.can_run_query(state, cand): return cand
+                except Exception: pass
     if callable(sfn := getattr(om, "sample_query_call", None)) and (lcg_cls := getattr(om, "_LcgRng", None)) is not None:
         for _ in range(8):
             try:
                 cand = sfn(state, lcg_cls(rng.randint(1, (1 << 30) - 1)))
                 if cand is not None and om.can_run_query(state, cand): return cand
             except Exception: pass
-    q_types = payload.get("queryArgTypes") or {}
     qnames = list(q_types.keys()); rng.shuffle(qnames)
     for qn in qnames:
         pts = q_types.get(qn) or []
         for _ in range(8):
-            args = {pn: _sample_fallback(pt, om, rng) for pn, pt in pts}
+            args = {pn: _sample_fallback(pt, om, rng, 0, state) for pn, pt in pts}
+            if any(args.get(pn) is None and _unwrap_type(pt).get("kind") in ("entity", "atom", "interval") for pn, pt in pts): continue
             cand = om.QueryCall(query=qn, args=args) if hasattr(om, "QueryCall") else {"query": qn, "args": args}
             try:
                 if hasattr(om, "can_run_query") and om.can_run_query(state, cand): return cand
@@ -233,10 +245,9 @@ def _to_wire_query_call(qcall, payload: dict, codec: dict) -> dict:
     pts = dict((payload.get("queryArgTypes") or {}).get(qn) or [])
     return {"query": qn, "args": {k: _to_wire(v, pts.get(k), codec) for k, v in raw_args.items()}}
 
-def _probe_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, rng: random.Random, payload: dict, codec: dict, hint: str = "", stats: dict | None = None) -> bool:
-    if not callable(ad.query) or not (payload.get("queryArgTypes") or {}): return False
-    qcall = _sample_query_call(om, cur, rng, payload)
-    if qcall is None: return False
+def _exec_exact_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, qcall, payload: dict, codec: dict, hint: str = "", stats: dict | None = None, probed_queries: set | None = None) -> bool:
+    if not callable(ad.query) or qcall is None: return False
+    if hasattr(om, "can_run_query") and not om.can_run_query(cur, qcall): return False
     qn = _get(qcall, "query")
     exp_q = om.run_query(cur, qcall)
     actual_q = None
@@ -246,10 +257,16 @@ def _probe_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, 
         if getattr(qerr, "qcall", None) is None: qerr.qcall = qcall
         raise
     if stats is not None: stats["queries_run"] = stats.get("queries_run", 0) + 1
+    if probed_queries is not None: probed_queries.add(qn)
     q_res_type = (payload.get("queryResultTypes") or {}).get(qn)
     if not _query_outcomes_equal(om, actual_q, exp_q, q_res_type, codec):
         raise _RunnerDiagError("E506", f"{hint}Adapter '{ad.name}' query '{qn}' mismatch: expected {_to_json_safe(exp_q)}, got {_to_json_safe(actual_q)}.", qcall=qcall)
     return True
+
+def _probe_live_query(om, ad: _AdapterProxy, driver, cur, handles: HandleTable, rng: random.Random, payload: dict, codec: dict, hint: str = "", stats: dict | None = None, probed_queries: set | None = None) -> bool:
+    if not callable(ad.query) or not (payload.get("queryArgTypes") or {}): return False
+    qcall = _sample_query_call(om, cur, rng, payload, probed_queries)
+    return _exec_exact_live_query(om, ad, driver, cur, handles, qcall, payload, codec, hint=hint, stats=stats, probed_queries=probed_queries)
 
 def _ad_runs_seed(ver: dict, area: str, ad_name: str, spec_name: str):
     ads = ver.get("adapters") or {}

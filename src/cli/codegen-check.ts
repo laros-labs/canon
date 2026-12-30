@@ -2,7 +2,6 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   canonicalTargetId,
-  createDefaultEmitterRegistry,
   emitProgram,
   GENERATED_LOCK_REL_PATH,
   makeDiagnostic,
@@ -16,10 +15,29 @@ import {
   type EmitterRegistry,
   type ProgramEnv,
 } from '../core/index.ts';
-import { tsAppCodegenCheckExit, tsAppOutRootMode } from '../targets/ts/canon_typescript.rules.canon.ts';
-import { collectDiskPackageJsonFiles } from '../targets/ts/workspace-pkg-files.ts';
+import { tsAppCodegenCheckExit } from '../targets/ts/canon_typescript.rules.canon.ts';
+import {
+  createBuiltInEmitterRegistry,
+  resolveBuiltinEmitterKey,
+  resolveConfiguredCodegenTargetIds,
+} from './builtin-registry.ts';
+import {
+  buildCodegenTargetOptions,
+  isRoutedCodegenTarget,
+  resolveCodegenOptionsForRegistry,
+  validateCustomCodegenTables,
+  type ResolvedRegistryCodegenOptions,
+} from './codegen-options.ts';
 import { buildTargetLockEntries, isFeatureScopedLockKey, sha256Text, verifyCodegenOutputs } from './generated-lock.ts';
 import { resolveCliCodegenTarget } from './target-resolve.ts';
+
+export {
+  buildCodegenTargetOptions,
+  isRoutedCodegenTarget,
+  resolveCodegenOptionsForRegistry,
+  validateCustomCodegenTables,
+  type ResolvedRegistryCodegenOptions,
+};
 
 /** Resolves CLI `--target` names against built-in Option A targets and custom registered emitters. */
 export function resolveRequestedCodegenTargets(
@@ -43,15 +61,13 @@ export function resolveRequestedCodegenTargets(
         pushUnique(found.id);
         continue;
       }
-    } else if (res.resolution === 'res_rejected_legacy') {
-      return { ok: false, error: `canon codegen: ${res.error}` };
     }
     const custom = registry.get(clean) ?? registry.get(clean.toLowerCase());
     if (custom !== undefined) {
       pushUnique(custom.id);
       continue;
     }
-    const available = [...new Set(['ts', 'python', 'rust', 'json-schema', ...registry.list().map(e => e.id)])].join(', ');
+    const available = [...new Set(['ts', 'js', 'python', 'rust', 'json-schema', 'markdown', ...registry.list().map(e => e.id)])].join(', ');
     return { ok: false, error: `canon codegen: unknown target "${t}". Available target(s): ${available}` };
   }
   return { ok: true, ids };
@@ -70,11 +86,12 @@ export function applyCliCodegenFeatures(
   if (usedExplicitFiles) {
     out ??= {};
     out.ts = { ...(out.ts ?? {}), skipRuntimeShake: true };
+    out.js = { ...(out.js ?? {}), skipRuntimeShake: true };
   }
   if (cliFeatures !== undefined) {
     out ??= {};
     for (const id of targetIds) {
-      if (id !== 'ts' && id !== 'python' && id !== 'rust') continue;
+      if (id !== 'ts' && id !== 'js' && id !== 'python' && id !== 'rust') continue;
       const prev = out[id] ?? {};
       const prevCodegen = (typeof prev.codegen === 'object' && prev.codegen !== null ? prev.codegen : {}) as Record<string, unknown>;
       const { area_features: _overrideAreaFeatures, ...restCodegen } = prevCodegen;
@@ -137,109 +154,25 @@ export function findOrphanedLockedFiles(
   return [...orphans].sort();
 }
 
-/** Builds per-family emitter options with matching `out_dir`/`areas` routing semantics. */
-export function buildCodegenTargetOptions(
-  config: CanonConfig,
-  usedExplicitOutDir: boolean,
-  usedExplicitFiles = false,
-  workspaceRoot?: string,
-): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
-  const stripRouting = <
-    T extends {
-      readonly out_dir?: string;
-      readonly areas: Readonly<Record<string, string>>;
-      readonly imports?: Readonly<Record<string, string>>;
-      readonly auto_areas?: boolean;
-      readonly auto_imports?: boolean;
-    },
-  >(
-    cfg: T,
-  ): Omit<T, 'out_dir'> & {
-    readonly areas: Readonly<Record<string, string>>;
-    readonly imports?: Readonly<Record<string, string>>;
-    readonly auto_areas?: boolean;
-    readonly auto_imports?: boolean;
-  } => {
-    const { out_dir: _drop, ...rest } = cfg;
-    return {
-      ...rest,
-      areas: {},
-      ...(rest.imports !== undefined ? { imports: {} } : {}),
-      ...(rest.auto_areas !== undefined ? { auto_areas: false } : {}),
-      ...(rest.auto_imports !== undefined ? { auto_imports: false } : {}),
-    };
-  };
-  const needsFallbackDir = (
-    cfg: { readonly out_dir?: string; readonly areas: Readonly<Record<string, string>>; readonly auto_areas?: boolean } | undefined,
-  ): boolean =>
-    !usedExplicitOutDir && cfg !== undefined && cfg.out_dir === undefined && (Object.keys(cfg.areas).length > 0 || cfg.auto_areas === true);
-
-  const rawTs = config.codegen.ts;
-  const tsCodegen = rawTs !== undefined && usedExplicitOutDir ? { ...stripRouting(rawTs), runtime_roots: [] } : rawTs;
-  const rawPy = config.codegen.python;
-  const pyCodegen = rawPy !== undefined && usedExplicitOutDir ? stripRouting(rawPy) : rawPy;
-  const rawRust = config.codegen.rust;
-  const rustCodegen = rawRust !== undefined && usedExplicitOutDir ? { ...stripRouting(rawRust), runtime_roots: [] } : rawRust;
-
-  return {
-    ts: {
-      codec: config.codec,
-      ...(tsCodegen !== undefined ? { codegen: tsCodegen } : {}),
-      ...(needsFallbackDir(rawTs) ? { defaultOutDir: config.project.gen_dir } : {}),
-      ...(usedExplicitFiles ? { skipRuntimeShake: true } : {}),
-      ...(!usedExplicitOutDir && tsCodegen?.auto_imports === true && workspaceRoot !== undefined
-        ? { packageJsonFiles: collectDiskPackageJsonFiles(workspaceRoot) }
-        : {}),
-    },
-    python: {
-      codec: config.codec,
-      ...(pyCodegen !== undefined ? { codegen: pyCodegen } : {}),
-      ...(needsFallbackDir(rawPy) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    rust: {
-      codec: config.codec,
-      ...(rustCodegen !== undefined ? { codegen: rustCodegen } : {}),
-      ...(needsFallbackDir(rawRust) ? { defaultOutDir: config.project.gen_dir } : {}),
-    },
-    'json-schema': { codec: config.codec, ...(usedExplicitOutDir ? {} : { defaultOutDir: config.project.gen_dir }) },
-  };
-}
-
-/** Returns true when a codegen target writes paths rooted at the workspace rather than `gen_dir`/`--out-dir`. */
-export function isRoutedCodegenTarget(
-  targetId: string,
-  targetOptions: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined,
-  usedExplicitOutDir: boolean,
-): boolean {
-  if (targetId !== 'ts' && targetId !== 'python' && targetId !== 'rust') return false;
-  const cfg = targetOptions?.[targetId]?.codegen as
-    { readonly out_dir?: string; readonly areas?: Readonly<Record<string, string>>; readonly auto_areas?: boolean } | undefined;
-  return (
-    tsAppOutRootMode(
-      usedExplicitOutDir,
-      cfg !== undefined && (cfg.out_dir !== undefined || Object.keys(cfg.areas ?? {}).length > 0 || cfg.auto_areas === true),
-    ) === 'workspace_routed'
-  );
-}
-
 /** Filters `--target` arguments for `canon check`, returning an error message if invalid. */
 export function splitCheckAndCodegenTargets(
   cliTargets: readonly string[],
-  _codegenFlag: boolean,
+  codegenFlag: boolean,
 ):
   | { readonly ok: true; readonly analyzerTargets: readonly string[]; readonly skipTargetAnalysis: boolean }
   | { readonly ok: false; readonly error: string } {
   const analyzerTargets: string[] = [];
   for (const t of cliTargets) {
+    const emitterKey = resolveBuiltinEmitterKey(t);
+    if (codegenFlag && (emitterKey === 'markdown' || emitterKey === 'json-schema')) {
+      continue;
+    }
     const res = resolveCliCodegenTarget(t);
     if (res.ok) {
       analyzerTargets.push(t);
       continue;
     }
-    if (res.resolution === 'res_rejected_legacy') {
-      return { ok: false, error: `canon check: ${res.error}` };
-    }
-    return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ts, python, rust` };
+    return { ok: false, error: `canon check: Unknown target plugin "${t}". Available target(s): ts, js, python, rust` };
   }
   return { ok: true, analyzerTargets, skipTargetAnalysis: cliTargets.length > 0 && analyzerTargets.length === 0 };
 }
@@ -249,6 +182,7 @@ function resolveCheckCodegenTargetIds(
   hasConfigFile: boolean,
   config: CanonConfig,
   cliTargets: readonly string[],
+  registry: EmitterRegistry,
 ): { readonly targetIds: readonly string[]; readonly corruptLock: boolean } {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -260,14 +194,12 @@ function resolveCheckCodegenTargetIds(
   };
   if (cliTargets.length > 0) {
     for (const raw of cliTargets) {
-      const res = resolveCliCodegenTarget(raw);
-      addId(res.ok ? res.id : raw.trim());
+      const key = resolveBuiltinEmitterKey(raw);
+      addId(key ?? raw.trim());
     }
     return { targetIds: out, corruptLock: false };
   }
-  if (config.codegen.ts !== undefined) addId('ts');
-  if (config.codegen.python !== undefined) addId('python');
-  if (config.codegen.rust !== undefined) addId('rust');
+  for (const id of resolveConfiguredCodegenTargetIds(config, registry)) addId(id);
   let corruptLock = false;
   const lockPath = join(workspaceRoot, GENERATED_LOCK_REL_PATH);
   if (existsSync(lockPath)) {
@@ -280,8 +212,8 @@ function resolveCheckCodegenTargetIds(
           addId(id);
           continue;
         }
-        const res = resolveCliCodegenTarget(id);
-        addId(res.ok ? res.id : id);
+        const key = resolveBuiltinEmitterKey(id);
+        addId(key ?? id);
       }
     }
   }
@@ -289,7 +221,7 @@ function resolveCheckCodegenTargetIds(
   const defaults = hasConfigFile ? resolveWorkspaceTargets(config) : ['ts'];
   for (const t of defaults) {
     const canon = canonicalTargetId(t);
-    addId(canon === 'python' ? 'python' : canon === 'rust' ? 'rust' : 'ts');
+    addId(canon === 'python' ? 'python' : canon === 'rust' ? 'rust' : canon === 'javascript' ? 'js' : 'ts');
   }
   return { targetIds: out, corruptLock };
 }
@@ -305,7 +237,8 @@ export async function checkWorkspaceCodegenFreshness(params: {
   readonly usedExplicitFiles: boolean;
 }): Promise<readonly Diagnostic[]> {
   const { workspaceRoot, cwd, hasConfigFile, config, program, cliTargets, usedExplicitFiles } = params;
-  const { targetIds, corruptLock } = resolveCheckCodegenTargetIds(workspaceRoot, hasConfigFile, config, cliTargets);
+  const registry = await createBuiltInEmitterRegistry(cliTargets.length > 0 ? cliTargets : undefined);
+  const { targetIds, corruptLock } = resolveCheckCodegenTargetIds(workspaceRoot, hasConfigFile, config, cliTargets, registry);
   const zeroSpan = makeSpan({ line: 1, col: 1, offset: 0 }, { line: 1, col: 1, offset: 0 });
   const regenCmd = targetIds.length > 0 ? `canon codegen --target ${targetIds.join(',')}` : 'canon codegen';
   if (corruptLock) {
@@ -316,16 +249,7 @@ export async function checkWorkspaceCodegenFreshness(params: {
       }),
     ];
   }
-  const registry = createDefaultEmitterRegistry();
-  if (targetIds.includes('ts')) {
-    registry.register((await import('../targets/ts/family.ts')).tsFamilyEmitter);
-  }
-  if (targetIds.includes('python')) {
-    registry.register((await import('../targets/python/family.ts')).pythonFamilyEmitter);
-  }
-  if (targetIds.includes('rust')) {
-    registry.register((await import('../targets/rust/family.ts')).rustFamilyEmitter);
-  }
+  await createBuiltInEmitterRegistry(targetIds, registry);
 
   const scopedLockTargets = targetIds.filter(id => isFeatureScopedLockKey(id));
   const missingEmitters = targetIds.filter(id => !isFeatureScopedLockKey(id) && !registry.has(id));
@@ -339,6 +263,8 @@ export async function checkWorkspaceCodegenFreshness(params: {
       for (const scopedId of scopedLockTargets) {
         const filesMap = parsedLock.targets[scopedId];
         if (filesMap === undefined) continue;
+        const [scopedBase, scopedFeats = ''] = scopedId.split(':');
+        const featHint = scopedFeats.replaceAll('+', ',');
         for (const [relPath, expectedHash] of Object.entries(filesMap).sort(([a], [b]) => a.localeCompare(b))) {
           const absPath = resolve(rootAbs, relPath);
           const normRel = toPosixPath(relative(rootAbs, absPath));
@@ -354,14 +280,14 @@ export async function checkWorkspaceCodegenFreshness(params: {
             diags.push(
               makeDiagnostic('E523', normRel, zeroSpan, `Generated artifact "${normRel}" is missing.`, {
                 because: `Locked entry under "${scopedId}" is missing from disk.`,
-                hint: `Run "canon codegen --target ${scopedId.split(':')[0]} --features ${scopedId.split(':')[1]!.replaceAll('+', ',')}" to regenerate.`,
+                hint: `Run "canon codegen --target ${scopedBase} --features ${featHint}" to regenerate.`,
               }),
             );
           } else if (sha256Text(readFileSync(absPath, 'utf8')) !== expectedHash) {
             diags.push(
               makeDiagnostic('E523', normRel, zeroSpan, `Generated artifact "${normRel}" is stale.`, {
                 because: `File digest does not match ${GENERATED_LOCK_REL_PATH} target "${scopedId}".`,
-                hint: `Run "canon codegen --target ${scopedId.split(':')[0]} --features ${scopedId.split(':')[1]!.replaceAll('+', ',')}" to regenerate.`,
+                hint: `Run "canon codegen --target ${scopedBase} --features ${featHint}" to regenerate.`,
               }),
             );
           }
@@ -391,10 +317,24 @@ export async function checkWorkspaceCodegenFreshness(params: {
       ? config.project.gen_dir
       : resolve(workspaceRoot, config.project.gen_dir)
     : '.';
-  const targetOptions = buildCodegenTargetOptions(config, false, usedExplicitFiles, workspaceRoot);
+  const resolvedOpts = resolveCodegenOptionsForRegistry({
+    config,
+    program,
+    registry,
+    targetIds: checkableTargets,
+    usedExplicitOutDir: false,
+    usedExplicitFiles,
+    defaultOutDir,
+    workspaceRoot,
+  });
   let outputs;
   try {
-    outputs = emitProgram(program, { registry, targets: checkableTargets, targetOptions });
+    outputs = emitProgram(program, {
+      registry,
+      codec: config.codec,
+      targets: checkableTargets,
+      targetOptions: resolvedOpts.targetOptions,
+    });
   } catch (err) {
     return [
       ...diags,
@@ -408,7 +348,7 @@ export async function checkWorkspaceCodegenFreshness(params: {
     ];
   }
   const resolveFileOutPath = (targetId: string, relPath: string): string =>
-    join(isRoutedCodegenTarget(targetId, targetOptions, false) ? workspaceRoot : defaultOutDir, relPath);
+    join(isRoutedCodegenTarget(targetId, resolvedOpts.targetOptions, false, resolvedOpts.routedByTarget) ? workspaceRoot : defaultOutDir, relPath);
   const verified = verifyCodegenOutputs(
     outputs,
     resolveFileOutPath,

@@ -49,6 +49,8 @@ export const RESERVED_EXPORT_NAMES = new Set([
   'canRunQuery',
   'runQuery',
   'arbQueryCall',
+  'arbQueryByName',
+  'canSampleQuery',
   'ConditionalLawInfo',
   'CONDITIONAL_LAWS',
   'LawFailure',

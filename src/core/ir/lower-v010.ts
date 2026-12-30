@@ -4,11 +4,13 @@
  * Pure module (zero `node:` / `bun:` / `typescript` imports).
  */
 
-import type { Expr } from '../ast.ts';
+import type { Expr, WorkflowStmt } from '../ast.ts';
+import { resolveWorkflowStepTarget } from '../checker/workflow-check.ts';
 import { parseAstCodecOpts } from '../config-codec-parse.ts';
 import { resolveWireFieldName } from '../config-codec.ts';
+import { resolveTypeExpr } from '../env.ts';
 import { lowerExpr, type LowerContext } from './lower-expr.ts';
-import type { IrConst, IrExpr, IrView, IrViewClause, IrViewDeclassify } from './types.ts';
+import type { IrConst, IrExpr, IrView, IrViewClause, IrViewDeclassify, IrWorkflow, IrWorkflowStmt } from './types.ts';
 import type { SemType } from '../types.ts';
 
 function selfFieldExpr(field: string, fieldType: SemType, srcType: SemType, span: Expr['span']): IrExpr {
@@ -158,8 +160,9 @@ export function lowerAreaViews(ctx: LowerContext): IrView[] {
           thenExpr = { kind: 'builtin', name: 'some', args: [fieldRead], type: outType, span: cl.span };
           elseExpr = { kind: 'none', type: outType, span: cl.span };
         } else {
-          thenExpr = lowerExpr(cl.thenExpr!, viewCtx, outType);
-          elseExpr = lowerExpr(cl.elseExpr!, viewCtx, outType);
+          const redactCtx: LowerContext = paramVars.has(fn) ? viewCtx : { ...viewCtx, selfFieldAliases: new Map([[fn, outType]]) };
+          thenExpr = lowerExpr(cl.thenExpr!, redactCtx, outType);
+          elseExpr = lowerExpr(cl.elseExpr!, redactCtx, outType);
         }
         clauses.push({
           kind: 'redact',
@@ -212,6 +215,132 @@ export function lowerAreaViews(ctx: LowerContext): IrView[] {
       outputFields: new Map(info.outputFields),
       wireNames: new Map(info.wireNames),
       span: info.decl.span,
+    });
+  }
+  return out;
+}
+
+function lowerWorkflowStmts(stmts: readonly WorkflowStmt[], ctx: LowerContext, returnType: SemType): IrWorkflowStmt[] {
+  const vars = new Map(ctx.vars);
+  const stepCtx: LowerContext = { ...ctx, vars };
+  const out: IrWorkflowStmt[] = [];
+
+  for (const stmt of stmts) {
+    switch (stmt.kind) {
+      case 'wf_let': {
+        const expected = stmt.type !== undefined ? resolveTypeExpr(ctx.area, ctx.program, stmt.type, []) : undefined;
+        const value = lowerExpr(stmt.value, stepCtx, expected);
+        const type = expected ?? value.type;
+        vars.set(stmt.name.name, type);
+        out.push({ kind: 'wf_let', name: stmt.name.name, value, type, span: stmt.span });
+        break;
+      }
+      case 'wf_step': {
+        const resolved = resolveWorkflowStepTarget(stmt.target, ctx.area, ctx.program);
+        if (resolved === null) break;
+        if (resolved.kind === 'action') {
+          const args = stmt.args.map((a, i) => lowerExpr(a, stepCtx, resolved.entry.params[i]?.type));
+          if (stmt.bind !== undefined) vars.set(stmt.bind.name, resolved.resultType);
+          out.push({
+            kind: 'wf_step_action',
+            ...(stmt.bind !== undefined ? { bind: stmt.bind.name } : {}),
+            area: resolved.area,
+            action: resolved.action,
+            args,
+            resultType: resolved.resultType,
+            span: stmt.span,
+          });
+        } else if (resolved.kind === 'query') {
+          const args = stmt.args.map((a, i) => lowerExpr(a, stepCtx, resolved.entry.params[i]?.type));
+          const bind = stmt.bind?.name ?? '_';
+          vars.set(bind, resolved.resultType);
+          out.push({
+            kind: 'wf_step_query',
+            bind,
+            area: resolved.area,
+            query: resolved.query,
+            args,
+            resultType: resolved.resultType,
+            span: stmt.span,
+          });
+        } else if (resolved.kind === 'port') {
+          const args = stmt.args.map((a, i) => lowerExpr(a, stepCtx, resolved.opPlan.contract.params[i]?.type));
+          const bind = stmt.bind?.name ?? '_';
+          vars.set(bind, resolved.resultType);
+          out.push({
+            kind: 'wf_step_port',
+            bind,
+            area: resolved.area,
+            port: resolved.port,
+            op: resolved.op,
+            args,
+            resultType: resolved.resultType,
+            span: stmt.span,
+          });
+        }
+        break;
+      }
+      case 'wf_if': {
+        const cond = lowerExpr(stmt.cond, stepCtx, { kind: 'bool' });
+        const thenStmts = lowerWorkflowStmts(stmt.thenStmts, { ...stepCtx, vars: new Map(vars) }, returnType);
+        const elseStmts = lowerWorkflowStmts(stmt.elseStmts, { ...stepCtx, vars: new Map(vars) }, returnType);
+        out.push({ kind: 'wf_if', cond, thenStmts, elseStmts, span: stmt.span });
+        break;
+      }
+      case 'wf_return': {
+        const value = lowerExpr(stmt.value, stepCtx, returnType);
+        out.push({ kind: 'wf_return', value, span: stmt.span });
+        break;
+      }
+      case 'wf_invalid_mutation':
+        break;
+    }
+  }
+  return out;
+}
+
+/** Lowers all `workflow` declarations in `ctx.area` to `IrWorkflow[]`. */
+export function lowerAreaWorkflows(ctx: LowerContext): IrWorkflow[] {
+  if (ctx.area.workflows.size === 0) return [];
+  const out: IrWorkflow[] = [];
+  for (const wf of ctx.area.workflows.values()) {
+    const sig = ctx.area.workflowSigs?.get(wf.name.name);
+    const params = sig?.params ?? [];
+    const returnType = sig?.returnType ?? resolveTypeExpr(ctx.area, ctx.program, wf.returnType, []);
+
+    const paramVars = new Map(ctx.vars);
+    for (const p of params) paramVars.set(p.name, p.type);
+    const wfCtx: LowerContext = { ...ctx, vars: paramVars };
+
+    const requires = wf.requires.map(r => lowerExpr(r, wfCtx, { kind: 'bool' }));
+    const refuses = wf.refuses.map(r => ({
+      cond: lowerExpr(r.condition, wfCtx, { kind: 'bool' }),
+      error: lowerExpr(r.errorExpr, wfCtx),
+      rationale: r.because.value,
+      span: r.span,
+    }));
+    const ensures = wf.ensures.map(e => {
+      const ensVars = new Map(paramVars);
+      const binderName = e.binder?.name ?? 'result';
+      ensVars.set(binderName, returnType);
+      return {
+        binder: binderName,
+        pred: lowerExpr(e.expr, { ...wfCtx, vars: ensVars }, { kind: 'bool' }),
+        span: e.span,
+      };
+    });
+    const body = lowerWorkflowStmts(wf.body, wfCtx, returnType);
+    out.push({
+      name: wf.name.name,
+      isPub: wf.isPub === true,
+      params,
+      returnType,
+      requires,
+      refuses,
+      ensures,
+      body,
+      rationale: wf.because.value,
+      span: wf.span,
     });
   }
   return out;

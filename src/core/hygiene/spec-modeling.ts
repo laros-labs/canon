@@ -1,5 +1,5 @@
 /**
- * Pillar 7 Spec Hygiene (`W539`): Canon 1.0 Spec Modeling Anti-Patterns.
+ * Pillar 7 Spec Hygiene (`W538`): Canon 1.0 Spec Modeling Anti-Patterns.
  * Delegates classification precedence to spec-defined `classify_spec_modeling`.
  * Pure module: zero `node:*`, `bun:*`, or `typescript` imports.
  */
@@ -39,9 +39,9 @@ function emitW539(
   msg: string,
   hint: string,
 ): void {
-  if (isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, area.areaName, symbol, 'W539')) return;
-  const d = makeDiagnostic('W539', fileForSpan(area, span), span, msg, { severity, area: area.areaName, hint });
-  attachSpecHygieneRatchetKey(d, `W539|${area.areaName}::${symbol}|${subKey}`);
+  if (isSpecHygieneAllowlisted(config.hygiene.spec_hygiene_allowlist, area.areaName, symbol, 'W538')) return;
+  const d = makeDiagnostic('W538', fileForSpan(area, span), span, msg, { severity, area: area.areaName, hint });
+  attachSpecHygieneRatchetKey(d, `W538|${area.areaName}::${symbol}|${subKey}`);
   diags.push(d);
 }
 
@@ -85,9 +85,9 @@ function declMentionsField(d: Decl, fn: string): boolean {
   return hit;
 }
 
-/** Pillar 7 (`W539`): detects Canon 1.0 spec-modeling anti-patterns across local areas. */
+/** Pillar 7 (`W538`): detects Canon 1.0 spec-modeling anti-patterns across local areas. */
 export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfig): readonly Diagnostic[] {
-  const mode = effectiveSpecHygieneMode(config.hygiene, 'chk_spec_modeling', 'W539');
+  const mode = effectiveSpecHygieneMode(config.hygiene, 'chk_spec_modeling', 'W538');
   if (mode === 'hygiene_off') return [];
   const severity = mode === 'hygiene_error' ? 'error' : 'warning';
   const diags: Diagnostic[] = [];

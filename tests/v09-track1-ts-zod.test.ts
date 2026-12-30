@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkProgram, parse } from '../src/core/index.ts';
-import { generateTsAppCode, generateTsZodCode, tsZodEmitter } from '../src/targets/ts/index.ts';
+import { generateTsAppCode, generateTsZodCode, generateTsZodProgram } from '../src/targets/ts/index.ts';
 
 const TMP_DIRS: string[] = [];
 
@@ -731,7 +731,7 @@ pub record Outer {
 rule dummy() -> Int because "Keep area valid." = 1
 `;
     const program = checkSpec(src, 'pub_test.canon');
-    const files = tsZodEmitter.emitProgram!(program, { codegen: { pub_only: true } });
+    const files = generateTsZodProgram(program, { codegen: { exports: 'pub_only' } });
     expect(files).toHaveLength(1);
     expect(files[0]!.path).toBe('pub_test.zod.canon.ts');
     const code = files[0]!.content;

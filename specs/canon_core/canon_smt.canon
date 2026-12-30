@@ -1,0 +1,143 @@
+canon 1.0
+
+area canon_smt
+  imports only canon_verification_backend
+  binds fn live_smt_type_supported(frag: SmtTypeFragment) -> Bool = "../../tests/dogfood-adapters/smt-binds.ts"::liveSmtTypeSupported
+  binds fn live_smt_logic_name(uses_strings: Bool, uses_nonlinear_int: Bool, uses_datatypes: Bool) -> String = "../../tests/dogfood-adapters/smt-binds.ts"::liveSmtLogicName
+  binds fn live_smt_status_verdict_kind(status: SmtStatus) -> VerdictKind = "../../tests/dogfood-adapters/smt-binds.ts"::liveSmtStatusVerdictKind
+  binds fn live_smt_status_unknown_reason(status: SmtStatus) -> UnknownReason? = "../../tests/dogfood-adapters/smt-binds.ts"::liveSmtStatusUnknownReason
+
+use canon_verification_backend::{ ProofStrengthKind, UnknownReason, VerdictKind }
+
+pub enum SmtStatus = smt_status_sat | smt_status_unsat | smt_status_unknown | smt_status_timeout | smt_status_error
+
+pub enum SmtTheoryKind = theory_qf_lia | theory_qf_nia | theory_qf_slia | theory_qf_dt_lia | theory_all
+
+pub enum SmtTypeFragment = frag_bool | frag_int | frag_string | frag_enum | frag_decimal | frag_interval | frag_option | frag_record_tuple | frag_finite_set | frag_unsupported_type
+
+pub grid smt_type_supported(frag: SmtTypeFragment) -> Bool
+  because "Classifies which Core IR type fragments can be faithfully lowered into SMT-LIB2 without dropping constraints."
+{
+  | frag                                                                                                                      | => supported |
+  | frag_bool, frag_int, frag_string, frag_enum, frag_decimal, frag_interval, frag_option, frag_record_tuple, frag_finite_set | => true      |
+  | frag_unsupported_type                                                                                                     | => false     |
+}
+
+pub grid smt_logic_for_features(uses_strings: Bool, uses_nonlinear_int: Bool, uses_datatypes: Bool) -> SmtTheoryKind
+  because "Selects the narrowest standard SMT-LIB2 logic covering the lowered formula's theories."
+{
+  | uses_strings | uses_nonlinear_int | uses_datatypes | => theory           |
+  | false        | false              | false          | => theory_qf_lia    |
+  | false        | true               | false          | => theory_qf_nia    |
+  | true         | false              | false          | => theory_qf_slia   |
+  | false        | false              | true           | => theory_qf_dt_lia |
+  | true         | true               | _              | => theory_all       |
+  | true         | false              | true           | => theory_all       |
+  | false        | true               | true           | => theory_all       |
+}
+
+pub grid smt_logic_name(theory: SmtTheoryKind) -> String
+  because "Formats each SMT theory classification into its SMT-LIB2 set-logic identifier."
+{
+  | theory                       | => logic     |
+  | theory_qf_lia                | => "QF_LIA"  |
+  | theory_qf_nia                | => "QF_NIA"  |
+  | theory_qf_slia               | => "QF_SLIA" |
+  | theory_qf_dt_lia, theory_all | => "ALL"     |
+}
+
+pub grid smt_status_to_verdict_kind(status: SmtStatus) -> VerdictKind
+  because "Maps raw SMT solver status into Canon's unified VerdictKind: sat yields a witness to replay, unsat yields a proof, and unknown/timeout/error stay unknown."
+{
+  | status                                                   | => kind            |
+  | smt_status_sat                                           | => verdict_witness |
+  | smt_status_unsat                                         | => verdict_proved  |
+  | smt_status_unknown, smt_status_timeout, smt_status_error | => verdict_unknown |
+}
+
+pub grid smt_status_to_unknown_reason(status: SmtStatus) -> UnknownReason?
+  because "Maps non-decisive SMT statuses to typed UnknownReason values: timeout maps to timeout (W308), unknown maps to budget_exhausted, and error maps to unsupported_fragment."
+{
+  | status                           | => reason                     |
+  | smt_status_sat, smt_status_unsat | => none                       |
+  | smt_status_timeout               | => some(timeout)              |
+  | smt_status_unknown               | => some(budget_exhausted)     |
+  | smt_status_error                 | => some(unsupported_fragment) |
+}
+
+pub grid smt_status_proof_strength(status: SmtStatus, is_bounded: Bool) -> ProofStrengthKind?
+  because "Only UNSAT results produce a proof strength: unbounded SMT encodings yield strength_smt_unsat while bounded encodings yield strength_bounded."
+{
+  | status                                                                   | is_bounded | => strength                 |
+  | smt_status_unsat                                                         | false      | => some(strength_smt_unsat) |
+  | smt_status_unsat                                                         | true       | => some(strength_bounded)   |
+  | smt_status_sat, smt_status_unknown, smt_status_timeout, smt_status_error | _          | => none                     |
+}
+
+law smt_unknown_has_reason_iff_unknown_verdict [pure]
+  because "Every SMT status mapping to verdict_unknown carries a typed UnknownReason, while sat and unsat carry none."
+{
+  for any s: SmtStatus:
+    (smt_status_to_verdict_kind(s) == verdict_unknown) == is_some(smt_status_to_unknown_reason(s))
+}
+
+law smt_proof_strength_iff_unsat [pure]
+  because "A proof strength is attached if and only if the solver returned smt_status_unsat."
+{
+  for any s: SmtStatus, bounded: Bool:
+    is_some(smt_status_proof_strength(s, bounded)) == (s == smt_status_unsat)
+}
+
+law smt_timeout_always_maps_to_timeout_reason [pure]
+  because "SMT solver timeout always yields verdict_unknown with UnknownReason timeout (which maps to W308)."
+{
+  smt_status_to_verdict_kind(smt_status_timeout) == verdict_unknown and smt_status_to_unknown_reason(smt_status_timeout) == some(timeout)
+}
+
+law smt_lia_is_default_when_no_extra_theories [pure]
+  because "Formulas without strings, nonlinear arithmetic, or datatypes stay in QF_LIA."
+{
+  smt_logic_name(smt_logic_for_features(false, false, false)) == "QF_LIA"
+}
+
+example "canon_smt theory selection and status-to-verdict mapping"
+  because "Exercise SMT type fragment classification, logic selection, and status-to-verdict rules."
+{
+  expect smt_type_supported(frag_int)
+  expect smt_type_supported(frag_decimal)
+  expect smt_type_supported(frag_interval)
+  expect smt_type_supported(frag_finite_set)
+  expect not smt_type_supported(frag_unsupported_type)
+  expect smt_logic_name(smt_logic_for_features(false, false, false)) == "QF_LIA"
+  expect smt_logic_name(smt_logic_for_features(false, true, false)) == "QF_NIA"
+  expect smt_logic_name(smt_logic_for_features(true, false, false)) == "QF_SLIA"
+  expect smt_logic_name(smt_logic_for_features(true, true, false)) == "ALL"
+  expect smt_status_to_verdict_kind(smt_status_sat) == verdict_witness
+  expect smt_status_to_verdict_kind(smt_status_unsat) == verdict_proved
+  expect smt_status_to_unknown_reason(smt_status_timeout) == some(timeout)
+  expect smt_status_to_unknown_reason(smt_status_unknown) == some(budget_exhausted)
+  expect smt_status_to_unknown_reason(smt_status_error) == some(unsupported_fragment)
+  expect smt_status_proof_strength(smt_status_unsat, false) == some(strength_smt_unsat)
+  expect smt_status_proof_strength(smt_status_unsat, true) == some(strength_bounded)
+}
+
+law live_smt_type_fragment_matches_spec [pure]
+  because "Live SMT type fragment classifier agrees with smt_type_supported across all fragment kinds."
+{
+  for any f: SmtTypeFragment:
+    live_smt_type_supported(f) == smt_type_supported(f)
+}
+
+law live_smt_logic_selection_matches_spec [pure]
+  because "Live SMT logic selector agrees with smt_logic_name(smt_logic_for_features(...))."
+{
+  for any s, nl, dt: Bool:
+    live_smt_logic_name(s, nl, dt) == smt_logic_name(smt_logic_for_features(s, nl, dt))
+}
+
+law live_smt_status_verdict_matches_spec [pure]
+  because "Live Z3 backend status mapping agrees with smt_status_to_verdict_kind and smt_status_to_unknown_reason."
+{
+  for any st: SmtStatus:
+    live_smt_status_verdict_kind(st) == smt_status_to_verdict_kind(st) and live_smt_status_unknown_reason(st) == smt_status_to_unknown_reason(st)
+}

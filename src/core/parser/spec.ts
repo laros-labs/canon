@@ -16,7 +16,8 @@ import {
 } from './decls-types.ts';
 import { parseExternFnDecl } from './decls-extern.ts';
 import { parsePortDecl } from './decls-port.ts';
-import { parseConstDecl, parseMixinDecl, parseViewDecl } from './decls-v010.ts';
+import { parseProseDecl, parseSectionDecl } from './decls-prose.ts';
+import { parseConstDecl, parseMixinDecl, parseViewDecl, parseWorkflowDecl } from './decls-v010.ts';
 import { parseAreaHeader, parseUseDecl, parseVersionHeader } from './header.ts';
 import type { ParserCursor } from './state.ts';
 
@@ -50,7 +51,8 @@ function synchronizeTopLevel(p: ParserCursor): void {
     const tok = p.peek();
     if (
       (tok.kind === 'kw' && (DECL_START_KEYWORDS.has(tok.text) || tok.text === 'use')) ||
-      (tok.kind === 'ident' && (tok.text === 'pub' || tok.text === 'const' || tok.text === 'mixin' || tok.text === 'view')) ||
+      tok.kind === 'section' ||
+      (tok.kind === 'ident' && (tok.text === 'pub' || tok.text === 'const' || tok.text === 'mixin' || tok.text === 'view' || tok.text === 'workflow' || tok.text === 'prose')) ||
       (tok.kind === 'punct' && tok.text === '@')
     ) {
       return;
@@ -124,7 +126,8 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
       inner.kind === 'EffectDecl' ||
       inner.kind === 'LawDecl' ||
       inner.kind === 'SweepDecl' ||
-      inner.kind === 'ExampleDecl'
+      inner.kind === 'ExampleDecl' ||
+      inner.kind === 'SectionDecl'
     ) {
       p.errorAt(
         'E101',
@@ -134,6 +137,12 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
       return null;
     }
     return { ...inner, isPub: true, span: makeSpan(pubTok.span.start, inner.span.end) };
+  }
+  if (tok.kind === 'section') {
+    return parseSectionDecl(p);
+  }
+  if (tok.kind === 'ident' && tok.text === 'prose') {
+    return parseProseDecl(p);
   }
   if (tok.kind === 'punct' && tok.text === '@') {
     return parsePrefixedCallableDecl(p);
@@ -146,6 +155,9 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
   }
   if (tok.kind === 'ident' && tok.text === 'view') {
     return parseViewDecl(p);
+  }
+  if (tok.kind === 'ident' && tok.text === 'workflow') {
+    return parseWorkflowDecl(p);
   }
   if (
     (tok.kind === 'ident' && tok.text === 'extern' && p.atKw('fn', 1)) ||

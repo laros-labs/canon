@@ -2,20 +2,18 @@ canon 1.0
 
 fragment area canon_core
 
-pub enum TargetFamily = fam_ts | fam_python | fam_rust
+pub enum TargetFamily = fam_ts | fam_js | fam_python | fam_rust
 
-pub enum TargetFeature = feat_app | feat_zod | feat_pydantic | feat_serde | feat_store | feat_oracle | feat_adapter
+pub enum TargetFeature = feat_app | feat_validator | feat_store | feat_port | feat_oracle | feat_adapter
 
 pub grid target_feature_allowed(family: TargetFamily, feat: TargetFeature) -> Bool
-  because "Option A unifies public codegen into ts, python, and rust target families with composable features, rejecting framework-mismatched schema emitters."
+  because "Canon 1.0 unifies public codegen into ts, js, python, and rust target families sharing the universal 6-feature vocabulary: app, validator, store, port, oracle, and adapter."
 {
-  | family     | feat                                                           | => allowed |
-  | fam_ts     | feat_app, feat_zod, feat_store, feat_oracle, feat_adapter      | => true    |
-  | fam_ts     | feat_pydantic, feat_serde                                      | => false   |
-  | fam_python | feat_app, feat_pydantic, feat_store, feat_oracle, feat_adapter | => true    |
-  | fam_python | feat_zod, feat_serde                                           | => false   |
-  | fam_rust   | feat_app, feat_serde, feat_store, feat_oracle, feat_adapter    | => true    |
-  | fam_rust   | feat_zod, feat_pydantic                                        | => false   |
+  | family     | feat                                                                       | => allowed |
+  | fam_ts     | feat_app, feat_validator, feat_store, feat_port, feat_oracle, feat_adapter | => true    |
+  | fam_js     | feat_app, feat_validator, feat_store, feat_port, feat_oracle, feat_adapter | => true    |
+  | fam_python | feat_app, feat_validator, feat_store, feat_port, feat_oracle, feat_adapter | => true    |
+  | fam_rust   | feat_app, feat_validator, feat_store, feat_port, feat_oracle, feat_adapter | => true    |
 }
 
 pub enum PlanLayer = layer_execution | layer_wire | layer_transaction | layer_validation | layer_witness
@@ -40,10 +38,10 @@ enum PilotOrderScenario = ord_reverse_alpha | ord_duplicate_input | ord_subset_a
 enum PilotDefaultScenario = def_int_expr | def_bool_short_circuit | def_enum_member | def_decimal_literal | def_non_closed_ref
 
 law target_feature_matrix_sound [pure]
-  because "All three families allow app, store, oracle, and adapter; ts allows zod only, python allows pydantic only, and rust allows serde only among schema features."
+  because "All four language families (ts, js, python, rust) allow all six universal codegen features (app, validator, store, port, oracle, adapter)."
 {
   for any family: TargetFamily, feat: TargetFeature:
-    ((feat == feat_app or feat == feat_store or feat == feat_oracle or feat == feat_adapter) implies target_feature_allowed(family, feat)) and ((feat == feat_zod) implies (target_feature_allowed(family, feat) == (family == fam_ts))) and ((feat == feat_pydantic) implies (target_feature_allowed(family, feat) == (family == fam_python))) and ((feat == feat_serde) implies (target_feature_allowed(family, feat) == (family == fam_rust)))
+    target_feature_allowed(family, feat)
 }
 
 law plan_validation_blocks_any_fault [pure]
@@ -82,27 +80,30 @@ law live_core_closed_default_pilot_holds [pure]
 }
 
 example "consolidation target feature matrix and validation gate precedence"
-  because "Verify Option A target feature gating and deterministic plan_validation_outcome precedence across combined faults."
+  because "Verify Canon 1.0 universal 6-feature matrix across all four target families and deterministic plan_validation_outcome precedence across combined faults."
 {
   expect target_feature_allowed(fam_ts, feat_app)
-  expect target_feature_allowed(fam_ts, feat_zod)
-  expect not target_feature_allowed(fam_ts, feat_pydantic)
-  expect not target_feature_allowed(fam_ts, feat_serde)
+  expect target_feature_allowed(fam_ts, feat_validator)
   expect target_feature_allowed(fam_ts, feat_store)
+  expect target_feature_allowed(fam_ts, feat_port)
   expect target_feature_allowed(fam_ts, feat_oracle)
   expect target_feature_allowed(fam_ts, feat_adapter)
+  expect target_feature_allowed(fam_js, feat_app)
+  expect target_feature_allowed(fam_js, feat_validator)
+  expect target_feature_allowed(fam_js, feat_store)
+  expect target_feature_allowed(fam_js, feat_port)
+  expect target_feature_allowed(fam_js, feat_oracle)
+  expect target_feature_allowed(fam_js, feat_adapter)
   expect target_feature_allowed(fam_python, feat_app)
-  expect not target_feature_allowed(fam_python, feat_zod)
-  expect target_feature_allowed(fam_python, feat_pydantic)
-  expect not target_feature_allowed(fam_python, feat_serde)
+  expect target_feature_allowed(fam_python, feat_validator)
   expect target_feature_allowed(fam_python, feat_store)
+  expect target_feature_allowed(fam_python, feat_port)
   expect target_feature_allowed(fam_python, feat_oracle)
   expect target_feature_allowed(fam_python, feat_adapter)
   expect target_feature_allowed(fam_rust, feat_app)
-  expect not target_feature_allowed(fam_rust, feat_zod)
-  expect not target_feature_allowed(fam_rust, feat_pydantic)
-  expect target_feature_allowed(fam_rust, feat_serde)
+  expect target_feature_allowed(fam_rust, feat_validator)
   expect target_feature_allowed(fam_rust, feat_store)
+  expect target_feature_allowed(fam_rust, feat_port)
   expect target_feature_allowed(fam_rust, feat_oracle)
   expect target_feature_allowed(fam_rust, feat_adapter)
   expect plan_validation_outcome(false, false, false, false) == gate_ok

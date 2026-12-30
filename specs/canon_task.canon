@@ -8,7 +8,6 @@ area canon_task
   binds fn live_task_parse_case(c: TaskParseCase) -> TaskParseVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveTaskParseCase
   binds fn live_task_diff_case(c: TaskDiffCase) -> TaskDiffVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveTaskDiffCase
   binds fn live_task_hook_case(c: TaskHookCase) -> TaskHookVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveTaskHookCase
-  binds fn live_alloy_lint_case(c: AlloyLintCase) -> AlloyLintVerdict = "../tests/dogfood-adapters/task-binds.ts"::liveAlloyLintCase
   binds fn live_task_v081_case(c: TaskV081Case) -> Bool = "../tests/dogfood-adapters/task-binds.ts"::liveTaskV081Case
   binds fn live_py_task_repro_case(c: PyTaskReproCase) -> Bool = "../tests/dogfood-adapters/task-py-repro-binds.ts"::livePyTaskReproCase
   binds fn live_two_phase_access(phase: TaskAuthoringPhase, blind_spec_reads: Bool, access: ToolAccessKind) -> PhaseAccessVerdict = "../tests/dogfood-adapters/v088-task-binds.ts"::liveTwoPhaseAccess
@@ -48,10 +47,6 @@ enum TaskDiffVerdict = task_diff_ok | task_diff_e705 | task_diff_e704_e706 | tas
 enum TaskHookCase = self_lock_task_file | self_lock_canon_toml | allowed_code_edit | disallowed_code_edit | in_memory_allowed_spec_edit | in_memory_weaken_law_edit | target_replacement_allowed | target_replacement_weaken_law | bash_readonly_ok | bash_spec_redir_block | bash_out_of_scope_block
 
 enum TaskHookVerdict = hook_allow | hook_self_locked | hook_scope_violation | hook_weaken_blocked
-
-enum AlloyLintCase = state_rec_e404 | invariant_oracle_only_e404 | inductive_oracle_only_e404 | non_inductive_w413 | pure_law_ok | set_comp_bag_sum_ok | set_backed_map_of_ok
-
-enum AlloyLintVerdict = alloy_lint_clean | alloy_lint_e404 | alloy_lint_w413
 
 enum TaskV081Case = help_and_init_scaffold | draft_scoped_e305_and_allow_holes | verify_filters_unrelated_w411 | binds_schema_repro_and_codegen_draft
 
@@ -210,15 +205,6 @@ grid task_hook_policy(c: TaskHookCase) -> TaskHookVerdict
   | in_memory_weaken_law_edit, target_replacement_weaken_law                                     | => hook_weaken_blocked  |
 }
 
-grid alloy_lint_policy(c: AlloyLintCase) -> AlloyLintVerdict
-  because "Alloy pre-linter rejects state rec and oracle-only invariants/inductive laws (E404), slices non-inductive laws (W413), and passes pure/set-comp/map_of laws."
-{
-  | c                                                                      | => verdict          |
-  | state_rec_e404, invariant_oracle_only_e404, inductive_oracle_only_e404 | => alloy_lint_e404  |
-  | non_inductive_w413                                                     | => alloy_lint_w413  |
-  | pure_law_ok, set_comp_bag_sum_ok, set_backed_map_of_ok                 | => alloy_lint_clean |
-}
-
 law live_task_parse_parity [pure]
   because "Task contract parsing, formatting, and symbol resolution match task_parse_policy."
 {
@@ -238,13 +224,6 @@ law live_task_hook_parity [pure]
 {
   for any h: TaskHookCase:
     live_task_hook_case(h) == task_hook_policy(h)
-}
-
-law live_alloy_lint_parity [pure]
-  because "Alloy pre-linter matches alloy_lint_policy."
-{
-  for any a: AlloyLintCase:
-    live_alloy_lint_case(a) == alloy_lint_policy(a)
 }
 
 law live_task_v081_cases_ok [pure]

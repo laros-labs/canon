@@ -1,0 +1,55 @@
+canon 1.0
+
+fragment area canon_targets
+
+pub enum JsFeature = js_feat_app | js_feat_validator | js_feat_store | js_feat_oracle | js_feat_adapter | js_feat_port
+
+pub enum JsDocTypedefForm = jsdoc_object_props | jsdoc_inline_type | jsdoc_type_alias
+
+pub grid resolve_jsdoc_typedef_form(is_object_shape: Bool, has_heritage: Bool, has_complex_member: Bool) -> JsDocTypedefForm
+  because "Simple object shapes without heritage or index/call/method signatures emit @typedef {object} with @property tags; object shapes with heritage or complex members emit inline object intersection typedefs; all other declarations emit alias typedefs."
+{
+  | is_object_shape | has_heritage | has_complex_member | => form               |
+  | true            | false        | false              | => jsdoc_object_props |
+  | true            | true         | _                  | => jsdoc_inline_type  |
+  | true            | false        | true               | => jsdoc_inline_type  |
+  | false           | _            | _                  | => jsdoc_type_alias   |
+}
+
+law js_feature_matrix_matches_ts [pure]
+  because "JavaScript target feature legality equals TypeScript target feature legality for every TargetFeature."
+{
+  for any f: canon_core::TargetFeature:
+    canon_core::target_feature_allowed(canon_core::fam_js, f) == canon_core::target_feature_allowed(canon_core::fam_ts, f)
+}
+
+law jsdoc_typedef_form_sound [pure]
+  because "jsdoc_object_props is selected strictly when the declaration is an object shape with neither heritage nor complex members."
+{
+  for any is_obj: Bool, has_her: Bool, has_cx: Bool:
+    (resolve_jsdoc_typedef_form(is_obj, has_her, has_cx) == jsdoc_object_props) == (is_obj and not has_her and not has_cx)
+      and (resolve_jsdoc_typedef_form(is_obj, has_her, has_cx) == jsdoc_inline_type) == (is_obj and (has_her or has_cx))
+      and (resolve_jsdoc_typedef_form(is_obj, has_her, has_cx) == jsdoc_type_alias) == (not is_obj)
+}
+
+law live_js_jsdoc_strict_check_passes [pure]
+  because "Every JavaScript target feature emits strict allowJs+checkJs typecheck-clean ESM+JSDoc modules."
+{
+  for any f: JsFeature:
+    live_js_jsdoc_strict_check_ok(f)
+}
+
+example "javascript feature and JSDoc typedef policies"
+  because "Verify JavaScript matches TS universal feature gating and JSDoc typedef selection rules."
+{
+  expect canon_core::target_feature_allowed(canon_core::fam_js, canon_core::feat_app)
+  expect canon_core::target_feature_allowed(canon_core::fam_js, canon_core::feat_validator)
+  expect canon_core::target_feature_allowed(canon_core::fam_js, canon_core::feat_store)
+  expect canon_core::target_feature_allowed(canon_core::fam_js, canon_core::feat_port)
+  expect canon_core::target_feature_allowed(canon_core::fam_js, canon_core::feat_oracle)
+  expect canon_core::target_feature_allowed(canon_core::fam_js, canon_core::feat_adapter)
+  expect resolve_jsdoc_typedef_form(true, false, false) == jsdoc_object_props
+  expect resolve_jsdoc_typedef_form(true, true, false) == jsdoc_inline_type
+  expect resolve_jsdoc_typedef_form(true, false, true) == jsdoc_inline_type
+  expect resolve_jsdoc_typedef_form(false, false, false) == jsdoc_type_alias
+}

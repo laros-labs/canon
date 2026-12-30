@@ -290,7 +290,20 @@ function buildInternalViewProjectFnLines(
     if (cl.kind === 'keep') {
       lines.push(`    ${cKey}: self.${sanitizeIdent(cl.field)},`);
     } else if (cl.kind === 'redact') {
-      lines.push(`    ${cKey}: (${normExpr(cl.whenExpr)}) ? (${normExpr(cl.thenExpr)}) : (${normExpr(cl.elseExpr)}),`);
+      const redactVarMap = new Map(varMap);
+      redactVarMap.set(cl.field, `self.${sanitizeIdent(cl.field)}`);
+      const redactCtx = cloneCompileCtx(vOracleCtx, { vars: redactVarMap });
+      const resolveBareRedactField = (e: IrExpr): IrExpr => {
+        if (e.kind === 'unresolved' && e.segments.length === 1 && e.segments[0] === cl.field) {
+          return { kind: 'local', name: cl.field, type: cl.outType, span: e.span };
+        }
+        if (e.kind === 'paren') return { ...e, inner: resolveBareRedactField(e.inner) };
+        if (e.kind === 'labeled') return { ...e, expr: resolveBareRedactField(e.expr) };
+        return e;
+      };
+      const normRedactExpr = (e: IrExpr): string =>
+        compileIrExpr(isEntSrc ? rewriteSelfEntityFields(resolveBareRedactField(e)) : resolveBareRedactField(e), redactCtx);
+      lines.push(`    ${cKey}: (${normExpr(cl.whenExpr)}) ? (${normRedactExpr(cl.thenExpr)}) : (${normExpr(cl.elseExpr)}),`);
     } else {
       lines.push(`    ${cKey}: ${normExpr(cl.expr)},`);
     }

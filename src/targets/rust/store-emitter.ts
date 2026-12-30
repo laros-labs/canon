@@ -6,7 +6,7 @@
  * and ghost state fields are completely erased from production store code (F01).
  */
 
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
@@ -46,13 +46,3 @@ export function generateRustStoreFiles(
   }
   return files;
 }
-
-/** Built-in Canon emitter producing 100% `std`-only Rust Edition 2024 StorePort traits and InMemoryStore (`rs-store`). */
-export const rustStoreEmitter: CanonEmitter = {
-  id: 'rs-store',
-  aliases: ['rust-store', 'rs-storeport'],
-  description: 'Rust Edition 2024 std-only ReadStore/StorePort traits, StoreBatch staging, and InMemoryStore',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    return generateRustStoreFiles(program, options);
-  },
-};

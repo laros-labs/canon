@@ -6,13 +6,31 @@
  * `compute`, `as`) are parsed contextually so `KEYWORD_LIST` stays at 115.
  */
 
-import type { ConstDecl, EntityField, IdentNode, MixinDecl, Param, StringNode, TypeExpr, ViewDecl, ViewFieldClause } from '../ast.ts';
+import type {
+  ConstDecl,
+  ContractClause,
+  EntityField,
+  Expr,
+  IdentNode,
+  MixinDecl,
+  Param,
+  QualifiedName,
+  StringNode,
+  TypeExpr,
+  ViewDecl,
+  ViewFieldClause,
+  WorkflowDecl,
+  WorkflowRefuseClause,
+  WorkflowStmt,
+} from '../ast.ts';
 import { makeSpan } from '../diagnostics.ts';
+import { isSnakeCase } from '../tokens.ts';
+import { parseCreateExpr } from './decls-actions.ts';
 import { parseMixinSpread } from './decls-types-entities.ts';
 import { parseCodecOpts } from './header.ts';
-import { parseExpr } from './expr.ts';
+import { parseArgList, parseExpr } from './expr.ts';
 import type { ParserCursor } from './state.ts';
-import { parseParamList, parseTypeExpr, parseTypeRef } from './types.ts';
+import { parseParamList, parseQualifiedName, parseTypeExpr, parseTypeRef } from './types.ts';
 
 const UPPER_SNAKE_RE = /^[A-Z][A-Z0-9_]*$/;
 const SNAKE_RE = /^[a-z][a-z0-9_]*$/;
@@ -261,5 +279,210 @@ export function parseViewDecl(p: ParserCursor): ViewDecl {
     ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
     clauses,
     span: makeSpan(startTok.span.start, end),
+  };
+}
+
+function parseWorkflowStepTarget(p: ParserCursor): { readonly target: QualifiedName; readonly portOpDot: boolean } {
+  const base = parseQualifiedName(p);
+  if (p.matchPunct('.')) {
+    const opIdent = p.expectContextualIdent('snake', 'Port operation name');
+    return {
+      target: {
+        segments: [...base.segments, opIdent],
+        span: makeSpan(base.span.start, opIdent.span.end),
+      },
+      portOpDot: true,
+    };
+  }
+  return { target: base, portOpDot: false };
+}
+
+function parseWorkflowBlock(p: ParserCursor): readonly WorkflowStmt[] {
+  p.expectPunct('{');
+  const stmts: WorkflowStmt[] = [];
+  while (!p.atPunct('}') && !p.atEof()) {
+    const before = p.pos;
+    stmts.push(parseWorkflowStmt(p));
+    if (p.pos === before && !p.atPunct('}') && !p.atEof()) p.advance();
+  }
+  p.expectPunct('}');
+  return stmts;
+}
+
+function parseWorkflowStmt(p: ParserCursor): WorkflowStmt {
+  const start = p.peek().span.start;
+  if (p.matchKw('let')) {
+    const name = p.expectContextualIdent('snake', 'Workflow local binding');
+    let type: TypeExpr | undefined;
+    if (p.matchPunct(':')) type = parseTypeExpr(p);
+    p.expectPunct('=');
+    if (p.atKw('create')) {
+      const created = parseCreateExpr(p);
+      return {
+        kind: 'wf_invalid_mutation',
+        detail: 'Direct "create" is forbidden inside a workflow; delegate entity creation to an action step.',
+        span: makeSpan(start, created.span.end),
+      };
+    }
+    const value = parseExpr(p, true);
+    return {
+      kind: 'wf_let',
+      name,
+      ...(type !== undefined ? { type } : {}),
+      value,
+      span: makeSpan(start, value.span.end),
+    };
+  }
+
+  if (p.matchKw('step')) {
+    let bind: IdentNode | undefined;
+    if ((p.peek().kind === 'ident' || p.peek().kind === 'kw') && p.atPunct('=', 1)) {
+      bind = p.expectContextualIdent('snake', 'Step result binding');
+      p.expectPunct('=');
+    }
+    const { target, portOpDot } = parseWorkflowStepTarget(p);
+    p.expectPunct('(');
+    const args = p.atPunct(')') ? [] : parseArgList(p);
+    const end = p.expectPunct(')').span.end;
+    return {
+      kind: 'wf_step',
+      ...(bind !== undefined ? { bind } : {}),
+      target,
+      ...(portOpDot ? { portOpDot: true } : {}),
+      args,
+      span: makeSpan(start, end),
+    };
+  }
+
+  if (p.matchKw('if')) {
+    const cond = parseExpr(p, false);
+    const thenStmts = parseWorkflowBlock(p);
+    let elseStmts: readonly WorkflowStmt[] = [];
+    if (p.matchKw('else')) {
+      if (p.atKw('if')) {
+        elseStmts = [parseWorkflowStmt(p)];
+      } else {
+        elseStmts = parseWorkflowBlock(p);
+      }
+    }
+    return {
+      kind: 'wf_if',
+      cond,
+      thenStmts,
+      elseStmts,
+      span: makeSpan(start, p.prev().span.end),
+    };
+  }
+
+  if (p.matchKw('return')) {
+    const value = parseExpr(p, true);
+    return { kind: 'wf_return', value, span: makeSpan(start, value.span.end) };
+  }
+
+  if (p.matchKw('destroy')) {
+    const target = parseExpr(p, true);
+    return {
+      kind: 'wf_invalid_mutation',
+      detail: 'Direct "destroy" is forbidden inside a workflow; delegate entity deletion to an action step.',
+      span: makeSpan(start, target.span.end),
+    };
+  }
+
+  if (p.atKw('create')) {
+    const created = parseCreateExpr(p);
+    return {
+      kind: 'wf_invalid_mutation',
+      detail: 'Direct "create" is forbidden inside a workflow; delegate entity creation to an action step.',
+      span: makeSpan(start, created.span.end),
+    };
+  }
+
+  const lhs = parseExpr(p, true);
+  if (p.matchPunct(':=')) {
+    const rhs = parseExpr(p, true);
+    return {
+      kind: 'wf_invalid_mutation',
+      detail: 'Direct state or entity mutation (":=") is forbidden inside a workflow; delegate mutations to an action step.',
+      span: makeSpan(start, rhs.span.end),
+    };
+  }
+  p.errorAt('E101', lhs.span, 'Expected workflow statement ("let", "step", "if", or "return").');
+  return {
+    kind: 'wf_invalid_mutation',
+    detail: 'Invalid workflow statement.',
+    span: lhs.span,
+  };
+}
+
+/**
+ * Parses `[pub] workflow <snake_ident>(<ParamList>) -> <Type> {requires} {refuse when ... with ... Rationale} {ensures} Rationale { {WorkflowStmt} }`.
+ * Contextual keyword `workflow` is NOT reserved in `KEYWORD_LIST`.
+ */
+export function parseWorkflowDecl(p: ParserCursor): WorkflowDecl {
+  const startTok = p.advance(); // contextual 'workflow'
+  const name = p.expectIdent('snake', 'Workflow name');
+  p.expectPunct('(');
+  const params = p.atPunct(')') ? [] : parseParamList(p);
+  p.expectPunct(')');
+  p.expectPunct('->');
+  const returnType = parseTypeExpr(p);
+
+  const requires: Expr[] = [];
+  const refuses: WorkflowRefuseClause[] = [];
+  const ensures: ContractClause[] = [];
+
+  while (p.atKw('requires') || p.atKw('refuse') || atCtxWord(p, 'ensures')) {
+    if (p.matchKw('requires')) {
+      requires.push(parseExpr(p, true));
+    } else if (p.matchKw('refuse')) {
+      const rStart = p.prev().span.start;
+      p.expectKw('when');
+      const condition = parseExpr(p, false);
+      p.expectKw('with');
+      const errorExpr = parseExpr(p, true);
+      const rBecause = p.expectBecause();
+      refuses.push({
+        condition,
+        errorExpr,
+        because: rBecause.because,
+        ...(rBecause.decisions !== undefined ? { decisions: rBecause.decisions } : {}),
+        ...(rBecause.decisions !== undefined ? { decisionsEnd: rBecause.endPos } : {}),
+        span: makeSpan(rStart, rBecause.endPos),
+      });
+    } else {
+      const eTok = p.advance(); // contextual 'ensures'
+      let binder: IdentNode | undefined;
+      const ahead = p.peek();
+      if (ahead.kind === 'ident' && isSnakeCase(ahead.text) && p.atPunct('=>', 1)) {
+        binder = { name: ahead.text, span: ahead.span };
+        p.advance();
+        p.expectPunct('=>');
+      }
+      const expr = parseExpr(p, true);
+      ensures.push({
+        kind: 'ensures',
+        ...(binder !== undefined ? { binder } : {}),
+        expr,
+        span: makeSpan(eTok.span.start, expr.span.end),
+      });
+    }
+  }
+
+  const becauseRes = p.expectBecause();
+  const body = parseWorkflowBlock(p);
+  const endPos = p.prev().span.end;
+  return {
+    kind: 'WorkflowDecl',
+    name,
+    params,
+    returnType,
+    requires,
+    refuses,
+    ensures,
+    because: becauseRes.because,
+    ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions } : {}),
+    ...(becauseRes.decisions !== undefined ? { decisionsEnd: becauseRes.endPos } : {}),
+    body,
+    span: makeSpan(startTok.span.start, endPos),
   };
 }

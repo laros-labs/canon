@@ -70,6 +70,7 @@ export function buildZodPeerCatalog(
     readonly importsCfg?: Readonly<Record<string, string>>;
     readonly manifestCodec?: CodecOptions;
     readonly compatCfg?: TsFamilyCodegenConfig;
+    readonly targetFlavor?: 'typescript' | 'javascript';
   },
 ): ZodPeerCatalog {
   const catalog = new Map<string, ZodPeerEntry>();
@@ -86,7 +87,7 @@ export function buildZodPeerCatalog(
   for (const area of catalogAreas) {
     const irArea = strippedIr.areas.get(area.areaName)!;
     const tables = buildNameTables(area, program, irArea);
-    const meta = resolveAreaAppCodec(area, opts.manifestCodec, 'typescript', program, opts.compatCfg);
+    const meta = resolveAreaAppCodec(area, opts.manifestCodec, opts.targetFlavor ?? 'typescript', program, opts.compatCfg);
     const { sorted, recursiveKeys } = toposortZodTypes(tables.orderedTypes);
     const pub = collectAreaPubSurface(area);
     const pubNames = pub.pubTypes;

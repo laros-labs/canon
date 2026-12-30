@@ -18,6 +18,7 @@ import { analyzeTsContractDuplicates } from './contract-dupes.ts';
 import { measureTsBranchDepth } from './glue-checks.ts';
 import { isGeneratedHygieneExempt, loadWorkspaceGeneratedLockMap } from './hygiene-lock.ts';
 import { analyzeUnusedPubCallers } from './pub-callers.ts';
+import type { TsFamilyTargetFlavor } from './target-match.ts';
 import { createTsSourceCache, type TsSourceCache } from './ts-source-cache.ts';
 
 function createBackedSourceCache(parsedCache?: Map<string, ts.SourceFile>): TsSourceCache {
@@ -41,21 +42,27 @@ interface ParsedTsHygieneFile extends TargetHygieneFileView {
 }
 
 const TS_FILE_RE = /\.(ts|tsx|mts|cts)$/;
+const JS_FILE_RE = /\.(js|jsx|mjs|cjs)$/;
 
-export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<string, ts.SourceFile>): readonly Diagnostic[] {
+export function analyzeTsHygiene(
+  ctx: TargetAnalysisContext,
+  parsedCache?: Map<string, ts.SourceFile>,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): readonly Diagnostic[] {
   const lockMap = loadWorkspaceGeneratedLockMap(ctx.workspaceRoot);
   const sharedParsedCache = parsedCache ?? (ctx as { readonly tsParsedCache?: Map<string, ts.SourceFile> }).tsParsedCache;
   const sourceCache = createBackedSourceCache(sharedParsedCache);
+  const codeRe = targetFlavor === 'javascript' ? JS_FILE_RE : TS_FILE_RE;
 
   return runTargetHygienePipeline<ParsedTsHygieneFile, FunctionSkeleton>(ctx, {
-    targetId: 'typescript',
+    targetId: targetFlavor,
     lockMap,
     minSizeRatio: 0.7,
     isExempt: (normPath, content, c, genDirs) => isGeneratedHygieneExempt(normPath, content, c.config, genDirs, lockMap),
-    isCodeFile: normPath => TS_FILE_RE.test(normPath),
+    isCodeFile: normPath => codeRe.test(normPath),
     measureBranchDepth: file => (file.sf !== null ? measureTsBranchDepth(file.sf) : 0),
     parseFiles: files =>
-      files.map(file => ({ ...file, sf: TS_FILE_RE.test(file.normPath) ? sourceCache.get(file.normPath, file.content) : null })),
+      files.map(file => ({ ...file, sf: codeRe.test(file.normPath) ? sourceCache.get(file.normPath, file.content) : null })),
     extract: (files, floorMinNodes, c) => {
       const skeletons: FunctionSkeleton[] = [];
       const subBlocks: SubBlockCloneSkeleton[] = [];
@@ -77,7 +84,7 @@ export function analyzeTsHygiene(ctx: TargetAnalysisContext, parsedCache?: Map<s
     analyzeTail: (c, _files, genDirs, lm) => {
       const diags: Diagnostic[] = [];
       analyzeTsContractDuplicates(c, genDirs, lm, sourceCache, diags);
-      analyzeUnusedPubCallers(c, genDirs, lm, diags, sourceCache);
+      analyzeUnusedPubCallers(c, genDirs, lm, diags, sourceCache, targetFlavor);
       analyzeTsPolicyShadows(c, genDirs, lm, sourceCache, diags);
       analyzeTsAdapterHonesty(c, genDirs, lm, sourceCache, diags);
       analyzeTsAdapterLints(c, genDirs, lm, sourceCache, diags);
@@ -245,7 +252,11 @@ function normalizeSmellSignature(filePath: string, warning: string): string {
  * Computes structural TypeScript code-surface changes (`newExports`, `newTypes`, `newTables`)
  * and per-file patch-smell warnings across changed files for `canon diff --json`.
  */
-export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurfaceDelta {
+export function analyzeTsCodeSurface(
+  ctx: TargetCodeSurfaceContext,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): CodeSurfaceDelta {
+  const codeRe = targetFlavor === 'javascript' ? JS_FILE_RE : TS_FILE_RE;
   const newExports: string[] = [];
   const newTypes: string[] = [];
   const newTables: string[] = [];
@@ -256,13 +267,13 @@ export function analyzeTsCodeSurface(ctx: TargetCodeSurfaceContext): CodeSurface
   const lockMap = ctx.workspaceRoot !== undefined ? loadWorkspaceGeneratedLockMap(ctx.workspaceRoot) : null;
   const isNonTestTs = (p: string): boolean => {
     const norm = toPosixPath(p);
-    return /\.(ts|tsx|mts|cts)$/.test(norm) && !testPatterns.some(pat => matchesGlobPattern(norm, pat));
+    return codeRe.test(norm) && !testPatterns.some(pat => matchesGlobPattern(norm, pat));
   };
   const nearMinNodes = 25;
   const changedQueries: FunctionSkeleton[] = [];
 
   for (const changed of ctx.changedFiles) {
-    if (!/\.(ts|tsx|mts|cts)$/.test(changed.path)) continue;
+    if (!codeRe.test(changed.path)) continue;
     const head = changed.headContent;
     if (head === undefined) continue;
     if (isGeneratedHygieneExempt(toPosixPath(changed.path), head, ctx.config, codegenDirs, lockMap)) continue;

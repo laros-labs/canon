@@ -1,4 +1,3 @@
-import type { CanonEmitter } from '../../core/emitter.ts';
 import { getTransitiveDepsInOrder, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { IrExpr } from '../../core/ir/types.ts';
@@ -176,13 +175,3 @@ export function generateOracleCode(area: AreaEnv, program: ProgramEnv): string {
     ].join('\n') + '\n'
   );
 }
-
-/** Built-in TypeScript executable oracle emitter (`target: "ts"`). */
-export const tsOracleEmitter: CanonEmitter = {
-  id: 'ts',
-  aliases: ['typescript', 'ts-oracle'],
-  description: 'TypeScript executable oracle with law evaluators and fast-check arbitraries',
-  emitArea({ area, program }) {
-    return [{ path: `${area.areaName}.oracle.gen.ts`, content: generateOracleCode(area, program) }];
-  },
-};

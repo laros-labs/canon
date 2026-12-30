@@ -12,9 +12,10 @@ import { resolveEffectiveHygienePreset, resolvePresetUnusedPubMode } from '../co
 import { hasExplicitGlueBudgetOverride } from '../core/glue/role-budgets.ts';
 import { areaObligationsForOrigin } from '../core/canon_core.rules.canon.ts';
 import { needsSourceDiscovery, shouldRunTargetAnalysis as shouldRunTargetAnalysisRule } from './canon_cli.rules.canon.ts';
+import { loadBuiltinTargetPlugin } from './builtin-registry.ts';
 import { computeTargetBoundariesCacheKey, computeTargetHygieneCacheKey, runCachedTargetStep, type CheckCacheStore } from './check-cache.ts';
 import type { DepDigestInput } from './dependencies.ts';
-import { collectWorkspaceTargetFiles, isPythonTargetId, isRustTargetId } from './workspace.ts';
+import { collectWorkspaceTargetFiles } from './workspace.ts';
 
 export function hasTargetBindingsOrOwnership(program: ProgramEnv): boolean {
   return program.areaOrder.some(
@@ -62,9 +63,14 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     code_islands,
     test_hygiene,
   } = config.hygiene;
-  const hasAnyCodegen = config.codegen.ts !== undefined || config.codegen.python !== undefined || config.codegen.rust !== undefined;
+  const hasAnyCodegen =
+    config.codegen.ts !== undefined ||
+    config.codegen.js !== undefined ||
+    config.codegen.python !== undefined ||
+    config.codegen.rust !== undefined;
   const preset = resolveEffectiveHygienePreset(config.hygiene, hasAnyCodegen);
   const unusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.ts !== undefined, config.codegen.ts?.unused_pub);
+  const jsUnusedPub = resolvePresetUnusedPubMode(config.hygiene, config.codegen.js !== undefined, config.codegen.js?.unused_pub);
   const pythonUnusedPub = resolvePresetUnusedPubMode(
     config.hygiene,
     config.codegen.python !== undefined,
@@ -95,11 +101,13 @@ export function needsTargetHygieneCheck(config: CanonConfig, skipHygiene = false
     test_hygiene === 'error' ||
     unusedPub === 'warn' ||
     unusedPub === 'error' ||
+    jsUnusedPub === 'warn' ||
+    jsUnusedPub === 'error' ||
     pythonUnusedPub === 'warn' ||
     pythonUnusedPub === 'error' ||
     rustUnusedPub === 'warn' ||
     rustUnusedPub === 'error' ||
-    (config.codegen.ts !== undefined &&
+    ((config.codegen.ts !== undefined || config.codegen.js !== undefined) &&
       (config.hygiene.generated_type_clones !== 'off' || config.hygiene.generated_member_clones !== 'off'))
   );
 }
@@ -140,7 +148,7 @@ export async function runTargetAnalysisChecks(params: {
     if (!needsSourceDiscovery(hasHost, runBoundaries, effectiveRunHygiene)) continue;
 
     const plugin = loaded.plugin;
-    const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId);
+    const targetFilesFound = collectWorkspaceTargetFiles(workspaceRoot, config.project.gen_dir, targetId, plugin);
     if (contents !== undefined) {
       for (const f of targetFilesFound) {
         if (!contents.has(f.path)) contents.set(f.path, f.content);
@@ -156,11 +164,11 @@ export async function runTargetAnalysisChecks(params: {
     };
     try {
       if (runBoundaries && plugin.analyzeBoundaries !== undefined) {
-        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program, depDigestInputs);
+        const bKey = computeTargetBoundariesCacheKey(targetId, config, workspaceRoot, targetFilesFound, program, depDigestInputs, plugin);
         diagnostics.push(...runCachedTargetStep(cache, 'targetBoundaries', bKey, () => plugin.analyzeBoundaries!(ctx), targetStats));
       }
       if (effectiveRunHygiene && plugin.analyzeHygiene !== undefined) {
-        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot, depDigestInputs);
+        const hKey = computeTargetHygieneCacheKey(targetId, config, targetFilesFound, program, workspaceRoot, depDigestInputs, plugin);
         diagnostics.push(...runCachedTargetStep(cache, 'targetHygiene', hKey, () => plugin.analyzeHygiene!(ctx), targetStats));
       }
     } catch (err) {
@@ -174,20 +182,11 @@ export async function loadTargetPlugin(
   targetId: string,
   config?: CanonConfig,
 ): Promise<{ readonly ok: true; readonly plugin: CanonTargetPlugin } | { readonly ok: false; readonly error: string }> {
-  const normId = targetId.trim().toLowerCase();
-  let plugin: CanonTargetPlugin;
+  let plugin: CanonTargetPlugin | undefined;
   try {
-    if (isPythonTargetId(normId)) {
-      const mod = await import('../targets/python/plugin.ts');
-      plugin = mod.pythonTargetPlugin;
-    } else if (isRustTargetId(normId)) {
-      const mod = await import('../targets/rust/plugin.ts');
-      plugin = mod.rustTargetPlugin;
-    } else if (normId === 'typescript' || normId === 'ts' || normId === 'ts-oracle') {
-      const mod = await import('../targets/ts/plugin.ts');
-      plugin = mod.createDefaultTargetRegistry().get(normId) ?? mod.tsTargetPlugin;
-    } else {
-      return { ok: false, error: `Unknown target plugin "${targetId}". Available target(s): typescript, python, rust` };
+    plugin = await loadBuiltinTargetPlugin(targetId);
+    if (plugin === undefined) {
+      return { ok: false, error: `Unknown target plugin "${targetId}". Available target(s): typescript, javascript, python, rust` };
     }
     if (config !== undefined && plugin.validateConfig !== undefined) plugin.validateConfig(config);
   } catch (err) {

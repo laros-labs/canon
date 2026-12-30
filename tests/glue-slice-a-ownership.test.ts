@@ -331,9 +331,7 @@ store = { allow_packages = ["pg"] }
     ).toEqual(['src/math/depth9.ts', 'src/math/huge.ts']);
 
     expect(run(baseToml, [{ path: 'src/providers/llm.ts', content: lines(290) }]).map(d => d.file)).toEqual(['src/providers/llm.ts']);
-    expect(
-      run(`${baseToml}\n[boundaries.glue_roles.port]\nmax_lines = 320\n`, [{ path: 'src/providers/llm.ts', content: lines(290) }]),
-    ).toEqual([]);
+    expect(() => parseCanonConfig(`${baseToml}\n[boundaries.glue_roles.port]\nmax_lines = 320\n`)).toThrow(/boundaries\.glue_roles\.port\.max_lines/);
     expect(
       run(`${baseToml}\n[hygiene.glue_roles.port]\nmax_lines = 320\n`, [{ path: 'src/providers/llm.ts', content: lines(290) }]),
     ).toEqual([]);
@@ -348,18 +346,14 @@ store = { allow_packages = ["pg"] }
         .sort(),
     ).toEqual(['src/hybrid/depth6.ts', 'src/hybrid/mix.ts']);
 
-    // Precedence: [hygiene.glue_roles.<role>] > [boundaries.glue_roles.<role>] > [hygiene].max_glue_lines.
+    // Precedence: [hygiene.glue_roles.<role>] > [hygiene].max_glue_lines.
     const precToml = [
       baseToml,
       'max_glue_lines = 500',
-      '[boundaries.glue_roles.port]',
-      'max_lines = 350',
       '[hygiene.glue_roles.port]',
       'max_lines = 260',
     ].join('\n');
     expect(run(precToml, [{ path: 'src/providers/llm.ts', content: lines(290) }]).map(d => d.file)).toEqual(['src/providers/llm.ts']);
-    const bndOverGlobal = [baseToml, 'max_glue_lines = 500', '[boundaries.glue_roles.port]', 'max_lines = 260'].join('\n');
-    expect(run(bndOverGlobal, [{ path: 'src/providers/llm.ts', content: lines(290) }]).map(d => d.file)).toEqual(['src/providers/llm.ts']);
   });
 
   test('reports unsupported glue role evidence separately on Python and Rust targets', () => {

@@ -2,18 +2,25 @@
  * Direct target-independent JSON Schema Draft 2020-12 emitter (`--target json-schema`).
  */
 
-import { resolveAreaAppCodec } from '../../core/app-codec.ts';
 import {
   DEFAULT_CODEC_CONFIG,
   extractRawCodecOpts,
+  isExternalArea,
   mergeCodecOptions,
   parseAstCodecOpts,
+  resolveAreaAppCodec,
   resolveWireFieldName,
+  resolveWirePlan,
+  type AreaEnv,
+  type CanonEmitter,
   type CodecOptions,
-} from '../../core/config-codec.ts';
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
-import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
+  type EmittedFile,
+  type EmitProgramInput,
+  type EmitterOptionResolution,
+  type EmitterResolveContext,
+  type ProgramEnv,
+  type WirePlan,
+} from '../../core/emitter-sdk.ts';
 import type { JsonSchemaStrictMode } from '../canon_targets.types.canon.ts';
 import { lowerTypeToJsonSchema, type JsonSchemaEmitContext } from './types.ts';
 import { additionalPropertiesForCodec, isFieldRequired, withCodec } from './types-wire.ts';
@@ -34,14 +41,10 @@ function resolveJsonSchemaOptions(
   const codegenOpts = (typeof options?.codegen === 'object' && options.codegen !== null ? options.codegen : {}) as Record<string, unknown>;
   const rawMode =
     (options?.json_schema as string | undefined) ??
-    (codegenOpts.json_schema as string | undefined) ??
-    areaRaw.json_schema ??
-    manifestCodec.json_schema;
+    (codegenOpts.json_schema as string | undefined);
   const rawRec =
     (options?.json_schema_recursion as string | undefined) ??
-    (codegenOpts.json_schema_recursion as string | undefined) ??
-    areaRaw.json_schema_recursion ??
-    manifestCodec.json_schema_recursion;
+    (codegenOpts.json_schema_recursion as string | undefined);
   return {
     manifestCodec,
     codec,
@@ -55,9 +58,10 @@ export function generateJsonSchemaForArea(
   area: AreaEnv,
   program: ProgramEnv,
   options?: Readonly<Record<string, unknown>>,
+  precomputedWirePlan?: WirePlan,
 ): Record<string, unknown> {
   const { manifestCodec, mode, explicitCyclic } = resolveJsonSchemaOptions(area, options);
-  const wirePlan = resolveWirePlan(area, program, manifestCodec, 'json-schema');
+  const wirePlan = precomputedWirePlan ?? resolveWirePlan(area, program, manifestCodec, 'json-schema');
   const wireEdges = new Map((wirePlan.edges ?? []).map(edge => [edge.symbol, edge]));
   const meta = resolveAreaAppCodec(area, manifestCodec, 'json-schema', program);
   const defs: Record<string, Record<string, unknown>> = {};
@@ -124,12 +128,47 @@ export function generateJsonSchemaForArea(
   };
 }
 
+export type JsonSchemaEmitOptions = Readonly<Record<string, unknown>>;
+
 /** Built-in Canon emitter producing Draft 2020-12 JSON Schema files (`--target json-schema`). */
-export const jsonSchemaEmitter: CanonEmitter = {
+export const jsonSchemaEmitter: CanonEmitter<JsonSchemaEmitOptions> = {
   id: 'json-schema',
   aliases: ['jsonschema'],
+  kind: 'emitter_schema',
+  manifestKey: 'json-schema',
   description: 'Direct target-independent JSON Schema Draft 2020-12 emitter',
-  emitProgram: (program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] => {
+  isConfigured: (config): boolean => config.codegen.json_schema !== undefined,
+  resolveOptions: (ctx: EmitterResolveContext): EmitterOptionResolution<JsonSchemaEmitOptions> => {
+    const jsCfg = ctx.config.codegen.json_schema;
+    const effectiveCfg =
+      jsCfg !== undefined
+        ? ctx.usedExplicitOutDir
+          ? {
+              ...(jsCfg.json_schema !== undefined ? { json_schema: jsCfg.json_schema } : {}),
+              ...(jsCfg.json_schema_recursion !== undefined ? { json_schema_recursion: jsCfg.json_schema_recursion } : {}),
+            }
+          : jsCfg
+        : undefined;
+    const routedToWorkspace =
+      !ctx.usedExplicitOutDir &&
+      jsCfg !== undefined &&
+      (jsCfg.out_dir !== undefined || Object.keys(jsCfg.areas).length > 0);
+    return {
+      options: {
+        codec: ctx.config.codec,
+        ...(effectiveCfg !== undefined ? { codegen: effectiveCfg } : {}),
+        ...(routedToWorkspace ? { defaultOutDir: ctx.defaultOutDir ?? ctx.config.project.gen_dir } : {}),
+      },
+      routedToWorkspace,
+      lockKey: 'json-schema',
+    };
+  },
+  emitProgram: (input: EmitProgramInput<JsonSchemaEmitOptions>): readonly EmittedFile[] => {
+    const { program, wirePlans, codec: bundleCodec } = input.bundle;
+    const options =
+      input.options?.codec === undefined && bundleCodec !== undefined
+        ? { ...(input.options ?? {}), codec: bundleCodec }
+        : input.options;
     const codegenOpts = (typeof options?.codegen === 'object' && options.codegen !== null ? options.codegen : {}) as Record<
       string,
       unknown
@@ -150,7 +189,7 @@ export const jsonSchemaEmitter: CanonEmitter = {
         const dir = (Object.hasOwn(areasMap, area.areaName) ? areasMap[area.areaName]! : defaultDir)
           .replace(/\\/g, '/')
           .replace(/\/+$/g, '');
-        const doc = generateJsonSchemaForArea(area, program, options);
+        const doc = generateJsonSchemaForArea(area, program, options, wirePlans.get(area.areaName));
         const file = `${area.areaName}.schema.json`;
         return { path: dir.length > 0 ? `${dir}/${file}` : file, content: `${JSON.stringify(doc, null, 2)}\n` };
       });

@@ -5,8 +5,6 @@
  * diff, and hooks share a single strongly-typed manifest contract.
  */
 
-import { reservedConfigKeyVerdict } from './canon_core.rules.canon.ts';
-import type { ReservedConfigKey, ReservedConfigKeyVerdict } from './canon_core.types.canon.ts';
 import { DEFAULT_CODEC_CONFIG, parseManifestCodecConfig, type ManifestCodecConfig } from './config-codec.ts';
 import { DEFAULT_CODEGEN_CONFIG, parseManifestCodegenConfig, type CodegenConfig } from './config-codegen.ts';
 import { parseDependenciesConfig, type CanonDependencyEntry } from './config-dependencies.ts';
@@ -30,7 +28,6 @@ export interface ProjectConfig {
   readonly gen_dir: string;
   readonly target: string;
   readonly targets?: readonly string[];
-  readonly locales: readonly string[];
 }
 
 export interface AdapterVerificationConfig {
@@ -44,12 +41,12 @@ export interface AreaVerificationConfig {
   readonly fc_runs?: number;
 }
 
+export type VerificationSolverMode = 'native' | 'z3' | 'auto';
+
 export interface VerificationConfig {
   readonly default_bound: number;
-  readonly alloy_steps: string;
-  readonly alloy_int_bitwidth: number;
-  readonly alloy_jar: string;
-  readonly alloy_solver: 'sat4j' | 'minisat';
+  readonly solver: VerificationSolverMode;
+  readonly z3_bin?: string;
   readonly z3_timeout_ms: number;
   readonly fc_runs: number;
   readonly fc_seed?: number;
@@ -78,15 +75,6 @@ export interface GovernanceConfig {
   readonly max_hook_output_lines?: number;
 }
 
-export interface RustTargetConfig {
-  readonly cargo_manifest?: string;
-  readonly cargo_bin?: string;
-  readonly edition?: '2024';
-  readonly crate_name?: string;
-  readonly target_dir?: string;
-  readonly test_runner?: 'cargo';
-}
-
 export interface CanonConfig {
   readonly project: ProjectConfig;
   readonly targets: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>;
@@ -101,21 +89,10 @@ export interface CanonConfig {
   readonly hook: HookConfig;
   readonly workspace?: WorkspaceConfig;
   readonly extends?: MemberExtendsValue;
-  readonly explicitReservedKeys?: readonly string[];
 }
 
-export const RESERVED_CANON_CONFIG_KEYS = [
-  'project.locales',
-  'targets.python.test_runner',
-  'verification.alloy_steps',
-  'verification.alloy_int_bitwidth',
-  'verification.alloy_jar',
-  'verification.alloy_solver',
-  'verification.z3_timeout_ms',
-] as const;
-
 export const DEFAULT_CANON_CONFIG: CanonConfig = {
-  project: { spec_version: '1.0', specs_dir: 'specs', gen_dir: 'tests/.canon-gen', target: 'typescript', locales: ['en'] },
+  project: { spec_version: '1.0', specs_dir: 'specs', gen_dir: 'tests/.canon-gen', target: 'typescript' },
   targets: {},
   dependencies: {},
   codec: DEFAULT_CODEC_CONFIG,
@@ -123,10 +100,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
   code_areas: {},
   verification: {
     default_bound: 3,
-    alloy_steps: '1..6',
-    alloy_int_bitwidth: 6,
-    alloy_jar: '/opt/alloy/org.alloytools.alloy.dist.jar',
-    alloy_solver: 'sat4j',
+    solver: 'native',
     z3_timeout_ms: 5000,
     fc_runs: 200,
     fc_seed: 42,
@@ -156,13 +130,11 @@ const ALLOWED_ROOT_KEYS = new Set([
   'workspace',
   'extends',
 ]);
-const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets', 'locales']);
+const ALLOWED_PROJECT_KEYS = new Set(['spec_version', 'specs_dir', 'gen_dir', 'target', 'targets']);
 const ALLOWED_VERIFICATION_KEYS = new Set([
   'default_bound',
-  'alloy_steps',
-  'alloy_int_bitwidth',
-  'alloy_jar',
-  'alloy_solver',
+  'solver',
+  'z3_bin',
   'z3_timeout_ms',
   'fc_runs',
   'fc_seed',
@@ -180,7 +152,6 @@ const ALLOWED_AREA_VERIFICATION_KEYS = new Set(['fc_runs']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
 const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
-const ALLOWED_RUST_TARGET_KEYS = new Set(['cargo_manifest', 'cargo_bin', 'edition', 'crate_name', 'target_dir', 'test_runner']);
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -203,7 +174,6 @@ export function parseCanonConfig(source: string): CanonConfig {
     gen_dir: readTomlScalar(projT.gen_dir, 'project.gen_dir', 'string', DEFAULT_CANON_CONFIG.project.gen_dir),
     target: readTomlScalar(projT.target, 'project.target', 'string', projTargets?.[0] ?? DEFAULT_CANON_CONFIG.project.target),
     ...(projTargets !== undefined ? { targets: projTargets } : {}),
-    locales: asStringArray(projT.locales, 'project.locales', DEFAULT_CANON_CONFIG.project.locales),
   };
 
   const targetsT = asTable(raw.targets, 'targets');
@@ -213,21 +183,6 @@ export function parseCanonConfig(source: string): CanonConfig {
   >;
   for (const [tId, tVal] of Object.entries(targetsT)) {
     const subT = asTable(tVal, `targets.${tId}`);
-    if (tId === 'rust') {
-      assertKnownKeys(subT, ALLOWED_RUST_TARGET_KEYS, 'targets.rust');
-      const edition = readTomlScalar(subT.edition, 'targets.rust.edition', 'opt_string');
-      if (edition !== undefined && edition !== '2024') {
-        throw new CanonConfigError(`Invalid "targets.rust.edition = ${JSON.stringify(edition)}": only Rust edition "2024" is supported.`);
-      }
-      const testRunner = readTomlScalar(subT.test_runner, 'targets.rust.test_runner', 'opt_string');
-      if (testRunner !== undefined && testRunner !== 'cargo') {
-        throw new CanonConfigError(`Invalid "targets.rust.test_runner = ${JSON.stringify(testRunner)}": expected "cargo".`);
-      }
-      readTomlScalar(subT.cargo_manifest, 'targets.rust.cargo_manifest', 'opt_string');
-      readTomlScalar(subT.cargo_bin, 'targets.rust.cargo_bin', 'opt_string');
-      readTomlScalar(subT.crate_name, 'targets.rust.crate_name', 'opt_string');
-      readTomlScalar(subT.target_dir, 'targets.rust.target_dir', 'opt_string');
-    }
     const cleanSub: Record<string, TomlValue> = Object.create(null) as Record<string, TomlValue>;
     for (const [k, v] of Object.entries(subT)) cleanSub[k] = v;
     targets[tId] = cleanSub;
@@ -241,15 +196,6 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const verT = asTable(raw.verification, 'verification');
   assertKnownKeys(verT, ALLOWED_VERIFICATION_KEYS, 'verification');
-  const solverRaw = readTomlScalar(
-    verT.alloy_solver,
-    'verification.alloy_solver',
-    'string',
-    DEFAULT_CANON_CONFIG.verification.alloy_solver,
-  );
-  if (solverRaw !== 'sat4j' && solverRaw !== 'minisat') {
-    throw new CanonConfigError('Invalid "verification.alloy_solver": expected "sat4j" or "minisat".');
-  }
   const areasRaw = asTable(verT.areas, 'verification.areas');
   const areas: Record<string, AreaVerificationConfig> = {};
   for (const [arName, arVal] of Object.entries(areasRaw)) {
@@ -286,6 +232,11 @@ export function parseCanonConfig(source: string): CanonConfig {
   }
   const mutationMaxMutants = readTomlScalar(verT.mutation_max_mutants, 'verification.mutation_max_mutants', 'opt_pos_int');
   const mutationTimeoutMs = readTomlScalar(verT.mutation_timeout_ms, 'verification.mutation_timeout_ms', 'opt_pos_int');
+  const verSolverRaw = readTomlScalar(verT.solver, 'verification.solver', 'opt_string') ?? DEFAULT_CANON_CONFIG.verification.solver;
+  if (verSolverRaw !== 'native' && verSolverRaw !== 'z3' && verSolverRaw !== 'auto') {
+    throw new CanonConfigError(`Expected "verification.solver" to be "native", "z3", or "auto", got "${verSolverRaw}".`);
+  }
+  const z3Bin = readTomlScalar(verT.z3_bin, 'verification.z3_bin', 'opt_string');
   const verification: VerificationConfig = {
     default_bound: readTomlScalar(
       verT.default_bound,
@@ -293,15 +244,8 @@ export function parseCanonConfig(source: string): CanonConfig {
       'pos_int',
       DEFAULT_CANON_CONFIG.verification.default_bound,
     ),
-    alloy_steps: readTomlScalar(verT.alloy_steps, 'verification.alloy_steps', 'string', DEFAULT_CANON_CONFIG.verification.alloy_steps),
-    alloy_int_bitwidth: readTomlScalar(
-      verT.alloy_int_bitwidth,
-      'verification.alloy_int_bitwidth',
-      'pos_int',
-      DEFAULT_CANON_CONFIG.verification.alloy_int_bitwidth,
-    ),
-    alloy_jar: readTomlScalar(verT.alloy_jar, 'verification.alloy_jar', 'string', DEFAULT_CANON_CONFIG.verification.alloy_jar),
-    alloy_solver: solverRaw,
+    solver: verSolverRaw,
+    ...(z3Bin !== undefined ? { z3_bin: z3Bin } : {}),
     z3_timeout_ms: readTomlScalar(
       verT.z3_timeout_ms,
       'verification.z3_timeout_ms',
@@ -357,19 +301,6 @@ export function parseCanonConfig(source: string): CanonConfig {
 
   const workspace = parseWorkspaceConfig(raw.workspace);
   const extendsVal = parseMemberExtends(raw.extends);
-  const pyT = typeof targets.python === 'object' && targets.python !== null ? targets.python : undefined;
-  const candidateKeys: ReadonlyArray<readonly [string, ReservedConfigKey, boolean]> = [
-    ['project.locales', 'key_project_locales', projT.locales !== undefined],
-    ['targets.python.test_runner', 'key_python_test_runner', pyT !== undefined && pyT.test_runner !== undefined],
-    ['verification.alloy_steps', 'key_verification_alloy', verT.alloy_steps !== undefined],
-    ['verification.alloy_int_bitwidth', 'key_verification_alloy', verT.alloy_int_bitwidth !== undefined],
-    ['verification.alloy_jar', 'key_verification_alloy', verT.alloy_jar !== undefined],
-    ['verification.alloy_solver', 'key_verification_alloy', verT.alloy_solver !== undefined],
-    ['verification.z3_timeout_ms', 'key_verification_z3_timeout_ms', verT.z3_timeout_ms !== undefined],
-  ];
-  const explicitReservedKeys = candidateKeys
-    .filter(([, rk, authored]) => reservedConfigKeyVerdict(rk, authored) === ('config_key_warn_w538' satisfies ReservedConfigKeyVerdict))
-    .map(([name]) => name);
 
   return {
     project,
@@ -385,7 +316,6 @@ export function parseCanonConfig(source: string): CanonConfig {
     hook,
     ...(workspace !== undefined ? { workspace } : {}),
     ...(extendsVal !== undefined ? { extends: extendsVal } : {}),
-    ...(explicitReservedKeys.length > 0 ? { explicitReservedKeys } : {}),
   };
 }
 

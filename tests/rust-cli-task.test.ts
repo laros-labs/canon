@@ -44,12 +44,11 @@ describe('Rust CLI, manifest, lockfile, exports & task repro', () => {
     expect(clauseMatchesTarget('rust', 'python')).toBe(false);
     expect(clauseMatchesTarget(undefined, 'rust')).toBe(true);
 
-    expect(isTargetFeatureAllowed('fam_rust', 'feat_serde')).toBe(true);
-    expect(isTargetFeatureAllowed('fam_rust', 'feat_zod')).toBe(false);
-    expect(isTargetFeatureAllowed('fam_rust', 'feat_pydantic')).toBe(false);
-    expect(isTargetFeatureAllowed('fam_ts', 'feat_serde')).toBe(false);
-    expect(isTargetFeatureAllowed('fam_python', 'feat_serde')).toBe(false);
-    const caps = buildTargetCapabilities('fam_rust', ['feat_app', 'feat_serde', 'feat_store', 'feat_oracle', 'feat_adapter']);
+    expect(isTargetFeatureAllowed('fam_rust', 'feat_validator')).toBe(true);
+    expect(isTargetFeatureAllowed('fam_ts', 'feat_validator')).toBe(true);
+    expect(isTargetFeatureAllowed('fam_python', 'feat_validator')).toBe(true);
+    expect(isTargetFeatureAllowed('fam_js', 'feat_validator')).toBe(true);
+    const caps = buildTargetCapabilities('fam_rust', ['feat_app', 'feat_validator', 'feat_store', 'feat_port', 'feat_oracle', 'feat_adapter']);
     expect(caps.supportedOps.size).toBeGreaterThan(0);
 
     expect(resolveCliCodegenTarget('rust')).toEqual({ ok: true, id: 'rust', resolution: 'res_rust' });
@@ -57,10 +56,10 @@ describe('Rust CLI, manifest, lockfile, exports & task repro', () => {
     const leg = resolveCliCodegenTarget('rust-serde');
     expect(leg.ok).toBe(false);
     if (!leg.ok) {
-      expect(leg.resolution).toBe('res_rejected_legacy');
-      expect(leg.error).toContain('--target rust --features serde');
+      expect(leg.resolution).toBe('res_unknown');
+      expect(leg.error).toContain('unknown target');
     }
-    expect(validateFeaturesForTarget('rust', ['app', 'serde', 'store']).ok).toBe(true);
+    expect(validateFeaturesForTarget('rust', ['app', 'validator', 'store']).ok).toBe(true);
     expect(validateFeaturesForTarget('rust', ['zod']).ok).toBe(false);
     expect(validateFeaturesForTarget('ts', ['serde']).ok).toBe(false);
   });
@@ -77,13 +76,13 @@ cargo_manifest = "Cargo.toml"
 test_runner = "cargo"
 
 [codegen.rust]
-features = ["app", "serde"]
+features = ["app", "validator"]
 unused_pub = "error"
 [codegen.rust.areas]
 billing = "src/billing"
 `);
     expect(okCfg.project.target).toBe('rust');
-    expect(okCfg.codegen.rust?.features).toEqual(['app', 'serde']);
+    expect(okCfg.codegen.rust?.features).toEqual(['app', 'validator']);
     expect(okCfg.codegen.rust?.unused_pub).toBe('error');
 
     expect(() =>

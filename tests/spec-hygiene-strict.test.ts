@@ -193,7 +193,7 @@ action revert(t: Token) because "Branches on foreign Privacy constructor." {
 
     const exempted = runHygiene(
       { 'door.canon': door, 'undo.canon': undo },
-      `[hygiene]\nspec_strictness = "warn"\n[boundaries]\nenum_branch_allow = [{ enum = "Privacy", area = "door", areas = ["undo"] }]\n`,
+      `[hygiene.specs]\nstrictness = "warn"\n[boundaries]\nenum_branch_allow = [{ enum = "Privacy", area = "door", areas = ["undo"] }]\n`,
     );
     expect(exempted.filter(d => d.code === 'W530' && d.message.includes('revert'))).toEqual([]);
   });
@@ -243,7 +243,7 @@ law mut_a1 [any] because "Check a1 frozen." { for any s: state, step a1(x) -> r:
 law mut_a2 [any] because "Check a2 frozen." { for any s: state, step a2(x) -> r: at(s, state.frozen) implies is_err(r) }
 law mut_a3 [any] because "Check a3 frozen." { for any s: state, step a3(x) -> r: at(s, state.frozen) implies is_err(r) }
 `;
-    const diags = runHygiene({ 'perms.canon': spec }, `[hygiene]\npreset = "full"\nspec_strictness = "warn"\n`);
+    const diags = runHygiene({ 'perms.canon': spec }, `[hygiene]\npreset = "full"\n\n[hygiene.specs]\nstrictness = "warn"\n`);
     const w531 = diags.filter(d => d.code === 'W531');
     const msgs = w531.map(d => d.message).join('\n');
     expect(w531.length, msgs).toBeGreaterThanOrEqual(3);
@@ -272,7 +272,7 @@ rule via_match(s: Option<Status>) -> Bool because "Match-encoded disjunction." =
     | _ => false
   }
 `;
-    const diags = runHygiene({ 'lifecycle.canon': spec }, `[hygiene]\nspec_strictness = "warn"\nmin_canon_clone_nodes = 8\n`);
+    const diags = runHygiene({ 'lifecycle.canon': spec }, `[hygiene.clones]\nmin_canon_nodes = 8\n[hygiene.specs]\nstrictness = "warn"\n`);
     const w515 = diags.filter(d => d.code === 'W515');
     expect(w515.length, w515.map(d => d.message).join('\n')).toBeGreaterThanOrEqual(1);
   });
@@ -312,7 +312,7 @@ example "dup path 4" because "Same transition path fourth time." { step inc(5) e
 `;
     const diags = runHygiene(
       { 'counter.canon': spec },
-      `[hygiene]\nspec_strictness = "warn"\nmax_example_lines = 8\nmax_example_steps = 5\n`,
+      `[hygiene.specs]\nstrictness = "warn"\nmax_example_lines = 8\nmax_example_steps = 5\n`,
     );
     const allCodes = codes(diags);
     expect(allCodes, diags.map(d => `${d.code}: ${d.message}`).join('\n')).toContain('W532');
@@ -381,7 +381,7 @@ law dup_comm [pure] because "Genuine algebraic property." {
 `;
     withTemp(
       'cli',
-      { 'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "strict"\n`, 'specs/off.canon': offender },
+      { 'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene.specs]\nstrictness = "strict"\n`, 'specs/off.canon': offender },
       dir => {
         const strictRes = runCanon(['check', '--no-cache', '--json'], dir);
         expect(strictRes.status, strictRes.stdout + strictRes.stderr).toBe(1);
@@ -390,14 +390,14 @@ law dup_comm [pure] because "Genuine algebraic property." {
 
         writeFileSync(
           join(dir, 'canon.toml'),
-          `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "warn"\ndeny = ["W528"]\n`,
+          `[project]\nspecs_dir = "specs"\n[hygiene]\ndeny = ["W528"]\n\n[hygiene.specs]\nstrictness = "warn"\n`,
           'utf8',
         );
         const denyRes = runCanon(['check', '--no-cache', '--json'], dir);
         expect(denyRes.status).toBe(1);
         expect((JSON.parse(denyRes.stdout) as Diagnostic[]).some(d => d.code === 'W528' && d.severity === 'error')).toBe(true);
 
-        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\nspec_strictness = "warn"\n`, 'utf8');
+        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene.specs]\nstrictness = "warn"\n`, 'utf8');
         const snap = runCanon(['check', '--no-cache', '--ratchet-update'], dir);
         expect(snap.status, snap.stdout + snap.stderr).toBe(0);
         const ratchet = JSON.parse(readFileSync(join(dir, '.canon/hygiene-ratchet.json'), 'utf8')) as { spec_hygiene?: string[] };

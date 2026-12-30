@@ -8,7 +8,8 @@ import { analyzeCanonSpecHygiene, checkProgram, parse, parseCanonConfig } from '
 import type { EmittedFile } from '../src/core/emitter.ts';
 import { analyzePythonHygiene } from '../src/targets/python/analyzer.ts';
 import { analyzeRustHygiene } from '../src/targets/rust/hygiene.ts';
-import { analyzeTsHygiene, tsAdapterEmitter } from '../src/targets/ts/index.ts';
+import { analyzeTsHygiene } from '../src/targets/ts/index.ts';
+import { generateTsAdapterProgram } from '../src/targets/ts/adapter-emitter.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DIST_BIN = join(ROOT, 'dist', 'cli', 'bin.js');
@@ -91,7 +92,7 @@ action apply_cmd(cmd: MemberCommand, rng: Interval<PlannedMemberRoute>) -> Plann
       },
     ]);
 
-    const emitted = tsAdapterEmitter.emitProgram!(program, { codegen: { int: 'number' } });
+    const emitted = generateTsAdapterProgram(program, { codegen: { int: 'number' } });
     const dir = mkdtempSync(join(tmpdir(), 'canon-laros-i1-'));
     try {
       writeEmitted(dir, emitted);
@@ -294,7 +295,7 @@ export async function run() {
       `example "bloated body" because "Over 80 non-given lines." {\n${heavySteps}\n  step b = ping()\n  expect b == true\n}`,
     ].join('\n\n');
     const program = checkSpec([{ file: 'ex_given.canon', source: src }]);
-    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\nmax_example_lines = 80\nmax_example_steps = 15\n`);
+    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.specs]\nmax_example_lines = 80\nmax_example_steps = 15\n`);
     const w532 = analyzeCanonSpecHygiene(program, cfg, new Map([['ex_given.canon', src]])).filter(d => d.code === 'W532');
     expect(w532.some(d => d.message.includes('large given setup'))).toBe(false);
     expect(w532.some(d => d.message.includes('bloated body'))).toBe(true);
@@ -307,7 +308,7 @@ export async function run() {
         source: `canon 1.0\narea cfg\npub record CfgRec { host: String\n port: Int\n tls: Bool\n timeout: Int\n retries: Int }\n`,
       },
     ]);
-    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\ncontract_allowlist = ["src/twin.ts::LocalCfgDto|cfg::CfgRec"]\n`);
+    const cfg = parseCanonConfig(`[project]\n[hygiene]\npreset = "full"\n\n[hygiene.clones]\ncontract_allowlist = ["src/twin.ts::LocalCfgDto|cfg::CfgRec"]\n`);
     const ws = mkdtempSync(join(tmpdir(), 'canon-laros-i4-'));
     try {
       const files: Record<string, string> = {
@@ -364,7 +365,7 @@ export async function run() {
     try {
       writeTree(ws, {
         'package.json': JSON.stringify({ name: 'tmp-monorepo', private: true }),
-        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n[hygiene]\nscan_secrets = true\n`,
+        'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n[hygiene.secrets]\nenabled = true\n`,
         'specs/demo.canon': `canon 1.0\narea demo\npub rule id(x: Int) -> Int because "Id." = x\n`,
         'src/app.ts': `export const hello = 'world';\n`,
         'node_modules/@laros/celo/package.json': JSON.stringify({

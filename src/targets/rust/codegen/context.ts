@@ -12,7 +12,7 @@ import { typeKey } from '../../../core/ir/name-tables.ts';
 import type { SemType } from '../../../core/types.ts';
 import { rsIdentEscapePolicy } from '../canon_rust.rules.canon.ts';
 
-export type RustFeature = 'app' | 'serde' | 'store' | 'oracle' | 'adapter' | 'port';
+export type RustFeature = 'app' | 'validator' | 'store' | 'oracle' | 'adapter' | 'port';
 export type RustSplitPart = 'types' | 'rules' | 'transitions' | 'machine';
 export type RustAppExportMode = 'auto' | 'pub_only';
 
@@ -36,13 +36,12 @@ export interface RustFamilyCodegenConfig {
   readonly auto_areas?: boolean;
   readonly auto_features?: boolean;
   readonly file_suffix?: string;
-  readonly serde_file_suffix?: string;
+  readonly validator_file_suffix?: string;
   readonly store_file_suffix?: string;
   readonly adapter_file_suffix?: string;
   readonly oracle_file_suffix?: string;
   readonly split?: readonly RustSplitPart[];
   readonly exports?: RustAppExportMode;
-  readonly pub_only?: boolean;
   readonly wire_only?: boolean;
   readonly enum_strip_prefix?: boolean;
   readonly enum_prefixes?: Readonly<Record<string, string>>;

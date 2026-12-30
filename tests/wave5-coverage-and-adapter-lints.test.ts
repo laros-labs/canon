@@ -453,7 +453,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
       '  return { actions: { tick() {} } };',
       '}',
     ].join('\n');
-    const ctx = buildLintCtx(TS_SPEC, '[hygiene]\nadapter_honesty = "warn"\n', [
+    const ctx = buildLintCtx(TS_SPEC, '[hygiene.code]\nadapter_honesty = "warn"\n', [
       { path: 'adapters/helpers.ts', content: helperFile },
       { path: 'adapters/demo.adapter.ts', content: adapterSrc },
     ]);
@@ -483,7 +483,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
       '  },',
       '};',
     ].join('\n');
-    const ctx = buildLintCtx(TS_SPEC, '[hygiene]\nadapter_honesty = "warn"\n', [{ path: 'adapters/demo.adapter.ts', content: adapterSrc }]);
+    const ctx = buildLintCtx(TS_SPEC, '[hygiene.code]\nadapter_honesty = "warn"\n', [{ path: 'adapters/demo.adapter.ts', content: adapterSrc }]);
     const diags: Diagnostic[] = [];
     analyzeTsAdapterLints(ctx, [], null, createTsSourceCache(), diags);
     const msgs = diags.filter(d => d.code === 'W422').map(d => d.message);
@@ -523,7 +523,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
       '            return 0',
       '',
     ].join('\n');
-    const ctx = buildLintCtx(spec, '[hygiene]\nadapter_honesty = "warn"\n', [], 'specs/py_demo.canon');
+    const ctx = buildLintCtx(spec, '[hygiene.code]\nadapter_honesty = "warn"\n', [], 'specs/py_demo.canon');
     const diags = analyzePythonCodeHygiene(ctx, [
       { path: 'adapters/helpers.py', content: helpers },
       { path: 'adapters/py_demo_adapter.py', content: adapter },
@@ -558,7 +558,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
     ].join('\n');
     const ctx = buildLintCtx(
       spec,
-      '[hygiene]\nadapter_honesty = "warn"\n',
+      '[hygiene.code]\nadapter_honesty = "warn"\n',
       [{ path: 'adapters/rs_demo_adapter.rs', content: rsSrc }],
       'specs/rs_demo.canon',
     );
@@ -600,7 +600,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
     ].join('\n');
     const ctx = buildLintCtx(
       spec,
-      '[hygiene]\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n',
+      '[hygiene.code]\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n',
       [{ path: 'src/auth.ts', content: tsFile }],
       'specs/auth.canon',
     );
@@ -1011,7 +1011,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
     ].join('\n');
     const tsCtx = buildLintCtx(
       tsSpec,
-      '[hygiene]\nadapter_honesty = "warn"\n',
+      '[hygiene.code]\nadapter_honesty = "warn"\n',
       [{ path: 'adapters/units.adapter.ts', content: tsAdapter }],
       'specs/units.canon',
     );
@@ -1038,7 +1038,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
       '    to_const_kind(UnitKind.METRIC)',
       '',
     ].join('\n');
-    const pyCtx = buildLintCtx(pySpec, '[hygiene]\nadapter_honesty = "warn"\n', [], 'specs/units_py.canon');
+    const pyCtx = buildLintCtx(pySpec, '[hygiene.code]\nadapter_honesty = "warn"\n', [], 'specs/units_py.canon');
     const pyW421 = analyzePythonCodeHygiene(pyCtx, [{ path: 'adapters/units_py_adapter.py', content: pyAdapter }]).filter(
       d => d.code === 'W421',
     );
@@ -1065,7 +1065,7 @@ describe('Wave 5B: 3-target thin-adapter lints (W421/W422), @canon-allow (W534/W
     ].join('\n');
     const rsCtx = buildLintCtx(
       rsSpec,
-      '[hygiene]\nadapter_honesty = "warn"\n',
+      '[hygiene.code]\nadapter_honesty = "warn"\n',
       [{ path: 'adapters/units_rs_adapter.rs', content: rsAdapter }],
       'specs/units_rs.canon',
     );

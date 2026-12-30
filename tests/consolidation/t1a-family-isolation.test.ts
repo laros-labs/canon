@@ -1,10 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { resolveTargetName, featureSelectionValid } from '../../src/cli/canon_cli.rules.canon.ts';
-import type { LegacyTargetName } from '../../src/cli/canon_cli.types.canon.ts';
 import { targetFeatureAllowed } from '../../src/core/canon_core.rules.canon.ts';
 import type { TargetFamily, TargetFeature } from '../../src/core/canon_core.types.canon.ts';
 import {
-  liveCliRejectsLegacyTarget,
   liveCliTargetResolution,
   livePyIsolationCase,
   liveTsB01ImpossibleCodeNoTs2367,
@@ -16,21 +14,17 @@ import {
 
 const CLI_PROBES: readonly CliTargetProbe[] = [
   'probe_ts_full',
+  'probe_js_full',
   'probe_py_full',
+  'probe_rust_full',
   'probe_ts_app_only',
+  'probe_js_app_only',
   'probe_py_app_only',
-  'probe_ts_reject_pydantic',
-  'probe_py_reject_zod',
-];
-
-const LEGACY_TARGETS: readonly LegacyTargetName[] = [
-  'leg_ts_app',
-  'leg_ts_zod',
-  'leg_ts_store',
-  'leg_python_app',
-  'leg_py_app',
-  'leg_py_pydantic',
-  'leg_py_store',
+  'probe_rust_app_only',
+  'probe_ts_reject_legacy_zod',
+  'probe_py_reject_legacy_pydantic',
+  'probe_rust_reject_legacy_serde',
+  'probe_js_reject_unknown',
 ];
 
 const TS_ISO_CASES: readonly TsIsolationCase[] = [
@@ -56,17 +50,17 @@ const PY_ISO_CASES: readonly PyIsolationCase[] = [
 describe('Canon 0.9 Consolidation T1a — Option A target resolution & family isolation', () => {
   test('CLI target resolution rules match Core feature matrix and reject ambiguous flags', () => {
     expect(resolveTargetName(true, false, false, false)).toEqual({ ok: true, value: 'fam_ts' });
-    expect(resolveTargetName(false, true, false, false)).toEqual({ ok: true, value: 'fam_python' });
-    expect(resolveTargetName(false, false, true, false)).toEqual({ ok: true, value: 'fam_rust' });
-    expect(resolveTargetName(false, false, false, true)).toEqual({ ok: false, value: 'res_rejected_legacy' });
+    expect(resolveTargetName(false, true, false, false)).toEqual({ ok: true, value: 'fam_js' });
+    expect(resolveTargetName(false, false, true, false)).toEqual({ ok: true, value: 'fam_python' });
+    expect(resolveTargetName(false, false, false, true)).toEqual({ ok: true, value: 'fam_rust' });
     expect(resolveTargetName(false, false, false, false)).toEqual({ ok: false, value: 'res_unknown' });
     expect(resolveTargetName(true, true, false, false)).toEqual({ ok: false, value: 'res_unknown' });
     expect(resolveTargetName(true, false, true, false)).toEqual({ ok: false, value: 'res_unknown' });
-    expect(resolveTargetName(false, true, false, true)).toEqual({ ok: false, value: 'res_unknown' });
     expect(resolveTargetName(false, false, true, true)).toEqual({ ok: false, value: 'res_unknown' });
+    expect(resolveTargetName(true, true, true, true)).toEqual({ ok: false, value: 'res_unknown' });
 
-    const families: readonly TargetFamily[] = ['fam_ts', 'fam_python', 'fam_rust'];
-    const feats: readonly TargetFeature[] = ['feat_app', 'feat_zod', 'feat_pydantic', 'feat_serde', 'feat_store', 'feat_oracle', 'feat_adapter'];
+    const families: readonly TargetFamily[] = ['fam_ts', 'fam_js', 'fam_python', 'fam_rust'];
+    const feats: readonly TargetFeature[] = ['feat_app', 'feat_validator', 'feat_store', 'feat_port', 'feat_oracle', 'feat_adapter'];
     for (const fam of families) {
       for (const feat of feats) {
         expect(featureSelectionValid(fam, feat)).toBe(targetFeatureAllowed(fam, feat));
@@ -77,12 +71,6 @@ describe('Canon 0.9 Consolidation T1a — Option A target resolution & family is
   test('liveCliTargetResolution passes all canonical and cross-family rejection probes', () => {
     for (const p of CLI_PROBES) {
       expect(liveCliTargetResolution(p)).toBe(true);
-    }
-  });
-
-  test('liveCliRejectsLegacyTarget rejects all 7 legacy aliases with migration guidance', () => {
-    for (const l of LEGACY_TARGETS) {
-      expect(liveCliRejectsLegacyTarget(l)).toBe(true);
     }
   });
 

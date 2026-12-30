@@ -1,5 +1,4 @@
 import { resolveAreaAppCodec } from '../../core/app-codec.ts';
-import type { CanonEmitter } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { buildNameTables } from '../../core/ir/name-tables.ts';
@@ -7,7 +6,7 @@ import { collectTemporalNodes, type TemporalEntry } from '../../core/ir/temporal
 import type { IrExpr } from '../../core/ir/types.ts';
 import { getAreaAssumes } from '../../core/runtime/assumes.ts';
 import { emitPyActions } from './codegen/actions.ts';
-import { collectLocalHandlesPy, PY_KEYWORDS, pyIdent, pyModuleName, type PyCompileContext } from './codegen/context.ts';
+import { collectLocalHandlesPy, PY_KEYWORDS, pyIdent, type PyCompileContext } from './codegen/context.ts';
 import { compilePyExpr } from './codegen/expr.ts';
 import { emitPyLawsAndStrategies } from './codegen/laws-strategies.ts';
 import { emitPyQueries, emitPyRuleFunction } from './codegen/patterns-rules.ts';
@@ -87,13 +86,3 @@ export function generatePythonOracleCode(area: AreaEnv, program: ProgramEnv): st
 
   return `${lines.join('\n')}\n`;
 }
-
-/** Built-in Python executable oracle emitter (`target: "python"`). */
-export const pythonOracleEmitter: CanonEmitter = {
-  id: 'python',
-  aliases: ['py', 'py-oracle'],
-  description: 'Python 3.12+ executable oracle with law evaluators and Hypothesis strategies',
-  emitArea({ area, program }) {
-    return [{ path: `${pyModuleName(area.areaName)}.py`, content: generatePythonOracleCode(area, program) }];
-  },
-};

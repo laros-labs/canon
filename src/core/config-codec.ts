@@ -39,8 +39,6 @@ export interface ManifestCodecConfig {
   readonly decimal?: CodecDecimalMode;
   readonly temporal?: CodecTemporalMode;
   readonly bytes_encoding?: CodecBytesEncoding;
-  readonly json_schema?: CodecJsonSchemaMode;
-  readonly json_schema_recursion?: CodecJsonSchemaRecursionMode;
 }
 
 export interface CodecVariantConfig {
@@ -77,22 +75,11 @@ export interface CodecOptions {
   readonly decimal?: CodecDecimalMode;
   readonly temporal?: CodecTemporalMode;
   readonly bytes_encoding?: CodecBytesEncoding;
-  readonly json_schema?: CodecJsonSchemaMode;
-  readonly json_schema_recursion?: CodecJsonSchemaRecursionMode;
 }
 
 export const DEFAULT_CODEC_CONFIG: ManifestCodecConfig = { field_case: 'preserve', option: 'null', int: 'number' };
 
-const ALLOWED_CODEC_KEYS = new Set([
-  'field_case',
-  'option',
-  'int',
-  'decimal',
-  'temporal',
-  'bytes_encoding',
-  'json_schema',
-  'json_schema_recursion',
-]);
+const ALLOWED_CODEC_KEYS = new Set(['field_case', 'option', 'int', 'decimal', 'temporal', 'bytes_encoding']);
 
 /** Parses the optional `[codec]` table from `canon.toml`. */
 export function parseManifestCodecConfig(rawVal: TomlValue | undefined): ManifestCodecConfig {
@@ -135,14 +122,6 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
   ) {
     throw new CanonConfigError('Invalid "codec.bytes_encoding": expected "base64", "base64url", "hex", or "raw".');
   }
-  const jsonSchema = rawVal.json_schema;
-  if (jsonSchema !== undefined && jsonSchema !== 'best_effort' && jsonSchema !== 'strict') {
-    throw new CanonConfigError('Invalid "codec.json_schema": expected "best_effort" or "strict".');
-  }
-  const jsonSchemaRecursion = rawVal.json_schema_recursion;
-  if (jsonSchemaRecursion !== undefined && jsonSchemaRecursion !== 'unroll' && jsonSchemaRecursion !== 'cyclic_ref') {
-    throw new CanonConfigError('Invalid "codec.json_schema_recursion": expected "unroll" or "cyclic_ref".');
-  }
   return {
     field_case: fieldCase,
     option,
@@ -150,8 +129,6 @@ export function parseManifestCodecConfig(rawVal: TomlValue | undefined): Manifes
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
     ...(bytesEncoding !== undefined ? { bytes_encoding: bytesEncoding } : {}),
-    ...(jsonSchema !== undefined ? { json_schema: jsonSchema } : {}),
-    ...(jsonSchemaRecursion !== undefined ? { json_schema_recursion: jsonSchemaRecursion } : {}),
   };
 }
 
@@ -175,10 +152,9 @@ const BYTES_ENCODING_OUT: Readonly<Record<BytesEncoding, CodecBytesEncoding>> = 
 /** Resolves effective `Bytes` wire encoding via `resolve_bytes_encoding`. */
 export function resolveCodecBytesEncoding(opts?: {
   readonly bytes_encoding?: CodecBytesEncoding;
-  readonly wire?: CodecWireMode;
 }): CodecBytesEncoding {
   const spec: BytesEncoding | null = opts?.bytes_encoding !== undefined ? BYTES_ENCODING_SPEC[opts.bytes_encoding] : null;
-  return BYTES_ENCODING_OUT[resolveBytesEncoding(spec, opts?.wire === 'bytes')];
+  return BYTES_ENCODING_OUT[resolveBytesEncoding(spec)];
 }
 
 /** Resolves the TypeScript wire field name for a Canon record field using `CodecOptions`. */
@@ -301,8 +277,6 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
   let decimal: CodecDecimalMode | undefined;
   let temporal: CodecTemporalMode | undefined;
   let bytes_encoding: CodecBytesEncoding | undefined;
-  let json_schema: CodecJsonSchemaMode | undefined;
-  let json_schema_recursion: CodecJsonSchemaRecursionMode | undefined;
 
   for (const layer of layers) {
     if (layer === undefined) continue;
@@ -325,8 +299,6 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     if (layer.decimal !== undefined) decimal = layer.decimal;
     if (layer.temporal !== undefined) temporal = layer.temporal;
     if (layer.bytes_encoding !== undefined) bytes_encoding = layer.bytes_encoding;
-    if (layer.json_schema !== undefined) json_schema = layer.json_schema;
-    if (layer.json_schema_recursion !== undefined) json_schema_recursion = layer.json_schema_recursion;
   }
   return {
     ...(field_case !== undefined ? { field_case } : {}),
@@ -348,8 +320,6 @@ export function mergeCodecOptions(...layers: readonly (CodecOptions | undefined)
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
     ...(bytes_encoding !== undefined ? { bytes_encoding } : {}),
-    ...(json_schema !== undefined ? { json_schema } : {}),
-    ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };
 }
 

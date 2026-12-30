@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main as cliMain, mainAsync } from '../src/cli/index.ts';
+import { main as cliMain } from '../src/cli/index.ts';
 import { parse } from '../src/core/index.ts';
 
 const ROOT = join(import.meta.dir, '..');
@@ -320,7 +320,7 @@ describe('CLI exit codes and atomic fmt', () => {
       process.chdir(origCwd);
       rmSync(dir, { recursive: true, force: true });
     }
-    expect(await mainAsync(['check', payments])).toBe(0);
+    expect(await cliMain(['check', payments])).toBe(0);
     expect(await cliMain(['fmt', '--check', payments, routing])).toBe(0);
     expect(await cliMain(['unknown'])).toBe(2);
   }, 30_000);

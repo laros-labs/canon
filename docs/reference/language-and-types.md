@@ -4,7 +4,9 @@ Canon specifications define named types, decision rules, and state transitions i
 
 ## Files and names
 
-Start a primary spec file with `canon 1.0` and one `area` declaration matching the filename stem (`E105` on mismatch). The parser also accepts legacy headers from `canon 1.0` through `canon 1.0`.
+Start a primary spec file with `canon 1.0` and one `area` declaration matching the filename stem (`E105` on mismatch). Canon 1.0 is the first and only accepted header version (task contracts use `canon task 1.0` and manifests use `spec_version = "1.0"`).
+
+Files may also include top-level Markdown-style headings (`#`, `##`, `###`) and literate documentation blocks: `prose { ... }` for developer docs and `pub prose { ... }` for user-facing product docs. References `@[Symbol]`, `@[Owner.member]`, `@[area::Symbol]`, `@["example title"]`, and `@embed(...)` are resolved during `canon check` (`E201` unresolved, `E320` ghost leak in `pub prose`, `E343` non-`pub` leak in `pub prose`), are diff-neutral in `canon diff`, and compile directly via `--target markdown`. See [Literate Prose and Markdown](./literate-and-markdown.md) for reference forms, audience separation, and `[codegen.markdown]` routing.
 
 To split one large area across multiple files without breaking its state, invariant, or adapter boundary, declare companion files with `fragment area <name>`. Fragment files may use any filename stem (for example `specs/data/claims.canon` and `specs/data/undo.canon` contributing to `area data`), share the same namespace and merged `state {}` block without `use` boilerplate, emit one unified model and adapter binding, and keep all diagnostics and source spans on the declaring fragment file. Area header clauses (`owns`, `guarded`, `imports`, `reads`, `codec`, `binds`) belong only on the primary `area` declaration (`E101` on fragments).
 

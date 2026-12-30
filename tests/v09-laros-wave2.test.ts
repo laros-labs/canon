@@ -40,10 +40,10 @@ describe('Wave 2 Laros Dogfood Fixes', () => {
 specs_dir = "specs"
 gen_dir = "gen"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "gen"
 file_suffix = ".canon.ts"
-pub_only = true
+exports = "pub_only"
 unused_pub = "error"
 caller_roots = ["src"]
 ${zodSuffixLine}
@@ -66,7 +66,7 @@ ${zodSuffixLine}
     withTempWorkspace(
       'wave2-zod-custom-suffix',
       {
-        'canon.toml': mkConfig('zod_file_suffix = ".schema.ts"'),
+        'canon.toml': mkConfig('validator_file_suffix = ".schema.ts"'),
         'specs/alpha.canon': AREA_A_SPEC,
         'src/consumer.ts': `import * as AlphaZod from '../gen/alpha.schema.ts';\nexport const mod = AlphaZod;\n`,
       },
@@ -88,10 +88,10 @@ ${zodSuffixLine}
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
-pub_only = true
+exports = "pub_only"
 unused_pub = "error"
 caller_roots = ["src"]
 `,
@@ -115,10 +115,10 @@ caller_roots = ["src"]
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 out_dir = "src/gen"
 file_suffix = ".canon.ts"
-pub_only = ${pubOnly ? 'true' : 'false'}
+exports = "${pubOnly ? 'pub_only' : 'auto'}"
 `;
 
     withTempWorkspace(

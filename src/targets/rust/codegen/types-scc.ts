@@ -144,6 +144,7 @@ export function typeSupportsOrd(t: SemType, seen: WeakSet<object> = new WeakSet(
     case 'refined':
     case 'decimal':
     case 'string':
+    case 'bytes':
     case 'atom':
     case 'entity':
     case 'timestamp':
@@ -164,7 +165,6 @@ export function typeSupportsOrd(t: SemType, seen: WeakSet<object> = new WeakSet(
     case 'result':
       return typeSupportsOrd(u.ok, seen) && typeSupportsOrd(u.err, seen);
     case 'record': {
-      if (!u.name || !u.area) return false; // lowers to WireValue
       const restOk =
         u.restField === undefined ||
         (typeSupportsOrd(u.restField.keyType, seen) && typeSupportsOrd(u.restField.valueType, seen));

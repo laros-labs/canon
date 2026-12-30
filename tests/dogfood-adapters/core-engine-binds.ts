@@ -41,9 +41,9 @@ law connected_small [pure]
 `,
         },
       ]);
-      const w415 = disjoint.diagnostics.filter(d => d.code === 'W415');
+      const w415 = disjoint.diagnostics.filter(d => d.code === 'W413');
       return (
-        w415.length === 1 && w415[0]!.message.includes('289-tuple Cartesian product') && !connected.diagnostics.some(d => d.code === 'W415')
+        w415.length === 1 && w415[0]!.message.includes('289-tuple Cartesian product') && !connected.diagnostics.some(d => d.code === 'W413')
       );
     }
 
@@ -69,7 +69,7 @@ law huge_connected [pure]
 `,
         },
       ]);
-      const w415 = big.diagnostics.filter(d => d.code === 'W415');
+      const w415 = big.diagnostics.filter(d => d.code === 'W413');
       return w415.length === 1 && w415[0]!.message.includes('1280-tuple finite quantifier Cartesian product');
     }
 

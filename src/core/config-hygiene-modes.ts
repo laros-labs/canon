@@ -138,7 +138,7 @@ function resolveEffectiveHygieneMode(
   return resolveSpecHygieneMode(toSpecStrictnessProfile(strictness), override !== undefined, toSpecHygieneMode(override), inDeny);
 }
 
-/** Resolves effective mode for a semantic spec hygiene check via spec-defined mode grids (`W539` defaults to warn). */
+/** Resolves effective mode for a semantic spec hygiene check via spec-defined mode grids (`W538` defaults to warn). */
 export function effectiveSpecHygieneMode(hygiene: HygieneConfig, kind: SpecHygieneCheckKind, code: DiagnosticCode): SpecHygieneMode {
   const override = overrideForSpecHygieneCheck(hygiene, kind);
   if (kind === 'chk_spec_modeling') {

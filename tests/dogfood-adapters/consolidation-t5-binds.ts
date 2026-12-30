@@ -1,5 +1,5 @@
 import { checkProgram } from '../../src/core/checker.ts';
-import type { EmittedFile } from '../../src/core/emitter.ts';
+import { buildEmitterProgramBundle, type EmittedFile } from '../../src/core/emitter.ts';
 import type { ProgramEnv } from '../../src/core/env.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { planTransaction } from '../../src/core/ir/plan-transaction.ts';
@@ -18,10 +18,10 @@ import { runRuntimeAction } from '../../src/core/runtime/step.ts';
 import { makeStateReaderHooks } from '../../src/core/runtime/types.ts';
 import { emitStoreCommandsPy } from '../../src/targets/python/codegen/store-commands.ts';
 import { collectStoreAreaMeta } from '../../src/targets/python/codegen/store-types.ts';
-import { pythonStoreEmitter } from '../../src/targets/python/store-emitter.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
 import { emitStoreCommandsFile } from '../../src/targets/ts/codegen/store-commands.ts';
 import { collectStoreAreaPlan } from '../../src/targets/ts/codegen/store-types.ts';
-import { tsStoreEmitter } from '../../src/targets/ts/store-emitter.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
 import { runPyGeneratedModule, runTsGeneratedModule } from '../consolidation/observation-runner.ts';
 
 export type EnumSetSourceKind =
@@ -220,9 +220,9 @@ let tsSuiteCache: {
 function runTsSuite() {
   if (tsSuiteCache !== null) return tsSuiteCache;
   const files = {
-    ...toRec(tsStoreEmitter.emitProgram!(f06Prog, { defaultOutDir: 'gen' })),
-    ...toRec(tsStoreEmitter.emitProgram!(f08Prog, { defaultOutDir: 'gen' })),
-    ...toRec(tsStoreEmitter.emitProgram!(f09Prog, { defaultOutDir: 'gen' })),
+    ...toRec(tsFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f06Prog), options: { features: ['store'], defaultOutDir: 'gen' } })),
+    ...toRec(tsFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f08Prog), options: { features: ['store'], defaultOutDir: 'gen' } })),
+    ...toRec(tsFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f09Prog), options: { features: ['store'], defaultOutDir: 'gen' } })),
   };
   const f09Calls = F09_COMBOS.map(c => {
     const fn = `${c.viaToSet ? 'conv' : 'dir'}${c.kind[0]!.toUpperCase()}${c.kind.slice(1)}`;
@@ -289,10 +289,10 @@ let pySuiteCache: {
 function runPySuite() {
   if (pySuiteCache !== null) return pySuiteCache;
   const files = {
-    ...toRec(pythonStoreEmitter.emitProgram!(f06Prog, { out_dir: 'gen' })),
-    ...toRec(pythonStoreEmitter.emitProgram!(f07Prog, { out_dir: 'gen' })),
-    ...toRec(pythonStoreEmitter.emitProgram!(f08Prog, { out_dir: 'gen' })),
-    ...toRec(pythonStoreEmitter.emitProgram!(f09Prog, { out_dir: 'gen' })),
+    ...toRec(pythonFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f06Prog), options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } } })),
+    ...toRec(pythonFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f07Prog), options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } } })),
+    ...toRec(pythonFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f08Prog), options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } } })),
+    ...toRec(pythonFamilyEmitter.emitProgram!({ bundle: buildEmitterProgramBundle(f09Prog), options: { features: ['store'], codegen: { out_dir: 'gen', areas: {} } } })),
   };
   const f09Calls = F09_COMBOS.map(c => {
     const tup = `(${c.input.map(s => JSON.stringify(s)).join(', ')}${c.input.length === 1 ? ',' : ''})`;

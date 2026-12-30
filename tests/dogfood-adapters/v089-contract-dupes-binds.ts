@@ -267,7 +267,7 @@ const PLAIN_LIST = ['owner', 'editor', 'viewer'] as const;
 
   if (caseName === 'dupes_allowlist_suppresses_exact_pair_only') {
     const toml = `${BASE_TOML}
-[hygiene]
+[hygiene.clones]
 contract_allowlist = ["src/a.ts::ALLOWED_DUP|v::VaultRole"]
 `;
     const diags = runWorkspaceCheck(

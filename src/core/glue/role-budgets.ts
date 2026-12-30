@@ -55,8 +55,10 @@ export function parseGlueRoleSection<T>(
     const rolePath = `${sectionPath}.${key}`;
     const roleTbl = asTable(val, rolePath);
     assertKnownKeys(roleTbl, allowedKeys, rolePath);
-    const maxLines = readTomlScalar(roleTbl.max_lines, `${rolePath}.max_lines`, 'opt_pos_int');
-    const maxBranchDepth = readTomlScalar(roleTbl.max_branch_depth, `${rolePath}.max_branch_depth`, 'opt_pos_int');
+    const maxLines = allowedKeys.has('max_lines') ? readTomlScalar(roleTbl.max_lines, `${rolePath}.max_lines`, 'opt_pos_int') : undefined;
+    const maxBranchDepth = allowedKeys.has('max_branch_depth')
+      ? readTomlScalar(roleTbl.max_branch_depth, `${rolePath}.max_branch_depth`, 'opt_pos_int')
+      : undefined;
     const budget: GlueRoleBudgetOverride = {
       ...(maxLines !== undefined ? { max_lines: maxLines } : {}),
       ...(maxBranchDepth !== undefined ? { max_branch_depth: maxBranchDepth } : {}),
@@ -83,15 +85,15 @@ export function resolveEffectiveGlueBudgets(hygiene: HygieneConfig): { readonly 
 export function resolveEffectiveGlueBudgetsForRoles(
   hygiene: HygieneConfig,
   roles?: readonly GlueRoleKind[],
-  boundaryGlueRoles?: GlueRolesBoundaryConfig,
+  _boundaryGlueRoles?: GlueRolesBoundaryConfig,
 ): { readonly maxLines: number; readonly maxBranchDepth: number } {
   if (roles === undefined || roles.length === 0) return resolveEffectiveGlueBudgets(hygiene);
   let maxLines: number | undefined;
   let maxBranchDepth: number | undefined;
   for (const role of roles) {
     const key = role.slice(5) as GlueRoleConfigKey;
-    const roleLines = hygiene.glue_roles?.[key]?.max_lines ?? boundaryGlueRoles?.[key]?.max_lines ?? null;
-    const roleDepth = hygiene.glue_roles?.[key]?.max_branch_depth ?? boundaryGlueRoles?.[key]?.max_branch_depth ?? null;
+    const roleLines = hygiene.glue_roles?.[key]?.max_lines ?? null;
+    const roleDepth = hygiene.glue_roles?.[key]?.max_branch_depth ?? null;
     const l = resolveRoleMaxGlueLines(role, roleLines, hygiene.max_glue_lines ?? null, hygiene.max_code_lines ?? null);
     const d = resolveRoleMaxGlueBranchDepth(role, roleDepth, hygiene.max_glue_branch_depth ?? null);
     maxLines = maxLines === undefined ? l : strictestGlueBudget(maxLines, l);

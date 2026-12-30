@@ -100,7 +100,7 @@ function checkLawQuantifierCartesian(
       const groups = components.map(c => c.join(', ')).join(') x (');
       addDiag(
         diags,
-        'W415',
+        'W413',
         fileForSpan(area, decl.name.span),
         decl.name.span,
         `Law "${decl.name.name}" combines independent quantifier groups (${groups}) into a ${prod}-tuple Cartesian product; split into separate laws.`,
@@ -113,7 +113,7 @@ function checkLawQuantifierCartesian(
   if (prod > 1024) {
     addDiag(
       diags,
-      'W415',
+      'W413',
       fileForSpan(area, decl.name.span),
       decl.name.span,
       `Law "${decl.name.name}" has a ${prod}-tuple finite quantifier Cartesian product (> 1024); runtime will sample jointly or consider splitting.`,

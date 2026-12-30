@@ -74,6 +74,12 @@ export function declKeyAndMeta(decl: Decl): { readonly kind: string; readonly na
       return { kind: 'example', name: decl.name.value };
     case 'PortDecl':
       return { kind: 'port', name: decl.name.name };
+    case 'WorkflowDecl':
+      return { kind: 'workflow', name: decl.name.name };
+    case 'SectionDecl':
+      return { kind: 'section', name: decl.title };
+    case 'ProseDecl':
+      return { kind: 'prose', name: 'prose' };
   }
 }
 
@@ -81,6 +87,9 @@ export function indexAreaDecls(area: AreaEnv): Map<string, IndexedDecl> {
   const out = new Map<string, IndexedDecl>();
   const stateDecls: Extract<Decl, { kind: 'StateDecl' }>[] = [];
   for (const decl of area.spec.decls) {
+    if (decl.kind === 'SectionDecl' || decl.kind === 'ProseDecl') {
+      continue;
+    }
     if (decl.kind === 'StateDecl') {
       stateDecls.push(decl);
       continue;

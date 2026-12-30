@@ -18,9 +18,11 @@ export const liveClauseMatchesTarget = memoTuple((clauseTarget: string, activeTa
       ? undefined
       : clauseTarget === 'for_typescript'
         ? 'typescript'
-        : clauseTarget === 'for_rust'
-          ? 'rust'
-          : 'python';
+        : clauseTarget === 'for_javascript'
+          ? 'javascript'
+          : clauseTarget === 'for_rust'
+            ? 'rust'
+            : 'python';
   return clauseMatchesTarget(qualifier, activeTarget);
 });
 

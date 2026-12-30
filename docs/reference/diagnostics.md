@@ -24,7 +24,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 
 | Code   | Meaning                                                                   |
 | ------ | ------------------------------------------------------------------------- |
-| `E201` | Unresolved name (including orphan `fragment area` without a primary file) |
+| `E201` | Unresolved name (including orphan `fragment area` without a primary file and unresolved `@[...]` / `@embed(...)` prose references) |
 | `E202` | Duplicate declaration                                                     |
 | `E203` | Shadowed builtin                                                          |
 | `E204` | Ambiguous variant                                                         |
@@ -56,7 +56,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W230` | Return reads a mutated field without `next`                               |
 | `E231` | Invalid, cyclic, or non-constant `const` declaration initializer          |
 
-## Decision coverage, codecs, and 0.9 types
+## Decision coverage, codecs, and domain types
 
 | Code   | Meaning                                                                                                            |
 | ------ | ------------------------------------------------------------------------------------------------------------------ |
@@ -67,6 +67,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E305` | Unresolved draft hole                                                                                              |
 | `E306` | Rule coverage cannot be decided                                                                                    |
 | `W307` | Wildcard absorbed new variant                                                                                      |
+| `W308` | Verification solver backend timed out before completing proof or search                                            |
 | `W309` | Filter refinement may starve                                                                                       |
 | `E310` | `ghost` rule declared `pub`                                                                                        |
 | `E311` | Functional `with` update applied to a multi-variant union (match the variant first)                                |
@@ -74,7 +75,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E313` | Non-strict untagged exclusive union branch cannot be discriminated unambiguously                                   |
 | `E314` | Invalid record `where` refinement predicate                                                                        |
 | `E315` | Tagged union discriminator collision across named or positional variants                                           |
-| `E320` | Observable code reads, returns, or branches on `ghost` state, fields, or rules                                     |
+| `E320` | Observable code, `pub prose`, or `pub workflow` reads, returns, branches on, or references `ghost` state, fields, or rules |
 | `E322` | Lambda `fn(...) => ...` used outside a built-in `list_*` combinator lambda slot                                    |
 | `E323` | Non-lambda argument passed to a combinator lambda slot                                                             |
 | `E324` | `list_dedup_by` / `list_group_by` key type does not satisfy `Eq` (and `Keyable`)                                   |
@@ -95,7 +96,8 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W339` | Advisory warning for residual JSON Schema predicates under `json_schema: "best_effort"`                            |
 | `E341` | `view` omits one or more non-ghost source fields                                                                   |
 | `E342` | `view` duplicates a source or output field                                                                         |
-| `E343` | `view` taint violation (disclosed `drop` field, raw `self`, unguarded `redact`, or `declassify` without `because`) |
+| `E343` | `view` taint violation (disclosed `drop` field, raw `self`, unguarded `redact`, or `declassify` without `because`), or `pub prose` referencing a non-`pub` symbol, private `state.*`, or `drop`ped view field |
+| `E352` | `view` 2-safety non-interference violation (SMT found two low-equivalent worlds with diverging view outputs)       |
 
 ## State and verification
 
@@ -104,17 +106,16 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E401` | Example failed                                                                                                                                                                                  |
 | `E402` | Example called an action whose requirements failed                                                                                                                                              |
 | `E403` | Generated Python law failed or could not decode a value                                                                                                                                         |
-| `E404` | Required construct outside the static Alloy subset                                                                                                                                              |
+| `W404` | Draft statement hole hit                                                                                                                                                                        |
 | `E405` | Dead action                                                                                                                                                                                     |
 | `W406` | Vacuous law                                                                                                                                                                                     |
 | `E407` | Dangling entity reference                                                                                                                                                                       |
 | `E408` | Assume references mutable state                                                                                                                                                                 |
+| `W409` | Solver backend integer bitwidth saturated                                                                                                                                                       |
 | `E410` | Atom bound exceeded during verification                                                                                                                                                         |
 | `W411` | Example requires an external function during testing                                                                                                                                            |
 | `W412` | Possibly dead action                                                                                                                                                                            |
-| `W413` | Law outside the static Alloy subset                                                                                                                                                             |
-| `W414` | Draft statement hole hit                                                                                                                                                                        |
-| `W415` | Cartesian law quantifier product                                                                                                                                                                |
+| `W413` | Cartesian law quantifier product                                                                                                                                                                |
 | `E420` | Entity declares more than one `key` field                                                                                                                                                       |
 | `E421` | Invalid `StorePort` entity annotation (`key`, `index`, `unique`, or `acyclic` references an unknown or `ghost` field, invalid key type, duplicate index name, or empty field list)              |
 | `W421` | Adapter helper parameter is always passed the same constant literal (`bool`, enum member, or literal union) across call sites (see [Code Hygiene](./code-hygiene.md))                           |
@@ -157,19 +158,18 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W524`          | Custom `--emitter` target in `canon.lock.json` skipped by built-in `canon check --codegen`                                                                                                                                                                |
 | `W525`          | Handwritten TypeScript literal union or string enum duplicates a generated contract type (Zod companion imports recognized)                                                                                                                               |
 | `W526`          | Handwritten TypeScript member array or inline `z.enum([...])` duplicates a generated enum/subset/lattice (`*Wire`/`*Domain` exemptions; external `[dependencies]` owner emissions indexed)                                                                |
-| `E527`          | Secret or forbidden filename detected by `@laros/celo/ci` when `[hygiene] scan_secrets = true` (masked preview and 64-hex SHA-256 fingerprint only)                                                                                                       |
-| `W528`          | Law recitation, ground constant tautology, conjoined recitation, fake parity name, CKV vacuous antecedent, or refuse restatement (opt-in via `[hygiene].spec_strictness`; see [Spec Hygiene](./spec-hygiene.md))                                          |
+| `E527`          | Secret or forbidden filename detected by `@laros/celo/ci` when `[hygiene.secrets]` is enabled (masked preview and 64-hex SHA-256 fingerprint only)                                                                                                      |
+| `W528`          | Law recitation, ground constant tautology, conjoined recitation, fake parity name, CKV vacuous antecedent, or refuse restatement (opt-in via `[hygiene.specs].strictness`; see [Spec Hygiene](./spec-hygiene.md))                                         |
 | `W529`          | Unreachable spec island or structural shadow twin after shared-mixin subtraction (see [Spec Hygiene](./spec-hygiene.md))                                                                                                                                  |
 | `W530`          | Foreign domain constructor/wrapper branching or foreign-footprint gravity (respects `[boundaries].shared_areas` and `enum_branch_allow.areas`; see [Spec Hygiene](./spec-hygiene.md))                                                                     |
 | `W531`          | Unfactored law boilerplate detected via LGG anti-unification across enum variants, actions, or refuse guards (see [Spec Hygiene](./spec-hygiene.md))                                                                                                      |
 | `W532`          | Oversized `example` exceeding `max_example_lines`, `max_example_steps`, or zero-step pure `expect` dumps in stateful areas (see [Spec Hygiene](./spec-hygiene.md))                                                                                        |
 | `W533`          | Redundant `example` adding zero dynamic branch/trace coverage beyond earlier examples (see [Spec Hygiene](./spec-hygiene.md))                                                                                                                             |
-| `W534`          | Hand-written pure function duplicates or drifted-shadows a `.canon` rule/grid across TS, Python, or Rust (opt-in via `[hygiene].code_strictness`; see [Code Hygiene](./code-hygiene.md))                                                                  |
+| `W534`          | Hand-written pure function duplicates or drifted-shadows a `.canon` rule/grid across TS, Python, or Rust (opt-in via `[hygiene.code].strictness`; see [Code Hygiene](./code-hygiene.md))                                                                  |
 | `W535`          | Adapter oracle echo, hollow hook, `binds fn` passthrough, domain double cast, or unchecked JSON parse bypass (see [Code Hygiene](./code-hygiene.md))                                                                                                      |
 | `W536`          | Dead/test-only code export, superfluous local `export`, or revision/structural record shadow twin (see [Code Hygiene](./code-hygiene.md))                                                                                                                 |
 | `W537`          | Vacuous or self-mocking test, exhaustively bound rule recitation, or `>= 3` unrolled test clone group (see [Code Hygiene](./code-hygiene.md))                                                                                                             |
-| `W538`          | Reserved `canon.toml` key authored explicitly with no current runtime effect (`project.locales`, `targets.python.test_runner`, `verification.alloy_*`, `verification.z3_timeout_ms`)                                                                      |
-| `W539`          | Spec-modeling anti-pattern (`finite_priority_rule`, `gated_boolean_soup`, `stringly_code_output`, `unrolled_indexed_fields`, `unmarked_ghost_counter`; defaults to `warn`, override via `[hygiene].spec_modeling`, see [Spec Hygiene](./spec-hygiene.md)) |
+| `W538`          | Spec-modeling anti-pattern (`finite_priority_rule`, `gated_boolean_soup`, `stringly_code_output`, `unrolled_indexed_fields`, `unmarked_ghost_counter`; defaults to `warn`, override via `[hygiene.specs].spec_modeling`, see [Spec Hygiene](./spec-hygiene.md)) |
 
 ## Governance and tasks
 
@@ -191,7 +191,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | ------ | ---------------------------------------------------------------------------------------- |
 | `E820` | Offline example reaches an unstubbed `extern fn` call                                    |
 | `E821` | Missing required live target binding for a reachable `extern fn`                         |
-| `E822` | `port` referenced from a forbidden pure, contract, or transactional context              |
+| `E822` | `port` referenced from a forbidden pure, contract, or transactional context; direct mutation inside `workflow`; or calling a `workflow` from an `action`, `effect`, `query`, `rule`, or `grid` |
 | `E823` | `port` `op` does not return a typed `Result<T, E>`                                       |
 | `E824` | Contract predicate has invalid scope, binder, cycle, or contradictory stub               |
 | `E825` | Conflicting physical ownership (cross-area or same-area code-vs-glue overlap)            |
@@ -201,5 +201,6 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth`                            |
 | `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler      |
 | `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots |
+| `E832` | Recursive/cyclic `workflow` call graph, missing return, or invalid unbound step          |
 
-See [Host Glue and Ports](./host-glue.md) for details and Gate #10 host conformance.
+See [Host Glue and Ports](./host-glue.md), [Bounded Workflows](./workflows.md), [Literate Docs and Markdown](./literate-and-markdown.md), and [Solvers and Z3](./solvers-and-z3.md) for details.

@@ -126,9 +126,8 @@ target = "ts"
 int = "number"
 option = "undefined"
 
-[hygiene]
+[hygiene.clones]
 generated_type_clones = "error"
-
 [codegen.ts]
 features = ["app", "port"]
 runtime = "shared"

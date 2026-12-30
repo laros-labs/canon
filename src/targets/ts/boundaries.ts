@@ -1,6 +1,7 @@
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
-import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
+import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTsFamilyTarget, type TsFamilyTargetFlavor } from './target-match.ts';
 import { checkBannedCalls } from './banned-calls.ts';
 import { checkBindsFnsAndAdapters } from './binds-fn-check.ts';
 import { checkExtendedBoundaries } from './boundary-rules.ts';
@@ -21,8 +22,11 @@ import { createTsTargetWorkspace } from './ts-program.ts';
  * `owns enum` foreign branching (`E505`), Zod `binds schema` & `binds fn`/`adapter` inspection (`E501`, `E502`, `W503`, `E510`),
  * and generic `canon.toml` `[boundaries]` rules (`E511`, `E512`, `E513`, `E516`, `E517`).
  */
-export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagnostic[] {
-  const ws = createTsTargetWorkspace(ctx);
+export function analyzeTsBoundaries(
+  ctx: TargetAnalysisContext,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): readonly Diagnostic[] {
+  const ws = createTsTargetWorkspace(ctx, targetFlavor);
   const diags: Diagnostic[] = [];
   const seen = new Set<string>();
   const ownedFolders = buildOwnedFolders(ctx);
@@ -33,32 +37,33 @@ export function analyzeTsBoundaries(ctx: TargetAnalysisContext): readonly Diagno
     checkExtendedBoundaries({ ctx, ws, ownedFolders, glueIndex, seen, diags });
     checkTsGluePackageBoundaries(ctx, ws, glueIndex, seen, diags);
     if (glueIndex.entries.some(e => e.isGlue)) {
-      checkTsGlueRoleEvidence(ctx, ws, glueIndex, seen, diags);
+      checkTsGlueRoleEvidence(ctx, ws, glueIndex, seen, diags, targetFlavor);
     }
     diags.push(...checkImportCyclesAndBarrels(ctx, ws));
     checkBannedCalls(ctx, ws, seen, diags);
     if (ctx.program.areaOrder.some(a => !isExternalArea(a) && a.ownsEnums.size > 0)) {
-      checkOwnedEnumBranching(ctx, ws, ownedFolders.prefixesByArea, diags);
+      checkOwnedEnumBranching(ctx, ws, ownedFolders.prefixesByArea, diags, targetFlavor);
     }
   }
   if (
     ctx.program.areaOrder.some(
       a =>
-        !isExternalArea(a) && a.header.clauses.some(c => c.kind === 'binds_schema' && clauseMatchesTarget(c.forTarget?.name, 'typescript')),
+        !isExternalArea(a) &&
+        a.header.clauses.some(c => c.kind === 'binds_schema' && clauseMatchesTsFamilyTarget(c.forTarget?.name, targetFlavor)),
     )
   ) {
-    checkBindsSchemas(ctx, ws, diags);
+    checkBindsSchemas(ctx, ws, diags, targetFlavor);
   }
   if (
     ctx.program.areaOrder.some(
       a =>
         !isExternalArea(a) &&
         a.header.clauses.some(
-          c => (c.kind === 'binds_fn' || c.kind === 'binds_adapter') && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+          c => (c.kind === 'binds_fn' || c.kind === 'binds_adapter') && clauseMatchesTsFamilyTarget(c.forTarget?.name, targetFlavor),
         ),
     )
   ) {
-    checkBindsFnsAndAdapters(ctx, ws, diags);
+    checkBindsFnsAndAdapters(ctx, ws, diags, targetFlavor);
   }
 
   return diags;

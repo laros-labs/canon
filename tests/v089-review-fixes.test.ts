@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { checkProgram, parse } from '../src/core/index.ts';
-import { tsAppEmitter } from '../src/targets/ts/app-emitter.ts';
+import { generateTsAppProgram } from '../src/targets/ts/app-emitter.ts';
 import { createAdapterProgressReporter } from '../src/targets/ts/progress.ts';
 import { runPythonJson } from '../src/targets/python/py-exec.ts';
 import { PY_RUNNER_EXTRA_SCRIPT } from '../src/targets/python/py-runner-extra.ts';
@@ -65,7 +65,7 @@ law b_conditional_never_runs [pure]
 
     const res = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.status).toBe(1);
-    const diags = JSON.parse(res.stdout) as Array<{ code: string; message: string }>;
+    const diags = (JSON.parse(res.stdout) as { diagnostics: Array<{ code: string; message: string }> }).diagnostics;
     expect(diags.some(d => d.code === 'E506' && d.message.includes('a_fails_first'))).toBe(true);
     expect(diags.some(d => d.code === 'W406')).toBe(false);
   });
@@ -130,7 +130,7 @@ export const adTwo = makeAd('ad_two');
 
     const res = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.status).toBe(0);
-    const diags = JSON.parse(res.stdout) as Array<{ code: string; message: string; coverage?: { adapter?: string; runs: number } }>;
+    const diags = (JSON.parse(res.stdout) as { diagnostics: Array<{ code: string; message: string; coverage?: { adapter?: string; runs: number } }> }).diagnostics;
     const w406s = diags.filter(d => d.code === 'W406');
     expect(w406s.some(d => d.coverage?.adapter === 'ad_one' && d.coverage?.runs === 3)).toBe(true);
     expect(w406s.some(d => d.coverage?.adapter === 'ad_two' && d.coverage?.runs === 5)).toBe(true);
@@ -282,7 +282,7 @@ pub rule nested_opt_match(o: Option<Option<Int>>, flag: Bool) -> Int
     expect(parsed.diagnostics).toHaveLength(0);
     const checked = checkProgram([{ file: 'specs/nar.canon', ast: parsed.ast! }]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toHaveLength(0);
-    const files = tsAppEmitter.emitProgram!(checked.program, {
+    const files = generateTsAppProgram(checked.program, {
       codegen: {
         runtime: 'shared',
         split: ['types', 'rules'],
@@ -400,7 +400,7 @@ law c_vacuous_third [pure]
 
     const res = spawnSync('node', [CLI_DIST, 'test', '--json'], { cwd: ws, encoding: 'utf8' });
     expect(res.status).toBe(1);
-    const diags = JSON.parse(res.stdout) as Array<{ code: string; message: string }>;
+    const diags = (JSON.parse(res.stdout) as { diagnostics: Array<{ code: string; message: string }> }).diagnostics;
     expect(diags.some(d => d.code === 'E506' && d.message.includes('b_fails_second'))).toBe(true);
     expect(diags.some(d => d.code === 'W406' && d.message.includes('a_vacuous_first'))).toBe(true);
     expect(diags.some(d => d.code === 'W406' && d.message.includes('c_vacuous_third'))).toBe(false);

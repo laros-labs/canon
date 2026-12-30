@@ -29,6 +29,9 @@ import { diffExitCode, governanceVerifierCalled } from './canon_cli.rules.canon.
 import { loadTargetPlugin } from './cmd-check.ts';
 import { loadWorkspaceDependencies } from './dependencies.ts';
 import { runGovernanceVerify } from './governance.ts';
+import { DIFF_CLI_OPTIONS } from './option-schemas.ts';
+import { parseTargetListFlag } from './target-select.ts';
+import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 import {
   collectWorkspaceTargetFiles,
   discoverCanonFiles,
@@ -106,6 +109,7 @@ export function formatHumanDiff(report: CanonDiffReport): string {
 }
 
 function matchesDeclName(d: Decl, kind: string, name: string): boolean {
+  if (d.kind === 'SectionDecl' || d.kind === 'ProseDecl') return false;
   if (d.kind === 'StateDecl') return kind === 'state' && name === 'state';
   if (d.kind === 'ExampleDecl') return kind === 'example' && d.name.value === name;
   return d.kind.slice(0, -4).toLowerCase() === kind && d.name.name === name;
@@ -198,6 +202,11 @@ function loadDiffExternProfiles(
 
 /** Runs `canon diff` comparing HEAD specs and code surface against `<base_ref>`. */
 export async function runDiff(args: readonly string[]): Promise<number> {
+  const wsExit = await maybeDispatchWorkspaceCommand('diff', args, runDiffSingle);
+  return wsExit !== null ? wsExit : runDiffSingle(args);
+}
+
+async function runDiffSingle(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('diff'));
     return 0;
@@ -209,12 +218,14 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     return 2;
   }
 
-  const parsed = parseCliWithNodeUtil('diff', cfgRes.restArgs, { json: { type: 'boolean' }, strict: { type: 'boolean' } });
+  const parsed = parseCliWithNodeUtil('diff', cfgRes.restArgs, DIFF_CLI_OPTIONS);
   if (parsed === null) return 2;
   if (parsed.positionals.length > 1) {
     console.error(formatCliUsageError('diff', `unexpected extra argument "${parsed.positionals[1]}"`));
     return 2;
   }
+  const cliTargets = parseTargetListFlag(parsed.values.target, 'diff');
+  if (cliTargets === null) return 2;
   const json = parsed.values.json === true;
   const strict = parsed.values.strict === true;
   const baseRef = parsed.positionals[0];
@@ -291,7 +302,7 @@ export async function runDiff(args: readonly string[]): Promise<number> {
     if (bd.severity === 'error') pushBaseErr(bd.file, bd.message, bd.span, bd.code, bd.area);
   }
 
-  const wsTargets = resolveWorkspaceTargets(cfgRes.config);
+  const wsTargets = resolveWorkspaceTargets(cfgRes.config, cliTargets);
   const changedTargetFiles = [];
   let codeSurface: { newExports: string[]; newTypes: string[]; newTables: string[]; warnings: string[] } | undefined;
   for (const targetId of wsTargets) {

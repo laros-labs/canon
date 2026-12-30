@@ -209,13 +209,13 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
           });
         const failRes = runPyCli(['test', '--json']);
         if (failRes.status !== 1) return 'witness_failed';
-        const diags = JSON.parse(failRes.stdout) as { code: string; hint?: string }[];
+        const diags = (JSON.parse(failRes.stdout) as { diagnostics: { code: string; hint?: string }[] }).diagnostics;
         const d = diags.find(x => x.code === 'E506');
         const m = d?.hint?.match(/Witness saved to ([^\s)]+)/);
         if (!m) return 'witness_failed';
         const replayRes = runPyCli(['test', '--replay-witnesses', m[1]!, '--runs', '1', '--json']);
         if (replayRes.status !== 1) return 'witness_failed';
-        const rDiags = JSON.parse(replayRes.stdout) as { code: string; message: string }[];
+        const rDiags = (JSON.parse(replayRes.stdout) as { diagnostics: { code: string; message: string }[] }).diagnostics;
         const hasWitnessFail = rDiags.some(x => x.code === 'E506' && x.message.startsWith("Witness '"));
         return hasWitnessFail ? 'witness_reproduces_failure' : 'witness_failed';
       },
@@ -243,7 +243,7 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
         });
       const r1 = runWithEnv(['test', '--json']);
       if (r1.status !== 1) return 'witness_failed';
-      const diags = JSON.parse(r1.stdout) as { code: string; hint?: string }[];
+      const diags = (JSON.parse(r1.stdout) as { diagnostics: { code: string; hint?: string }[] }).diagnostics;
       const expectedCode = c === 'ts_handle_e509' ? 'E509' : 'E506';
       const d =
         diags.find(x => x.code === expectedCode && (x.hint?.includes('Witness saved to ') ?? false)) ??
@@ -252,7 +252,7 @@ export const liveFailureWitnessRoundtrip = createMemoProbe<string, string>((c: s
       if (!m) return 'witness_failed';
       const r2 = runWithEnv(['test', '--replay-witnesses', m[1]!, '--runs', '1', '--json']);
       if (r2.status !== 1) return 'witness_failed';
-      const rDiags = JSON.parse(r2.stdout) as { code: string; message: string; hint?: string }[];
+      const rDiags = (JSON.parse(r2.stdout) as { diagnostics: { code: string; message: string; hint?: string }[] }).diagnostics;
       const hasWitnessFail = rDiags.some(
         x => x.code === expectedCode && (x.message.startsWith('Witness "') || (x.hint?.startsWith('Witness "') ?? false)),
       );

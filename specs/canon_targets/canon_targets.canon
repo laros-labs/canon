@@ -9,6 +9,9 @@ area canon_targets
   binds fn live_codegen_target_resolution(target_input: CodegenTargetInput) -> CodegenTargetVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveCodegenTargetResolution
   binds fn live_app_contract_emitter(target: AppEmitterTarget, is_stateful: Bool) -> AppContractVerdict = "../../tests/dogfood-adapters/v087-targets-binds.ts"::liveAppContractEmitter
   binds fn live_cross_area_codec_and_args(target: AppEmitterTarget, c: CrossAreaCodecCase) -> CrossAreaCodecVerdict = "../../tests/dogfood-adapters/v087-app-edge-binds.ts"::liveCrossAreaCodecAndArgs
+  binds fn live_markdown_chapter_ok(ch: MarkdownChapter) -> Bool = "../../tests/dogfood-adapters/markdown-binds.ts"::liveMarkdownChapterOk
+  binds fn live_english_and_surface_ok(lang: DocTargetLang, aud: DocAudienceMode) -> Bool = "../../tests/dogfood-adapters/english-surface-binds.ts"::liveEnglishAndSurfaceOk
+  binds fn live_js_jsdoc_strict_check_ok(feat: JsFeature) -> Bool = "../../tests/dogfood-adapters/javascript-binds.ts"::liveJsJsdocStrictCheckOk
 
 use canon_core::{ ActiveTarget }
 

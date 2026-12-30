@@ -323,6 +323,8 @@ export function collectAreaCrossRefs(area: AreaEnv): {
           }
         }
         break;
+      case 'SectionDecl':
+      case 'ProseDecl':
       default:
         break;
     }

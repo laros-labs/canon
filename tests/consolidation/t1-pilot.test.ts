@@ -24,8 +24,8 @@ import {
   type TsPilotCase,
 } from '../dogfood-adapters/consolidation-t1-binds.ts';
 
-const FAMILIES: readonly TargetFamily[] = ['fam_ts', 'fam_python'];
-const FEATURES: readonly TargetFeature[] = ['feat_app', 'feat_zod', 'feat_pydantic', 'feat_store', 'feat_oracle', 'feat_adapter'];
+const FAMILIES: readonly TargetFamily[] = ['fam_ts', 'fam_js', 'fam_python', 'fam_rust'];
+const FEATURES: readonly TargetFeature[] = ['feat_app', 'feat_validator', 'feat_store', 'feat_port', 'feat_oracle', 'feat_adapter'];
 
 const ORDER_SCENARIOS: readonly PilotOrderScenario[] = [
   'ord_reverse_alpha',
@@ -54,9 +54,9 @@ function compileSingle(source: string, filePath: string) {
 }
 
 describe('Canon 0.9 Consolidation T1 — Core plans & capability matrix', () => {
-  test('OPERATION_INVENTORY covers all 12 ops and deriveSupportMatrix renders all rows', () => {
+  test('OPERATION_INVENTORY covers all 15 ops and deriveSupportMatrix renders all rows', () => {
     const opIds = Object.keys(OPERATION_INVENTORY) as OperationId[];
-    expect(opIds).toHaveLength(12);
+    expect(opIds).toHaveLength(15);
     const matrix = deriveSupportMatrix();
     expect(matrix).toContain('| Operation | Layer |');
     for (const opId of opIds) {
@@ -69,20 +69,15 @@ describe('Canon 0.9 Consolidation T1 — Core plans & capability matrix', () => 
     }
   });
 
-  test('buildTargetCapabilities accepts valid Option A pairs and rejects mismatched schema emitters', () => {
+  test('buildTargetCapabilities accepts all Canon 1.0 universal 4x6 family/feature pairs', () => {
     for (const family of FAMILIES) {
       for (const feat of FEATURES) {
-        if (targetFeatureAllowed(family, feat)) {
-          const caps = buildTargetCapabilities(family, [feat]);
-          expect(caps.family).toBe(family);
-          expect(caps.supportedOps.size).toBe(12);
-        } else {
-          expect(() => buildTargetCapabilities(family, [feat])).toThrow();
-        }
+        expect(targetFeatureAllowed(family, feat)).toBe(true);
+        const caps = buildTargetCapabilities(family, [feat]);
+        expect(caps.family).toBe(family);
+        expect(caps.supportedOps.size).toBe(15);
       }
     }
-    expect(() => buildTargetCapabilities('fam_ts', ['feat_pydantic'])).toThrow();
-    expect(() => buildTargetCapabilities('fam_python', ['feat_zod'])).toThrow();
   });
 
   test('validatePlan matches all 16 fault combinations and 5 precedence outcomes with structured diagnostics', () => {
@@ -102,7 +97,7 @@ describe('Canon 0.9 Consolidation T1 — Core plans & capability matrix', () => 
       new Set<ValidationGateOutcome>(['gate_ok', 'gate_unsupported_op', 'gate_invalid_default', 'gate_ghost_leak', 'gate_missing_binding']),
     );
 
-    const caps = buildTargetCapabilities('fam_python', ['feat_app', 'feat_pydantic']);
+    const caps = buildTargetCapabilities('fam_python', ['feat_app', 'feat_validator']);
     const diagRes = validatePlan(
       {
         schemaVersion: 1,

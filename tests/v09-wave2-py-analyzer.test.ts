@@ -321,7 +321,8 @@ target = "python"
 out_dir = "src/gen_py"
 [hygiene]
 max_code_lines = 10
-min_clone_nodes = 15
+[hygiene.clones]
+min_nodes = 15
 `);
     const prog = loadProgram(specs);
 

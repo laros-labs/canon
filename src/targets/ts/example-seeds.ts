@@ -1,9 +1,17 @@
 import * as fc from 'fast-check';
 import { type EntityHandle } from '../../core/adapter.ts';
-import { resolveActionCallForState, type ActionCallLike, type OracleModuleLike, type OracleStateLike } from '../../core/adapter-step.ts';
+import {
+  resolveActionCallForState,
+  resolveQueryCallForState,
+  type ActionCallLike,
+  type OracleModuleLike,
+  type OracleStateLike,
+  type QueryCallLike,
+} from '../../core/adapter-step.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import type { CanonValue } from '../../core/eval/values.ts';
 import { needsBoxedOption } from '../../core/ir/canonical.ts';
+import type { QueryCoverageTracker } from '../../core/query-schedule.ts';
 import { verifyExamples, type ExecutedExampleStep } from '../../core/runtime/examples.ts';
 import { createRuntimeInitialState } from '../../core/runtime/state.ts';
 import type { RuntimeState } from '../../core/runtime/types.ts';
@@ -15,11 +23,23 @@ export interface HydrateExampleTrace {
   readonly steps: readonly ActionCallLike[];
 }
 
+export type OracleReplayStep =
+  | { readonly kind: 'action'; readonly call: ActionCallLike }
+  | { readonly kind: 'query'; readonly call: QueryCallLike };
+
+export interface ExampleQueryReplay {
+  readonly exampleName: string;
+  readonly hasCustomSetup: boolean;
+  readonly initialState?: OracleStateLike;
+  readonly steps: readonly OracleReplayStep[];
+}
+
 export interface AreaExampleSeeds {
   readonly prefixes: readonly (readonly ActionCallLike[])[];
   readonly states: readonly OracleStateLike[];
   readonly hydrateStates: readonly OracleStateLike[];
   readonly hydrateTraces: readonly HydrateExampleTrace[];
+  readonly queryReplays: readonly ExampleQueryReplay[];
 }
 
 export interface AdaptiveCandidateBatch {
@@ -200,13 +220,14 @@ export function collectAreaExampleSeeds(
   worldsHint?: readonly OracleStateLike[],
 ): AreaExampleSeeds {
   const initRes = createRuntimeInitialState(area, program);
-  if ('error' in initRes) return { prefixes: [], states: [], hydrateStates: [], hydrateTraces: [] };
+  if ('error' in initRes) return { prefixes: [], states: [], hydrateStates: [], hydrateTraces: [], queryReplays: [] };
 
   const seedInfo = verifyExamples(area, program, [], initRes.state, { draft: true, seedCollection: true });
   const rawTraces = seedInfo.exampleActionTraces ?? [];
   const customExamples = seedInfo.customSetupExamples ?? [];
-  if (rawTraces.length === 0 && customExamples.length === 0) {
-    return { prefixes: [], states: [], hydrateStates: [], hydrateTraces: [] };
+  const rawQueryPlans = seedInfo.queryReplayPlans ?? [];
+  if (rawTraces.length === 0 && customExamples.length === 0 && rawQueryPlans.length === 0) {
+    return { prefixes: [], states: [], hydrateStates: [], hydrateTraces: [], queryReplays: [] };
   }
 
   const rawTracesAsCalls: ActionCallLike[][] = [];
@@ -298,11 +319,74 @@ export function collectAreaExampleSeeds(
     if (hydrateStates.length >= 64 && hydrateTraces.length >= 64) break;
   }
 
+  const queryReplays: ExampleQueryReplay[] = [];
+  const seenQueryReplays = new Set<string>();
+  for (const qp of rawQueryPlans) {
+    if (queryReplays.length >= 128) break;
+    const steps: OracleReplayStep[] = [];
+    let envBlocked = false;
+    for (const st of qp.steps) {
+      if (st.kind === 'action') {
+        if (!allowEnv && (oracle.ACTION_META[st.name]?.isEnv ?? false)) {
+          envBlocked = true;
+          break;
+        }
+        const callable = area.callables.get(st.name);
+        if (callable === undefined) {
+          envBlocked = true;
+          break;
+        }
+        const args: Record<string, unknown> = {};
+        for (let i = 0; i < callable.params.length; i++) {
+          const p = callable.params[i]!;
+          const v = st.argVals[i];
+          if (v !== undefined) args[p.name] = canonValueToOracleArg(v, p.type);
+        }
+        steps.push({ kind: 'action', call: { action: st.name, args } });
+      } else {
+        const callable = area.callables.get(st.name);
+        if (callable === undefined) continue;
+        const args: Record<string, unknown> = {};
+        for (let i = 0; i < callable.params.length; i++) {
+          const p = callable.params[i]!;
+          const v = st.argVals[i];
+          if (v !== undefined) args[p.name] = canonValueToOracleArg(v, p.type);
+        }
+        steps.push({ kind: 'query', call: { query: st.name, args } });
+      }
+    }
+    if (envBlocked || !steps.some(s => s.kind === 'query')) continue;
+    let initOs: OracleStateLike | undefined;
+    if (qp.hasCustomSetup) {
+      if (qp.initialState === undefined) continue;
+      try {
+        initOs = runtimeStateToOracleState(qp.initialState, area, program);
+      } catch {
+        continue;
+      }
+    }
+    const qk = oracle.serializeCanonJson({
+      h: qp.hasCustomSetup,
+      e: initOs?.entities ?? null,
+      s: initOs?.state ?? null,
+      i: initOs?.imported ?? null,
+      steps: steps.map(s => (s.kind === 'action' ? { k: 'a', n: s.call.action, args: s.call.args } : { k: 'q', n: s.call.query, args: s.call.args })),
+    });
+    if (seenQueryReplays.has(qk)) continue;
+    seenQueryReplays.add(qk);
+    queryReplays.push({
+      exampleName: qp.exampleName,
+      hasCustomSetup: qp.hasCustomSetup,
+      ...(initOs !== undefined ? { initialState: initOs } : {}),
+      steps,
+    });
+  }
+
   const prefixEntries = [...seenPrefixes.values()];
   prefixEntries.sort((a, b) =>
     a.isFull !== b.isFull ? (a.isFull ? -1 : 1) : b.seq.length - a.seq.length || compareCodePoints(a.key, b.key),
   );
-  return { prefixes: prefixEntries.slice(0, 64).map(e => e.seq), states: states.slice(0, 64), hydrateStates, hydrateTraces };
+  return { prefixes: prefixEntries.slice(0, 64).map(e => e.seq), states: states.slice(0, 64), hydrateStates, hydrateTraces, queryReplays };
 }
 
 const UNIFORM_OFFSETS = Array.from({ length: 120 }, (_, i) => i) as [number, ...number[]];
@@ -359,4 +443,45 @@ export function pickFirstEnabledCall(
   }
   if (enabled.length === 0) return null;
   return enabled[offset % enabled.length]!;
+}
+
+/**
+ * Picks a runnable query prioritizing uncovered queries round-robin before falling back to `fallback`.
+ * Returns the chosen `QueryCallLike` and the next cursor value.
+ */
+export function pickCoverageFirstQueryCall(params: {
+  readonly tracker: QueryCoverageTracker;
+  readonly cursor: number;
+  readonly state: OracleStateLike;
+  readonly area: AreaEnv;
+  readonly program: ProgramEnv;
+  readonly oracle: OracleModuleLike;
+  readonly seed: number;
+  readonly fallback?: QueryCallLike;
+}): { readonly call: QueryCallLike | undefined; readonly nextCursor: number } {
+  const { tracker, cursor, state, area, program, oracle, seed, fallback } = params;
+  const byName = oracle.arbQueryByName;
+  if (byName !== undefined && tracker.uncoveredCount > 0) {
+    const pending = tracker.pendingQueries();
+    for (let i = 0; i < pending.length; i++) {
+      const idx = ((cursor + i) % pending.length + pending.length) % pending.length;
+      const qn = pending[idx]!;
+      if (oracle.canSampleQuery?.[qn]?.(state) === false) continue;
+      const factory = byName[qn];
+      if (factory === undefined) continue;
+      try {
+        const arb = factory(state) as fc.Arbitrary<QueryCallLike>;
+        const samples = fc.sample(arb, { numRuns: 4, seed: seed + cursor + i + 1 });
+        for (const raw of samples) {
+          const eff = resolveQueryCallForState(raw, state, area, program, oracle.canonEq);
+          if (oracle.canRunQuery?.(state, eff)) {
+            return { call: eff, nextCursor: cursor + i + 1 };
+          }
+        }
+      } catch {
+        // Pool empty or precondition unsat in current state; try next uncovered query.
+      }
+    }
+  }
+  return { call: fallback, nextCursor: cursor };
 }

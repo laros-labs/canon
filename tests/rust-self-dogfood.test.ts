@@ -184,13 +184,13 @@ fn main() {
         lines.push(format!("epu|{id}|{}", canon_registry::fn_emitted_paths_unique(v)));
     }
     // 5. canon_cli rules (resolve_target_name, codegen_output_dir, check_exit_code, fmt_exit_code, diff_exit_code, feature_selection_valid, witness_cache_cli_mode)
-    for m in 0..16u8 {
-        let (a, b, c, d) = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0);
-        let rs = match canon_cli::fn_resolve_target_name(a, b, c, d) {
+    for m in 0..8u8 {
+        let (a, b, c) = (m & 1 != 0, m & 2 != 0, m & 4 != 0);
+        let rs = match canon_cli::fn_resolve_target_name(a, b, c) {
             Ok(v) => format!("ok:{}", v.as_wire_str()),
             Err(e) => format!("err:{}", e.as_wire_str()),
         };
-        lines.push(format!("rtn|{a}|{b}|{c}|{d}|{rs}"));
+        lines.push(format!("rtn|{a}|{b}|{c}|{rs}"));
     }
     for (id, ex, cfg) in [
         ("c1", Some("out"), Some("gen")),
@@ -317,8 +317,8 @@ fn main() {
 
       // Build exact expected output from Canon's own live generated TypeScript `*.rules.canon.ts`
       const expected: string[] = [];
-      for (const f of ['fam_ts', 'fam_python', 'fam_rust'] as const) {
-        for (const ft of ['feat_app', 'feat_zod', 'feat_pydantic', 'feat_store', 'feat_oracle', 'feat_adapter', 'feat_serde'] as const) {
+      for (const f of ['fam_ts', 'fam_js', 'fam_python', 'fam_rust'] as const) {
+        for (const ft of ['feat_app', 'feat_validator', 'feat_store', 'feat_port', 'feat_oracle', 'feat_adapter'] as const) {
           expected.push(`tfa|${f}|${ft}|${targetFeatureAllowed(f, ft)}`);
         }
       }
@@ -347,9 +347,9 @@ fn main() {
         expected.push(`epu|${id}|${emittedPathsUnique([...ps])}`);
       }
       for (let m = 0; m < 16; m++) {
-        const [a, b, c, d] = [(m & 1) !== 0, (m & 2) !== 0, (m & 4) !== 0, (m & 8) !== 0];
-        const r = resolveTargetName(a, b, c, d);
-        expected.push(`rtn|${a}|${b}|${c}|${d}|${r.ok ? `ok:${r.value}` : `err:${r.value}`}`);
+        const [a, j, b, c] = [(m & 1) !== 0, (m & 2) !== 0, (m & 4) !== 0, (m & 8) !== 0];
+        const r = resolveTargetName(a, j, b, c);
+        expected.push(`rtn|${a}|${j}|${b}|${c}|${r.ok ? `ok:${r.value}` : `err:${r.value}`}`);
       }
       for (const [id, ex, cfg] of [
         ['c1', 'out', 'gen'],
@@ -378,8 +378,8 @@ fn main() {
           expected.push(`wcm|${a}|${b}|${witnessCacheCliMode(a, b)}`);
         }
       }
-      for (const f of ['fam_ts', 'fam_python', 'fam_rust'] as const) {
-        for (const ft of ['feat_app', 'feat_zod', 'feat_pydantic', 'feat_store', 'feat_oracle', 'feat_adapter', 'feat_serde'] as const) {
+      for (const f of ['fam_ts', 'fam_js', 'fam_python', 'fam_rust'] as const) {
+        for (const ft of ['feat_app', 'feat_validator', 'feat_store', 'feat_port', 'feat_oracle', 'feat_adapter'] as const) {
           expected.push(`fsv|${f}|${ft}|${featureSelectionValid(f, ft)}`);
         }
       }
@@ -463,10 +463,10 @@ fn main() {
         '    lines.append(f"epo|{p}|{b(canon_registry.emitted_path_ok(p, segs, drv))}")',
         'for mid, ps in [("u1", ["a.rs", "b.rs"]), ("u2", ["a.rs", "a.rs"]), ("u3", [])]:',
         '    lines.append(f"epu|{mid}|{b(canon_registry.emitted_paths_unique(ps))}")',
-        'for m in range(16):',
-        '    a, bb, c, d = (m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0)',
-        '    r = canon_cli.resolve_target_name(a, bb, c, d)',
-        '    lines.append(f"rtn|{b(a)}|{b(bb)}|{b(c)}|{b(d)}|ok:{r.value}" if r.ok else f"rtn|{b(a)}|{b(bb)}|{b(c)}|{b(d)}|err:{r.value}")',
+        'for m in range(8):',
+        '    a, bb, c = (m & 1 != 0, m & 2 != 0, m & 4 != 0)',
+        '    r = canon_cli.resolve_target_name(a, bb, c)',
+        '    lines.append(f"rtn|{b(a)}|{b(bb)}|{b(c)}|ok:{r.value}" if r.ok else f"rtn|{b(a)}|{b(bb)}|{b(c)}|err:{r.value}")',
         'for cid, ex, cfg in [("c1", "out", "gen"), ("c2", None, "gen"), ("c3", None, None)]:',
         '    lines.append(f"cod|{cid}|{canon_cli.codegen_output_dir(ex, cfg)}")',
         'for rv in [False, True]:',

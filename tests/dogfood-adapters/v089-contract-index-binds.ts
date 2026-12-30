@@ -1,4 +1,5 @@
 import { CanonConfigError, parseCanonConfig } from '../../src/core/config.ts';
+import { buildEmitterProgramBundle } from '../../src/core/emitter.ts';
 import { buildTsContractAllowlist, buildTsGeneratedContractIndex, suggestContractImport } from '../../src/targets/ts/contract-index-ts.ts';
 import {
   classifyContractCandidate,
@@ -6,7 +7,7 @@ import {
   isContractDuplicateAllowed,
   lookupContractsByMembers,
 } from '../../src/targets/ts/contract-index.ts';
-import { tsAppEmitter } from '../../src/targets/ts/index.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
 import { tsTargetPlugin } from '../../src/targets/ts/plugin.ts';
 import { checkSpecsProgram, memoCase, withTempDir } from './v089-enum-companions-helpers.ts';
 
@@ -39,7 +40,10 @@ pub rule check_it(a: ActionInput, t: Tier, f: AppFlag) -> Bool because "Uses imp
     { path: 'specs/defs.canon', content: ownerSpec },
     { path: 'specs/app.canon', content: consumerSpec },
   ]);
-  const emitted = tsAppEmitter.emitProgram!(prog, { codec: cfg.codec, codegen: cfg.codegen.ts });
+  const emitted = tsFamilyEmitter.emitProgram!({
+    bundle: buildEmitterProgramBundle(prog, cfg.codec),
+    options: { features: ['app'], codec: cfg.codec, codegen: cfg.codegen.ts as Readonly<Record<string, unknown>> | undefined },
+  });
   const byPath = new Map(emitted.map(f => [f.path, f.content]));
   const idx = buildTsGeneratedContractIndex(prog, cfg);
 
@@ -259,7 +263,7 @@ features = ["app"]\nout_dir = "src/gen"\n`);
   if (caseName === 'allowlist_pairs_are_symbol_scoped') {
     const cfg = parseCanonConfig(`[project]
 target = "typescript"
-[hygiene]
+[hygiene.clones]
 contract_allowlist = ["src/a.ts::FOO_LIST|core::Foo"]
 `);
     const allow = buildTsContractAllowlist(cfg);
@@ -275,7 +279,7 @@ contract_allowlist = ["src/a.ts::FOO_LIST|core::Foo"]
   // allowlist_rejects_blanket_entries
   const badEntries = ['egress::ApprovedPurpose', 'src/a.ts|x::Y', 'src/a.ts::A|Y', 'src/a.ts::*|x::Y'];
   for (const bad of badEntries) {
-    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[hygiene]\ncontract_allowlist = [${JSON.stringify(bad)}]\n`);
+    const cfg = parseCanonConfig(`[project]\ntarget = "typescript"\n[hygiene.clones]\ncontract_allowlist = [${JSON.stringify(bad)}]\n`);
     let threw = false;
     try {
       tsTargetPlugin.validateConfig!(cfg);

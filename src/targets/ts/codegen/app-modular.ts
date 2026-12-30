@@ -77,6 +77,7 @@ export function resolveTsAppCatalog(
   manifestCodec?: CodecOptions,
   tsAppCfg?: TsFamilyCodegenConfig,
   fallbackOutDir = '',
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): { readonly catalog: Map<string, AreaModularEntry>; readonly splitSet: Set<TsAppSplitKind> } {
   const splitSet = new Set(tsAppCfg?.split ?? DEFAULT_TS_APP_SPLITS);
   if (splitSet.has('rules') || splitSet.has('transitions') || splitSet.has('machine')) {
@@ -87,7 +88,9 @@ export function resolveTsAppCatalog(
   const externalDepExports = buildExternalDepExportTable(program, tsAppCfg?.imports, fileSuffix, fnCase);
   const rawEntries = program.areaOrder
     .filter(area => !isExternalArea(area))
-    .map(area => buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir, externalDepExports));
+    .map(area =>
+      buildCatalogEntry(area, program, manifestCodec, tsAppCfg, splitSet.has('rules'), fallbackOutDir, externalDepExports, targetFlavor),
+    );
   const visibleEntries = applyCatalogPubVisibility(rawEntries, splitSet, tsAppCfg);
   const catalog = new Map<string, AreaModularEntry>();
   for (const entry of visibleEntries) catalog.set(entry.areaName, entry);
@@ -309,8 +312,9 @@ export function emitTsAppProgram(
   fallbackOutDir = '',
   skipRuntimeShake = false,
   ensureCanonResultForRoots?: ReadonlySet<string>,
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): readonly EmittedFile[] {
-  const { catalog } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir);
+  const { catalog } = resolveTsAppCatalog(program, manifestCodec, tsAppCfg, fallbackOutDir, targetFlavor);
   const fnCase = tsAppCfg?.function_case ?? 'snake';
   const importsCfg = tsAppCfg?.imports ?? {};
 

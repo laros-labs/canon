@@ -1,4 +1,4 @@
-export const VERSION = '0.10.1';
+export const VERSION = '1.0.0';
 
 export { codecForTypeEntry } from './app-codec.ts';
 export {
@@ -29,6 +29,7 @@ export * from './coverage-summary.ts';
 export * from './fuzz-corpus.ts';
 export * from './mutation-plan.ts';
 export * from './decision.ts';
+export * from './doc-routing.ts';
 export * from './diagnostics.ts';
 export * from './diff.ts';
 export * from './emitter.ts';
@@ -71,6 +72,8 @@ export * from './target.ts';
 export * from './task/index.ts';
 export * from './tokens.ts';
 export * from './types.ts';
+export * from './verification/index.ts';
+export * from './smt/index.ts';
 
 import { EmitterRegistry, emitWithRegistry, type EmitProgramOptions, type TargetEmitOutput } from './emitter.ts';
 import type { ProgramEnv } from './env.ts';
@@ -86,7 +89,7 @@ export function emitProgram(program: ProgramEnv, options?: EmitProgramOptions): 
   const targets = options?.targets ?? ['ts'];
   if (options?.registry === undefined && registry.list().length === 0 && targets.some(t => typeof t === 'string')) {
     throw new Error(
-      'emitProgram() requires an explicit EmitterRegistry (or inline CanonEmitter targets) because @laros/canon core is target-agnostic. Register tsOracleEmitter from "@laros/canon/targets/ts" or pythonOracleEmitter from "@laros/canon/targets/python" on an EmitterRegistry and pass { registry }.',
+      'emitProgram() requires an explicit EmitterRegistry (or inline CanonEmitter targets) because @laros/canon core is target-agnostic. Register built-in emitters (ts, js, python, rust, json-schema, markdown) or a custom CanonEmitter on an EmitterRegistry and pass { registry }.',
     );
   }
   return emitWithRegistry(program, registry, options);

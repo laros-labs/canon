@@ -4,7 +4,8 @@ import { ensureAreaExternPlans } from '../../core/checker/extern-check.ts';
 import type { Diagnostic } from '../../core/diagnostics.ts';
 import { isExternalArea } from '../../core/env.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
+import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTsFamilyTarget, type TsFamilyTargetFlavor } from './target-match.ts';
 import { unwrapType } from '../../core/types.ts';
 import { irExprUsesTemporalOrStateRefs } from './eval-bridge.ts';
 import { emitTargetDiag, loadBoundModuleFile, resolveBoundExport } from './schema-check.ts';
@@ -36,12 +37,17 @@ function minRequiredParams(sig: ts.Signature): number {
 }
 
 /** Verifies Canon `binds fn` and `binds adapter` endpoints and TypeScript signatures/capabilities (`E501`, `E502`, `E510`). */
-export function checkBindsFnsAndAdapters(ctx: TargetAnalysisContext, ws: TsTargetWorkspace, diags: Diagnostic[]): void {
+export function checkBindsFnsAndAdapters(
+  ctx: TargetAnalysisContext,
+  ws: TsTargetWorkspace,
+  diags: Diagnostic[],
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): void {
   for (const area of ctx.program.areaOrder) {
     if (isExternalArea(area)) continue;
     for (const clause of area.header.clauses) {
       if (clause.kind !== 'binds_fn' && clause.kind !== 'binds_adapter') continue;
-      if (!clauseMatchesTarget(clause.forTarget?.name, 'typescript')) continue;
+      if (!clauseMatchesTsFamilyTarget(clause.forTarget?.name, targetFlavor)) continue;
       const modSpec = clause.endpoint.module.value;
       const exportName = clause.endpoint.exportName.name;
       const kindLabel = clause.kind === 'binds_fn' ? 'function' : 'adapter';

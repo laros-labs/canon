@@ -124,6 +124,7 @@ export type Decl =
   | ConstDecl
   | ExternFnDecl
   | PortDecl
+  | WorkflowDecl
   | TypeDecl
   | AtomDecl
   | EntityDecl
@@ -138,7 +139,9 @@ export type Decl =
   | ActionDecl
   | LawDecl
   | SweepDecl
-  | ExampleDecl;
+  | ExampleDecl
+  | SectionDecl
+  | ProseDecl;
 
 export interface ContractClause {
   readonly kind: 'requires' | 'ensures';
@@ -509,8 +512,83 @@ export interface ExampleDecl {
   readonly span: Span;
 }
 
+export interface SectionDecl {
+  readonly kind: 'SectionDecl';
+  readonly depth: 1 | 2 | 3;
+  readonly title: string;
+  readonly span: Span;
+}
+
+export interface ProseDecl {
+  readonly kind: 'ProseDecl';
+  readonly isPub?: boolean;
+  readonly markdown: string;
+  readonly span: Span;
+}
+
+export interface WorkflowRefuseClause {
+  readonly condition: Expr;
+  readonly errorExpr: Expr;
+  readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
+  readonly span: Span;
+}
+
+export type WorkflowStmt =
+  | {
+      readonly kind: 'wf_let';
+      readonly name: IdentNode;
+      readonly type?: TypeExpr;
+      readonly value: Expr;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_step';
+      readonly bind?: IdentNode;
+      readonly target: QualifiedName;
+      readonly portOpDot?: boolean;
+      readonly args: readonly Expr[];
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_if';
+      readonly cond: Expr;
+      readonly thenStmts: readonly WorkflowStmt[];
+      readonly elseStmts: readonly WorkflowStmt[];
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_return';
+      readonly value: Expr;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_invalid_mutation';
+      readonly detail: string;
+      readonly span: Span;
+    };
+
+export interface WorkflowDecl {
+  readonly kind: 'WorkflowDecl';
+  readonly isPub?: boolean;
+  readonly name: IdentNode;
+  readonly params: readonly Param[];
+  readonly returnType: TypeExpr;
+  readonly requires: readonly Expr[];
+  readonly refuses: readonly WorkflowRefuseClause[];
+  readonly ensures: readonly ContractClause[];
+  readonly because: StringNode;
+  readonly decisions?: readonly StringNode[];
+  readonly decisionsEnd?: Position;
+  readonly body: readonly WorkflowStmt[];
+  readonly span: Span;
+}
+
 /** Returns the identifier or string name declared by a top-level `Decl`, when present. */
 export function getDeclName(decl: Decl): string | undefined {
+  if (decl.kind === 'SectionDecl') return decl.title;
+  if (decl.kind === 'ProseDecl') return undefined;
   if ('name' in decl && decl.name !== undefined) {
     return 'name' in decl.name ? decl.name.name : decl.name.value;
   }

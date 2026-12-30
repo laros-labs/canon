@@ -29,10 +29,11 @@ import {
 } from '../../core/fuzz-corpus.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
 import type { LawCoverageObservation } from '../../core/law-coverage.ts';
+import { createQueryCoverageTracker } from '../../core/query-schedule.ts';
 import type { CanonicalTrace, CanonicalTraceStep } from '../../core/runtime/witness-replay.ts';
 import { buildFailureCanonicalTrace, makeActionTraceStep, serializeOracleValueForTrace } from '../../core/runtime/witness-trace.ts';
 import { compareCodePoints } from '../../core/tokens.ts';
-import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickFirstEnabledCall } from './example-seeds.ts';
+import { buildAdaptiveCandidateBatchArb, collectAreaExampleSeeds, pickCoverageFirstQueryCall, pickFirstEnabledCall } from './example-seeds.ts';
 import { assertInitialLaws, executeLiveQueryProbe, finalizeAdapterModelRun } from './model-finalize.ts';
 import { collectOwnedCodePaths } from './owned-files.ts';
 import { createAdapterProgressReporter } from './progress.ts';
@@ -106,7 +107,7 @@ export async function runCoverageGuidedAdapterTests(ctx: AreaRunnerContext, boun
   const worldArb = oracle.arbValidWorld() as fc.Arbitrary<OracleStateLike>;
   // Sample a full pool upfront so fast-check advances runId/size/bias instead of pinning at runId=0 (xsmall).
   const worldPool = fc.sample(worldArb, { numRuns: Math.max(8, numRuns), seed: rng.nextSeed() });
-  const { prefixes: examplePrefixes, hydrateStates, hydrateTraces } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
+  const { prefixes: examplePrefixes, hydrateStates, hydrateTraces, queryReplays } = collectAreaExampleSeeds(area, program, oracle, allowEnv);
 
   let testsRun = 0;
   let actionsRun = 0;
@@ -152,11 +153,30 @@ export async function runCoverageGuidedAdapterTests(ctx: AreaRunnerContext, boun
     let attemptQueries = 0;
     const rawQueryArb = buildQueryArbForWorld(world);
     const queryPool = rawQueryArb !== null ? fc.sample(rawQueryArb, { numRuns: Math.max(4, maxSteps), seed: rng.nextSeed() }) : [];
+    const queryTracker = createQueryCoverageTracker(irArea.queries.map(q => q.name));
     let qCursor = 0;
+    let querySeedCursor = rng.nextSeed();
+    const hasLiveQueries =
+      irArea.queries.length > 0 && typeof adapter.query === 'function' && oracle.arbQueryCall !== undefined && oracle.runQuery !== undefined;
     const maybeProbeQuery = async (hint: string, force: boolean): Promise<void> => {
-      if (queryPool.length === 0) return;
+      if (!hasLiveQueries && queryPool.length === 0) return;
       if (!force && rng.nextFloat() >= 0.35) return;
-      const qCand = queryPool[qCursor++ % queryPool.length]!;
+      const fallback = queryPool.length > 0 ? queryPool[qCursor++ % queryPool.length] : undefined;
+      const picked = hasLiveQueries
+        ? pickCoverageFirstQueryCall({
+            tracker: queryTracker,
+            cursor: querySeedCursor,
+            state,
+            area,
+            program,
+            oracle,
+            seed,
+            fallback,
+          })
+        : { call: fallback, nextCursor: querySeedCursor };
+      querySeedCursor = picked.nextCursor;
+      const qCand = picked.call;
+      if (qCand === undefined) return;
       const ran = await executeLiveQueryProbe({
         adapter,
         oracle,
@@ -176,7 +196,7 @@ export async function runCoverageGuidedAdapterTests(ctx: AreaRunnerContext, boun
           if (recordMetrics) queriesRun++;
         },
       });
-      if (!ran) return;
+      if (ran) queryTracker.markProbed(qCand.query);
     };
 
     try {
@@ -184,6 +204,21 @@ export async function runCoverageGuidedAdapterTests(ctx: AreaRunnerContext, boun
       active = true;
       handles.finalizeInit(world);
       assertInitialLaws(oracle, world, mem, localHits, localCov, adapter.name);
+      if (hasLiveQueries && recordMetrics && queryReplays.length > 0) {
+        for (const qr of queryReplays) {
+          if (qr.hasCustomSetup || qr.steps.some(st => st.kind !== 'query')) continue;
+          for (const st of qr.steps) {
+            if (st.kind !== 'query') continue;
+            const ran = await executeLiveQueryProbe({
+              adapter, oracle, area, program, driver, state: world, handles, qCand: st.call,
+              hint: `Example "${qr.exampleName}"`,
+              onPendingQuery: s => { pendingStep = s; },
+              onExecutedQuery: s => { traceSteps.push(s); attemptQueries++; queriesRun++; },
+            });
+            if (ran) queryTracker.markProbed(st.call.query);
+          }
+        }
+      }
 
       const runCall = async (effCall: ActionCallLike): Promise<void> => {
         const stepText = `${effCall.action}(${oracle.serializeCanonJson(effCall.args)})`;

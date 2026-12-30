@@ -16,20 +16,27 @@ function escapeRegex(raw: string): string {
 }
 
 function suffixAlternatives(fileSuffix: string, includeModuleExts = false): string {
-  const extMatch = /\.(ts|mts|cts|tsx)$/.exec(fileSuffix);
+  const extMatch = /\.(ts|mts|cts|tsx|js|mjs|cjs|jsx)$/.exec(fileSuffix);
   if (extMatch === null) return escapeRegex(fileSuffix);
   const stem = fileSuffix.slice(0, extMatch.index);
   const escStem = escapeRegex(stem);
   if (includeModuleExts) {
     return `(?:${escapeRegex(fileSuffix)}|${escStem}\\.(?:ts|js|mts|mjs|cts|cjs|tsx|jsx)|${escStem})`;
   }
-  const jsExt = extMatch[1] === 'mts' ? '.mjs' : extMatch[1] === 'cts' ? '.cjs' : extMatch[1] === 'tsx' ? '.jsx' : '.js';
+  const jsExt =
+    extMatch[1] === 'mts' || extMatch[1] === 'mjs'
+      ? '.mjs'
+      : extMatch[1] === 'cts' || extMatch[1] === 'cjs'
+        ? '.cjs'
+        : extMatch[1] === 'tsx' || extMatch[1] === 'jsx'
+          ? '.jsx'
+          : '.js';
   return `(?:${escapeRegex(fileSuffix)}|${escapeRegex(stem + jsExt)}|${escStem})`;
 }
 
 export function buildGeneratedModuleRegex(fileSuffix: string): RegExp {
   const sfx =
-    fileSuffix === '.canon.ts'
+    fileSuffix === '.canon.ts' || fileSuffix === '.canon.js'
       ? suffixAlternatives(fileSuffix)
       : `(?:${suffixAlternatives(fileSuffix)}|${suffixAlternatives('.canon.ts')})`;
   return new RegExp(`(?:^|/)([A-Za-z0-9_]+)\\.(${TS_GENERATED_COMPANION_KINDS.join('|')})${sfx}$`);

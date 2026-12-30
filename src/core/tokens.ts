@@ -1,6 +1,6 @@
 import type { Span } from './diagnostics.ts';
 
-export type TokenKind = 'kw' | 'ident' | 'int' | 'string' | 'punct' | 'eof';
+export type TokenKind = 'kw' | 'ident' | 'int' | 'string' | 'punct' | 'section' | 'prose_body' | 'eof';
 
 export interface Token {
   readonly kind: TokenKind;

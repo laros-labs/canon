@@ -303,7 +303,7 @@ export function analyzeTsContractDuplicates(
 ): void {
   const tsCfg = ctx.config.codegen.ts;
   const tsAppCfg = tsCfg?.features?.includes('app') ? tsCfg : undefined;
-  if (tsAppCfg === undefined && !tsCfg?.features?.includes('zod')) return;
+  if (tsAppCfg === undefined && !tsCfg?.features?.includes('validator')) return;
   const typeMode = toSpecCloneMode(ctx.config.hygiene.generated_type_clones);
   const memberMode = toSpecCloneMode(ctx.config.hygiene.generated_member_clones);
   if (typeMode === 'unused_pub_off' && memberMode === 'unused_pub_off') return;
@@ -340,7 +340,7 @@ export function analyzeTsContractDuplicates(
     if (normPath.startsWith('node_modules/') || normPath.includes('/node_modules/')) continue;
     if (isGeneratedHygieneExempt(normPath, file.content, ctx.config, codegenDirs, lockMap)) continue;
     if (isGeneratedV09Suffix(normPath)) continue;
-    if (tsCfg?.zod_file_suffix !== undefined && normPath.endsWith(tsCfg.zod_file_suffix)) continue;
+    if (tsCfg?.validator_file_suffix !== undefined && normPath.endsWith(tsCfg.validator_file_suffix)) continue;
     if (test_patterns.some(pat => matchesGlobPattern(normPath, pat))) continue;
 
     const sf = sourceCache.get(normPath, file.content);
@@ -368,7 +368,7 @@ export function analyzeTsContractDuplicates(
       memberMode,
       diags,
       tsCfg?.file_suffix,
-      tsCfg?.zod_file_suffix,
+      tsCfg?.validator_file_suffix,
     );
   }
 }

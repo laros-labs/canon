@@ -8,7 +8,7 @@ type PydanticEmitterConfig = PythonFamilyCodegenConfig & {
   readonly enum_prefixes?: Readonly<Record<string, string>>;
   readonly wire_uuid?: 'str' | 'native';
 };
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { EmitContext, EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
@@ -79,7 +79,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
   const tables = buildNameTables(area, program, irArea, PY_KEYWORDS);
   const ordered = topoSortPydanticTypes(tables.orderedTypes);
   const pubNames = collectPubTypeNames(area);
-  const enforcePubOnly = cfg?.pub_only === true || (cfg?.pub_only === undefined && pubNames.size > 0);
+  const enforcePubOnly = cfg?.exports === 'pub_only' || pubNames.size > 0;
 
   const nameByKey = new Map<string, string>();
   const exportedKeys = new Set<string>();
@@ -118,7 +118,8 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
     }
   }
 
-  const pydanticFileSuffix = cfg?.pydantic_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
+  const pydanticFileSuffix = cfg?.validator_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
+  const depPubOnly = cfg?.exports === 'pub_only' ? true : undefined;
   for (const td of ordered) {
     if (!nameByKey.has(td.key)) {
       const link =
@@ -129,7 +130,7 @@ export function generatePythonPydanticCode(ctx: EmitContext): string {
         let depMap = depExportCache.get(td.areaName);
         if (depMap === undefined) {
           const depArea = program.areas.get(td.areaName);
-          depMap = depArea !== undefined ? buildPyExternalPydanticExportMap(depArea, program, cfg?.pub_only) : new Map();
+          depMap = depArea !== undefined ? buildPyExternalPydanticExportMap(depArea, program, depPubOnly) : new Map();
           depExportCache.set(td.areaName, depMap);
         }
         const ownerSym = depMap.get(td.key);
@@ -320,34 +321,32 @@ function areaPyFileName(areaName: string, fileSuffix: string): string {
   return `${safeStem}${fileSuffix}`;
 }
 
-/** Built-in Canon emitter producing Python 3.12+ Pydantic v2 models and wire schemas (`py-pydantic`). */
-export const pythonPydanticEmitter: CanonEmitter = {
-  id: 'py-pydantic',
-  aliases: ['python-pydantic', 'pydantic'],
-  description: 'Pydantic v2 models, validators, and wire schemas',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    const cfg = options?.codegen as PydanticEmitterConfig | undefined;
-    const suffix = cfg?.pydantic_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
-    const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
-    const defaultDir = cfg?.out_dir ?? fallbackOutDir;
-    const irProgram = stripGhostIr(lowerProgram(program));
-    const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
-    const peerProgram = localAreas.length === program.areaOrder.length ? program : { ...program, areaOrder: localAreas };
-    const peerCatalog = buildPydanticPeerCatalog(
-      peerProgram,
-      irProgram,
-      areaName => cfg?.areas?.[areaName] ?? defaultDir,
-      areaName => areaPyFileName(areaName, suffix),
-      cfg?.pub_only,
-    );
-    const emitOptions: Readonly<Record<string, unknown>> = { ...options, pydanticPeerCatalog: peerCatalog };
-    return localAreas.map(area => {
-      const dir = cfg?.areas?.[area.areaName] ?? defaultDir;
-      const file = areaPyFileName(area.areaName, suffix);
-      return {
-        path: dir.length > 0 ? `${dir}/${file}` : file,
-        content: generatePythonPydanticCode({ area, program, options: emitOptions }),
-      };
-    });
-  },
-};
+/** Emits Python 3.12+ Pydantic v2 models and wire schemas for all local areas in `program`. */
+export function emitPythonPydanticFiles(
+  program: ProgramEnv,
+  options?: Readonly<Record<string, unknown>>,
+): readonly EmittedFile[] {
+  const cfg = options?.codegen as PydanticEmitterConfig | undefined;
+  const suffix = cfg?.validator_file_suffix ?? cfg?.file_suffix ?? DEFAULT_PY_PYDANTIC_FILE_SUFFIX;
+  const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
+  const defaultDir = cfg?.out_dir ?? fallbackOutDir;
+  const irProgram = stripGhostIr(lowerProgram(program));
+  const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
+  const peerProgram = localAreas.length === program.areaOrder.length ? program : { ...program, areaOrder: localAreas };
+  const peerCatalog = buildPydanticPeerCatalog(
+    peerProgram,
+    irProgram,
+    areaName => cfg?.areas?.[areaName] ?? defaultDir,
+    areaName => areaPyFileName(areaName, suffix),
+    cfg?.exports === 'pub_only' ? true : undefined,
+  );
+  const emitOptions: Readonly<Record<string, unknown>> = { ...options, pydanticPeerCatalog: peerCatalog };
+  return localAreas.map(area => {
+    const dir = cfg?.areas?.[area.areaName] ?? defaultDir;
+    const file = areaPyFileName(area.areaName, suffix);
+    return {
+      path: dir.length > 0 ? `${dir}/${file}` : file,
+      content: generatePythonPydanticCode({ area, program, options: emitOptions }),
+    };
+  });
+}

@@ -1,5 +1,5 @@
 /**
- * Pure AST/IR detector predicates for Pillar 7 (`W539`) spec-modeling hygiene.
+ * Pure AST/IR detector predicates for Pillar 7 (`W538`) spec-modeling hygiene.
  * Split from `spec-modeling.ts` to keep both files well under the 600-line limit.
  * Zero `node:*`, `bun:*`, or `typescript` imports.
  */

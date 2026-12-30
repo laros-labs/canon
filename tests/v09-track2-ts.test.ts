@@ -9,7 +9,7 @@ import { parseTomlDocument } from '../src/core/toml.ts';
 import { formatDecimal } from '../src/core/eval/decimal.ts';
 import { evalIrRule } from '../src/core/eval/ir-exec.ts';
 import { getOrLowerArea } from '../src/core/ir/lower.ts';
-import { generateOracleCode, generateTsAppCode, generateTsZodCode, tsAppEmitter } from '../src/targets/ts/index.ts';
+import { generateOracleCode, generateTsAppCode, generateTsAppProgram, generateTsZodCode } from '../src/targets/ts/index.ts';
 
 const TMP_DIRS: string[] = [];
 
@@ -384,16 +384,16 @@ function writeZodStubPkg(dir: string): void {
 
 describe('Canon v0.9 Track 2 — TypeScript Targets', () => {
   test('config parsing validates decimal_runtime = "builtin" | "metior"', () => {
-    const okCfg = parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app", "zod"]\ndecimal_runtime = "metior"\n'));
+    const okCfg = parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app", "validator"]\ndecimal_runtime = "metior"\n'));
     expect(okCfg.ts?.decimal_runtime).toBe('metior');
 
-    const builtinCfg = parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "builtin"\n'));
+    const builtinCfg = parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["validator"]\ndecimal_runtime = "builtin"\n'));
     expect(builtinCfg.ts?.decimal_runtime).toBe('builtin');
 
     expect(() => parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["app"]\ndecimal_runtime = "float64"\n'))).toThrow(
       /decimal_runtime/,
     );
-    expect(() => parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["zod"]\ndecimal_runtime = "decimaljs"\n'))).toThrow(
+    expect(() => parseManifestCodegenConfig(parseTomlDocument('[ts]\nfeatures = ["validator"]\ndecimal_runtime = "decimaljs"\n'))).toThrow(
       /decimal_runtime/,
     );
   });
@@ -450,7 +450,7 @@ pub action record_item(q: Int) -> Item
     expect(appCode).toContain('public_double');
 
     // Modular ts-app erases ALL ghost artifacts
-    const modFiles = tsAppEmitter.emitProgram!(program, { codegen: { runtime: 'shared', runtime_roots: [], areas: {}, imports: {} } });
+    const modFiles = generateTsAppProgram(program, { codegen: { runtime: 'shared', runtime_roots: [], areas: {}, imports: {} } });
     for (const f of modFiles) {
       expect(f.content).not.toContain('shadow_audit');
       expect(f.content).not.toContain('debug_trace');

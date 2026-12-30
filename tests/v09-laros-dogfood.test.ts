@@ -50,7 +50,7 @@ pub rule check_named(v: NamedExcl) -> Bool because "Returns true for non-empty t
   }
 `;
     const program = compileSpecs([{ file: 'p01.canon', source: src }]);
-    const emitted = compileTsFamily(program, { features: ['app', 'zod'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
+    const emitted = compileTsFamily(program, { features: ['app', 'validator'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
     const appFile = emitted.find(f => f !== zodFile && f.path.endsWith('.ts') && !f.path.endsWith('_runtime.canon.ts'))!;
     expect(zodFile.content).toContain('WireSchema');
@@ -241,7 +241,7 @@ pub record Window {
 }
 `;
     const program = compileSpecs([{ file: 'p13_set_enum.canon', source: src }]);
-    const emitted = compileTsFamily(program, { features: ['app', 'zod'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
+    const emitted = compileTsFamily(program, { features: ['app', 'validator'], codegen: { runtime: 'inline', file_suffix: '.canon.ts' } });
     const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
     expect(zodFile.content).toContain('readonly z.infer<typeof GranularityWireSchema>[]');
     const res = runTsGeneratedModule(
@@ -261,7 +261,7 @@ console.log(JSON.stringify(WindowWireSchema.parse({ units: ['day', 'month'] })))
 [project]
 spec_version = "1.0"
 [codegen.ts]
-features = ["app", "zod"]
+features = ["app", "validator"]
 [codegen.ts.area_features]
 celo = ["app"]
 `);
@@ -271,7 +271,7 @@ celo = ["app"]
       { file: 'other.canon', source: `canon 1.0\narea other\npub record Item { name: String }\n` },
     ]);
     const emitted = compileTsFamily(program, {
-      features: ['app', 'zod'],
+      features: ['app', 'validator'],
       codegen: cfg.codegen.ts as unknown as Readonly<Record<string, unknown>>,
     });
     const paths = emitted.map(f => f.path);
@@ -296,8 +296,8 @@ pub record PublicItem {
 `;
     const program = compileSpecs([{ file: 'p_zod_unused.canon', source: src }]);
     const emitted = compileTsFamily(program, {
-      features: ['zod'],
-      codegen: { pub_only: true, file_suffix: '.canon.ts', zod_file_suffix: '.zod.canon.ts' },
+      features: ['validator'],
+      codegen: { exports: 'pub_only', file_suffix: '.canon.ts', validator_file_suffix: '.zod.canon.ts' },
     });
     const zodFile = emitted.find(f => f.path.endsWith('.zod.canon.ts'))!;
     expect(zodFile.content).toContain('const HelperWireSchema =');

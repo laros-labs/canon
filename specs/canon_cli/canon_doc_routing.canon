@@ -1,0 +1,80 @@
+canon 1.0
+
+fragment area canon_cli_workspace
+
+pub enum DocRoutingLayout = doc_layout_repo | doc_layout_package
+
+pub enum PackageToolchainKind = pkg_tool_none | pkg_tool_cargo_rust | pkg_tool_pyproject_python | pkg_tool_tsconfig_ts | pkg_tool_js_package
+
+pub enum DocLangChoice = lang_choice_ts | lang_choice_js | lang_choice_python | lang_choice_rust
+
+pub grid resolve_area_doc_lang(explicit_lang: DocLangChoice?, codegen_owner_lang: DocLangChoice?, pkg_toolchain: PackageToolchainKind, project_default: DocLangChoice) -> DocLangChoice
+  because "Doc snippet language resolves with precedence: explicit area_langs > codegen owner target > owning package toolchain > project default."
+{
+  | explicit_lang            | codegen_owner_lang       | pkg_toolchain             | project_default | => lang               |
+  | some(lang_choice_ts)     | _                        | _                         | _               | => lang_choice_ts     |
+  | some(lang_choice_js)     | _                        | _                         | _               | => lang_choice_js     |
+  | some(lang_choice_python) | _                        | _                         | _               | => lang_choice_python |
+  | some(lang_choice_rust)   | _                        | _                         | _               | => lang_choice_rust   |
+  | none                     | some(lang_choice_ts)     | _                         | _               | => lang_choice_ts     |
+  | none                     | some(lang_choice_js)     | _                         | _               | => lang_choice_js     |
+  | none                     | some(lang_choice_python) | _                         | _               | => lang_choice_python |
+  | none                     | some(lang_choice_rust)   | _                         | _               | => lang_choice_rust   |
+  | none                     | none                     | pkg_tool_cargo_rust       | _               | => lang_choice_rust   |
+  | none                     | none                     | pkg_tool_pyproject_python | _               | => lang_choice_python |
+  | none                     | none                     | pkg_tool_tsconfig_ts      | _               | => lang_choice_ts     |
+  | none                     | none                     | pkg_tool_js_package       | _               | => lang_choice_js     |
+  | none                     | none                     | pkg_tool_none             | _               | => project_default    |
+}
+
+pub enum DocOutRootSource = out_src_cli_flag | out_src_explicit_area_map | out_src_owning_package | out_src_single_owns_code | out_src_manifest_out_dir | out_src_gen_dir
+
+pub grid select_area_doc_out_source(used_cli_out_dir: Bool, has_explicit_area_map: Bool, layout: DocRoutingLayout, auto_areas: Bool, has_owning_pkg: Bool, has_single_owns_dir: Bool, has_manifest_out_dir: Bool) -> DocOutRootSource
+  because "Doc output root follows strict precedence: CLI --out-dir > explicit area map > owning package (package layout) > single owns code dir (auto_areas) > manifest out_dir > gen_dir."
+{
+  | used_cli_out_dir | has_explicit_area_map | layout             | auto_areas | has_owning_pkg | has_single_owns_dir | has_manifest_out_dir | => source                    |
+  | true             | _                     | _                  | _          | _              | _                   | _                    | => out_src_cli_flag          |
+  | false            | true                  | _                  | _          | _              | _                   | _                    | => out_src_explicit_area_map |
+  | false            | false                 | doc_layout_package | _          | true           | _                   | _                    | => out_src_owning_package    |
+  | false            | false                 | doc_layout_package | true       | false          | true                | _                    | => out_src_single_owns_code  |
+  | false            | false                 | doc_layout_package | true       | false          | false               | true                 | => out_src_manifest_out_dir  |
+  | false            | false                 | doc_layout_package | true       | false          | false               | false                | => out_src_gen_dir           |
+  | false            | false                 | doc_layout_package | false      | false          | _                   | true                 | => out_src_manifest_out_dir  |
+  | false            | false                 | doc_layout_package | false      | false          | _                   | false                | => out_src_gen_dir           |
+  | false            | false                 | doc_layout_repo    | true       | _              | true                | _                    | => out_src_single_owns_code  |
+  | false            | false                 | doc_layout_repo    | true       | _              | false               | true                 | => out_src_manifest_out_dir  |
+  | false            | false                 | doc_layout_repo    | true       | _              | false               | false                | => out_src_gen_dir           |
+  | false            | false                 | doc_layout_repo    | false      | _              | _                   | true                 | => out_src_manifest_out_dir  |
+  | false            | false                 | doc_layout_repo    | false      | _              | _                   | false                | => out_src_gen_dir           |
+}
+
+law doc_lang_explicit_overrides [pure]
+  because "Explicit area_langs always supersedes codegen owner target and package toolchain."
+{
+  for any e: DocLangChoice, o: DocLangChoice, t: PackageToolchainKind:
+    resolve_area_doc_lang(some(e), some(o), t, lang_choice_ts) == e
+}
+
+law doc_lang_owner_and_default_fallback [pure]
+  because "Codegen owner language beats package toolchain when explicit_lang is absent, and pkg_tool_none preserves project_default."
+{
+  for any o: DocLangChoice, t: PackageToolchainKind, d: DocLangChoice:
+    resolve_area_doc_lang(none, some(o), t, d) == o and (t == pkg_tool_none implies resolve_area_doc_lang(none, none, t, d) == d)
+}
+
+law doc_out_source_precedence_invariants [pure]
+  because "CLI flag and explicit area map always win, owning package only applies in package layout, and single owns dir only applies with auto_areas."
+{
+  for any layout: DocRoutingLayout, auto_a: Bool, has_pkg: Bool, has_owns: Bool, has_out: Bool:
+    select_area_doc_out_source(true, true, layout, auto_a, has_pkg, has_owns, has_out) == out_src_cli_flag
+      and select_area_doc_out_source(false, true, layout, auto_a, has_pkg, has_owns, has_out) == out_src_explicit_area_map
+      and (select_area_doc_out_source(false, false, layout, auto_a, has_pkg, has_owns, has_out) == out_src_owning_package) == (layout == doc_layout_package and has_pkg)
+      and (select_area_doc_out_source(false, false, layout, auto_a, has_pkg, has_owns, has_out) == out_src_single_owns_code) == (auto_a and has_owns and not (layout == doc_layout_package and has_pkg))
+}
+
+law live_doc_routing_and_js_matches [pure]
+  because "Live monorepo doc routing, toolchain inference, and --target js emission satisfy the routing contract across all toolchains and layouts."
+{
+  for any tool: PackageToolchainKind, layout: DocRoutingLayout:
+    live_doc_routing_and_js_ok(tool, layout)
+}

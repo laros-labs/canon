@@ -64,7 +64,7 @@ pub rule can_export(ctx: OrderCtx, limit: Int) -> Bool
 pub rule double_sum(x: Int) -> Int because "Add integer to itself." = x + x
 `;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
+      `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
     );
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/pol.canon': spec }),
@@ -122,7 +122,7 @@ pub record FieldView { id: String }
 pub rule helper_inc(x: Int) -> Int because "Increment helper rule." = x + 1
 `;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "warn"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
+      `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "warn"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
     );
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/hon.canon': spec }),
@@ -162,7 +162,7 @@ export function directJsonVar(s: string): number { const inv: Invoice = JSON.par
   test('W536: transitive entrypoint vs dead/test barrels, word-boundary twin names, and Rust glob owns code', () => {
     const spec = `canon 1.0\narea isl\n  owns code "src/**/*.ts"\npub rule ok_isl(x: Int) -> Bool because "Positive check." = x > 0\n`;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "off"\ncode_islands = "warn"\ntest_hygiene = "off"\n`,
+      `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "off"\ncode_islands = "warn"\ntest_hygiene = "off"\n`,
     );
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/isl.canon': spec }),
@@ -200,7 +200,7 @@ export function directJsonVar(s: string): number { const inv: Invoice = JSON.par
   test('W537 TS/Py/Rs: .not/.rejects, stapled recitation, distinct callees, Py interest_rate/mocker.spy, Rs should_panic/per-group', () => {
     const tsSpec = `canon 1.0\narea t7\n  binds fn inc_fn(x: Int) -> Int = "../src/t7.ts"::incFn\nlaw inc_eq [pure] because "Increment equality law." {\n  for any x: Int: inc_fn(x) == x + 1\n}\n`;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "warn"\n`,
+      `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "warn"\n`,
     );
     const tsDiags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/t7.canon': tsSpec }),
@@ -232,7 +232,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
 
     // Python: model_validate(json.loads), intra-mod/logger/TypeVar/MAX/from . import utils, interest_rate & mocker.spy
     const pySpec = `canon 1.0\narea p7\n  owns code "src/p7.py"\n  binds fn interest_rate(x: Int) -> Int for python = "../src/p7.py"::interest_rate\npub record Order { amount: Int }\nlaw ir_eq [pure] because "Interest rate identity law." {\n  for any x: Int: interest_rate(x) == x + 1\n}\n`;
-    const pyCfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\ntest_patterns = ["tests/**"]\n`);
+    const pyCfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ntest_patterns = ["tests/**"]\n\n[hygiene.code]\nstrictness = "warn"\n`);
     withTemp('py', {}, dir => {
       const pyDiags = analyzePythonHygiene({
         program: checkSpecs({ 'specs/p7.canon': pySpec }),
@@ -263,7 +263,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
     // Rust: let o: Order = serde_json::from_str, #[should_panic], assert_matches!, per-group unrolled clones
     const rsSpec = `canon 1.0\narea r7\n  owns code "src/r7.rs"\npub record Order { amount: Int }\n`;
     const rsCfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "warn"\ncode_islands = "off"\ntest_hygiene = "warn"\n`,
+      `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\npolicy_shadow = "off"\nadapter_honesty = "warn"\ncode_islands = "off"\ntest_hygiene = "warn"\n`,
     );
     const rsDiags = analyzeRustHygiene({
       program: checkSpecs({ 'specs/r7.canon': rsSpec }),
@@ -296,7 +296,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
     withTemp(
       'rm',
       {
-        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`,
+        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`,
         'specs/rm.canon': spec,
         'src/rm.ts': `export function c1(x: unknown): Invoice { return x as unknown as Invoice; }\n`,
       },
@@ -311,7 +311,7 @@ test('d3', () => { const a = half(4) + 1; expect(a).toBe(3); });
       },
     );
 
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`);
+    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`);
     const p1 = checkSpecs({ 'specs/c.canon': `canon 1.0\narea c\n  binds fn op(x: Int) -> Int = "../src/c.ts"::f\n` });
     const p2 = checkSpecs({ 'specs/c.canon': `canon 1.0\narea c\n  binds fn op(x: Int) -> Int = "../src/c.ts"::g\n` });
     const k1 = computeTargetHygieneCacheKey('ts', cfg, [{ path: 'src/c.ts', content: 'export const f=1,g=2;\n' }], p1, '/virtual');

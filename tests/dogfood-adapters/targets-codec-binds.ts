@@ -7,12 +7,10 @@ import { checkSpecSources, createMemoProbe, resolveCliBin, withTempWorkspace } f
 function jsonDiags(
   stdout: string,
 ): { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] {
-  return JSON.parse(stdout || '[]') as {
-    readonly code: string;
-    readonly message: string;
-    readonly severity?: string;
-    readonly area?: string;
-  }[];
+  const parsed = JSON.parse(stdout || '[]') as
+    | { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[]
+    | { readonly diagnostics?: { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] };
+  return Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
 }
 
 function evalTsCodecCase(c: string): boolean {

@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../src/core/index.ts';
-import { compilePythonFamily, generatePythonAppCode, generatePythonPydanticCode } from '../src/targets/python/index.ts';
+import { buildEmitterProgramBundle, checkProgram, DEFAULT_CANON_CONFIG, parse, parseCanonConfig } from '../src/core/index.ts';
+import { compilePythonFamily, generatePythonAppCode, generatePythonPydanticCode, pythonFamilyEmitter, pythonTargetPlugin } from '../src/targets/python/index.ts';
 
 const VENV_PY = '/home/marti/repos/specs/.venv/bin/python';
 
@@ -52,8 +52,8 @@ pub record Item { id: Int, status: Status }
 `;
     const program = checkSpec(src, 'fam_a.canon');
     const files = compilePythonFamily(program, {
-      features: ['pydantic', 'adapter'],
-      codegen: { out_dir: 'gen_py', adapter_out_dir: 'gen_adapters', enum_strip_prefix: true, json_schema_ids: true, one_of: true },
+      features: ['validator', 'adapter'],
+      codegen: { out_dir: 'gen_py', adapter_out_dir: 'gen_adapters', enum_strip_prefix: true },
     });
     const paths = files.map(f => f.path);
     expect(paths).toContain('gen_py/fam_a_pydantic_canon.py');
@@ -69,7 +69,7 @@ pub type Msg =
   | ping { v: Int = 1 div 0 }
 `;
     const badProg = checkSpec(badDefSrc, 'bad_def.canon');
-    expect(() => compilePythonFamily(badProg, { features: ['pydantic'] })).toThrow(/PLAN_INVALID_DEFAULT/);
+    expect(() => compilePythonFamily(badProg, { features: ['validator'] })).toThrow(/PLAN_INVALID_DEFAULT/);
   });
 
   test('runtime-v09.ts _canon_decimal_from_int honors optional max_precision', () => {
@@ -431,5 +431,229 @@ print(json.dumps({
     );
     expect(runApp.status, runApp.stderr).toBe(0);
     expect(runApp.parsed).toEqual({ strict_extra: false, pass_ok: true, rest_empty: false, rest_many: false, rest_rt: true, def_ok: true });
+  });
+
+  test('Canon 1.0 Python family contract: default [app], reject pydantic, adapter_out_dir wins over areas, store externs scoped, plugin runtime', () => {
+    expect(pythonFamilyEmitter.id).toBe('python');
+    expect(pythonFamilyEmitter.aliases).toEqual(['py']);
+    expect(pythonFamilyEmitter.kind).toBe('emitter_language');
+    expect(pythonFamilyEmitter.manifestKey).toBe('python');
+    expect(pythonFamilyEmitter.features?.supported).toEqual(['oracle', 'app', 'validator', 'store', 'adapter', 'port']);
+    expect(pythonFamilyEmitter.features?.defaults).toEqual(['app']);
+    expect(pythonTargetPlugin.emitter).toBe(pythonFamilyEmitter);
+    expect(pythonTargetPlugin.runtime.bindsQualifier).toBe('python');
+    expect(pythonTargetPlugin.runtime.sourceExtensions).toEqual(['.py']);
+    expect(pythonTargetPlugin.runtime.skipDirs).toContain('__pycache__');
+
+    const cfg = parseCanonConfig(`
+[project]
+specs_dir = "specs"
+[codegen.python]
+features = ["app", "validator"]
+out_dir = "gen_py"
+adapter_out_dir = "gen_adapters"
+[codegen.python.areas]
+a_ext = "custom_a"
+`);
+    expect(pythonFamilyEmitter.isConfigured?.(cfg)).toBe(true);
+    const bareCfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n`);
+    expect(pythonFamilyEmitter.isConfigured?.(bareCfg)).toBe(false);
+    expect(pythonTargetPlugin.cacheInputFingerprint?.({ program: checkSpec('canon 1.0\narea empty_a\n', 'empty_a.canon'), config: cfg, workspaceRoot: '.' }).length).toBeGreaterThan(0);
+
+    const aSrc = `canon 1.0
+area a_ext
+extern fn helper_a(x: Int) -> Int because "Ext A."
+entity ItemA bound 4 {
+  key id: String
+  var count: Int = 0
+}
+pub action inc_a(item: ItemA) -> Int because "Inc A." {
+  item.count := item.count + 1
+  return item.count
+}
+`;
+    const bSrc = `canon 1.0
+area b_ext
+extern fn helper_b(x: Int) -> Int because "Ext B."
+pub rule double_b(x: Int) -> Int because "Double B." = helper_b(x)
+`;
+    const checked = checkProgram([
+      { file: 'a_ext.canon', ast: parse(aSrc, 'a_ext.canon').ast! },
+      { file: 'b_ext.canon', ast: parse(bSrc, 'b_ext.canon').ast! },
+    ]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    const prog = checked.program;
+
+    // Reject legacy 'pydantic' feature name
+    expect(() => compilePythonFamily(prog, { features: ['pydantic' as never] })).toThrow(/not allowed/i);
+
+    // Default emission uses ['app'] (never ['oracle'])
+    const defFiles = pythonFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(prog, DEFAULT_CANON_CONFIG.codec, 'python'),
+    });
+    const defPaths = defFiles.map(f => f.path);
+    expect(defPaths).toContain('a_ext_contract.py');
+    expect(defPaths).toContain('b_ext_contract.py');
+    expect(defPaths.some(p => p.endsWith('_oracle_gen.py'))).toBe(false);
+
+    // adapter_out_dir wins over areas; store .externs scoped strictly to storeAreas (not b_ext)
+    const scopedFiles = compilePythonFamily(prog, {
+      area_features: { a_ext: ['store', 'adapter'], b_ext: ['validator'] },
+      out_dir: 'gen_py',
+      adapter_out_dir: 'gen_adapters',
+      areas: { a_ext: 'custom_a', b_ext: 'custom_b' },
+    });
+    const scopedPaths = scopedFiles.map(f => f.path);
+    expect(scopedPaths).toContain('gen_adapters/a_ext_adapter_canon.py');
+    expect(scopedPaths).not.toContain('custom_a/a_ext_adapter_canon.py');
+    expect(scopedPaths).toContain('custom_a/a_ext_externs_canon.py');
+    expect(scopedPaths).not.toContain('custom_b/b_ext_externs_canon.py');
+
+    // resolveOptions & getOutputDirs & getGeneratedSuffixes
+    const res = pythonFamilyEmitter.resolveOptions!({
+      config: cfg,
+      program: prog,
+      cliFeatures: ['app'],
+      usedExplicitOutDir: false,
+    });
+    expect(res.routedToWorkspace).toBe(true);
+    expect(res.lockKey).toBe('python:app');
+    expect(res.activeFeatures).toEqual(['app']);
+    expect(pythonFamilyEmitter.getOutputDirs?.(cfg.codegen.python!, prog)).toEqual(['custom_a', 'gen_adapters', 'gen_py']);
+    expect(pythonFamilyEmitter.getGeneratedSuffixes?.(cfg.codegen.python!)).toContain('_workflows_canon.py');
+  });
+
+  test('Canon 1.0 Python family automatically emits _workflows_canon.py under app and runs via py_compile + asyncio.run', () => {
+    const wfSrc = `canon 1.0
+area wf_orders
+
+pub enum OrderStatus = pending | paid
+
+pub record OrderReceipt {
+  order_id: Int,
+  total: Int,
+  status: OrderStatus,
+}
+
+state {
+  var running_total: Int = 0
+}
+
+pub action record_order(order_id: Int, amount: Int) -> Int
+  because "Adds amount to running total."
+{
+  state.running_total := state.running_total + amount
+  return state.running_total
+}
+
+pub query get_total() -> Int
+  because "Reads current running total."
+{
+  return state.running_total
+}
+
+pub workflow checkout(order_id: Int, amount: Int) -> OrderReceipt
+  requires order_id > 0
+  refuse when amount <= 0 with "non_positive_amount"
+    because "Order amount must be positive."
+  ensures r => r.total > 0
+  because "Records order and returns receipt."
+{
+  step next_total = record_order(order_id, amount)
+  step observed = get_total()
+  return OrderReceipt { order_id: order_id, total: observed, status: paid }
+}
+`;
+    const noWfSrc = `canon 1.0
+area no_wf
+pub rule ping(x: Int) -> Int because "Identity rule." = x
+`;
+    const wfParsed = parse(wfSrc, 'wf_orders.canon');
+    const noWfParsed = parse(noWfSrc, 'no_wf.canon');
+    expect(wfParsed.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    expect(noWfParsed.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    const checked = checkProgram([
+      { file: 'wf_orders.canon', ast: wfParsed.ast! },
+      { file: 'no_wf.canon', ast: noWfParsed.ast! },
+    ]);
+    expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+
+    const files = pythonFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(checked.program, DEFAULT_CANON_CONFIG.codec, 'python'),
+    });
+    const byPath = new Map(files.map(f => [f.path, f.content]));
+    expect(byPath.has('wf_orders_contract.py')).toBe(true);
+    expect(byPath.has('wf_orders_workflows_canon.py')).toBe(true);
+    expect(byPath.has('no_wf_contract.py')).toBe(true);
+    expect(byPath.has('no_wf_workflows_canon.py')).toBe(false);
+
+    const modules: Record<string, string> = {};
+    for (const f of files) modules[f.path] = f.content;
+
+    const run = runVenvPy(
+      modules,
+      `import asyncio, json, py_compile, sys, os
+d = sys.argv[1]
+sys.path.insert(0, d)
+for name in ("wf_orders_contract.py", "wf_orders_workflows_canon.py", "no_wf_contract.py"):
+    py_compile.compile(os.path.join(d, name), doraise=True)
+import wf_orders_workflows_canon as wf
+
+class _Store:
+    def __init__(self):
+        self.events = []
+    def begin_tx(self): self.events.append("begin")
+    def commit_tx(self): self.events.append("commit")
+    def rollback_tx(self): self.events.append("rollback")
+
+class _Actions:
+    def __init__(self, state): self.state = state
+    async def record_order(self, order_id, amount):
+        self.state["total"] += amount
+        return self.state["total"]
+
+class _Queries:
+    def __init__(self, state): self.state = state
+    def get_total(self):
+        return self.state["total"]
+
+class _ActionsNS:
+    def __init__(self, a): self.wf_orders = a
+
+class _QueriesNS:
+    def __init__(self, q): self.wf_orders = q
+
+class _Deps:
+    def __init__(self):
+        self.state = {"total": 0}
+        self.store = _Store()
+        self.actions = _ActionsNS(_Actions(self.state))
+        self.queries = _QueriesNS(_Queries(self.state))
+
+async def main():
+    deps = _Deps()
+    disabled = await wf.run_checkout(deps, 0, 50)
+    refused = await wf.run_checkout(deps, 1, 0)
+    ok = await wf.run_checkout(deps, 7, 42)
+    return {
+        "disabled": disabled.status,
+        "refused": refused.status,
+        "refused_err": getattr(refused, "error", None),
+        "ok": ok.status,
+        "ok_val": ok.value if isinstance(ok.value, dict) else ok.value.__dict__,
+        "tx": deps.store.events,
+    }
+
+print(json.dumps(asyncio.run(main())))`,
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.parsed).toEqual({
+      disabled: 'disabled',
+      refused: 'refused',
+      refused_err: 'non_positive_amount',
+      ok: 'ok',
+      ok_val: { order_id: 7, total: 42, status: 'paid' },
+      tx: ['begin', 'commit'],
+    });
   });
 });

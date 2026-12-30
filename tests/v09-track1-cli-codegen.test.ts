@@ -36,10 +36,10 @@ spec_version = "1.0"
 gen_dir = "generated"
 
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 out_dir = "src/schemas"
-pub_only = false
-zod_file_suffix = ".v4.zod.ts"
+exports = "auto"
+validator_file_suffix = ".v4.zod.ts"
 int = "bigint"
 bigint_types = ["Amount", "Amount", "Counter"]
 bigint_areas = ["billing"]
@@ -55,18 +55,18 @@ common = "@acme/common/zod/"
 "billing::Status" = "status_"
 
 [codegen.python]
-features = ["pydantic"]
+features = ["validator"]
 out_dir = "py/models"
-pub_only = false
-pydantic_file_suffix = "_models.py"
+exports = "auto"
+validator_file_suffix = "_models.py"
 
 [codegen.python.areas]
 billing = "services/billing/models"
 `);
-    expect(cfg.codegen.ts?.features).toEqual(['zod']);
+    expect(cfg.codegen.ts?.features).toEqual(['validator']);
     expect(cfg.codegen.ts?.out_dir).toBe('src/schemas');
-    expect(cfg.codegen.ts?.pub_only).toBe(false);
-    expect(cfg.codegen.ts?.zod_file_suffix).toBe('.v4.zod.ts');
+    expect(cfg.codegen.ts?.exports).toBe('auto');
+    expect(cfg.codegen.ts?.validator_file_suffix).toBe('.v4.zod.ts');
     expect(cfg.codegen.ts?.areas).toEqual({ billing: 'packages/billing/src/zod' });
     expect(cfg.codegen.ts?.imports).toEqual({ common: '@acme/common/zod' });
     expect(cfg.codegen.ts?.bigint_types).toEqual(['Amount', 'Counter']);
@@ -74,10 +74,10 @@ billing = "services/billing/models"
     expect(cfg.codegen.ts?.enum_strip_prefix).toBe(true);
     expect(cfg.codegen.ts?.enum_prefixes).toEqual({ 'billing::Status': 'status_' });
 
-    expect(cfg.codegen.python?.features).toEqual(['pydantic']);
+    expect(cfg.codegen.python?.features).toEqual(['validator']);
     expect(cfg.codegen.python?.out_dir).toBe('py/models');
-    expect(cfg.codegen.python?.pub_only).toBe(false);
-    expect(cfg.codegen.python?.pydantic_file_suffix).toBe('_models.py');
+    expect(cfg.codegen.python?.exports).toBe('auto');
+    expect(cfg.codegen.python?.validator_file_suffix).toBe('_models.py');
     expect(cfg.codegen.python?.areas).toEqual({ billing: 'services/billing/models' });
 
     expect(collectCodegenOutputDirs(cfg)).toEqual([
@@ -89,24 +89,31 @@ billing = "services/billing/models"
     ]);
   });
 
-  test('rejects legacy [codegen.ts_zod] / [codegen.py_pydantic] tables and invalid feature combinations', () => {
+  test('preserves open [codegen.<custom>] tables and rejects legacy zod/pydantic/serde feature names', () => {
+    const customCfg = parseCanonConfig(`[codegen.custom_go]\nout_dir = "gen/go"\n`);
+    expect(customCfg.codegen.custom?.custom_go).toEqual({ out_dir: 'gen/go' });
+
     const badConfigs = [
-      `[codegen.ts_zod]\nout_dir = "src/zod"`,
-      `[codegen.py_pydantic]\nout_dir = "py/models"`,
+      `[codegen.ts]\nfeatures = ["zod"]`,
       `[codegen.ts]\nfeatures = ["pydantic"]`,
+      `[codegen.python]\nfeatures = ["pydantic"]`,
       `[codegen.python]\nfeatures = ["zod"]`,
+      `[codegen.rust]\nfeatures = ["serde"]`,
       `[codegen.ts]\nunknown_flag = true`,
       `[codegen.ts]\nout_dir = "../escape"`,
       `[codegen.ts]\nout_dir = "/abs/path"`,
-      `[codegen.ts]\nzod_file_suffix = ".ts"`,
+      `[codegen.ts]\nvalidator_file_suffix = ".ts"`,
+      `[codegen.ts]\nzod_file_suffix = ".v4.zod.ts"`,
       `[codegen.ts]\nint = "float"`,
-      `[codegen.ts]\npub_only = "yes"`,
+      `[codegen.ts]\npub_only = true`,
       `[codegen.ts]\nbigint_types = ["  "]`,
       `[codegen.ts.areas]\nbilling = "../outside"`,
       `[codegen.ts.imports]\ncommon = ""`,
       `[codegen.python]\nunknown_flag = true`,
-      `[codegen.python]\npydantic_file_suffix = ".py"`,
-      `[codegen.python]\npydantic_file_suffix = "../bad.py"`,
+      `[codegen.python]\nvalidator_file_suffix = ".py"`,
+      `[codegen.python]\nvalidator_file_suffix = "../bad.py"`,
+      `[codegen.python]\npydantic_file_suffix = "_models.py"`,
+      `[codegen.python]\npub_only = true`,
       `[codegen.python.areas]\nbilling = "/abs"`,
     ];
     for (const raw of badConfigs) {
@@ -122,7 +129,7 @@ describe('Canon 0.9 Track 1 — Option A CLI target resolution and routing optio
     for (const legacy of ['ts-zod', 'zod', 'ts-zod4', 'py-pydantic', 'python-pydantic', 'pydantic']) {
       const res = resolveCliCodegenTarget(legacy);
       expect(res.ok).toBe(false);
-      expect(res.resolution).toBe('res_rejected_legacy');
+      expect(res.resolution).toBe('res_unknown');
     }
 
     const withCodegen = splitCheckAndCodegenTargets(['ts', 'python'], true);
@@ -137,10 +144,10 @@ describe('Canon 0.9 Track 1 — Option A CLI target resolution and routing optio
 [project]
 gen_dir = "gen"
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 areas = { billing = "pkg/billing/zod" }
 [codegen.python]
-features = ["pydantic"]
+features = ["validator"]
 out_dir = "py/out"
 `);
     const routed = buildCodegenTargetOptions(cfg, false);
@@ -179,11 +186,11 @@ gen_dir = "gen"
 target = "typescript"
 
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 out_dir = "src/zod"
 
 [codegen.python]
-features = ["pydantic"]
+features = ["validator"]
 out_dir = "py/pydantic"
 `,
       'specs/billing.canon': sampleSpec,
@@ -231,13 +238,13 @@ gen_dir = "gen"
 target = "typescript"
 
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 
 [codegen.ts.areas]
 billing = "pkg/billing/zod"
 
 [codegen.python]
-features = ["pydantic"]
+features = ["validator"]
 
 [codegen.python.areas]
 billing = "pkg/billing/py"
@@ -261,11 +268,11 @@ gen_dir = "gen"
 target = "typescript"
 
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 out_dir = "src/zod"
 
 [codegen.python]
-features = ["pydantic"]
+features = ["validator"]
 out_dir = "py/pydantic"
 `,
       'specs/billing.canon': sampleSpec,
@@ -280,7 +287,7 @@ out_dir = "py/pydantic"
     const explicitLockPath = join(explicitWs, GENERATED_LOCK_REL_PATH);
     expect(existsSync(explicitLockPath)).toBe(true);
     const explicitLock = parseGeneratedLock(readFileSync(explicitLockPath, 'utf8'));
-    expect(Object.keys(explicitLock?.targets ?? {}).sort()).toEqual(['python:pydantic', 'ts:zod']);
+    expect(Object.keys(explicitLock?.targets ?? {}).sort()).toEqual(['python:validator', 'ts:validator']);
     expect(explicitLock?.targets.ts).toBeUndefined();
     expect(explicitLock?.targets.python).toBeUndefined();
     const checkExplicit = spawnSync('bun', [BIN, 'codegen', '--target', 'ts,python', '--out-dir', 'tmp-out', '--check'], {
@@ -297,11 +304,11 @@ gen_dir = "gen"
 target = "typescript"
 
 [codegen.ts]
-features = ["zod"]
+features = ["validator"]
 out_dir = "src/zod"
 
 [codegen.python]
-features = ["pydantic"]
+features = ["validator"]
 out_dir = "py/pydantic"
 `,
       'specs/billing.canon': sampleSpec,
@@ -319,5 +326,41 @@ out_dir = "py/pydantic"
     } finally {
       rmSync(extOutDir, { recursive: true, force: true });
     }
+  });
+
+  test('CLI 1.0: rejects unclaimed [codegen.<custom>], scopes js lock keys, and strips legacy CLI shims', async () => {
+    const { resolveCodegenLockTargetKey, isFeatureScopedLockKey } = await import('../src/cli/generated-lock.ts');
+    const { isSupportedTestTargetId } = await import('../src/cli/target-select.ts');
+    const { subcommandUsage } = await import('../src/cli/args.ts');
+
+    // JS feature-scoped lock key & default ['app'] fallback (no ['oracle'] fallback!)
+    const jsKey = resolveCodegenLockTargetKey('js', ['validator'], undefined, false);
+    expect(jsKey).toBe('js:validator');
+    expect(isFeatureScopedLockKey(jsKey)).toBe(true);
+    expect(resolveCodegenLockTargetKey('ts', undefined, undefined, true)).toBe('ts:app');
+
+    // Stripped legacy shims
+    expect(isSupportedTestTargetId('ts-oracle')).toBe(false);
+    expect(subcommandUsage('fmt')).not.toContain('--write');
+    expect(subcommandUsage('test')).not.toContain('--coverage-guided');
+
+    const badTestFlags = [
+      ['test', '--coverage-guided'],
+      ['test', '--replay-mode', 'semantic_compat'],
+      ['test', '--target', 'ts-oracle'],
+    ];
+    for (const flags of badTestFlags) {
+      const r = spawnSync('bun', [BIN, ...flags], { cwd: ROOT, encoding: 'utf8' });
+      expect(r.status).toBe(2);
+    }
+
+    // Unclaimed [codegen.<custom>] rejected by canon codegen
+    const ws = makeTempWorkspace({
+      'canon.toml': `[project]\nspec_version = "1.0"\nspecs_dir = "specs"\n[codegen.unclaimed_go]\npackage = "demo"\n`,
+      'specs/billing.canon': sampleSpec,
+    });
+    const res = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--out-dir', 'gen'], { cwd: ws, encoding: 'utf8' });
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain('codegen.unclaimed_go');
   });
 });

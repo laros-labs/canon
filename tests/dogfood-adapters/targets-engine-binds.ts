@@ -11,7 +11,8 @@ interface JsonDiag {
 }
 
 function parseDiags(stdout: string): readonly JsonDiag[] {
-  return JSON.parse(stdout || '[]') as readonly JsonDiag[];
+  const parsed = JSON.parse(stdout || '[]') as JsonDiag[] | { readonly diagnostics?: readonly JsonDiag[] };
+  return Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
 }
 
 function evalTargetRoughEdgeCase(c: string): boolean {
@@ -190,7 +191,7 @@ law capped_joint_sampling [pure]
           const elapsed = performance.now() - t0;
           if (res.status !== 0 || elapsed >= 5000) return false;
           const diags = parseDiags(res.stdout);
-          return diags.some(d => d.code === 'W415') && diags.filter(d => d.severity === 'error').length === 0;
+          return diags.some(d => d.code === 'W413') && diags.filter(d => d.severity === 'error').length === 0;
         },
         true,
       );

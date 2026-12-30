@@ -20,6 +20,7 @@ import { bindInScope, createSavedScope, emitRustEffects, emitRustPreEffects, has
 import { rsAreaFileStem, rsPascalName, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
 import { renderRustDefaultValue } from './defaults.ts';
 import { emitRustExpr } from './expr.ts';
+import { emitOwnedRustExpr } from './expr-ownership.ts';
 import { rsType } from './types-state.ts';
 
 function withStateVar<T>(ctx: RsCompileContext, stateVar: string, fn: () => T): T {
@@ -196,7 +197,7 @@ export function emitRustStateAndActions(
         emitPostStateUniqueChecks(lines, entityEntries, ctx, '            ');
         emitPostStateDanglingChecks(lines, stateFields, entityEntries, ctx, '            ');
       }
-      const retRaw = act.returnExpr ? emitRustExpr(act.returnExpr, stepCtx) : '()';
+      const retRaw = act.returnExpr ? emitOwnedRustExpr(act.returnExpr, emitRustExpr, stepCtx) : '()';
       const retWrapped = hasErr ? `Ok(${retRaw})` : retRaw;
       lines.push(`            let _outcome = ActionOutcome::${av}(${retWrapped});`);
       lines.push('            StepOutcome::Ok { state: _next, outcome: _outcome }');
@@ -244,7 +245,7 @@ export function emitRustStateAndActions(
         errExpr => `return QueryOutcome::${qv}(Err(${errExpr}));`,
         () => `panic!(${rsStrLit(`choose domain empty in query "${q.name}"`)});`,
       );
-      const retRaw = q.returnExpr ? emitRustExpr(q.returnExpr, ctx) : '()';
+      const retRaw = q.returnExpr ? emitOwnedRustExpr(q.returnExpr, emitRustExpr, ctx) : '()';
       const retWrapped = hasErr ? `Ok(${retRaw})` : retRaw;
       lines.push(`            QueryOutcome::${qv}(${retWrapped})`);
       lines.push('        }');

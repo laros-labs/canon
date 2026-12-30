@@ -3,7 +3,9 @@ import ts from 'typescript';
 import { makeDiagnostic, makeSpan, type Diagnostic, type DiagnosticCode, type Span } from '../../core/diagnostics.ts';
 import { toPosixPath } from '../../core/paths.ts';
 import type { SourceFileInput, TargetAnalysisContext } from '../../core/target.ts';
+import { resolveJsTargetConfig } from './config.ts';
 import { resolveTsTargetConfig } from './plugin.ts';
+import type { TsFamilyTargetFlavor } from './target-match.ts';
 import { createTsConfigResolver, isPathEscaping, resolvePosixFallback } from './tsconfig-resolver.ts';
 
 export { isPathEscaping, resolveImportCandidates } from './tsconfig-resolver.ts';
@@ -141,7 +143,10 @@ function buildVirtualDirs(fileMap: ReadonlyMap<string, SourceFileInput>): Readon
  * Builds an in-memory-first `ts.Program`, `ts.TypeChecker`, and `ts.resolveModuleName`
  * workspace for fast boundary, enum, and schema analysis.
  */
-export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWorkspace {
+export function createTsTargetWorkspace(
+  ctx: TargetAnalysisContext,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
+): TsTargetWorkspace {
   const absRoot = resolveFsPath(ctx.workspaceRoot);
   const fileMap = new Map<string, SourceFileInput>();
   for (const f of ctx.files) {
@@ -186,10 +191,13 @@ export function createTsTargetWorkspace(ctx: TargetAnalysisContext): TsTargetWor
     realpath: p => p,
   };
 
-  const cfgResolver = createTsConfigResolver(absRoot, resolveTsTargetConfig(ctx.config).tsconfig, {
+  const tsconfigInput =
+    targetFlavor === 'javascript' ? resolveJsTargetConfig(ctx.config).jsconfig : resolveTsTargetConfig(ctx.config).tsconfig;
+  const cfgResolver = createTsConfigResolver(absRoot, tsconfigInput, {
     fileMap,
     resolutionHost,
     forTypeChecker: true,
+    checkJs: targetFlavor === 'javascript',
   });
   const compilerOptions = cfgResolver.primaryOptions;
   const getCanonicalFileName = (f: string): string => (ts.sys.useCaseSensitiveFileNames ? f : f.toLowerCase());

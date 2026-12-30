@@ -1,6 +1,8 @@
 import { disambiguateAppContractTypeNames, pascalAreaName } from '../../core/app-codec.ts';
 import { getDeclName } from '../../core/ast.ts';
 import {
+  DEFAULT_JS_FILE_SUFFIX,
+  DEFAULT_JS_ZOD_FILE_SUFFIX,
   DEFAULT_TS_APP_FILE_SUFFIX,
   DEFAULT_TS_ZOD_FILE_SUFFIX,
   toCamelFunctionName,
@@ -28,6 +30,7 @@ import { buildNameTables, sanitizeIdent, typeKey } from './codegen/names.ts';
 import { isGeneratedHygieneExempt } from './hygiene-lock.ts';
 import { buildGeneratedModuleRegex, buildZodModuleRegexes, isTypeDirectlyImported, recordSpecImports } from './pub-caller-imports.ts';
 import { computeReachableUsedTypes, type UsedPubSeed } from '../../core/pub-reach.ts';
+import type { TsFamilyTargetFlavor } from './target-match.ts';
 import type { TsSourceCache } from './ts-source-cache.ts';
 
 function resolveUnusedPubVerdict(
@@ -56,17 +59,31 @@ export function analyzeUnusedPubCallers(
   lockMap: ReadonlyMap<string, string> | null,
   diags: Diagnostic[],
   sourceCache?: TsSourceCache,
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
 ): void {
-  const tsAppCfg = ctx.config.codegen.ts?.features?.includes('app') ? ctx.config.codegen.ts : undefined;
-  const mode = resolvePresetUnusedPubMode(ctx.config.hygiene, tsAppCfg !== undefined, tsAppCfg?.unused_pub);
+  const jsCfg = ctx.config.codegen.js;
+  const appCfg =
+    targetFlavor === 'javascript'
+      ? jsCfg !== undefined && (jsCfg.features === undefined || jsCfg.features.includes('app'))
+        ? jsCfg
+        : undefined
+      : ctx.config.codegen.ts?.features?.includes('app')
+        ? ctx.config.codegen.ts
+        : undefined;
+  const mode = resolvePresetUnusedPubMode(ctx.config.hygiene, appCfg !== undefined, appCfg?.unused_pub);
   if (mode === 'off') return;
 
-  const callerRoots = tsAppCfg?.caller_roots !== undefined && tsAppCfg.caller_roots.length > 0 ? tsAppCfg.caller_roots : ['src'];
-  const ignoredAreas = new Set(tsAppCfg?.unused_pub_ignore_areas ?? []);
-  const fileSuffix = tsAppCfg?.file_suffix ?? DEFAULT_TS_APP_FILE_SUFFIX;
-  const fnCase = tsAppCfg?.function_case ?? 'snake';
+  const callerRoots = appCfg?.caller_roots !== undefined && appCfg.caller_roots.length > 0 ? appCfg.caller_roots : ['src'];
+  const ignoredAreas = new Set(appCfg?.unused_pub_ignore_areas ?? []);
+  const fileSuffix =
+    appCfg?.file_suffix ?? (targetFlavor === 'javascript' ? DEFAULT_JS_FILE_SUFFIX : DEFAULT_TS_APP_FILE_SUFFIX);
+  const fnCase = appCfg?.function_case ?? (targetFlavor === 'javascript' ? 'camel' : 'snake');
   const modRx = buildGeneratedModuleRegex(fileSuffix);
-  const zodRxs = buildZodModuleRegexes(fileSuffix, DEFAULT_TS_ZOD_FILE_SUFFIX, tsAppCfg?.zod_file_suffix);
+  const zodRxs = buildZodModuleRegexes(
+    fileSuffix,
+    targetFlavor === 'javascript' ? DEFAULT_JS_ZOD_FILE_SUFFIX : DEFAULT_TS_ZOD_FILE_SUFFIX,
+    appCfg?.validator_file_suffix,
+  );
 
   const importedByArea = new Map<string, Set<string>>();
   const wildcardKeys = new Set<string>();
@@ -97,7 +114,7 @@ export function analyzeUnusedPubCallers(
     const areaIgnored = ignoredAreas.has(area.areaName);
     const irArea = getOrLowerArea(area, ctx.program);
     const pubSurface = collectAreaPubSurface(area);
-    const filtered = resolveTsAppExportFilter(tsAppCfg?.exports, pubSurface.areaHasPub);
+    const filtered = resolveTsAppExportFilter(appCfg?.exports, pubSurface.areaHasPub);
     const tables = buildNameTables(area, ctx.program, irArea);
     const areaPascal = pascalAreaName(area.areaName);
     const baseReserved = new Set<string>([
@@ -197,7 +214,7 @@ export function analyzeUnusedPubCallers(
         hasContractWildcard ||
         hasZodWildcard ||
         (hasTypesWildcard &&
-          (tsAppCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program, tsAppCfg?.imports)));
+          (appCfg?.runtime === 'inline' || isLocallyEmittedModularType(td, area.areaName, ctx.program, appCfg?.imports)));
       if (wildcardCovers || isTypeDirectlyImported(td, area.areaName, typeImported, companions)) directTypeKeys.add(k);
     }
     if (hasTypeWildcard) {

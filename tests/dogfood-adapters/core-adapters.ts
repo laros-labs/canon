@@ -1,15 +1,17 @@
 import { createCanonRegistrySpecAdapter, type AdapterResult, type EntityHandle } from './gen/canon_registry.adapter.canon.ts';
 import { EmitterRegistry } from '../../src/core/emitter.ts';
 import { TargetRegistry } from '../../src/core/target.ts';
+import { makeProvedVerdict, VerificationBackendRegistry } from '../../src/core/verification/index.ts';
 
 type TargetHandle = EntityHandle<'TargetName'>;
 type RegHandle = EntityHandle<'RegisteredEmitter'>;
 type CoreError = 'id_conflicts_with_alias' | 'already_registered' | 'alias_taken_by_other';
 
 interface RegistryDriver {
-  readonly backend: 'emitter' | 'target';
+  readonly backend: 'emitter' | 'target' | 'verification_backend';
   readonly emitters: EmitterRegistry;
   readonly targets: TargetRegistry;
+  readonly verificationBackends: VerificationBackendRegistry;
   lock: Promise<void>;
 }
 
@@ -45,24 +47,60 @@ function classifyRegistryError(errObj: unknown): CoreError {
 function registerBackendItem(drv: RegistryDriver, id: string, aliases: readonly string[], override: boolean): void {
   if (drv.backend === 'emitter') {
     drv.emitters.register({ id, aliases, emitArea: () => [] }, { override });
+  } else if (drv.backend === 'target') {
+    drv.targets.register(
+      {
+        id,
+        aliases,
+        emitter: { id, aliases, emitArea: () => [] },
+        runtime: {
+          bindsQualifier: id,
+          sourceExtensions: ['.ts'],
+          supportsLiveTests: false,
+          supportsAdapters: false,
+          supportsWorkflows: false,
+          supportsConcurrency: false,
+        },
+        analyzeBoundaries: () => [],
+      },
+      { override },
+    );
   } else {
-    drv.targets.register({ id, aliases, analyzeBoundaries: () => [] }, { override });
+    drv.verificationBackends.register(
+      {
+        id,
+        aliases,
+        capabilities: ['check_decision'],
+        verifySync: () => makeProvedVerdict(id, { tag: 'exhaustive_finite' }),
+      },
+      { override },
+    );
   }
 }
 
 function listBackendItems(drv: RegistryDriver): readonly { readonly id: string; readonly aliases?: readonly string[] }[] {
-  return drv.backend === 'emitter' ? drv.emitters.list() : drv.targets.list();
+  if (drv.backend === 'emitter') return drv.emitters.list();
+  if (drv.backend === 'target') return drv.targets.list();
+  return drv.verificationBackends.list();
 }
 
 function getBackendItem(drv: RegistryDriver, idOrAlias: string): { readonly id: string } | undefined {
-  return drv.backend === 'emitter' ? drv.emitters.get(idOrAlias) : drv.targets.get(idOrAlias);
+  if (drv.backend === 'emitter') return drv.emitters.get(idOrAlias);
+  if (drv.backend === 'target') return drv.targets.get(idOrAlias);
+  return drv.verificationBackends.get(idOrAlias);
 }
 
-function makeRegistryAdapter(name: string, backend: 'emitter' | 'target') {
+function makeRegistryAdapter(name: string, backend: 'emitter' | 'target' | 'verification_backend') {
   return createCanonRegistrySpecAdapter<RegistryDriver>({
     name,
     init(): RegistryDriver {
-      return { backend, emitters: new EmitterRegistry(), targets: new TargetRegistry(), lock: Promise.resolve() };
+      return {
+        backend,
+        emitters: new EmitterRegistry(),
+        targets: new TargetRegistry(),
+        verificationBackends: new VerificationBackendRegistry(),
+        lock: Promise.resolve(),
+      };
     },
     hydrate(drv, state, handles): void {
       for (const [h, row] of state.entities.RegisteredEmitter.entries()) {
@@ -121,3 +159,4 @@ function makeRegistryAdapter(name: string, backend: 'emitter' | 'target') {
 
 export const emitterRegistryAdapter = makeRegistryAdapter('emitter_registry', 'emitter');
 export const targetRegistryAdapter = makeRegistryAdapter('target_registry', 'target');
+export const verificationBackendRegistryAdapter = makeRegistryAdapter('verification_backend_registry', 'verification_backend');

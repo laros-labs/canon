@@ -121,7 +121,7 @@ pub rule standing_is_retired(st: Standing) -> Bool
 `;
     const domDiags = runHygiene(
       { 'standing_a.canon': aDomain, 'standing_b.canon': bDomain },
-      `[hygiene]\nspec_strictness = "warn"\nclone_mode = "all"\nmin_canon_clone_nodes = 20\n`,
+      `[hygiene.clones]\nmode = "all"\nmin_canon_nodes = 20\n[hygiene.specs]\nstrictness = "warn"\n`,
     );
     expect(
       domDiags.some(d => d.code === 'W515'),
@@ -132,7 +132,7 @@ pub rule standing_is_retired(st: Standing) -> Bool
     const bGen = `canon 1.0\narea gen_b\npub rule p_b(a: Int, b: Bool) -> Bool because "Generic B." = (a >= 0 and a <= 10 and b) or (a > 20 and not b)\n`;
     const genDiags = runHygiene(
       { 'gen_a.canon': aGen, 'gen_b.canon': bGen },
-      `[hygiene]\nspec_strictness = "warn"\nclone_mode = "all"\nmin_canon_clone_nodes = 20\n`,
+      `[hygiene.clones]\nmode = "all"\nmin_canon_nodes = 20\n[hygiene.specs]\nstrictness = "warn"\n`,
     );
     expect(genDiags.filter(d => d.code === 'W515')).toEqual([]);
   });

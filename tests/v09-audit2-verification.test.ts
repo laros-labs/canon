@@ -275,14 +275,14 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
     withTempWorkspace('audit2-email-', { 'canon.toml': toml, 'specs/email_ds.canon': emailSpec }, dir => {
       const res = runCanonTest(dir, ['--no-witness-cache', '--json']);
       expect(res.status).toBe(1);
-      expect((JSON.parse(res.stdout.trim()) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
+      expect((JSON.parse(res.stdout.trim()) as { diagnostics: { code: string }[] }).diagnostics.some(d => d.code === 'E506')).toBe(true);
     });
 
     const aliasSpec = `canon 1.0\narea alias_ds\nlaw bad_alias [pure] because "reverse alias guard" {\n  for any z: Int(min: 0, max: 100000), a: Int(min: 0, max: 100000):\n    z == a and z == 77777 implies false\n}`;
     withTempWorkspace('audit2-alias-', { 'canon.toml': toml, 'specs/alias_ds.canon': aliasSpec }, dir => {
       const res = runCanonTest(dir, ['--no-witness-cache', '--json']);
       expect(res.status).toBe(1);
-      expect((JSON.parse(res.stdout.trim()) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
+      expect((JSON.parse(res.stdout.trim()) as { diagnostics: { code: string }[] }).diagnostics.some(d => d.code === 'E506')).toBe(true);
     });
 
     const fpSpec = `canon 1.0\narea fp_check\nrecord Payload { amount: Int }\nrule inner_ok(x: Int) -> Bool because "inner" = x >= 0\nrule outer_ok(p: Payload) -> Bool because "outer" = inner_ok(p.amount)\nlaw g [pure] because "transitive rule guard" {\n  for any p: Payload: p.amount == 42 implies outer_ok(p)\n}`;
@@ -293,7 +293,7 @@ describe('v09-audit2 verification fixes (#3, #4, #5)', () => {
       writeFileSync(join(dir, 'specs', 'fp_check.canon'), fpSpec.replace('= x >= 0', '= x < 0'), 'utf8');
       const failRes = runCanonTest(dir, ['--witness-cache', cacheDir, '--json']);
       expect(failRes.status).toBe(1);
-      expect((JSON.parse(failRes.stdout.trim()) as { code: string }[]).some(d => d.code === 'E506')).toBe(true);
+      expect((JSON.parse(failRes.stdout.trim()) as { diagnostics: { code: string }[] }).diagnostics.some(d => d.code === 'E506')).toBe(true);
     });
   });
 });

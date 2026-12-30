@@ -1,11 +1,15 @@
 import { resolveWireFieldName } from '../../src/core/config-codec.ts';
 import {
+  acceptsManifestCustomEmitter,
   checkProgram,
+  emitterSupportsFeatureFlags,
   evaluatePreToolHook,
   format,
+  isEmitterLockFeatureScoped,
   needsBoxedOption,
   parse,
   validateEmittedPath,
+  type EmitterKind,
   type SemType,
 } from '../../src/core/index.ts';
 import { createMemoProbe } from './probe-helpers.ts';
@@ -152,7 +156,7 @@ export function liveImportsOnly(strictMode: boolean, target: 'self_area' | 'dupl
   return 'import_ok';
 }
 
-/** Live emitted path validator bound by `canon_core::live_emitted_path_ok`. */
+/** Live emitted path validator bound by `canon_registry::live_emitted_path_ok`. */
 export function liveEmittedPathOk(path: string): boolean {
   try {
     validateEmittedPath(path);
@@ -160,6 +164,21 @@ export function liveEmittedPathOk(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Live emitter feature support check bound by `canon_registry::live_emitter_supports_features`. */
+export function liveEmitterSupportsFeatures(kind: EmitterKind): boolean {
+  return emitterSupportsFeatureFlags(kind);
+}
+
+/** Live emitter lock-key scoping check bound by `canon_registry::live_emitter_is_feature_scoped_lock`. */
+export function liveEmitterIsFeatureScopedLock(kind: EmitterKind, hasExplicitFeatures: boolean): boolean {
+  return isEmitterLockFeatureScoped(kind, hasExplicitFeatures);
+}
+
+/** Live open `[codegen.<custom>]` acceptance check bound by `canon_registry::live_emitter_accepts_manifest_custom`. */
+export function liveEmitterAcceptsManifestCustom(isBuiltin: boolean, hasRegisteredEmitter: boolean): boolean {
+  return acceptsManifestCustomEmitter(isBuiltin, hasRegisteredEmitter);
 }
 
 /** Live refined integer literal check bound by `canon_core::live_check_refined_int`. */
@@ -263,7 +282,7 @@ example "hits" because "Hits hole." {
       if (p.diagnostics.length > 0 || p.ast === null) return false;
       const draft = checkProgram([{ file: 'holes.canon', ast: p.ast }], { draft: true }).diagnostics;
       const strict = checkProgram([{ file: 'holes.canon', ast: p.ast }], { draft: false }).diagnostics;
-      return draft.some(d => d.code === 'W414') && !draft.some(d => d.severity === 'error') && strict.some(d => d.severity === 'error');
+      return draft.some(d => d.code === 'W404') && !draft.some(d => d.severity === 'error') && strict.some(d => d.severity === 'error');
     }
     case 'dead_actions_w412_vs_e405': {
       const seededSrc = `canon 1.0

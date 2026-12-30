@@ -175,6 +175,25 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
         break;
       }
 
+      case 'WorkflowDecl': {
+        if (area.workflows.has(decl.name.name) || area.callables.has(decl.name.name)) {
+          addDiag(diags, 'E202', fileForSpan(area, decl.name.span), decl.name.span, `Duplicate workflow "${decl.name.name}".`, {
+            area: area.areaName,
+          });
+          break;
+        }
+        area.workflows.set(decl.name.name, decl);
+        area.workflowSigs?.set(decl.name.name, {
+          name: decl.name.name,
+          area: area.areaName,
+          isPub: decl.isPub === true,
+          params: [],
+          returnType: { kind: 'error' },
+          decl,
+        });
+        break;
+      }
+
       case 'TypeDecl': {
         if (decl.def.kind === 'opaque') {
           addType(decl.name.name, {
@@ -351,6 +370,8 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
       case 'LawDecl':
       case 'SweepDecl':
       case 'ExampleDecl':
+      case 'SectionDecl':
+      case 'ProseDecl':
         break;
     }
   }

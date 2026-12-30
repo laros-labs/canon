@@ -494,7 +494,7 @@ fn main() {
         `dep-w526-${mapped ? 'mapped' : 'unmapped'}`,
         {
           'protocol/specs/protocol_ui.canon': `canon 1.0\narea protocol_ui\npub enum AnswerLimit = fast | balanced | deep | exhaustive\n`,
-          'consumer/canon.toml': `[project]\nspecs_dir = "specs"\n[dependencies]\nprotocol = { path = "../protocol" }\n[hygiene]\ngenerated_member_clones = "warn"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app"]${importsBlock}`,
+          'consumer/canon.toml': `[project]\nspecs_dir = "specs"\n[dependencies]\nprotocol = { path = "../protocol" }\n[hygiene.clones]\ngenerated_member_clones = "warn"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app"]${importsBlock}`,
           'consumer/specs/app.canon': `canon 1.0\narea app\nuse protocol_ui::{ AnswerLimit }\npub record Req { limit: AnswerLimit }\n`,
           'consumer/src/home-answers.ts': `import type { AnswerLimit } from '@laros/protocol/ui';\nexport const LIMITS: Record<AnswerLimit, number> = { fast: 1, balanced: 2, deep: 3, exhaustive: 4 };\n`,
           'consumer/src/stream/index.ts': `import type { AnswerLimit } from '@laros/protocol/ui';\nexport function cap(x: AnswerLimit): number {\n  switch (x) {\n    case 'fast': return 1;\n    case 'balanced': return 2;\n    case 'deep': return 3;\n    case 'exhaustive': return 4;\n  }\n}\n`,

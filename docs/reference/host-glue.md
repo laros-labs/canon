@@ -166,6 +166,7 @@ Pure generated app modules remain free of provider and host-package imports. Req
 | Target     | `extern fn` contract & main injection                                                                                                                   | `port` contract (`--features port`)                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | TypeScript | `<Area>Externs` dictionary (with `<T, ...>` on generic externs) injected via `create<Area>Rules(externs)` or `new InMemory<Area>StorePort({ externs })` | `<area>.ports.canon.ts`: promise interface, guards, codecs, async fake, and telemetry |
+| JavaScript | `<Area>Externs` JSDoc typedef (with `@template T` on generic externs) injected via `create<Area>Rules(externs)` or `new InMemory<Area>StorePort({ externs })` | `<area>.ports.canon.js`: ESM + JSDoc promise interface, guards, codecs, async fake, and telemetry |
 | Python     | `<Area>Externs` protocol (PEP 695 `def f[T](...)` on generic externs) injected via `bind_<area>_app(externs)` or `InMemory<Area>StorePort(externs=...)` | `<area>_ports_canon.py`: async `Protocol`, guards, codecs, async fake, and telemetry  |
 | Rust       | Runtime-independent `<Area>Externs` trait (with `<T: Clone, ...>` on generic externs)                                                                   | `<area>.ports.canon.rs`: runtime-independent trait, guards, and seeded fake           |
 
@@ -222,6 +223,11 @@ Provenance records separate the shared semantic profile from target-specific bin
 | `W829` | Glue file exceeds `max_glue_lines` or `max_glue_branch_depth`                                              |
 | `W830` | Ambiguous retry metadata or unsynthesizable fake output without an explicit handler                        |
 | `W831` | Public `extern fn` or `port` has no consumer in configured spec, package, and glue roots                   |
+| `E832` | Recursive/cyclic `workflow` call graph, missing return, or invalid unbound step                            |
+
+## Bounded workflows (`workflow`)
+
+Contextual `workflow` declarations orchestrate transactional `action`s, `query` reads, and external `port` `op` calls without breaking `E822` transaction-gap isolation (`E822` direct mutations/forbidden callers, `E832` cycles/missing returns/unbound steps, `E320` ghost taint). `canon codegen` (`app`) automatically emits `<area>.workflows.canon.{ts,js,rs}` / `<area>_workflows_canon.py` only for areas declaring workflows, and both `canon test` and `canon task verify` automatically run crash-stop and `A -> B -> A` stale-worker verification via `runAreaWorkflowVerification` (`src/cli/workflow-runner.ts`). See [Bounded Workflows](./workflows.md) for syntax and verification semantics.
 
 **Release Gate #10 (Host conformance):** Compare live bindings against laws and independent conformance vectors, and verify real test providers and scripted fakes against the same applicable contracts. Include negative failure controls for wrong return values, invalid payloads, ignored idempotency keys, `simulated: true` evidence promoted to live conformance, and incomplete observation arrays.
 

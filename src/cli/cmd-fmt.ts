@@ -11,16 +11,22 @@ import {
   subcommandUsage,
 } from './args.ts';
 import { fmtExitCode } from './canon_cli.rules.canon.ts';
+import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 const FMT_IGNORED_PARSE_CODES = new Set(['E105', 'E108']);
 
 /** Runs `canon fmt` with two-phase in-memory validation before atomic writes. */
-export function runFmt(args: readonly string[]): number {
+export async function runFmt(args: readonly string[]): Promise<number> {
+  const wsExit = await maybeDispatchWorkspaceCommand('fmt', args, async memberArgs => runFmtSingle(memberArgs));
+  return wsExit !== null ? wsExit : runFmtSingle(args);
+}
+
+function runFmtSingle(args: readonly string[]): number {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('fmt'));
     return 0;
   }
-  const prep = parseFileCommandArgs('fmt', args, new Set(['--check', '--write']), false);
+  const prep = parseFileCommandArgs('fmt', args, new Set(['--check']), false);
   if (prep === null) return 2;
 
   const { flags, files: rawTargetFiles, filesBaseDir, diskPaths, contents } = prep;

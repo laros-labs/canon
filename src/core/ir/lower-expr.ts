@@ -19,6 +19,7 @@ export interface LowerContext {
   readonly varNames?: ReadonlyMap<string, string>;
   readonly unwrapOptionVars?: ReadonlyMap<string, { readonly optType: SemType; readonly elemType: SemType }>;
   readonly selfType?: SemType;
+  readonly selfFieldAliases?: ReadonlyMap<string, SemType>;
   readonly pureCache?: WeakMap<Expr, IrExpr>;
   readonly typeSubst?: ReadonlyMap<string, SemType>;
   readonly monoState?: ProgramMonoState;
@@ -42,6 +43,7 @@ export function subLowerContext(ctx: LowerContext, extraVars: ReadonlyMap<string
     ...(varNames !== undefined && varNames.size > 0 ? { varNames } : {}),
     ...(unwrapOptionVars !== undefined && unwrapOptionVars.size > 0 ? { unwrapOptionVars } : {}),
     ...(ctx.selfType !== undefined ? { selfType: ctx.selfType } : {}),
+    ...(ctx.selfFieldAliases !== undefined ? { selfFieldAliases: ctx.selfFieldAliases } : {}),
     ...(ctx.pureCache !== undefined ? { pureCache: ctx.pureCache } : {}),
     ...(ctx.typeSubst !== undefined ? { typeSubst: ctx.typeSubst } : {}),
     ...(ctx.monoState !== undefined ? { monoState: ctx.monoState } : {}),
@@ -513,6 +515,9 @@ function lowerRefExpr(expr: Extract<Expr, { kind: 'ref' }>, ctx: LowerContext, e
         isSubtype(uInfo.elemType, expectedHint!)
         ? { kind: 'builtin', name: '__unwrap_some', args: [{ ...localNode, type: uInfo.optType }], type: uInfo.elemType, span: expr.span }
         : localNode;
+    }
+    if (ctx.selfType !== undefined && ctx.selfFieldAliases?.has(segName) === true) {
+      return lowerExpr({ kind: 'field', target: { kind: 'self', span: expr.span }, field: segs[0]!, span: expr.span }, ctx, expectedHint);
     }
     const cInfo = ctx.area.consts?.get(segName) ?? ctx.area.importedConsts?.get(segName);
     if (cInfo !== undefined) {

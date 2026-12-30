@@ -1,12 +1,12 @@
 import type { Decl, SpecFile } from './ast.ts';
 import { areaObligationsForOrigin } from './canon_core.rules.canon.ts';
 import { checkActionDecl, checkEffectDeclWithBody } from './checker/actions.ts';
-import { checkAreaAlloySubset } from './checker/alloy-subset.ts';
 import { checkCheckDecl, checkQueryDecl } from './checker/callables-v06.ts';
 import { checkAreaConsts } from './checker/const-eval.ts';
 import { checkAreaExterns } from './checker/extern-check.ts';
 import { checkAreaPorts } from './checker/port-check.ts';
 import { checkAreaViews } from './checker/views-check.ts';
+import { checkAreaWorkflows } from './checker/workflow-check.ts';
 import {
   checkAssumeDecl,
   checkInvariantDecl,
@@ -30,13 +30,14 @@ import { checkDecisions, type CollectedMatch } from './decision.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { addDiag, fileForSpan, resolveTypeExpr, type AreaEnv, type CheckedFileInput, type CheckOptions, type ProgramEnv } from './env.ts';
 import { buildGlueOwnershipIndex, checkGlueOwnershipDiagnostics } from './glue/ownership-index.ts';
+import { checkProseDecl } from './prose/index.ts';
 import { resolveProgram } from './resolver.ts';
 import { checkDeadActions, createRuntimeInitialState, verifyAreaExamples } from './runtime.ts';
+import type { SolverVerdict } from './verification/types.ts';
 
 export interface AreaCheckTiming {
   readonly area: string;
   readonly totalMs: number;
-  readonly alloyMs: number;
   readonly examplesMs: number;
   readonly deadActionsMs: number;
 }
@@ -54,6 +55,8 @@ export type CheckResult = {
   readonly diagnostics: readonly Diagnostic[];
   readonly draftHoles?: readonly Diagnostic[];
   readonly timings?: CheckTimings;
+  readonly decisionVerdicts?: ReadonlyMap<string, SolverVerdict>;
+  readonly collectedMatches?: readonly CollectedMatch[];
 };
 
 export function areaNeedsRuntimeCheck(area: AreaEnv): boolean {
@@ -99,6 +102,9 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     for (const area of program.areaOrder) {
       checkAreaPorts(area, program, diags);
     }
+    for (const area of program.areaOrder) {
+      checkAreaWorkflows(area, program, diags);
+    }
     // Pass 2: check all other declarations across every area.
     for (const area of program.areaOrder) {
       const onMatchExpr: OnMatchExpr = (expr, scrutineeType) => {
@@ -115,7 +121,7 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
   const declsMs = collectTimings ? Date.now() - tDeclsStart : 0;
 
   const tDecisionsStart = collectTimings ? Date.now() : 0;
-  const alloyMsByArea = new Map<string, number>();
+  const decisionVerdicts = options?.verificationBackends !== undefined ? new Map<string, SolverVerdict>() : undefined;
   if (options?.skipStaticChecks !== true) {
     const glueCfg =
       options?.codeAreas !== undefined ? ({ code_areas: options.codeAreas } as Parameters<typeof buildGlueOwnershipIndex>[1]) : undefined;
@@ -124,7 +130,19 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     if (glueIndex.entries.some(e => e.isGlue) || Object.keys(options?.codeAreas ?? {}).length > 0) {
       diags.push(...checkGlueOwnershipDiagnostics(glueIndex));
     }
-    const decisionDiags = checkDecisions(program, diags, collectedMatches);
+    const decisionDiags = checkDecisions(
+      program,
+      diags,
+      collectedMatches,
+      options?.verificationBackends !== undefined
+        ? {
+            verificationBackends: options.verificationBackends,
+            ...(options.solverBackendId !== undefined ? { solverBackendId: options.solverBackendId } : {}),
+            ...(options.verificationBudget !== undefined ? { verificationBudget: options.verificationBudget } : {}),
+            ...(decisionVerdicts !== undefined ? { decisionVerdicts } : {}),
+          }
+        : undefined,
+    );
     diags.push(...decisionDiags);
     for (const area of program.areaOrder) {
       validateAreaCodecOptsKeys(area, diags);
@@ -132,9 +150,6 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
       checkAreaStorePlan(area, program, diags);
       if (areaHasBlockingErrors(area)) continue;
       checkAreaUntaggedUnions(area, program, diags, options?.manifestCodec, options?.targetId);
-      const tAlloyStart = collectTimings ? Date.now() : 0;
-      checkAreaAlloySubset(area, program, diags);
-      if (collectTimings) alloyMsByArea.set(area.areaName, Date.now() - tAlloyStart);
     }
   }
   const decisionsMs = collectTimings ? Date.now() - tDecisionsStart : 0;
@@ -168,7 +183,6 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
         areaTimings.push({
           area: area.areaName,
           totalMs: Date.now() - tAreaStart,
-          alloyMs: alloyMsByArea.get(area.areaName) ?? 0,
           examplesMs,
           deadActionsMs,
         });
@@ -185,6 +199,8 @@ export function checkProgram(files: readonly (SpecFile | CheckedFileInput)[], op
     diagnostics: finalDiags,
     ...(draftHoles !== undefined ? { draftHoles } : {}),
     ...(collectTimings ? { timings: { resolveMs, declsMs, decisionsMs, runtimeMs, areas: areaTimings } } : {}),
+    ...(decisionVerdicts !== undefined ? { decisionVerdicts } : {}),
+    collectedMatches,
   };
 }
 
@@ -244,6 +260,11 @@ function checkDecl(decl: Decl, area: AreaEnv, program: ProgramEnv, diags: Diagno
       break;
     case 'ExampleDecl':
       checkExampleDecl(decl, area, program, diags, onMatchExpr);
+      break;
+    case 'SectionDecl':
+      break;
+    case 'ProseDecl':
+      checkProseDecl(decl, area, program, diags);
       break;
     default:
       break;

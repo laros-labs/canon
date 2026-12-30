@@ -40,6 +40,26 @@ export const MEMBER_SELECT_VERDICT_MEMBERS: readonly ["select_ok", "select_all",
 export function decodeMemberSelectVerdict(raw: unknown): DecodeResult<MemberSelectVerdict> { return _runDecoder(_dec_MemberSelectVerdict, raw); }
 export function assertMemberSelectVerdict(raw: unknown): MemberSelectVerdict { return _runAsserter("MemberSelectVerdict", decodeMemberSelectVerdict, raw); }
 
+export type DocRoutingLayout = "doc_layout_repo" | "doc_layout_package";
+export const DOC_ROUTING_LAYOUT_MEMBERS: readonly ["doc_layout_repo", "doc_layout_package"] = /* @__PURE__ */ Object.freeze(["doc_layout_repo", "doc_layout_package"] as const);
+export function decodeDocRoutingLayout(raw: unknown): DecodeResult<DocRoutingLayout> { return _runDecoder(_dec_DocRoutingLayout, raw); }
+export function assertDocRoutingLayout(raw: unknown): DocRoutingLayout { return _runAsserter("DocRoutingLayout", decodeDocRoutingLayout, raw); }
+
+export type PackageToolchainKind = "pkg_tool_none" | "pkg_tool_cargo_rust" | "pkg_tool_pyproject_python" | "pkg_tool_tsconfig_ts" | "pkg_tool_js_package";
+export const PACKAGE_TOOLCHAIN_KIND_MEMBERS: readonly ["pkg_tool_none", "pkg_tool_cargo_rust", "pkg_tool_pyproject_python", "pkg_tool_tsconfig_ts", "pkg_tool_js_package"] = /* @__PURE__ */ Object.freeze(["pkg_tool_none", "pkg_tool_cargo_rust", "pkg_tool_pyproject_python", "pkg_tool_tsconfig_ts", "pkg_tool_js_package"] as const);
+export function decodePackageToolchainKind(raw: unknown): DecodeResult<PackageToolchainKind> { return _runDecoder(_dec_PackageToolchainKind, raw); }
+export function assertPackageToolchainKind(raw: unknown): PackageToolchainKind { return _runAsserter("PackageToolchainKind", decodePackageToolchainKind, raw); }
+
+export type DocLangChoice = "lang_choice_ts" | "lang_choice_js" | "lang_choice_python" | "lang_choice_rust";
+export const DOC_LANG_CHOICE_MEMBERS: readonly ["lang_choice_ts", "lang_choice_js", "lang_choice_python", "lang_choice_rust"] = /* @__PURE__ */ Object.freeze(["lang_choice_ts", "lang_choice_js", "lang_choice_python", "lang_choice_rust"] as const);
+export function decodeDocLangChoice(raw: unknown): DecodeResult<DocLangChoice> { return _runDecoder(_dec_DocLangChoice, raw); }
+export function assertDocLangChoice(raw: unknown): DocLangChoice { return _runAsserter("DocLangChoice", decodeDocLangChoice, raw); }
+
+export type DocOutRootSource = "out_src_cli_flag" | "out_src_explicit_area_map" | "out_src_owning_package" | "out_src_single_owns_code" | "out_src_manifest_out_dir" | "out_src_gen_dir";
+export const DOC_OUT_ROOT_SOURCE_MEMBERS: readonly ["out_src_cli_flag", "out_src_explicit_area_map", "out_src_owning_package", "out_src_single_owns_code", "out_src_manifest_out_dir", "out_src_gen_dir"] = /* @__PURE__ */ Object.freeze(["out_src_cli_flag", "out_src_explicit_area_map", "out_src_owning_package", "out_src_single_owns_code", "out_src_manifest_out_dir", "out_src_gen_dir"] as const);
+export function decodeDocOutRootSource(raw: unknown): DecodeResult<DocOutRootSource> { return _runDecoder(_dec_DocOutRootSource, raw); }
+export function assertDocOutRootSource(raw: unknown): DocOutRootSource { return _runAsserter("DocOutRootSource", decodeDocOutRootSource, raw); }
+
 
 
 type _O_TestCliExitCode = "test_ok_0" | "test_failure_1" | "test_usage_2" | "test_crash_3";
@@ -49,6 +69,10 @@ type _O_WorkspaceValidationVerdict = "ws_valid" | "ws_reject_empty_members" | "w
 type _O_ExtendsSource = "ext_absent" | "ext_false" | "ext_workspace_root" | "ext_relative_path";
 type _O_MemberExtendsVerdict = "ext_inherit" | "ext_opt_out" | "ext_reject_missing_target" | "ext_reject_cycle";
 type _O_MemberSelectVerdict = "select_ok" | "select_all" | "select_reject_no_match";
+type _O_DocRoutingLayout = "doc_layout_repo" | "doc_layout_package";
+type _O_PackageToolchainKind = "pkg_tool_none" | "pkg_tool_cargo_rust" | "pkg_tool_pyproject_python" | "pkg_tool_tsconfig_ts" | "pkg_tool_js_package";
+type _O_DocLangChoice = "lang_choice_ts" | "lang_choice_js" | "lang_choice_python" | "lang_choice_rust";
+type _O_DocOutRootSource = "out_src_cli_flag" | "out_src_explicit_area_map" | "out_src_owning_package" | "out_src_single_owns_code" | "out_src_manifest_out_dir" | "out_src_gen_dir";
 const _mapTo_TestCliExitCode: Readonly<Record<string, _O_TestCliExitCode>> = { test_ok_0: "test_ok_0", test_failure_1: "test_failure_1", test_usage_2: "test_usage_2", test_crash_3: "test_crash_3" };
 function _dec_TestCliExitCode(raw: unknown, path: string, errs: DecodeError[]): TestCliExitCode { return _dEnum(raw, path, errs, _mapTo_TestCliExitCode, TEST_CLI_EXIT_CODE_MEMBERS, "TestCliExitCode") as TestCliExitCode; }
 const _mapTo_ConfigSectionKey: Readonly<Record<string, _O_ConfigSectionKey>> = { sec_codec: "sec_codec", sec_hygiene: "sec_hygiene", sec_governance: "sec_governance", sec_boundaries: "sec_boundaries", sec_verification: "sec_verification", sec_hook: "sec_hook", sec_targets: "sec_targets", sec_dependencies: "sec_dependencies", sec_specs_dir: "sec_specs_dir", sec_gen_dir: "sec_gen_dir", sec_codegen: "sec_codegen" };
@@ -63,3 +87,11 @@ const _mapTo_MemberExtendsVerdict: Readonly<Record<string, _O_MemberExtendsVerdi
 function _dec_MemberExtendsVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberExtendsVerdict { return _dEnum(raw, path, errs, _mapTo_MemberExtendsVerdict, MEMBER_EXTENDS_VERDICT_MEMBERS, "MemberExtendsVerdict") as MemberExtendsVerdict; }
 const _mapTo_MemberSelectVerdict: Readonly<Record<string, _O_MemberSelectVerdict>> = { select_ok: "select_ok", select_all: "select_all", select_reject_no_match: "select_reject_no_match" };
 function _dec_MemberSelectVerdict(raw: unknown, path: string, errs: DecodeError[]): MemberSelectVerdict { return _dEnum(raw, path, errs, _mapTo_MemberSelectVerdict, MEMBER_SELECT_VERDICT_MEMBERS, "MemberSelectVerdict") as MemberSelectVerdict; }
+const _mapTo_DocRoutingLayout: Readonly<Record<string, _O_DocRoutingLayout>> = { doc_layout_repo: "doc_layout_repo", doc_layout_package: "doc_layout_package" };
+function _dec_DocRoutingLayout(raw: unknown, path: string, errs: DecodeError[]): DocRoutingLayout { return _dEnum(raw, path, errs, _mapTo_DocRoutingLayout, DOC_ROUTING_LAYOUT_MEMBERS, "DocRoutingLayout") as DocRoutingLayout; }
+const _mapTo_PackageToolchainKind: Readonly<Record<string, _O_PackageToolchainKind>> = { pkg_tool_none: "pkg_tool_none", pkg_tool_cargo_rust: "pkg_tool_cargo_rust", pkg_tool_pyproject_python: "pkg_tool_pyproject_python", pkg_tool_tsconfig_ts: "pkg_tool_tsconfig_ts", pkg_tool_js_package: "pkg_tool_js_package" };
+function _dec_PackageToolchainKind(raw: unknown, path: string, errs: DecodeError[]): PackageToolchainKind { return _dEnum(raw, path, errs, _mapTo_PackageToolchainKind, PACKAGE_TOOLCHAIN_KIND_MEMBERS, "PackageToolchainKind") as PackageToolchainKind; }
+const _mapTo_DocLangChoice: Readonly<Record<string, _O_DocLangChoice>> = { lang_choice_ts: "lang_choice_ts", lang_choice_js: "lang_choice_js", lang_choice_python: "lang_choice_python", lang_choice_rust: "lang_choice_rust" };
+function _dec_DocLangChoice(raw: unknown, path: string, errs: DecodeError[]): DocLangChoice { return _dEnum(raw, path, errs, _mapTo_DocLangChoice, DOC_LANG_CHOICE_MEMBERS, "DocLangChoice") as DocLangChoice; }
+const _mapTo_DocOutRootSource: Readonly<Record<string, _O_DocOutRootSource>> = { out_src_cli_flag: "out_src_cli_flag", out_src_explicit_area_map: "out_src_explicit_area_map", out_src_owning_package: "out_src_owning_package", out_src_single_owns_code: "out_src_single_owns_code", out_src_manifest_out_dir: "out_src_manifest_out_dir", out_src_gen_dir: "out_src_gen_dir" };
+function _dec_DocOutRootSource(raw: unknown, path: string, errs: DecodeError[]): DocOutRootSource { return _dEnum(raw, path, errs, _mapTo_DocOutRootSource, DOC_OUT_ROOT_SOURCE_MEMBERS, "DocOutRootSource") as DocOutRootSource; }

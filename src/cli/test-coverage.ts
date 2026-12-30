@@ -11,7 +11,6 @@ import {
   evaluateCoverageFloorRatchet,
   formatCodeCoverageHuman,
   formatCodeCoverageLcov,
-  formatDiagnosticsJson,
   normalizeCoverageUrlToWorkspacePath,
   parseHygieneRatchetJson,
   serializeCoverageJson,
@@ -204,8 +203,9 @@ export function resolveTestCodeCoverageOptions(values: Readonly<Record<string, u
   };
 }
 
-/** Formats `canon test --json` output, preserving legacy shapes when `--coverage` is not enabled. */
+/** Formats `canon test --json` output with a stable `{ ok, diagnostics, ... }` envelope. */
 export function formatCanonTestJsonOutput(params: {
+  readonly ok?: boolean;
   readonly diagnostics: readonly Diagnostic[];
   readonly portReports: readonly PortOpRunReport[];
   readonly coverageReport?: unknown;
@@ -214,29 +214,19 @@ export function formatCanonTestJsonOutput(params: {
   readonly mutationReport?: MutationReport;
 }): string {
   const { diagnostics, portReports, coverageReport, codeCoverage, fuzzResults, mutationReport } = params;
-  if (
-    portReports.length > 0 ||
-    codeCoverage !== undefined ||
-    (fuzzResults !== undefined && fuzzResults.length > 0) ||
-    mutationReport !== undefined
-  ) {
-    return JSON.stringify(
-      {
-        diagnostics,
-        ...(coverageReport !== undefined ? { coverageReport } : {}),
-        ...(portReports.length > 0 ? { portResults: portReports } : {}),
-        ...(codeCoverage !== undefined ? { codeCoverage } : {}),
-        ...(fuzzResults !== undefined && fuzzResults.length > 0 ? { fuzzResults } : {}),
-        ...(mutationReport !== undefined ? { mutationReport } : {}),
-      },
-      null,
-      2,
-    );
-  }
-  if (coverageReport !== undefined) {
-    return serializeCoverageJson({ diagnostics, coverageReport }).trimEnd();
-  }
-  return formatDiagnosticsJson(diagnostics);
+  const ok = params.ok ?? !diagnostics.some(d => d.severity === 'error');
+  return serializeCoverageJson(
+    {
+      ok,
+      diagnostics,
+      ...(coverageReport !== undefined ? { coverageReport } : {}),
+      ...(portReports.length > 0 ? { portResults: portReports } : {}),
+      ...(codeCoverage !== undefined ? { codeCoverage } : {}),
+      ...(fuzzResults !== undefined && fuzzResults.length > 0 ? { fuzzResults } : {}),
+      ...(mutationReport !== undefined ? { mutationReport } : {}),
+    },
+    2,
+  ).trimEnd();
 }
 
 /** Emits human-readable `canon test` diagnostics, summary, obligation report, and code coverage block. */

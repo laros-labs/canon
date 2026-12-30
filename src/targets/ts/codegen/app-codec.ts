@@ -1,5 +1,4 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, type AppCodecMeta } from '../../../core/app-codec.ts';
-import type { TsFamilyCodegenConfig } from '../../../core/config-codegen.ts';
 import {
   resolveCodecBytesEncoding,
   resolveFieldOptionMode,
@@ -28,33 +27,6 @@ import { typeKey } from './names.ts';
 import { tsHasOwnProp, tsObjPropKey, tsPropAccess } from './app-rewrite.ts';
 
 export { codecForType, codecForTypeEntry, formatWireRecordField, resolveAreaAppCodec, wireOptionSuffix, wireTypeTS, type AppCodecMeta };
-
-export interface CompatAppCfgInput {
-  readonly areas?: Readonly<Record<string, string>>;
-  readonly imports?: Readonly<Record<string, string>>;
-  readonly int?: 'bigint' | 'number';
-  readonly bigint_types?: readonly string[];
-  readonly bigint_areas?: readonly string[];
-  readonly enum_strip_prefix?: boolean;
-  readonly enum_prefixes?: Readonly<Record<string, string>>;
-  readonly decimal_runtime?: 'builtin' | 'metior';
-}
-
-/** Projects adapter/zod codegen options onto the shared `TsFamilyCodegenConfig` shape. */
-export function toCompatAppCfg(cfg?: CompatAppCfgInput): TsFamilyCodegenConfig | undefined {
-  if (cfg === undefined) return undefined;
-  return {
-    runtime_roots: [],
-    areas: cfg.areas ?? {},
-    imports: cfg.imports ?? {},
-    ...(cfg.int !== undefined ? { int: cfg.int } : {}),
-    ...(cfg.bigint_types !== undefined ? { bigint_types: cfg.bigint_types } : {}),
-    ...(cfg.bigint_areas !== undefined ? { bigint_areas: cfg.bigint_areas } : {}),
-    ...(cfg.enum_strip_prefix !== undefined ? { enum_strip_prefix: cfg.enum_strip_prefix } : {}),
-    ...(cfg.enum_prefixes !== undefined ? { enum_prefixes: cfg.enum_prefixes } : {}),
-    ...(cfg.decimal_runtime !== undefined ? { decimal_runtime: cfg.decimal_runtime } : {}),
-  };
-}
 
 function optionDefaultExpr(mode: string): string {
   return mode === 'undefined' || mode === 'omit' ? 'undefined' : 'null';

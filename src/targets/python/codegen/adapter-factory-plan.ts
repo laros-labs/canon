@@ -11,10 +11,9 @@ export const DEFAULT_PY_ADAPTER_FILE_SUFFIX = '_adapter_canon.py';
 
 export interface PyAdapterCodegenOptions {
   readonly out_dir?: string;
-  readonly pub_only?: boolean;
+  readonly exports?: 'auto' | 'pub_only';
   readonly file_suffix?: string;
   readonly areas?: Readonly<Record<string, string>>;
-  readonly int?: 'bigint' | 'number';
 }
 
 export interface PyAdapterEntityPlan {

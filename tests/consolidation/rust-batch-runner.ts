@@ -59,7 +59,7 @@ export async function runRustWireProbeBatch(
     const serdeModName = `${modName}_serde`;
     const stem = rsAreaFileStem(item.areaName);
     const out = compileRustFamily(item.program, {
-      features: ['app', 'serde'],
+      features: ['app', 'validator'],
       codec: item.codec,
       defaultOutDir: 'gen',
       skipRuntimeShake: true,

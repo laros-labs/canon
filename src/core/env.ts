@@ -2,6 +2,8 @@ import type { AreaOrigin } from './canon_core.types.canon.ts';
 import type { CodecOptions } from './config-codec.ts';
 import type { AreaEnv, CheckOptions as BaseCheckOptions, ProgramEnv } from './env-state.ts';
 import { compareCodePoints } from './tokens.ts';
+import type { VerificationBackendRegistry } from './verification/registry.ts';
+import type { VerificationBudget } from './verification/types.ts';
 export * from './env-state.ts';
 export * from './env-resolve.ts';
 
@@ -45,4 +47,7 @@ export type CheckOptions = BaseCheckOptions & {
   readonly manifestCodec?: CodecOptions;
   readonly targetId?: string;
   readonly originByFile?: ReadonlyMap<string, SpecOriginMeta>;
+  readonly verificationBackends?: VerificationBackendRegistry;
+  readonly solverBackendId?: string;
+  readonly verificationBudget?: VerificationBudget;
 };

@@ -7,7 +7,7 @@
  * `E506`-before-`E509` / `E510` enforcement.
  */
 
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
+import type { EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { emitRustAdapterModule } from './codegen/adapter-factory.ts';
@@ -22,7 +22,6 @@ export function generateRustAdapterProgram(
   options?: Readonly<Record<string, unknown>>,
 ): readonly EmittedFile[] {
   const cfg = readRsCodegenOpts<RsAdapterCodegenOptions>(options);
-  const pubOnly = cfg.pub_only ?? true;
   const fileSuffix = cfg.file_suffix ?? DEFAULT_RS_ADAPTER_FILE_SUFFIX;
   const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
   const defaultDir = cfg.out_dir ?? fallbackOutDir;
@@ -33,6 +32,8 @@ export function generateRustAdapterProgram(
     if (isExternalArea(area)) continue;
     const irArea = fullProgram.areas.get(area.areaName);
     if (irArea === undefined) continue;
+    const hasPub = area.spec.decls.some(d => (d.kind === 'ActionDecl' || d.kind === 'QueryDecl') && d.isPub === true);
+    const pubOnly = cfg.exports === 'pub_only' || hasPub;
     const plan = collectAdapterAreaPlan(area, irArea, program, pubOnly);
     const dir = cfg.areas?.[area.areaName] ?? defaultDir;
     const path = rsAreaFilePath(dir, area.areaName, fileSuffix);
@@ -40,13 +41,3 @@ export function generateRustAdapterProgram(
   }
   return files;
 }
-
-/** Built-in Canon emitter producing 100% `std`-only Rust Edition 2024 SpecAdapter factories (`rs-adapter`). */
-export const rustAdapterEmitter: CanonEmitter = {
-  id: 'rs-adapter',
-  aliases: ['rust-adapter', 'rs-adapter-factory'],
-  description: 'Rust Edition 2024 std-only SpecAdapter factories with HandleTracker and conditional GhostWitnesses',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    return generateRustAdapterProgram(program, options);
-  },
-};

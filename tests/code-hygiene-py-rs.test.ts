@@ -57,16 +57,18 @@ law add_one_eq [pure] because "Increment equals input plus one." {
 [project]
 specs_dir = "specs"
 [codegen.python]
-features = ["app", "pydantic"]
+features = ["app", "validator"]
 out_dir = "src/gen"
 caller_roots = ["src"]
 unused_pub = "error"
 [hygiene]
-code_strictness = "warn"
-min_clone_nodes = 8
+test_patterns = ["tests/**"]
+[hygiene.clones]
+min_nodes = 8
 generated_type_clones = "warn"
 generated_member_clones = "warn"
-test_patterns = ["tests/**"]
+[hygiene.code]
+strictness = "warn"
 `);
     const diags = withTempDir('py', workspaceRoot =>
       analyzePythonHygiene({
@@ -207,16 +209,18 @@ law add_one_eq [pure] because "Increment equals input plus one." {
 [project]
 specs_dir = "specs"
 [codegen.rust]
-features = ["app", "serde"]
+features = ["app", "validator"]
 out_dir = "src/gen"
 caller_roots = ["src"]
 unused_pub = "warn"
 [hygiene]
-code_strictness = "warn"
-min_clone_nodes = 8
+test_patterns = ["tests/**"]
+[hygiene.clones]
+min_nodes = 8
 generated_type_clones = "warn"
 generated_member_clones = "warn"
-test_patterns = ["tests/**"]
+[hygiene.code]
+strictness = "warn"
 `);
     const diags = analyzeRustHygiene({
       program,

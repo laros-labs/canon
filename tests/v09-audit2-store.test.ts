@@ -8,9 +8,10 @@ import {
   lowerProgram,
   parse,
   runRuntimeAction,
+  type CanonEmitter,
 } from '../src/core/index.ts';
-import { pythonAppEmitter, pythonStoreEmitter } from '../src/targets/python/index.ts';
-import { tsAppEmitter, tsStoreEmitter } from '../src/targets/ts/index.ts';
+import { pythonFamilyEmitter } from '../src/targets/python/family.ts';
+import { tsFamilyEmitter } from '../src/targets/ts/family.ts';
 import { checkInline, execPyDriver, execTsDriver, runInTempDir } from './dogfood-adapters/v09-track2-binds.ts';
 
 const findTsRulesFile = (files: readonly { readonly path: string; readonly content: string }[]) =>
@@ -24,15 +25,15 @@ function emitStore(src: string, areaName: string) {
   const area = res.program.areas.get(areaName)!;
   const tsFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(tsStoreEmitter),
-      targets: ['ts-store'],
-      targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+      registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter),
+      targets: ['ts'],
+      targetOptions: { ts: { features: ['store'], codegen: { exports: 'pub_only' } } },
     })[0]?.files ?? [];
   const pyFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(pythonStoreEmitter),
-      targets: ['py-store'],
-      targetOptions: { 'py-store': { codegen: { pub_only: true } } },
+      registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter),
+      targets: ['python'],
+      targetOptions: { python: { features: ['store'], codegen: { exports: 'pub_only' } } },
     })[0]?.files ?? [];
   return { program: res.program, area, tsFiles, pyFiles };
 }
@@ -286,9 +287,9 @@ asyncio.run(main())`,
     expect(sumRes.program).toBeTruthy();
     const sumTs =
       emitProgram(sumRes.program!, {
-        registry: new EmitterRegistry().register(tsAppEmitter),
-        targets: ['ts-app'],
-        targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+        registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter),
+        targets: ['ts'],
+        targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
       })[0]?.files ?? [];
     const sumTsMod = findTsRulesFile(sumTs)!;
     expect(
@@ -303,7 +304,11 @@ asyncio.run(main())`,
       ),
     ).toBe(0);
     const sumPy =
-      emitProgram(sumRes.program!, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+      emitProgram(sumRes.program!, {
+        registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter),
+        targets: ['python'],
+        targetOptions: { python: { features: ['app'] } },
+      })[0]?.files ?? [];
     const sumPyMod = findPyFile(sumPy)!;
     expect(
       runInTempDir(
@@ -374,9 +379,9 @@ asyncio.run(main())`,
     const foldRes = checkInline(foldSrc, 'cb.canon');
     const foldTs =
       emitProgram(foldRes.program!, {
-        registry: new EmitterRegistry().register(tsAppEmitter),
-        targets: ['ts-app'],
-        targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+        registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter),
+        targets: ['ts'],
+        targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
       })[0]?.files ?? [];
     const foldMod = findTsRulesFile(foldTs)!;
     expect(

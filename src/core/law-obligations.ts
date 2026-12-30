@@ -10,11 +10,14 @@
 
 import { evidenceContextsDisjoint, obligationCountsAsCovered, obligationStatusFromRun } from './canon_core.rules.canon.ts';
 import type { EvidenceContext as SpecEvidenceContext, ObligationStatus as SpecObligationStatus } from './canon_core.types.canon.ts';
+import type { Diagnostic } from './diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from './env.ts';
 import { getOrLowerArea } from './ir/lower.ts';
 import type { IrLaw } from './ir/types.ts';
 import { analyzeLawAntecedent, type LawAntecedentPlan, type LawConjunctCoverageDetail, type LawConjunctSpec } from './law-coverage.ts';
 import { computeLawGuardFingerprint } from './runtime/coverage-witness.ts';
+import { escalateLawObligation, type ObligationEscalationOptions } from './verification/portfolio.ts';
+import type { SolverVerdict } from './verification/types.ts';
 
 export type ObligationStatus = 'covered' | 'failed' | 'budget_exhausted' | 'unsupported' | 'missing_adapter_capability';
 
@@ -32,6 +35,10 @@ export function areEvidenceContextsDisjoint(a: EvidenceContext, b: EvidenceConte
 
 export function fromSpecObligationStatus(status: SpecObligationStatus): ObligationStatus {
   return status.slice(3) as ObligationStatus;
+}
+
+export function toSpecObligationStatus(status: ObligationStatus): SpecObligationStatus {
+  return `ob_${status}` as SpecObligationStatus;
 }
 
 export function classifyObligationStatus(params: {
@@ -86,6 +93,8 @@ export interface ObligationOutcome {
   readonly missingCapability?: string;
   readonly counterexample?: unknown;
   readonly conjuncts?: readonly LawConjunctCoverageDetail[];
+  readonly backendId?: string;
+  readonly solverVerdict?: SolverVerdict;
 }
 
 export interface CoverageReportSummary {
@@ -107,7 +116,7 @@ export interface CoverageReport {
 }
 
 export const BUDGET_EXHAUSTED_NOTE =
-  'Note: budget_exhausted means no qualifying minimal witness was found within the configured search bounds; it never establishes impossibility or unreachability.';
+  'Note: budget_exhausted means no qualifying minimal witness was found within the configured search bounds; it never establishes impossibility or unreachability unless accompanied by an explicit unbounded solverVerdict proof.';
 
 function makeObligationId(area: string, law: string, context: EvidenceContext, adapter?: string): string {
   return `${area}::${law}::${context}::${adapter ?? 'model'}`;
@@ -261,4 +270,52 @@ export function serializeCoverageJson(value: unknown, space = 2): string {
 /** Renders a stable JSON serialization of a `CoverageReport`. */
 export function formatCoverageReportJson(report: CoverageReport): string {
   return serializeCoverageJson(report, 2);
+}
+
+export interface PortfolioObligationPassResult {
+  readonly outcomes: readonly ObligationOutcome[];
+  readonly report: CoverageReport;
+  readonly diagnostics: readonly Diagnostic[];
+  readonly escalatedIds: readonly string[];
+}
+
+/**
+ * Pure portfolio escalation pass over native obligation outcomes.
+ *
+ * Keeps `covered`, `failed`, and `missing_adapter_capability` outcomes untouched while
+ * escalating remaining `budget_exhausted` / `unsupported` obligations to a registered
+ * solver backend and replaying any witness through Canon's runtime + optional `SpecAdapter`.
+ */
+export async function escalateAreaObligationsWithPortfolio(
+  obligations: readonly LawObligation[],
+  nativeOutcomes: readonly ObligationOutcome[],
+  area: AreaEnv,
+  program: ProgramEnv,
+  options: ObligationEscalationOptions,
+): Promise<PortfolioObligationPassResult> {
+  const byId = new Map<string, LawObligation>();
+  for (const ob of obligations) byId.set(ob.id, ob);
+
+  const outcomes: ObligationOutcome[] = [];
+  const diagnostics: Diagnostic[] = [];
+  const escalatedIds: string[] = [];
+
+  for (const nativeOut of nativeOutcomes) {
+    const ob = byId.get(nativeOut.obligationId);
+    if (ob === undefined) {
+      outcomes.push(nativeOut);
+      continue;
+    }
+    const res = await escalateLawObligation(ob, nativeOut, area, program, options);
+    outcomes.push(res.outcome);
+    diagnostics.push(...res.diagnostics);
+    if (res.escalated) escalatedIds.push(ob.id);
+  }
+
+  return {
+    outcomes,
+    report: buildCoverageReport(outcomes),
+    diagnostics,
+    escalatedIds,
+  };
 }

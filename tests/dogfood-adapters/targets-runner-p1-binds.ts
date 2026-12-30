@@ -16,12 +16,10 @@ export const RUNNER_IMPORTS = {
 export function runnerJsonDiags(
   stdout: string,
 ): { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] {
-  return JSON.parse(stdout || '[]') as {
-    readonly code: string;
-    readonly message: string;
-    readonly severity?: string;
-    readonly area?: string;
-  }[];
+  const parsed = JSON.parse(stdout || '[]') as
+    | { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[]
+    | { readonly diagnostics?: { readonly code: string; readonly message: string; readonly severity?: string; readonly area?: string }[] };
+  return Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
 }
 
 export function evalTsRunnerPart1(c: string): boolean | undefined {

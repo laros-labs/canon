@@ -49,7 +49,7 @@ export interface TargetHygieneExtractor<
   TParsed extends TargetHygieneFileView = TargetHygieneFileView,
   TSkel extends CloneCandidateSkeleton = CloneCandidateSkeleton,
 > {
-  readonly targetId: 'typescript' | 'python' | 'rust';
+  readonly targetId: 'typescript' | 'javascript' | 'python' | 'rust';
   readonly lockMap?: ReadonlyMap<string, string> | null;
   readonly minSizeRatio?: number;
   readonly fileKindLabels?: { readonly adapter: string; readonly test: string; readonly source: string };
@@ -100,7 +100,7 @@ function collectAdapterHelperPaths(
   parsedFiles: readonly TargetHygieneFileView[],
   testPatterns: readonly string[],
   isTest: (normPath: string, pats: readonly string[]) => boolean,
-  targetId: 'typescript' | 'python' | 'rust',
+  targetId: 'typescript' | 'javascript' | 'python' | 'rust',
   ctx: TargetAnalysisContext,
 ): ReadonlySet<string> {
   const byNorm = new Map<string, TargetHygieneFileView>();

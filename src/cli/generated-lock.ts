@@ -5,10 +5,13 @@ import {
   GENERATED_LOCK_REL_PATH,
   matchesFolderPrefix,
   parseGeneratedLock,
+  resolveEmitterLockKey,
   serializeGeneratedLock,
   toPosixPath,
   updateGeneratedLock,
+  type CanonEmitter,
   type EmittedFile,
+  type EmitterKind,
 } from '../core/index.ts';
 
 import { depMutationInvalidatesConsumer } from './canon_cli.rules.canon.ts';
@@ -41,9 +44,9 @@ export function hasDependencyLockInvalidation(
   return depMutationInvalidatesConsumer(specChanged, codecChanged, false);
 }
 
-/** Returns true when a `canon.lock.json` target key is feature-scoped (e.g. `ts:zod`, `python:pydantic`, `rust:serde`). */
+/** Returns true when a `canon.lock.json` target key is feature-scoped (e.g. `ts:app,validator`, `js:validator`, `rust:store`). */
 export function isFeatureScopedLockKey(key: string): boolean {
-  return /^(ts|python|rust):[a-z0-9_+]+$/.test(key);
+  return /^[a-z0-9_-]+:[a-z0-9_,+]+$/.test(key);
 }
 
 function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
@@ -52,22 +55,37 @@ function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
   return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
-/** Resolves the `canon.lock.json` target key, preserving `ts`/`python`/`rust` for default runs and scoping overrides (`ts:zod`, `rust:serde`). */
+function inferEmitterKindForLock(targetId: string): EmitterKind {
+  if (targetId === 'markdown') return 'emitter_docs';
+  if (targetId === 'json-schema') return 'emitter_schema';
+  if (targetId === 'ts' || targetId === 'js' || targetId === 'python' || targetId === 'rust') return 'emitter_language';
+  return 'emitter_custom';
+}
+
+/**
+ * Resolves the `canon.lock.json` target key by delegating to Core `resolveEmitterLockKey`,
+ * keeping default workspace runs unscoped (`ts`, `js`, `python`, `rust`) and scoping explicit overrides.
+ */
 export function resolveCodegenLockTargetKey(
   targetId: string,
   cliFeatures: readonly string[] | undefined,
   manifestFeatures: readonly string[] | undefined,
   usedExplicitOutDir: boolean,
+  emitter?: Pick<CanonEmitter, 'id' | 'kind' | 'manifestKey' | 'features'>,
 ): string {
-  if (targetId !== 'ts' && targetId !== 'python' && targetId !== 'rust') return targetId;
+  const baseEmitter: Pick<CanonEmitter, 'id' | 'kind' | 'manifestKey'> = emitter ?? {
+    id: targetId,
+    kind: inferEmitterKindForLock(targetId),
+  };
   if (
     !usedExplicitOutDir &&
     (cliFeatures === undefined || (manifestFeatures !== undefined && sameFeatures(cliFeatures, manifestFeatures)))
   ) {
-    return targetId;
+    return resolveEmitterLockKey(baseEmitter, undefined);
   }
-  const eff = [...new Set(cliFeatures ?? manifestFeatures ?? ['oracle'])].sort();
-  return `${targetId}:${eff.join('+')}`;
+  const defaults = emitter?.features?.defaults ?? ['app'];
+  const eff = cliFeatures ?? manifestFeatures ?? defaults;
+  return resolveEmitterLockKey(baseEmitter, eff);
 }
 
 /** Computes the lowercase hex SHA-256 digest of LF-normalized UTF-8 file text. */

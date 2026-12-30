@@ -1,3 +1,4 @@
+import type { AreaEnv } from '../env.ts';
 import { compareCodePoints } from '../tokens.ts';
 import { unwrapType, type SemType } from '../types.ts';
 import type { ClosedDefaultEntry, EnumOrderDescriptor, OperationId, PlanOpUsage, PlanSourceRef } from './plan-types.ts';
@@ -9,7 +10,7 @@ import {
   withoutErased,
   type GhostSymbols,
 } from './strip-ghost-symbols.ts';
-import type { IrArea, IrEffect, IrExpr, IrPreEffect, IrRuleBody } from './types.ts';
+import type { IrArea, IrEffect, IrExpr, IrPreEffect, IrRuleBody, IrWorkflowStmt } from './types.ts';
 import { visitIrEffect, visitIrExpr, visitIrOutcome } from './visit.ts';
 
 function collectErasedLocalsFromPreEffects(unstripped: readonly IrPreEffect[], stripped: readonly IrPreEffect[], out: Set<string>): void {
@@ -190,6 +191,50 @@ export function detectGhostLeak(irArea: IrArea, ghostSymbols?: GhostSymbols, uns
     for (const eff of action.effects) if (hasEffectLeak(eff, erased)) return true;
     if (action.returnExpr !== undefined && exprRefsGhost(action.returnExpr, areaName, symbols, erased)) return true;
   }
+  const hasWorkflowStmtLeak = (stmt: IrWorkflowStmt, erased: ReadonlySet<string>): boolean => {
+    switch (stmt.kind) {
+      case 'wf_let':
+        return exprRefsGhost(stmt.value, areaName, symbols, erased);
+      case 'wf_step_action':
+      case 'wf_step_query':
+      case 'wf_step_port':
+        return stmt.args.some(a => exprRefsGhost(a, areaName, symbols, erased));
+      case 'wf_if':
+        return (
+          exprRefsGhost(stmt.cond, areaName, symbols, erased) ||
+          stmt.thenStmts.some(s => hasWorkflowStmtLeak(s, erased)) ||
+          stmt.elseStmts.some(s => hasWorkflowStmtLeak(s, erased))
+        );
+      case 'wf_return':
+        return exprRefsGhost(stmt.value, areaName, symbols, erased);
+    }
+  };
+  for (const wf of irArea.workflows ?? []) {
+    for (const req of wf.requires) if (exprRefsGhost(req, areaName, symbols, emptyErased)) return true;
+    for (const ref of wf.refuses) {
+      if (exprRefsGhost(ref.cond, areaName, symbols, emptyErased) || exprRefsGhost(ref.error, areaName, symbols, emptyErased)) return true;
+    }
+    for (const ens of wf.ensures) if (exprRefsGhost(ens.pred, areaName, symbols, emptyErased)) return true;
+    if (wf.body.some(s => hasWorkflowStmtLeak(s, emptyErased))) return true;
+  }
+  for (const view of irArea.views ?? []) {
+    for (const clause of view.clauses) {
+      if (clause.kind === 'redact') {
+        if (
+          exprRefsGhost(clause.whenExpr, areaName, symbols, emptyErased) ||
+          exprRefsGhost(clause.thenExpr, areaName, symbols, emptyErased) ||
+          exprRefsGhost(clause.elseExpr, areaName, symbols, emptyErased)
+        ) {
+          return true;
+        }
+      } else if (clause.kind === 'compute' && exprRefsGhost(clause.expr, areaName, symbols, emptyErased)) {
+        return true;
+      }
+    }
+    for (const dec of view.declassifyExprs ?? []) {
+      if (exprRefsGhost(dec.expr, areaName, symbols, emptyErased)) return true;
+    }
+  }
   return false;
 }
 
@@ -199,6 +244,7 @@ export function collectUsedOps(
   irArea: IrArea,
   enumOrders: ReadonlyMap<string, EnumOrderDescriptor>,
   closedDefaults: readonly ClosedDefaultEntry[],
+  area?: AreaEnv,
 ): PlanOpUsage[] {
   const seen = new Map<OperationId, PlanSourceRef>();
   const mark = (op: OperationId, source: PlanSourceRef): void => {
@@ -288,6 +334,73 @@ export function collectUsedOps(
       visitIrEffect(eff, scanExpr(src));
     }
     if (act.returnExpr !== undefined) visitIrExpr(act.returnExpr, scanExpr(src));
+  }
+  if (area !== undefined) {
+    for (const decl of area.spec.decls) {
+      if (decl.kind === 'PortDecl') {
+        mark('port_contract', { area: irArea.areaName, symbol: decl.name.name, span: decl.span });
+      }
+    }
+  }
+  const scanWorkflowStmt = (stmt: IrWorkflowStmt, src: PlanSourceRef): void => {
+    const v = scanExpr(src);
+    switch (stmt.kind) {
+      case 'wf_let':
+        scanType(stmt.type, src);
+        visitIrExpr(stmt.value, v);
+        break;
+      case 'wf_step_port':
+        mark('port_contract', { ...src, span: stmt.span });
+        scanType(stmt.resultType, src);
+        for (const a of stmt.args) visitIrExpr(a, v);
+        break;
+      case 'wf_step_action':
+      case 'wf_step_query':
+        scanType(stmt.resultType, src);
+        for (const a of stmt.args) visitIrExpr(a, v);
+        break;
+      case 'wf_if':
+        visitIrExpr(stmt.cond, v);
+        for (const s of stmt.thenStmts) scanWorkflowStmt(s, src);
+        for (const s of stmt.elseStmts) scanWorkflowStmt(s, src);
+        break;
+      case 'wf_return':
+        visitIrExpr(stmt.value, v);
+        break;
+    }
+  };
+  for (const wf of irArea.workflows ?? []) {
+    const src: PlanSourceRef = { area: irArea.areaName, symbol: wf.name, span: wf.span };
+    mark('workflow_step', src);
+    for (const p of wf.params) scanType(p.type, src);
+    scanType(wf.returnType, src);
+    for (const req of wf.requires) visitIrExpr(req, scanExpr(src));
+    for (const ref of wf.refuses) {
+      visitIrExpr(ref.cond, scanExpr(src));
+      visitIrExpr(ref.error, scanExpr(src));
+    }
+    for (const ens of wf.ensures) visitIrExpr(ens.pred, scanExpr(src));
+    for (const stmt of wf.body) scanWorkflowStmt(stmt, src);
+  }
+  for (const view of irArea.views ?? []) {
+    const src: PlanSourceRef = { area: irArea.areaName, symbol: view.name, span: view.span };
+    mark('view_projection', src);
+    scanType(view.sourceType, src);
+    for (const p of view.params) scanType(p.type, src);
+    for (const clause of view.clauses) {
+      if (clause.kind === 'keep') {
+        scanType(clause.type, src);
+      } else if (clause.kind === 'redact') {
+        scanType(clause.outType, src);
+        visitIrExpr(clause.whenExpr, scanExpr(src));
+        visitIrExpr(clause.thenExpr, scanExpr(src));
+        visitIrExpr(clause.elseExpr, scanExpr(src));
+      } else if (clause.kind === 'compute') {
+        scanType(clause.type, src);
+        visitIrExpr(clause.expr, scanExpr(src));
+      }
+    }
+    for (const dec of view.declassifyExprs ?? []) visitIrExpr(dec.expr, scanExpr(src));
   }
   return [...seen.entries()].sort((a, b) => compareCodePoints(a[0], b[0])).map(([op, source]) => ({ op, source: source ?? fallback }));
 }

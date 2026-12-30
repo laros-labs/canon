@@ -80,8 +80,6 @@ export type GlueRoleConfigKey = 'store' | 'externs' | 'ffi' | 'surface' | 'port'
 
 export interface GlueRoleBoundaryRule {
   readonly allow_packages: readonly string[];
-  readonly max_lines?: number;
-  readonly max_branch_depth?: number;
 }
 
 export type GlueRolesBoundaryConfig = Readonly<Partial<Record<GlueRoleConfigKey, GlueRoleBoundaryRule>>>;
@@ -170,7 +168,7 @@ const ALLOWED_BOUNDARIES_KEYS = new Set([
   'workspace_packages',
   'auto_barrel',
 ]);
-const ALLOWED_GLUE_ROLE_RULE_KEYS = new Set(['allow_packages', 'max_lines', 'max_branch_depth']);
+const ALLOWED_GLUE_ROLE_RULE_KEYS = new Set(['allow_packages']);
 const ALLOWED_ONLY_IN_KEYS = new Set(['packages', 'folders', 'except']);
 const ALLOWED_BANNED_CALLS_KEYS = new Set(['folders', 'patterns', 'except']);
 const ALLOWED_REQUIRE_EXT_KEYS = new Set(['folders', 'extensions', 'except']);
@@ -255,9 +253,8 @@ function parseBarrelConfig(raw: TomlValue | undefined): { barrel?: string; barre
 
 function parseGlueRolesConfig(raw: TomlValue | undefined): GlueRolesBoundaryConfig {
   return (
-    parseGlueRoleSection(raw, 'boundaries.glue_roles', ALLOWED_GLUE_ROLE_RULE_KEYS, (roleTbl, rolePath, budget) => ({
+    parseGlueRoleSection(raw, 'boundaries.glue_roles', ALLOWED_GLUE_ROLE_RULE_KEYS, (roleTbl, rolePath) => ({
       allow_packages: asNonEmptyStringArray(roleTbl.allow_packages, `${rolePath}.allow_packages`, []),
-      ...budget,
     })) ?? {}
   );
 }

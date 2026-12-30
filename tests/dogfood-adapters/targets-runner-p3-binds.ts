@@ -135,9 +135,9 @@ example "rare" because "Hole." {
             runnerJsonDiags(strictChk.stdout).some(d => d.code === 'E305') &&
             draftChk.status === 0 &&
             !draftChkD.some(d => d.code === 'E401') &&
-            draftChkD.some(d => d.code === 'W414' && d.message.includes('rare')) &&
+            draftChkD.some(d => d.code === 'W404' && d.message.includes('rare')) &&
             draftTest.status === 0 &&
-            draftTestD.some(d => d.code === 'W414') &&
+            draftTestD.some(d => d.code === 'W404') &&
             !draftTestD.some(d => d.code === 'E401' || d.code === 'E506')
           );
         },

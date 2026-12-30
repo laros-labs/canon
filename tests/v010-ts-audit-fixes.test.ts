@@ -10,7 +10,7 @@ import { emitTsView2SafetyHelper } from '../src/targets/ts/codegen/const-view-em
 import { analyzeUnusedPubCallers } from '../src/targets/ts/pub-callers.ts';
 import { zodIntervalWireCmpExpr } from '../src/targets/ts/codegen/zod-v09.ts';
 import { resolveInlineAreaSurface } from '../src/targets/ts/codegen/app-inline-surface.ts';
-import { tsFamilyEmitter } from '../src/targets/ts/family.ts';
+import { compileTsFamily } from '../src/targets/ts/family.ts';
 
 function runInTmp(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'canon-ts-audit-'));
@@ -32,7 +32,7 @@ pub rule ge_bytes(x: Bytes, y: Bytes) -> Bool because "Unsigned byte order." = x
 `;
     const checked = checkProgram([{ file: 'specs/bp.canon', ast: parse(spec, 'specs/bp.canon', { checkFileName: false }).ast! }]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
-    const files = tsFamilyEmitter.emitProgram!(checked.program!, { codec: { bytes_encoding: 'raw' }, codegen: { features: ['app'] } });
+    const files = compileTsFamily(checked.program!, { codec: { bytes_encoding: 'raw' }, codegen: { features: ['app'] } });
     const content = files.map(f => f.content).join('\n');
     expect(content).toContain('cmpBytes(v_x, v_y) < 0');
     expect(content).toContain('cmpBytes(v_x, v_y) <= 0');
@@ -45,7 +45,7 @@ pub rule ge_bytes(x: Bytes, y: Bytes) -> Bool because "Unsigned byte order." = x
         'bun',
         [
           '-e',
-          `import { lt_bytes, gt_bytes } from ${JSON.stringify(join(dir, 'bp.contract.gen.ts'))};
+          `import { lt_bytes, gt_bytes } from ${JSON.stringify(join(dir, 'bp.contract.canon.ts'))};
            console.log(JSON.stringify({
              nine_lt_ten: lt_bytes(new Uint8Array([9]), new Uint8Array([10])),
              lo_lt_hi: lt_bytes(new Uint8Array([0x7f]), new Uint8Array([0x80])),
@@ -92,7 +92,7 @@ pub view PubHolder of Holder for (is_admin: Bool) because "Nested optional child
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, {
+      const files = compileTsFamily(checked.program!, {
         codec: { field_case: 'camel', bytes_encoding: 'hex', int: 'number', decimal: 'string', option: 'omit' },
         codegen: { features: ['app'] },
       });
@@ -119,7 +119,7 @@ pub view PubHolder of Holder for (is_admin: Bool) because "Nested optional child
         'bun',
         [
           '-e',
-          `import { project_PubAcct, encode_PubAcct_wire, get_tenant, project_PubHolder } from ${JSON.stringify(join(dir, 'vp.contract.gen.ts'))};
+          `import { project_PubAcct, encode_PubAcct_wire, get_tenant, project_PubHolder } from ${JSON.stringify(join(dir, 'vp.contract.canon.ts'))};
            const wire = { id: 'a1', tenantId: 't1', balance: 42, digest: 'deadbeef', secret: 'shh' };
            const holder = { id: 'h1', child: { id: 'c1', secret: 'top' } };
            console.log(JSON.stringify({
@@ -259,12 +259,12 @@ pub view MapOnlyView of Wrap for (is_admin: Bool) because "Calls cross-area chil
     expect(checked.diagnostics.filter(d => d.severity === 'error' && d.code !== 'E343')).toEqual([]);
 
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, {
+      const files = compileTsFamily(checked.program!, {
         codec: { field_case: 'camel', bytes_encoding: 'hex', int: 'number', decimal: 'string', option: 'null' },
         codegen: { features: ['app'] },
       });
       for (const f of files) writeFileSync(join(dir, f.path), f.content, 'utf8');
-      const parentCode = files.find(f => f.path === 'parent.contract.gen.ts')!.content;
+      const parentCode = files.find(f => f.path === 'parent.contract.canon.ts')!.content;
       expect(parentCode).not.toContain('_fromI_LocalChild');
       expect(parentCode).not.toContain('_fromI_PubChild');
       expect(parentCode).not.toContain('_fromI_child__PubChild');
@@ -294,8 +294,8 @@ pub view MapOnlyView of Wrap for (is_admin: Bool) because "Calls cross-area chil
         'bun',
         [
           '-e',
-          `import { project_PubWrap, project_MapOnlyWrap } from ${JSON.stringify(join(dir, 'parent.contract.gen.ts'))};
-           import { project_MapOnlyView } from ${JSON.stringify(join(dir, 'maponly.contract.gen.ts'))};
+          `import { project_PubWrap, project_MapOnlyWrap } from ${JSON.stringify(join(dir, 'parent.contract.canon.ts'))};
+           import { project_MapOnlyView } from ${JSON.stringify(join(dir, 'maponly.contract.canon.ts'))};
            const w = { id: 'w1', item: { id: 'i1', secret: 's-ext' }, litem: { id: 'l1', secret: 's-loc' } };
            console.log(JSON.stringify({
              guest: project_PubWrap(w, false),
@@ -350,15 +350,15 @@ pub view PubAcct of Acct for (is_admin: Bool) because "2-safety helper." {
     expect(helper).not.toContain('fnProjectPubAcct');
 
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, { codegen: { features: ['app'], function_case: 'camel' } });
+      const files = compileTsFamily(checked.program!, { codegen: { features: ['app'], function_case: 'camel' } });
       for (const f of files) writeFileSync(join(dir, f.path), f.content, 'utf8');
-      const typesCode = files.find(f => f.path === 'cs.types.gen.ts')!.content;
+      const typesCode = files.find(f => f.path === 'cs.types.canon.ts')!.content;
       expect(typesCode).toContain('export function projectPubAcct(');
       expect(typesCode).not.toContain('export function project_PubAcct(');
       const checkFile = join(dir, 'cs.2safety.check.ts');
       writeFileSync(
         checkFile,
-        `import { fn_project_PubAcct, type _O_Acct } from './cs.types.gen.ts';\nconst canonEq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);\n${helper}\n`,
+        `import { fn_project_PubAcct, type _O_Acct } from './cs.types.canon.ts';\nconst canonEq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);\n${helper}\n`,
         'utf8',
       );
       execFileSync(
@@ -420,14 +420,14 @@ pub query read_raw(b: RawBlob) -> Packet {
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
 
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, {
+      const files = compileTsFamily(checked.program!, {
         codec: { bytes_encoding: 'base64' },
         codegen: { features: ['app'], function_case: 'snake' },
       });
       for (const f of files) writeFileSync(join(dir, f.path), f.content, 'utf8');
-      const typesCode = files.find(f => f.path === 'consumer.types.gen.ts')!.content;
-      const rulesCode = files.find(f => f.path === 'consumer.rules.gen.ts')!.content;
-      const transCode = files.find(f => f.path === 'consumer.transitions.gen.ts')!.content;
+      const typesCode = files.find(f => f.path === 'consumer.types.canon.ts')!.content;
+      const rulesCode = files.find(f => f.path === 'consumer.rules.canon.ts')!.content;
+      const transCode = files.find(f => f.path === 'consumer.transitions.canon.ts')!.content;
       expect(typesCode).toContain('readonly payload: Uint8Array;');
       expect(typesCode).toContain('readonly opt_payload: Uint8Array | null;');
       expect(typesCode).toContain('readonly items: readonly (Uint8Array)[];');
@@ -475,7 +475,7 @@ pub action append_tag() {
     const checked = checkProgram([{ file: 'specs/bstore.canon', ast: parse(spec, 'specs/bstore.canon', { checkFileName: false }).ast! }]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     runInTmp(dir => {
-      const files = tsFamilyEmitter.emitProgram!(checked.program!, { codegen: { features: ['store'] } });
+      const files = compileTsFamily(checked.program!, { codegen: { features: ['store'] } });
       for (const f of files) writeFileSync(join(dir, f.path), f.content, 'utf8');
       const inmem = files.find(f => f.path === 'bstore.inmemory.canon.ts')!.content;
       expect(inmem).toContain('bytesEmpty()');
@@ -531,7 +531,7 @@ pub type UnusedBox<T> = nil | val(T)
         files: [
           {
             path: 'src/caller.ts',
-            content: `import type { Doc, GenericBox } from '../gen/doc.types.gen.ts';\nexport type X = Doc | GenericBox<string>;\n`,
+            content: `import type { Doc, GenericBox } from '../gen/doc.types.canon.ts';\nexport type X = Doc | GenericBox<string>;\n`,
           },
         ],
       },

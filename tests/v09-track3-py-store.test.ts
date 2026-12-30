@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { checkProgram, parse } from '../src/core/index.ts';
-import { generatePythonStoreFiles, pythonStoreEmitter } from '../src/targets/python/index.ts';
+import { generatePythonStoreFiles, pythonFamilyEmitter } from '../src/targets/python/index.ts';
 import { resolvePythonExecutable } from '../src/targets/python/py-exec.ts';
 
 const PYTHON = resolvePythonExecutable(process.cwd());
@@ -140,12 +140,13 @@ pub query list_reports() -> Set<Report>
   },
 ];
 
-describe('pythonStoreEmitter (Wave 2B Track 3 + 4B)', () => {
+describe('pythonFamilyEmitter store feature (Wave 2B Track 3 + 4B)', () => {
   test('emitter contract: id, aliases, emitProgram only (never emitArea)', () => {
-    expect(pythonStoreEmitter.id).toBe('py-store');
-    expect(pythonStoreEmitter.aliases).toEqual(['python-store', 'py-storeport']);
-    expect(typeof pythonStoreEmitter.emitProgram).toBe('function');
-    expect(pythonStoreEmitter.emitArea).toBeUndefined();
+    expect(pythonFamilyEmitter.id).toBe('python');
+    expect(pythonFamilyEmitter.aliases).toEqual(['py']);
+    expect(pythonFamilyEmitter.features?.supported).toContain('store');
+    expect(typeof pythonFamilyEmitter.emitProgram).toBe('function');
+    expect(pythonFamilyEmitter.emitArea).toBeUndefined();
   });
 
   test('ghost erasure in _store_canon.py, _commands_canon.py, and _inmemory_canon.py; retained in _adapter_hooks_canon.py', () => {

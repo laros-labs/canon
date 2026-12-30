@@ -7,7 +7,7 @@
 
 import { disambiguateAppContractTypeNames, pascalAreaName, resolveAreaAppCodec } from '../../core/app-codec.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { EmitContext, EmittedFile } from '../../core/emitter.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { buildNameTables, type OrderedTypeEntry } from '../../core/ir/name-tables.ts';
@@ -95,7 +95,7 @@ export function generateRustAppFiles(opts: RustAppEmitOptions): {
   );
   const orderedTypes = disambig.orderedTypes;
   const { recursiveTypes, recursiveEdgeKeys } = findRecursiveTypes(orderedTypes);
-  const pubOnlyActive = cfg.pub_only === true || cfg.exports === 'pub_only';
+  const pubOnlyActive = cfg.exports === 'pub_only';
   const isInlineRuntime = cfg.runtime === 'inline';
   const runtimeModPath = opts.runtimeModPath ?? 'super::_runtime';
   const fileSuffix = cfg.file_suffix ?? '.canon.rs';
@@ -352,19 +352,3 @@ export function generateRustAppCode(ctx: EmitContext): string {
   });
   return res.files[0]?.content ?? '';
 }
-
-/** Built-in Canon emitter producing zero-dep `std`-only Rust Edition 2024 app contracts. */
-export const rustAppEmitter: CanonEmitter = {
-  id: 'rust-app',
-  aliases: ['rs-app'],
-  description: 'Rust Edition 2024 zero-dependency std-only application contracts, wire codecs, and pure rules',
-  emitArea(ctx: EmitContext): readonly EmittedFile[] {
-    const opts = (ctx.options ?? {}) as Readonly<Record<string, unknown>>;
-    return generateRustAppFiles({
-      area: ctx.area,
-      program: ctx.program,
-      codec: opts.codec as CodecOptions | undefined,
-      config: opts.codegen as RustFamilyCodegenConfig | undefined,
-    }).files;
-  },
-};

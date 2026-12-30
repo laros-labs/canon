@@ -1,8 +1,8 @@
 import { codecForType, codecForTypeEntry, resolveAreaAppCodec, wireEnumMembers } from '../../core/app-codec.ts';
 import { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX, type TsZodCodecsMode } from '../../core/config-codegen-family.ts';
-import { toCompatAppCfg } from './codegen/app-codec.ts';
+import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
 import { resolveWireMemberName, type CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { EmitContext, EmittedFile } from '../../core/emitter.ts';
 import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
@@ -38,7 +38,7 @@ export { DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX };
 
 export interface TsZodCodegenOptions {
   readonly out_dir?: string;
-  readonly pub_only?: boolean;
+  readonly exports?: 'auto' | 'pub_only';
   readonly file_suffix?: string;
   readonly zod_codecs?: TsZodCodecsMode;
   readonly zod_codec_file_suffix?: string;
@@ -185,6 +185,7 @@ function generateTsZodFiles(
   ctx: EmitContext,
   peerCatalog?: ZodPeerCatalog,
   preLoweredIr?: IrProgram,
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): { readonly wireContent: string; readonly codecContent?: string } {
   const { area, program } = ctx;
   const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
@@ -192,7 +193,7 @@ function generateTsZodFiles(
   const codecsMode = resolveCodecsMode(cfg);
   const irArea = (preLoweredIr ?? stripGhostIr(lowerProgram(program))).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea);
-  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, toCompatAppCfg(cfg));
+  const meta = resolveAreaAppCodec(area, manifestCodec, targetFlavor, program, cfg as TsFamilyCodegenConfig | undefined);
   const { sorted, recursiveKeys } = toposortZodTypes(tables.orderedTypes);
   const { tsNameByKey, externalOwners } = resolveZodExternalOwners(area.areaName, sorted, tables.tsNameByKey, peerCatalog);
 
@@ -213,7 +214,7 @@ function generateTsZodFiles(
     if (wireDiffersFromDomain(td.semType, meta, opts)) domainKeys.add(typeKey(td.areaName, td.origName));
   }
 
-  const pubOnly = cfg?.pub_only === true;
+  const pubOnly = cfg?.exports === 'pub_only';
   const pubNames = collectAreaPubSurface(area).pubTypes;
   const isPrivateOfMappedExt = (td: (typeof localSorted)[number]): boolean => {
     if (td.areaName === area.areaName || peerCatalog === undefined) return false;
@@ -391,47 +392,49 @@ export function generateTsZodCode(ctx: EmitContext): string {
   return generateTsZodFiles(ctx).wireContent;
 }
 
-/** Built-in Canon emitter producing Zod 4 wire schemas and domain codecs (`ts-zod`). */
-export const tsZodEmitter: CanonEmitter = {
-  id: 'ts-zod',
-  aliases: ['zod', 'ts-zod4'],
-  description: 'Zod 4 wire schemas and domain codecs',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    const cfg = resolveZodCfg(options);
-    const wireSuffix = cfg?.file_suffix ?? DEFAULT_TS_ZOD_FILE_SUFFIX;
-    const codecSuffix = cfg?.zod_codec_file_suffix ?? DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX;
-    const codecsMode = resolveCodecsMode(cfg);
-    const defaultOut = cfg?.out_dir ?? (typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '');
-    const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
-    const areas = cfg?.pub_only === true ? localAreas.filter(a => collectAreaPubSurface(a).pubTypes.size > 0) : localAreas;
-    const strippedIr = stripGhostIr(lowerProgram(program));
-    const peerCatalog = buildZodPeerCatalog(program, strippedIr, areas, {
-      wireSuffix,
-      codecSuffix,
-      codecsMode,
-      defaultOut,
-      pubOnly: cfg?.pub_only === true,
-      ...(cfg?.areas !== undefined ? { areaDirs: cfg.areas } : {}),
-      ...(cfg?.imports !== undefined ? { importsCfg: cfg.imports } : {}),
-      ...(options?.codec !== undefined ? { manifestCodec: options.codec as CodecOptions } : {}),
-      ...(toCompatAppCfg(cfg) !== undefined ? { compatCfg: toCompatAppCfg(cfg) } : {}),
-    });
+/** Generates Zod 4 wire schemas and domain codecs across a Canon `ProgramEnv`. */
+export function generateTsZodProgram(
+  program: ProgramEnv,
+  options?: Readonly<Record<string, unknown>>,
+  irProgram?: IrProgram,
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
+): readonly EmittedFile[] {
+  const cfg = resolveZodCfg(options);
+  const wireSuffix = cfg?.file_suffix ?? DEFAULT_TS_ZOD_FILE_SUFFIX;
+  const codecSuffix = cfg?.zod_codec_file_suffix ?? DEFAULT_TS_ZOD_CODEC_FILE_SUFFIX;
+  const codecsMode = resolveCodecsMode(cfg);
+  const defaultOut = cfg?.out_dir ?? (typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '');
+  const localAreas = program.areaOrder.filter(a => !isExternalArea(a));
+  const areas = cfg?.exports === 'pub_only' ? localAreas.filter(a => collectAreaPubSurface(a).pubTypes.size > 0) : localAreas;
+  const strippedIr = stripGhostIr(irProgram ?? lowerProgram(program));
+  const peerCatalog = buildZodPeerCatalog(program, strippedIr, areas, {
+    wireSuffix,
+    codecSuffix,
+    codecsMode,
+    defaultOut,
+    pubOnly: cfg?.exports === 'pub_only',
+    targetFlavor,
+    ...(cfg?.areas !== undefined ? { areaDirs: cfg.areas } : {}),
+    ...(cfg?.imports !== undefined ? { importsCfg: cfg.imports } : {}),
+    ...(options?.codec !== undefined ? { manifestCodec: options.codec as CodecOptions } : {}),
+    ...(cfg !== undefined ? { compatCfg: cfg as TsFamilyCodegenConfig } : {}),
+  });
 
-    const files: EmittedFile[] = [];
-    for (const area of areas) {
-      const dir = (cfg?.areas?.[area.areaName] ?? defaultOut).replace(/\\/g, '/').replace(/\/+$/g, '');
-      const wireFile = `${area.areaName}${wireSuffix}`;
-      const { wireContent, codecContent } = generateTsZodFiles(
-        { area, program, ...(options !== undefined ? { options } : {}) },
-        peerCatalog,
-        strippedIr,
-      );
-      files.push({ path: dir.length > 0 ? `${dir}/${wireFile}` : wireFile, content: wireContent });
-      if (codecsMode === 'split' && codecContent !== undefined) {
-        const codecFile = `${area.areaName}${codecSuffix}`;
-        files.push({ path: dir.length > 0 ? `${dir}/${codecFile}` : codecFile, content: codecContent });
-      }
+  const files: EmittedFile[] = [];
+  for (const area of areas) {
+    const dir = (cfg?.areas?.[area.areaName] ?? defaultOut).replace(/\\/g, '/').replace(/\/+$/g, '');
+    const wireFile = `${area.areaName}${wireSuffix}`;
+    const { wireContent, codecContent } = generateTsZodFiles(
+      { area, program, ...(options !== undefined ? { options } : {}) },
+      peerCatalog,
+      strippedIr,
+      targetFlavor,
+    );
+    files.push({ path: dir.length > 0 ? `${dir}/${wireFile}` : wireFile, content: wireContent });
+    if (codecsMode === 'split' && codecContent !== undefined) {
+      const codecFile = `${area.areaName}${codecSuffix}`;
+      files.push({ path: dir.length > 0 ? `${dir}/${codecFile}` : codecFile, content: codecContent });
     }
-    return files;
-  },
-};
+  }
+  return files;
+}

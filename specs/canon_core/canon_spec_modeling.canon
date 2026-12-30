@@ -5,7 +5,7 @@ fragment area canon_guardrails
 pub enum SpecModelingVerdict = spec_modeling_ok | spec_finite_priority_rule_w539 | spec_gated_boolean_soup_w539 | spec_stringly_code_output_w539 | spec_unrolled_indexed_fields_w539 | spec_unmarked_ghost_counter_w539
 
 pub grid classify_spec_modeling(is_finite_priority_rule: Bool, has_gated_boolean_soup: Bool, has_stringly_code_output: Bool, has_unrolled_indexed_fields: Bool, has_unmarked_ghost_counter: Bool) -> SpecModelingVerdict
-  because "Classifies Canon 1.0 spec-modeling anti-patterns in deterministic precedence order for W539."
+  because "Classifies Canon 1.0 spec-modeling anti-patterns in deterministic precedence order for W538."
 {
   | is_finite_priority_rule | has_gated_boolean_soup | has_stringly_code_output | has_unrolled_indexed_fields | has_unmarked_ghost_counter | => verdict                           |
   | true                    | _                      | _                        | _                           | _                          | => spec_finite_priority_rule_w539    |
@@ -17,14 +17,14 @@ pub grid classify_spec_modeling(is_finite_priority_rule: Bool, has_gated_boolean
 }
 
 law classify_spec_modeling_clean_and_precedence [pure]
-  because "Clean specs pass W539, and finite priority rules take highest precedence."
+  because "Clean specs pass W538, and finite priority rules take highest precedence."
 {
   for any a: Bool, b: Bool, c: Bool, d: Bool:
     (classify_spec_modeling(false, false, false, false, false) == spec_modeling_ok) and (classify_spec_modeling(true, a, b, c, d) == spec_finite_priority_rule_w539)
 }
 
 pub grid resolve_spec_modeling_mode(profile: SpecStrictnessProfile, has_override: Bool, override_mode: SpecHygieneMode, in_deny_list: Bool) -> SpecHygieneMode
-  because "W539 defaults to warn on standard/warn profiles (promoted to error under strict or deny), while explicit overrides and off remain authoritative."
+  because "W538 defaults to warn on standard/warn profiles (promoted to error under strict or deny), while explicit overrides and off remain authoritative."
 {
   | profile                              | has_override | override_mode | in_deny_list | => mode          |
   | _                                    | true         | hygiene_off   | _            | => hygiene_off   |
@@ -37,13 +37,13 @@ pub grid resolve_spec_modeling_mode(profile: SpecStrictnessProfile, has_override
 }
 
 law resolve_spec_modeling_mode_default_warn [pure]
-  because "W539 warns by default on strictness_standard, promotes to error when denied, and honors explicit hygiene_off."
+  because "W538 warns by default on strictness_standard, promotes to error when denied, and honors explicit hygiene_off."
 {
   resolve_spec_modeling_mode(strictness_standard, false, hygiene_off, false) == hygiene_warn and resolve_spec_modeling_mode(strictness_standard, false, hygiene_off, true) == hygiene_error and resolve_spec_modeling_mode(strictness_strict, true, hygiene_off, true) == hygiene_off
 }
 
 example "spec_modeling_verdicts"
-  because "Spot-checks deterministic W539 verdict precedence."
+  because "Spot-checks deterministic W538 verdict precedence."
 {
   expect classify_spec_modeling(false, false, false, false, false) == spec_modeling_ok
   expect classify_spec_modeling(false, true, true, false, false) == spec_gated_boolean_soup_w539

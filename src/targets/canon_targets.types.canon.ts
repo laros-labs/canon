@@ -20,6 +20,31 @@ export const STRUCTURAL_BOUNDARY_VERDICT_MEMBERS: readonly ["boundary_clean", "e
 export function decodeStructuralBoundaryVerdict(raw: unknown): DecodeResult<StructuralBoundaryVerdict> { return _runDecoder(_dec_StructuralBoundaryVerdict, raw); }
 export function assertStructuralBoundaryVerdict(raw: unknown): StructuralBoundaryVerdict { return _runAsserter("StructuralBoundaryVerdict", decodeStructuralBoundaryVerdict, raw); }
 
+export type DocTargetLang = "doc_lang_ts" | "doc_lang_js" | "doc_lang_python" | "doc_lang_rust";
+export const DOC_TARGET_LANG_MEMBERS: readonly ["doc_lang_ts", "doc_lang_js", "doc_lang_python", "doc_lang_rust"] = /* @__PURE__ */ Object.freeze(["doc_lang_ts", "doc_lang_js", "doc_lang_python", "doc_lang_rust"] as const);
+export function decodeDocTargetLang(raw: unknown): DecodeResult<DocTargetLang> { return _runDecoder(_dec_DocTargetLang, raw); }
+export function assertDocTargetLang(raw: unknown): DocTargetLang { return _runAsserter("DocTargetLang", decodeDocTargetLang, raw); }
+
+export type DocAudienceMode = "doc_aud_dev" | "doc_aud_user";
+export const DOC_AUDIENCE_MODE_MEMBERS: readonly ["doc_aud_dev", "doc_aud_user"] = /* @__PURE__ */ Object.freeze(["doc_aud_dev", "doc_aud_user"] as const);
+export function decodeDocAudienceMode(raw: unknown): DecodeResult<DocAudienceMode> { return _runDecoder(_dec_DocAudienceMode, raw); }
+export function assertDocAudienceMode(raw: unknown): DocAudienceMode { return _runAsserter("DocAudienceMode", decodeDocAudienceMode, raw); }
+
+export type RuleIdiomKind = "idiom_clamp_bounds" | "idiom_guard_delegate" | "idiom_filter_map" | "idiom_fold_count_or_sum" | "idiom_match_cases" | "idiom_general_expr";
+export const RULE_IDIOM_KIND_MEMBERS: readonly ["idiom_clamp_bounds", "idiom_guard_delegate", "idiom_filter_map", "idiom_fold_count_or_sum", "idiom_match_cases", "idiom_general_expr"] = /* @__PURE__ */ Object.freeze(["idiom_clamp_bounds", "idiom_guard_delegate", "idiom_filter_map", "idiom_fold_count_or_sum", "idiom_match_cases", "idiom_general_expr"] as const);
+export function decodeRuleIdiomKind(raw: unknown): DecodeResult<RuleIdiomKind> { return _runDecoder(_dec_RuleIdiomKind, raw); }
+export function assertRuleIdiomKind(raw: unknown): RuleIdiomKind { return _runAsserter("RuleIdiomKind", decodeRuleIdiomKind, raw); }
+
+export type JsFeature = "js_feat_app" | "js_feat_validator" | "js_feat_store" | "js_feat_oracle" | "js_feat_adapter" | "js_feat_port";
+export const JS_FEATURE_MEMBERS: readonly ["js_feat_app", "js_feat_validator", "js_feat_store", "js_feat_oracle", "js_feat_adapter", "js_feat_port"] = /* @__PURE__ */ Object.freeze(["js_feat_app", "js_feat_validator", "js_feat_store", "js_feat_oracle", "js_feat_adapter", "js_feat_port"] as const);
+export function decodeJsFeature(raw: unknown): DecodeResult<JsFeature> { return _runDecoder(_dec_JsFeature, raw); }
+export function assertJsFeature(raw: unknown): JsFeature { return _runAsserter("JsFeature", decodeJsFeature, raw); }
+
+export type JsDocTypedefForm = "jsdoc_object_props" | "jsdoc_inline_type" | "jsdoc_type_alias";
+export const JS_DOC_TYPEDEF_FORM_MEMBERS: readonly ["jsdoc_object_props", "jsdoc_inline_type", "jsdoc_type_alias"] = /* @__PURE__ */ Object.freeze(["jsdoc_object_props", "jsdoc_inline_type", "jsdoc_type_alias"] as const);
+export function decodeJsDocTypedefForm(raw: unknown): DecodeResult<JsDocTypedefForm> { return _runDecoder(_dec_JsDocTypedefForm, raw); }
+export function assertJsDocTypedefForm(raw: unknown): JsDocTypedefForm { return _runAsserter("JsDocTypedefForm", decodeJsDocTypedefForm, raw); }
+
 export type JsonSchemaStrictMode = "js_mode_best_effort" | "js_mode_strict";
 export const JSON_SCHEMA_STRICT_MODE_MEMBERS: readonly ["js_mode_best_effort", "js_mode_strict"] = /* @__PURE__ */ Object.freeze(["js_mode_best_effort", "js_mode_strict"] as const);
 export function decodeJsonSchemaStrictMode(raw: unknown): DecodeResult<JsonSchemaStrictMode> { return _runDecoder(_dec_JsonSchemaStrictMode, raw); }
@@ -35,23 +60,70 @@ export const JSON_SCHEMA_RESIDUAL_ACTION_MEMBERS: readonly ["js_residual_none", 
 export function decodeJsonSchemaResidualAction(raw: unknown): DecodeResult<JsonSchemaResidualAction> { return _runDecoder(_dec_JsonSchemaResidualAction, raw); }
 export function assertJsonSchemaResidualAction(raw: unknown): JsonSchemaResidualAction { return _runAsserter("JsonSchemaResidualAction", decodeJsonSchemaResidualAction, raw); }
 
+export type MarkdownChapter = "md_ch_state_entities" | "md_ch_data_model" | "md_ch_decision_grids" | "md_ch_operations" | "md_ch_views_boundaries" | "md_ch_rules" | "md_ch_invariants_laws" | "md_ch_decision_traceability" | "md_ch_verification_examples";
+export const MARKDOWN_CHAPTER_MEMBERS: readonly ["md_ch_state_entities", "md_ch_data_model", "md_ch_decision_grids", "md_ch_operations", "md_ch_views_boundaries", "md_ch_rules", "md_ch_invariants_laws", "md_ch_decision_traceability", "md_ch_verification_examples"] = /* @__PURE__ */ Object.freeze(["md_ch_state_entities", "md_ch_data_model", "md_ch_decision_grids", "md_ch_operations", "md_ch_views_boundaries", "md_ch_rules", "md_ch_invariants_laws", "md_ch_decision_traceability", "md_ch_verification_examples"] as const);
+export function decodeMarkdownChapter(raw: unknown): DecodeResult<MarkdownChapter> { return _runDecoder(_dec_MarkdownChapter, raw); }
+export function assertMarkdownChapter(raw: unknown): MarkdownChapter { return _runAsserter("MarkdownChapter", decodeMarkdownChapter, raw); }
+
+export type MarkdownLawRole = "md_law_domain" | "md_law_host_conformance";
+export const MARKDOWN_LAW_ROLE_MEMBERS: readonly ["md_law_domain", "md_law_host_conformance"] = /* @__PURE__ */ Object.freeze(["md_law_domain", "md_law_host_conformance"] as const);
+export function decodeMarkdownLawRole(raw: unknown): DecodeResult<MarkdownLawRole> { return _runDecoder(_dec_MarkdownLawRole, raw); }
+export function assertMarkdownLawRole(raw: unknown): MarkdownLawRole { return _runAsserter("MarkdownLawRole", decodeMarkdownLawRole, raw); }
+
+export type MarkdownTypeLayout = "md_type_domain_card" | "md_type_domain_table" | "md_type_harness_appendix";
+export const MARKDOWN_TYPE_LAYOUT_MEMBERS: readonly ["md_type_domain_card", "md_type_domain_table", "md_type_harness_appendix"] = /* @__PURE__ */ Object.freeze(["md_type_domain_card", "md_type_domain_table", "md_type_harness_appendix"] as const);
+export function decodeMarkdownTypeLayout(raw: unknown): DecodeResult<MarkdownTypeLayout> { return _runDecoder(_dec_MarkdownTypeLayout, raw); }
+export function assertMarkdownTypeLayout(raw: unknown): MarkdownTypeLayout { return _runAsserter("MarkdownTypeLayout", decodeMarkdownTypeLayout, raw); }
+
+export type MarkdownExprStyle = "md_expr_inline" | "md_expr_fenced_block";
+export const MARKDOWN_EXPR_STYLE_MEMBERS: readonly ["md_expr_inline", "md_expr_fenced_block"] = /* @__PURE__ */ Object.freeze(["md_expr_inline", "md_expr_fenced_block"] as const);
+export function decodeMarkdownExprStyle(raw: unknown): DecodeResult<MarkdownExprStyle> { return _runDecoder(_dec_MarkdownExprStyle, raw); }
+export function assertMarkdownExprStyle(raw: unknown): MarkdownExprStyle { return _runAsserter("MarkdownExprStyle", decodeMarkdownExprStyle, raw); }
+
 
 
 type _O_BoundaryDiagnostic = "boundary_ok" | "area_violation_e504" | "enum_branch_e505" | "sibling_violation_e511" | "restricted_pkg_e512" | "banned_call_e513";
 type _O_ImporterScope = "same_area" | "cross_area_src" | "cross_area_test";
 type _O_StructuralBoundaryVerdict = "boundary_clean" | "error_e516" | "error_e517";
+type _O_DocTargetLang = "doc_lang_ts" | "doc_lang_js" | "doc_lang_python" | "doc_lang_rust";
+type _O_DocAudienceMode = "doc_aud_dev" | "doc_aud_user";
+type _O_RuleIdiomKind = "idiom_clamp_bounds" | "idiom_guard_delegate" | "idiom_filter_map" | "idiom_fold_count_or_sum" | "idiom_match_cases" | "idiom_general_expr";
+type _O_JsFeature = "js_feat_app" | "js_feat_validator" | "js_feat_store" | "js_feat_oracle" | "js_feat_adapter" | "js_feat_port";
+type _O_JsDocTypedefForm = "jsdoc_object_props" | "jsdoc_inline_type" | "jsdoc_type_alias";
 type _O_JsonSchemaStrictMode = "js_mode_best_effort" | "js_mode_strict";
 export type _O_JsonSchemaRecursionMode = "js_rec_unroll" | "js_rec_cyclic_ref";
 type _O_JsonSchemaResidualAction = "js_residual_none" | "js_residual_emit_x_meta" | "js_residual_error_e338";
+export type _O_MarkdownChapter = "md_ch_state_entities" | "md_ch_data_model" | "md_ch_decision_grids" | "md_ch_operations" | "md_ch_views_boundaries" | "md_ch_rules" | "md_ch_invariants_laws" | "md_ch_decision_traceability" | "md_ch_verification_examples";
+type _O_MarkdownLawRole = "md_law_domain" | "md_law_host_conformance";
+type _O_MarkdownTypeLayout = "md_type_domain_card" | "md_type_domain_table" | "md_type_harness_appendix";
+type _O_MarkdownExprStyle = "md_expr_inline" | "md_expr_fenced_block";
 const _mapTo_BoundaryDiagnostic: Readonly<Record<string, _O_BoundaryDiagnostic>> = { boundary_ok: "boundary_ok", area_violation_e504: "area_violation_e504", enum_branch_e505: "enum_branch_e505", sibling_violation_e511: "sibling_violation_e511", restricted_pkg_e512: "restricted_pkg_e512", banned_call_e513: "banned_call_e513" };
 function _dec_BoundaryDiagnostic(raw: unknown, path: string, errs: DecodeError[]): BoundaryDiagnostic { return _dEnum(raw, path, errs, _mapTo_BoundaryDiagnostic, BOUNDARY_DIAGNOSTIC_MEMBERS, "BoundaryDiagnostic") as BoundaryDiagnostic; }
 const _mapTo_ImporterScope: Readonly<Record<string, _O_ImporterScope>> = { same_area: "same_area", cross_area_src: "cross_area_src", cross_area_test: "cross_area_test" };
 function _dec_ImporterScope(raw: unknown, path: string, errs: DecodeError[]): ImporterScope { return _dEnum(raw, path, errs, _mapTo_ImporterScope, IMPORTER_SCOPE_MEMBERS, "ImporterScope") as ImporterScope; }
 const _mapTo_StructuralBoundaryVerdict: Readonly<Record<string, _O_StructuralBoundaryVerdict>> = { boundary_clean: "boundary_clean", error_e516: "error_e516", error_e517: "error_e517" };
 function _dec_StructuralBoundaryVerdict(raw: unknown, path: string, errs: DecodeError[]): StructuralBoundaryVerdict { return _dEnum(raw, path, errs, _mapTo_StructuralBoundaryVerdict, STRUCTURAL_BOUNDARY_VERDICT_MEMBERS, "StructuralBoundaryVerdict") as StructuralBoundaryVerdict; }
+const _mapTo_DocTargetLang: Readonly<Record<string, _O_DocTargetLang>> = { doc_lang_ts: "doc_lang_ts", doc_lang_js: "doc_lang_js", doc_lang_python: "doc_lang_python", doc_lang_rust: "doc_lang_rust" };
+function _dec_DocTargetLang(raw: unknown, path: string, errs: DecodeError[]): DocTargetLang { return _dEnum(raw, path, errs, _mapTo_DocTargetLang, DOC_TARGET_LANG_MEMBERS, "DocTargetLang") as DocTargetLang; }
+const _mapTo_DocAudienceMode: Readonly<Record<string, _O_DocAudienceMode>> = { doc_aud_dev: "doc_aud_dev", doc_aud_user: "doc_aud_user" };
+function _dec_DocAudienceMode(raw: unknown, path: string, errs: DecodeError[]): DocAudienceMode { return _dEnum(raw, path, errs, _mapTo_DocAudienceMode, DOC_AUDIENCE_MODE_MEMBERS, "DocAudienceMode") as DocAudienceMode; }
+const _mapTo_RuleIdiomKind: Readonly<Record<string, _O_RuleIdiomKind>> = { idiom_clamp_bounds: "idiom_clamp_bounds", idiom_guard_delegate: "idiom_guard_delegate", idiom_filter_map: "idiom_filter_map", idiom_fold_count_or_sum: "idiom_fold_count_or_sum", idiom_match_cases: "idiom_match_cases", idiom_general_expr: "idiom_general_expr" };
+function _dec_RuleIdiomKind(raw: unknown, path: string, errs: DecodeError[]): RuleIdiomKind { return _dEnum(raw, path, errs, _mapTo_RuleIdiomKind, RULE_IDIOM_KIND_MEMBERS, "RuleIdiomKind") as RuleIdiomKind; }
+const _mapTo_JsFeature: Readonly<Record<string, _O_JsFeature>> = { js_feat_app: "js_feat_app", js_feat_validator: "js_feat_validator", js_feat_store: "js_feat_store", js_feat_oracle: "js_feat_oracle", js_feat_adapter: "js_feat_adapter", js_feat_port: "js_feat_port" };
+function _dec_JsFeature(raw: unknown, path: string, errs: DecodeError[]): JsFeature { return _dEnum(raw, path, errs, _mapTo_JsFeature, JS_FEATURE_MEMBERS, "JsFeature") as JsFeature; }
+const _mapTo_JsDocTypedefForm: Readonly<Record<string, _O_JsDocTypedefForm>> = { jsdoc_object_props: "jsdoc_object_props", jsdoc_inline_type: "jsdoc_inline_type", jsdoc_type_alias: "jsdoc_type_alias" };
+function _dec_JsDocTypedefForm(raw: unknown, path: string, errs: DecodeError[]): JsDocTypedefForm { return _dEnum(raw, path, errs, _mapTo_JsDocTypedefForm, JS_DOC_TYPEDEF_FORM_MEMBERS, "JsDocTypedefForm") as JsDocTypedefForm; }
 const _mapTo_JsonSchemaStrictMode: Readonly<Record<string, _O_JsonSchemaStrictMode>> = { js_mode_best_effort: "js_mode_best_effort", js_mode_strict: "js_mode_strict" };
 function _dec_JsonSchemaStrictMode(raw: unknown, path: string, errs: DecodeError[]): JsonSchemaStrictMode { return _dEnum(raw, path, errs, _mapTo_JsonSchemaStrictMode, JSON_SCHEMA_STRICT_MODE_MEMBERS, "JsonSchemaStrictMode") as JsonSchemaStrictMode; }
 const _mapTo_JsonSchemaRecursionMode: Readonly<Record<string, _O_JsonSchemaRecursionMode>> = { js_rec_unroll: "js_rec_unroll", js_rec_cyclic_ref: "js_rec_cyclic_ref" };
 function _dec_JsonSchemaRecursionMode(raw: unknown, path: string, errs: DecodeError[]): JsonSchemaRecursionMode { return _dEnum(raw, path, errs, _mapTo_JsonSchemaRecursionMode, JSON_SCHEMA_RECURSION_MODE_MEMBERS, "JsonSchemaRecursionMode") as JsonSchemaRecursionMode; }
 const _mapTo_JsonSchemaResidualAction: Readonly<Record<string, _O_JsonSchemaResidualAction>> = { js_residual_none: "js_residual_none", js_residual_emit_x_meta: "js_residual_emit_x_meta", js_residual_error_e338: "js_residual_error_e338" };
 function _dec_JsonSchemaResidualAction(raw: unknown, path: string, errs: DecodeError[]): JsonSchemaResidualAction { return _dEnum(raw, path, errs, _mapTo_JsonSchemaResidualAction, JSON_SCHEMA_RESIDUAL_ACTION_MEMBERS, "JsonSchemaResidualAction") as JsonSchemaResidualAction; }
+const _mapTo_MarkdownChapter: Readonly<Record<string, _O_MarkdownChapter>> = { md_ch_state_entities: "md_ch_state_entities", md_ch_data_model: "md_ch_data_model", md_ch_decision_grids: "md_ch_decision_grids", md_ch_operations: "md_ch_operations", md_ch_views_boundaries: "md_ch_views_boundaries", md_ch_rules: "md_ch_rules", md_ch_invariants_laws: "md_ch_invariants_laws", md_ch_decision_traceability: "md_ch_decision_traceability", md_ch_verification_examples: "md_ch_verification_examples" };
+function _dec_MarkdownChapter(raw: unknown, path: string, errs: DecodeError[]): MarkdownChapter { return _dEnum(raw, path, errs, _mapTo_MarkdownChapter, MARKDOWN_CHAPTER_MEMBERS, "MarkdownChapter") as MarkdownChapter; }
+const _mapTo_MarkdownLawRole: Readonly<Record<string, _O_MarkdownLawRole>> = { md_law_domain: "md_law_domain", md_law_host_conformance: "md_law_host_conformance" };
+function _dec_MarkdownLawRole(raw: unknown, path: string, errs: DecodeError[]): MarkdownLawRole { return _dEnum(raw, path, errs, _mapTo_MarkdownLawRole, MARKDOWN_LAW_ROLE_MEMBERS, "MarkdownLawRole") as MarkdownLawRole; }
+const _mapTo_MarkdownTypeLayout: Readonly<Record<string, _O_MarkdownTypeLayout>> = { md_type_domain_card: "md_type_domain_card", md_type_domain_table: "md_type_domain_table", md_type_harness_appendix: "md_type_harness_appendix" };
+function _dec_MarkdownTypeLayout(raw: unknown, path: string, errs: DecodeError[]): MarkdownTypeLayout { return _dEnum(raw, path, errs, _mapTo_MarkdownTypeLayout, MARKDOWN_TYPE_LAYOUT_MEMBERS, "MarkdownTypeLayout") as MarkdownTypeLayout; }
+const _mapTo_MarkdownExprStyle: Readonly<Record<string, _O_MarkdownExprStyle>> = { md_expr_inline: "md_expr_inline", md_expr_fenced_block: "md_expr_fenced_block" };
+function _dec_MarkdownExprStyle(raw: unknown, path: string, errs: DecodeError[]): MarkdownExprStyle { return _dEnum(raw, path, errs, _mapTo_MarkdownExprStyle, MARKDOWN_EXPR_STYLE_MEMBERS, "MarkdownExprStyle") as MarkdownExprStyle; }

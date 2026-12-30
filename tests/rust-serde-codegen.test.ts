@@ -27,8 +27,8 @@ pub record Order {
 }
 `);
     const appOnly = compileRustFamily(prog, { features: ['app'] });
-    const appAndSerde = compileRustFamily(prog, { features: ['app', 'serde'] });
-    const serdeAndApp = compileRustFamily(prog, { features: ['serde', 'app'] });
+    const appAndSerde = compileRustFamily(prog, { features: ['app', 'validator'] });
+    const serdeAndApp = compileRustFamily(prog, { features: ['validator', 'app'] });
 
     const get = (files: readonly { path: string; content: string }[], suffix: string) => files.find(f => f.path.endsWith(suffix))!.content;
 
@@ -69,7 +69,7 @@ pub record Entry {
   events: Map<Timestamp, String>
 }
 `);
-    const emitted = compileRustFamily(prog, { features: ['app', 'serde'], out_dir: '' });
+    const emitted = compileRustFamily(prog, { features: ['app', 'validator'], out_dir: '' });
     const files: { path: string; content: string }[] = [];
     for (const f of emitted) {
       const target =

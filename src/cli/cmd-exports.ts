@@ -5,7 +5,9 @@ import { checkProgram, parse, toPosixPath, type CanonConfig } from '../core/inde
 import type { ExportCatalogEntry } from '../targets/ts/export-catalog.ts';
 import { formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, readFiles, subcommandUsage } from './args.ts';
 import { loadWorkspaceDependencies } from './dependencies.ts';
+import { EXPORTS_CLI_OPTIONS } from './option-schemas.ts';
 import { discoverCanonFiles, resolveCliWorkspaceConfig } from './workspace.ts';
+import { maybeDispatchWorkspaceCommand } from './workspace-dispatch.ts';
 
 const EXPORT_WALK_SKIP_DIRS = new Set([
   'node_modules',
@@ -208,6 +210,11 @@ function resolveAreaEntryFiles(
 
 /** Runs `canon exports` to print exported signatures and JSDoc/docstring summaries for TS or Python files/areas. */
 export async function runExports(args: readonly string[]): Promise<number> {
+  const wsExit = await maybeDispatchWorkspaceCommand('exports', args, runExportsSingle);
+  return wsExit !== null ? wsExit : runExportsSingle(args);
+}
+
+async function runExportsSingle(args: readonly string[]): Promise<number> {
   if (hasHelpFlag(args)) {
     console.log(subcommandUsage('exports'));
     return 0;
@@ -218,11 +225,7 @@ export async function runExports(args: readonly string[]): Promise<number> {
     console.error(formatCliUsageError('exports', cfgRes.error));
     return 2;
   }
-  const parsed = parseCliWithNodeUtil('exports', cfgRes.restArgs, {
-    file: { type: 'string', multiple: true },
-    area: { type: 'string', multiple: true },
-    json: { type: 'boolean' },
-  });
+  const parsed = parseCliWithNodeUtil('exports', cfgRes.restArgs, EXPORTS_CLI_OPTIONS);
   if (parsed === null) return 2;
 
   const rawFiles = Array.isArray(parsed.values.file) ? parsed.values.file.filter((v): v is string => typeof v === 'string') : [];

@@ -12,8 +12,9 @@ import { resolveCodecBytesEncoding, type CodecOptions } from '../../../core/conf
 import { needsBoxedOption } from '../../../core/ir/canonical.ts';
 import { unwrapType, type SemType } from '../../../core/types.ts';
 import { rsTimestampOffsetPolicy } from '../canon_rust.rules.canon.ts';
-import { rsCodecStem, useRuntime, type RsCompileContext } from './context.ts';
+import { rsCodecStem, rsSnakeName, useRuntime, type RsCompileContext } from './context.ts';
 import { buildRustStringRefinementChecks } from './refinements.ts';
+import { anonRecordStructName } from './types-anon.ts';
 import { needsBoxForEdge, resolveRsIntType } from './types-state.ts';
 
 /** Validates timestamp offset contract using the Core-generated `rsTimestampOffsetPolicy` rule. */
@@ -173,8 +174,18 @@ export function emitDecodeExpr(
     }
     case 'enum': case 'subset': case 'lattice':
       return `from_wire_${rsCodecStem(ctx, u.area, u.name)}(${wExpr}, ${pExpr})?`;
-    case 'record':
-      return u.name ? wrapBox(`from_wire_${rsCodecStem(ctx, u.area ?? ctx.areaName, u.name)}(${wExpr}, ${pExpr})?`) : `${wExpr}.clone()`;
+    case 'record': {
+      if (u.name) return wrapBox(`from_wire_${rsCodecStem(ctx, u.area ?? ctx.areaName, u.name)}(${wExpr}, ${pExpr})?`);
+      const rsName = anonRecordStructName(u, ctx);
+      const entries = [...u.fields.entries()];
+      const fieldDecs = entries.map(([fn, ft]) => {
+        const rf = rsSnakeName(fn);
+        const fExpr = emitDecodeExpr(ft, '_fv', `&format!("{}.${fn}", ${pExpr})`, ctx, opts);
+        return `let _fv = _obj.iter().find(|(k, _)| k == "${fn}").map(|(_, v)| v).ok_or_else(|| DecodeError::new(${pExpr}, "missing_field", "missing field ${fn}"))?; let ${rf} = ${fExpr};`;
+      }).join(' ');
+      const fieldInit = entries.map(([fn]) => rsSnakeName(fn)).join(', ');
+      return wrapBox(`match ${wExpr} { WireValue::Object(_obj) => { ${fieldDecs} ${rsName} { ${fieldInit} } }, _ => return Err(DecodeError::new(${pExpr}, "expected_object", "expected object for anonymous record")) }`);
+    }
     case 'union':
       return wrapBox(`from_wire_${rsCodecStem(ctx, u.area, u.name)}(${wExpr}, ${pExpr})?`);
     default:
@@ -240,8 +251,13 @@ export function emitEncodeExpr(t: SemType, vExpr: string, ctx: RsCompileContext,
       return `match ${vExpr} { Ok(_x) => WireValue::Object(vec![("ok".to_string(), WireValue::Bool(true)), ("value".to_string(), ${emitEncodeExpr(u.ok, '_x', ctx, opts)})]), Err(_x) => WireValue::Object(vec![("ok".to_string(), WireValue::Bool(false)), ("value".to_string(), ${emitEncodeExpr(u.err, '_x', ctx, opts)})]) }`;
     case 'enum': case 'subset': case 'lattice':
       return `to_wire_${rsCodecStem(ctx, u.area, u.name)}(${vExpr})`;
-    case 'record':
-      return u.name ? `to_wire_${rsCodecStem(ctx, u.area ?? ctx.areaName, u.name)}(${vExpr})` : `(${vExpr}).clone()`;
+    case 'record': {
+      if (u.name) return `to_wire_${rsCodecStem(ctx, u.area ?? ctx.areaName, u.name)}(${vExpr})`;
+      const pushes = [...u.fields.entries()].map(
+        ([fn, ft]) => `("${fn}".to_string(), ${emitEncodeExpr(ft, `&(${vExpr}).${rsSnakeName(fn)}`, ctx, opts)})`,
+      ).join(', ');
+      return `WireValue::Object(vec![${pushes}])`;
+    }
     case 'union':
       return `to_wire_${rsCodecStem(ctx, u.area, u.name)}(${vExpr})`;
     default:

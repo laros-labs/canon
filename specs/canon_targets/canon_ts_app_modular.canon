@@ -20,15 +20,6 @@ pub enum InternalExportAction = export_internal | keep_private | prune_internal
 
 pub enum GridLoweringMode = grid_decision_tree | grid_flat_if
 
-pub grid ts_app_hygiene_exempt(is_gen_suffix: Bool, in_codegen_dir: Bool) -> Bool
-  because "Generated *<file_suffix> (default *.gen.*) files and files inside configured [codegen.*] or project.gen_dir directories bypass W514 and W515 hygiene warnings."
-{
-  | is_gen_suffix | in_codegen_dir | => exempt |
-  | true          | _              | => true   |
-  | false         | true           | => true   |
-  | false         | false          | => false  |
-}
-
 pub grid ts_app_lock_hygiene_exempt(in_project_gen_dir: Bool, lock_hash_matches: Bool) -> Bool
   because "When canon.lock.json is present, files outside project.gen_dir are hygiene-exempt iff their path and SHA-256 content hash match canon.lock.json."
 {
@@ -167,9 +158,6 @@ example "modular ts-app row eligibility and hygiene exemptions hold"
   expect not ts_app_row_eligible(false, false, true, false, false)
   expect not ts_app_row_eligible(false, false, false, true, false)
   expect not ts_app_row_eligible(false, false, false, false, true)
-  expect ts_app_hygiene_exempt(true, false)
-  expect ts_app_hygiene_exempt(false, true)
-  expect not ts_app_hygiene_exempt(false, false)
   expect ts_app_lock_hygiene_exempt(true, false)
   expect ts_app_lock_hygiene_exempt(false, true)
   expect not ts_app_lock_hygiene_exempt(false, false)
@@ -238,13 +226,6 @@ example "ts-app grid lowering policy holds"
   expect ts_app_grid_lowering_policy(true, true, false, true) == grid_flat_if
   expect ts_app_grid_lowering_policy(true, false, true, true) == grid_flat_if
   expect ts_app_grid_lowering_policy(true, false, false, false) == grid_flat_if
-}
-
-law live_ts_app_hygiene_matches_spec [pure]
-  because "analyzeTsHygiene skips W514 and W515 for *.gen.* files and configured [codegen.*] output dirs."
-{
-  for any g: Bool, d: Bool:
-    live_ts_app_hygiene_exempt(g, d) == ts_app_hygiene_exempt(g, d)
 }
 
 law live_ts_app_row_eligibility_matches_spec [pure]

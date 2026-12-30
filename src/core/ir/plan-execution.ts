@@ -308,7 +308,7 @@ export function lowerExecution(area: AreaEnv, program: ProgramEnv): ExecutionPla
   }
   const enumOrders = collectEnumOrders(area, program);
   const closedDefaults = collectClosedDefaults(area, irArea, program);
-  const usedOps = collectUsedOps(irArea, enumOrders, closedDefaults);
+  const usedOps = collectUsedOps(irArea, enumOrders, closedDefaults, area);
 
   const missingBindings: readonly PlanSourceRef[] = [];
   const hashPayload = {

@@ -8,9 +8,8 @@
  */
 
 import { findMultiCreateAction } from '../../core/adapter-step.ts';
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
-import { isExternalArea, type AreaEnv, type ProgramEnv } from '../../core/env.ts';
-import { getOrLowerArea, lowerProgram } from '../../core/ir/lower.ts';
+import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { getOrLowerArea } from '../../core/ir/lower.ts';
 import { irExprUsesTemporalOrStateRefs } from '../../core/ir/temporal.ts';
 import { buildNameTables } from '../../core/ir/name-tables.ts';
 import type { IrArea } from '../../core/ir/types.ts';
@@ -23,7 +22,7 @@ import { compileLawOracleBlock, compileLawReplayArm, collectRuleOracleEnums, emi
 import { emitRustRules } from './codegen/rules.ts';
 import { emitRustOracleStrategies } from './codegen/laws-strategies.ts';
 import { emitRustOracleWorlds } from './codegen/laws-worlds.ts';
-import { readRsCodegenOpts, rsAreaFilePath, rsModName } from './codegen/store-context.ts';
+import { rsModName } from './codegen/store-context.ts';
 
 export const DEFAULT_RS_ORACLE_FILE_SUFFIX = '.oracle.canon.rs';
 
@@ -208,38 +207,3 @@ export function generateRustOracleCode(area: AreaEnv, program: ProgramEnv, opts?
   );
   return lines.join('\n');
 }
-
-/** Built-in Canon emitter producing 100% `std`-only Rust Edition 2024 oracle modules (`rs-oracle`). */
-export const rustOracleEmitter: CanonEmitter = {
-  id: 'rs-oracle',
-  aliases: ['rust-oracle', 'rs-laws'],
-  description: 'Rust Edition 2024 std-only property-test oracle with seeded SplitMix64 RNG and deterministic shrinker',
-  emitArea(ctx: EmitContext): readonly EmittedFile[] {
-    const cfg = readRsCodegenOpts<RsOracleCodegenOptions>(ctx.options);
-    const suffix = cfg.file_suffix ?? DEFAULT_RS_ORACLE_FILE_SUFFIX;
-    const outDir = cfg.areas?.[ctx.area.areaName] ?? cfg.out_dir ?? '';
-    return [
-      {
-        path: rsAreaFilePath(outDir, ctx.area.areaName, suffix),
-        content: generateRustOracleCode(ctx.area, ctx.program, cfg),
-      },
-    ];
-  },
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    const cfg = readRsCodegenOpts<RsOracleCodegenOptions>(options);
-    const suffix = cfg.file_suffix ?? DEFAULT_RS_ORACLE_FILE_SUFFIX;
-    const fallbackOutDir = typeof options?.defaultOutDir === 'string' ? options.defaultOutDir : '';
-    const defaultDir = cfg.out_dir ?? fallbackOutDir;
-    lowerProgram(program);
-    const files: EmittedFile[] = [];
-    for (const area of program.areaOrder) {
-      if (isExternalArea(area)) continue;
-      const dir = cfg.areas?.[area.areaName] ?? defaultDir;
-      files.push({
-        path: rsAreaFilePath(dir, area.areaName, suffix),
-        content: generateRustOracleCode(area, program, cfg),
-      });
-    }
-    return files;
-  },
-};

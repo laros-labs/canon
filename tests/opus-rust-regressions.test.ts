@@ -7,7 +7,7 @@ import { runRustGeneratedModule } from './consolidation/observation-runner.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
-function compileRustFiles(sources: Readonly<Record<string, string>>, features: readonly ('app' | 'store' | 'serde')[]) {
+function compileRustFiles(sources: Readonly<Record<string, string>>, features: readonly ('app' | 'store' | 'validator')[]) {
   const inputs: CheckedFileInput[] = Object.entries(sources).map(([file, src]) => {
     const p = parse(src, file, { checkFileName: false });
     if (p.ast === null || p.diagnostics.some(d => d.severity === 'error')) {

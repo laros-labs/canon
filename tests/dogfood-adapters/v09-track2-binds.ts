@@ -13,8 +13,10 @@ import {
   type CanonValue,
   type EmittedFile,
 } from '../../src/core/index.ts';
-import { pythonAppEmitter, pythonStoreEmitter, resolvePythonExecutable } from '../../src/targets/python/index.ts';
-import { tsAppEmitter, tsStoreEmitter } from '../../src/targets/ts/index.ts';
+import { resolvePythonExecutable } from '../../src/targets/python/index.ts';
+import { pythonFamilyEmitter } from '../../src/targets/python/family.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/family.ts';
+import type { CanonEmitter } from '../../src/core/index.ts';
 
 const PYTHON = resolvePythonExecutable(process.cwd());
 const TSC_BIN = join(process.cwd(), 'node_modules', '.bin', 'tsc');
@@ -90,7 +92,7 @@ export function execPyDriver(dir: string, pyFiles: readonly string[], script: st
 }
 
 function findTsRulesFile(files: readonly EmittedFile[]) {
-  return files.find(f => f.path.endsWith('.rules.gen.ts')) ?? files.find(f => f.path.endsWith('.ts') && !f.path.includes('_runtime'));
+  return files.find(f => f.path.endsWith('.rules.canon.ts') || f.path.endsWith('.rules.gen.ts')) ?? files.find(f => f.path.endsWith('.ts') && !f.path.includes('_runtime'));
 }
 
 function findPyFile(files: readonly EmittedFile[]) {
@@ -190,9 +192,7 @@ pub rule add_one(x: Int) -> Int because "non-ghost rule preserved by stripGhostI
     ? (() => {
         const out =
           emitProgram(res.program!, {
-            registry: new EmitterRegistry().register(tsStoreEmitter),
-            targets: ['ts-store'],
-            targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+            registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['store'], codegen: { exports: 'pub_only' } } },
           })[0]?.files ?? [];
         const cmdFile = out.find(f => f.path.includes('gh.commands.canon.ts'));
         const memFile = out.find(f => f.path.includes('gh.inmemory.canon.ts'));
@@ -209,9 +209,9 @@ pub rule add_one(x: Int) -> Int because "non-ghost rule preserved by stripGhostI
     : (() => {
         const out =
           emitProgram(res.program!, {
-            registry: new EmitterRegistry().register(pythonStoreEmitter),
-            targets: ['py-store'],
-            targetOptions: { 'py-store': { pub_only: true } },
+            registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter),
+            targets: ['python'],
+            targetOptions: { python: { features: ['store'], codegen: { exports: 'pub_only' } } },
           })[0]?.files ?? [];
         const pyPaths = out.map(f => f.path);
         if (pyPaths.length === 0) return false;
@@ -278,13 +278,11 @@ pub rule round_all(x: Decimal(10, 1)) -> (Decimal(10, 0), Decimal(10, 0), Decima
   }
   const tsFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(tsAppEmitter),
-      targets: ['ts-app'],
-      targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+      registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
     })[0]?.files ?? [];
   const tsMod = findTsRulesFile(tsFiles);
   const pyFiles =
-    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ?? [];
   const pyMod = findPyFile(pyFiles);
   if (!tsMod || !pyMod) return null;
   const tsRun = runInTempDir('canon-t2-rnd-ts-', tsFiles, dir =>
@@ -339,9 +337,7 @@ export function liveDecimalSumFinalOverflowOk(): boolean {
   const coreOk = coreVal !== 'THROW' && coreVal.kind === 'decimal' && coreVal.mantissa.toString() === max38;
   const tsFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(tsAppEmitter),
-      targets: ['ts-app'],
-      targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+      registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
     })[0]?.files ?? [];
   const tsMod = findTsRulesFile(tsFiles);
   const tsOk = tsMod
@@ -356,7 +352,7 @@ export function liveDecimalSumFinalOverflowOk(): boolean {
       )
     : false;
   const pyFiles =
-    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ?? [];
   const pyMod = findPyFile(pyFiles);
   const pyOk = pyMod
     ? runInTempDir(
@@ -403,13 +399,11 @@ function getIntervalBatch(): Set<string> {
     }
   const tsFiles =
     emitProgram(res.program, {
-      registry: new EmitterRegistry().register(tsAppEmitter),
-      targets: ['ts-app'],
-      targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+      registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
     })[0]?.files ?? [];
   const tsMod = findTsRulesFile(tsFiles);
   const pyFiles =
-    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+    emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ?? [];
   const pyMod = findPyFile(pyFiles);
   const tsArr: boolean[] = tsMod
     ? (() => {
@@ -491,9 +485,7 @@ export function liveCombinatorCheck(c: string): boolean {
         ? (() => {
             const files =
               emitProgram(res.program, {
-                registry: new EmitterRegistry().register(tsAppEmitter),
-                targets: ['ts-app'],
-                targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+                registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
               })[0]?.files ?? [];
             const mod = findTsRulesFile(files);
             return mod
@@ -512,7 +504,7 @@ export function liveCombinatorCheck(c: string): boolean {
       const pyThrew = res.program
         ? (() => {
             const files =
-              emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ??
+              emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ??
               [];
             const mod = findPyFile(files);
             return mod
@@ -542,9 +534,7 @@ export function liveCombinatorCheck(c: string): boolean {
       ]);
       const tsFiles =
         emitProgram(res.program, {
-          registry: new EmitterRegistry().register(tsAppEmitter),
-          targets: ['ts-app'],
-          targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+          registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
         })[0]?.files ?? [];
       const tsMod = findTsRulesFile(tsFiles);
       const tsOk = tsMod
@@ -560,7 +550,7 @@ export function liveCombinatorCheck(c: string): boolean {
           )
         : false;
       const pyFiles =
-        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ?? [];
       const pyMod = findPyFile(pyFiles);
       const pyOk = pyMod
         ? runInTempDir(
@@ -610,9 +600,7 @@ export function liveCombinatorCheck(c: string): boolean {
         JSON.stringify(core.elements.map(e => (e.kind === 'enum' ? e.member : ''))) === JSON.stringify(['z_first', 'a_second', 'm_third']);
       const tsFiles =
         emitProgram(res.program, {
-          registry: new EmitterRegistry().register(tsAppEmitter),
-          targets: ['ts-app'],
-          targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+          registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
         })[0]?.files ?? [];
       const tsMod = findTsRulesFile(tsFiles);
       const tsOk = tsMod
@@ -627,7 +615,7 @@ export function liveCombinatorCheck(c: string): boolean {
           )
         : false;
       const pyFiles =
-        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ?? [];
       const pyMod = findPyFile(pyFiles);
       const pyOk = pyMod
         ? runInTempDir(
@@ -658,9 +646,7 @@ export function liveCombinatorCheck(c: string): boolean {
         core.elements[1].value === 2n;
       const tsFiles =
         emitProgram(res.program, {
-          registry: new EmitterRegistry().register(tsAppEmitter),
-          targets: ['ts-app'],
-          targetOptions: { 'ts-app': { codegen: { pub_only: true, int: 'bigint', field_case: 'preserve', option: 'null' } } },
+          registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['app'], codegen: { exports: 'pub_only', int: 'bigint', field_case: 'preserve', option: 'null' } } },
         })[0]?.files ?? [];
       const tsMod = findTsRulesFile(tsFiles);
       const tsOk = tsMod
@@ -673,7 +659,7 @@ export function liveCombinatorCheck(c: string): boolean {
           )
         : false;
       const pyFiles =
-        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonAppEmitter), targets: ['python-app'] })[0]?.files ?? [];
+        emitProgram(res.program, { registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['app'] } } })[0]?.files ?? [];
       const pyMod = findPyFile(pyFiles);
       const pyOk = pyMod
         ? runInTempDir(
@@ -689,9 +675,7 @@ export function liveCombinatorCheck(c: string): boolean {
         : false;
       const tsStoreFiles =
         emitProgram(res.program, {
-          registry: new EmitterRegistry().register(tsStoreEmitter),
-          targets: ['ts-store'],
-          targetOptions: { 'ts-store': { codegen: { pub_only: true } } },
+          registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter), targets: ['ts'], targetOptions: { ts: { features: ['store'], codegen: { exports: 'pub_only' } } },
         })[0]?.files ?? [];
       const tsStoreCmd = tsStoreFiles.find(f => f.path.includes('cb.commands.canon.ts'));
       const tsStoreMem = tsStoreFiles.find(f => f.path.includes('cb.inmemory.canon.ts'));
@@ -709,9 +693,7 @@ export function liveCombinatorCheck(c: string): boolean {
           : false;
       const pyStoreFiles =
         emitProgram(res.program, {
-          registry: new EmitterRegistry().register(pythonStoreEmitter),
-          targets: ['py-store'],
-          targetOptions: { 'py-store': { codegen: { pub_only: true } } },
+          registry: new EmitterRegistry().register(pythonFamilyEmitter as unknown as CanonEmitter), targets: ['python'], targetOptions: { python: { features: ['store'], codegen: { exports: 'pub_only' } } },
         })[0]?.files ?? [];
       const pyStoreOk =
         pyStoreFiles.length > 0

@@ -51,6 +51,7 @@ export function resolveInlineAreaSurface(
   program: ProgramEnv,
   manifestCodec?: CodecOptions,
   tsAppCfg?: TsFamilyCodegenConfig,
+  targetFlavor: 'typescript' | 'javascript' = 'typescript',
 ): InlineAreaSurface {
   const irProgram = stripGhostIr(lowerProgram(program));
   const irArea = irProgram.areas.get(area.areaName)!;
@@ -81,7 +82,7 @@ export function resolveInlineAreaSurface(
     decimalRuntime: tsAppCfg?.decimal_runtime ?? 'builtin',
     stripGhost: true,
   };
-  const meta = resolveAreaAppCodec(area, manifestCodec, 'typescript', program, tsAppCfg);
+  const meta = resolveAreaAppCodec(area, manifestCodec, targetFlavor, program, tsAppCfg);
   const wireCtx: CompileContext = { ...baseShape, tsNameByKey: wireTsNameByKey };
   const oracleCtx: CompileContext = { ...baseShape, tsNameByKey: oracleTsNameByKey, refinementHelpers: new Map(), externCodecMeta: meta };
   const { localAtoms, localEntities } = collectLocalHandles(oracleCtx);

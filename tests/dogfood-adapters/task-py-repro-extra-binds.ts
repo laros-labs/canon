@@ -12,7 +12,10 @@ int = "number"
 `;
 
 export function parsePyReproDiags(stdout: string): { readonly code: string; readonly message: string }[] {
-  return JSON.parse(stdout) as { readonly code: string; readonly message: string }[];
+  const parsed = JSON.parse(stdout || '[]') as
+    | { readonly code: string; readonly message: string }[]
+    | { readonly diagnostics?: { readonly code: string; readonly message: string }[] };
+  return Array.isArray(parsed) ? parsed : (parsed.diagnostics ?? []);
 }
 
 export function runPyVerify(cwd: string) {

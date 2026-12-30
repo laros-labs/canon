@@ -2,13 +2,13 @@
 
 Complete EBNF syntax for Canon specs: files, areas, declarations, types, expressions, state, actions, and verification constructs.
 
-See [Language and Types](./language-and-types.md), [Decision Grids](./decision-grids.md), and [State and Laws](./state-and-laws.md) for semantics.
+See [Language and Types](./language-and-types.md), [Decision Grids](./decision-grids.md), [State and Laws](./state-and-laws.md), [Literate Docs and Markdown](./literate-and-markdown.md), and [Bounded Workflows](./workflows.md) for semantics.
 
 ## Files and areas
 
 ```ebnf
 SpecFile        ::= VersionHeader AreaHeader UseDecl* Decl*
-VersionHeader   ::= "canon" "0" "." ("5" | "6" | "7" | "8" | "9")
+VersionHeader   ::= "canon" "1" "." "0"
 
 AreaHeader      ::= "area" Ident AreaClause*
                   | "fragment" "area" Ident                      (* companion fragment file; no header clauses *)
@@ -21,7 +21,7 @@ AreaClause      ::= "owns" "code" StringLit ("," StringLit)*
                   | "codec" CodecOpts                              (* area default CodecOptions *)
                   | "binds" "schema" TypeRef ("for" Ident)? "=" Endpoint CodecOpts?
                   | "binds" "fn" Ident FnSig? ("for" Ident)? "=" Endpoint CodecOpts?
-                  | "binds" "adapter" Ident ("for" Ident)? "=" Endpoint CodecOpts?
+                  | "binds" "adapter" Ident ("for" Ident)? "=" Endpoint CodecOpts? (* target IDs: ts/typescript, js/javascript/jsdoc, python/py, rust/rs *)
 
 FnSig           ::= "(" ParamList? ")" "->" TypeExpr
 Endpoint        ::= StringLit "::" Ident
@@ -51,6 +51,23 @@ Decl            ::= LatticeDecl
                   | LawDecl
                   | SweepDecl
                   | ExampleDecl
+                  | SectionHeading
+                  | ProseDecl
+                  | WorkflowDecl
+
+SectionHeading  ::= ("#" | "##" | "###") TextLine
+ProseDecl       ::= "pub"? "prose" "{" ProseBody "}"             (* contextual keyword; @[Symbol] / @embed(...) checked *)
+
+WorkflowDecl    ::= "pub"? "workflow" SnakeIdent "(" ParamList? ")" "->" TypeExpr
+                    ("requires" Expr)*
+                    ("refuse" "when" Expr "with" Expr Because)*
+                    ("ensures" (SnakeIdent "=>")? Expr)*
+                    Because
+                    "{" WorkflowStmt* "}"
+WorkflowStmt    ::= "let" SnakeIdent (":" TypeExpr)? "=" Expr
+                  | "step" (SnakeIdent "=")? QualifiedName "(" ArgList? ")"
+                  | "if" Expr "{" WorkflowStmt* "}" ("else" "{" WorkflowStmt* "}")?
+                  | "return" Expr
 
 Because         ::= "because" StringLit ("[" StringLit ("," StringLit)* ","? "]")?
 
@@ -284,8 +301,8 @@ SweepDecl       ::= "sweep" Ident "on" QualifiedName
                     "}"
 ```
 
-See [Decision Grids](./decision-grids.md#grammar) for `grid` and `rule` syntax, and [Host Glue and Ports](./host-glue.md#grammar-canon-10) for the proposed `canon 1.0` `owns glue`, `extern fn`, `given fn`, `port`, and `op` grammar.
+See [Decision Grids](./decision-grids.md#grammar) for `grid` and `rule` syntax, and [Host Glue and Ports](./host-glue.md#grammar-canon-10) for the `canon 1.0` `owns glue`, `extern fn`, `given fn`, `port`, and `op` grammar.
 
-The proposed Canon 1.0 grammar treats `glue`, `implements`, `store`, `externs`, `ffi`, `surface`, `port`, `component`, `extern`, and `op` as contextual words. They remain legal identifiers elsewhere, preserving Canon 0.8–0.10 compatibility without new `E104` errors.
+Canon 1.0 treats `glue`, `implements`, `store`, `externs`, `ffi`, `surface`, `port`, `component`, `extern`, `op`, `prose`, and `workflow` as contextual words. They remain legal identifiers elsewhere without triggering `E104`.
 
 In `ensures [SnakeIdent "=>"] Expr`, consume a result binder only when lookahead finds a snake-case identifier immediately followed by `=>`. Otherwise parse the entire expression, including a leading identifier or parenthesis, as the predicate.

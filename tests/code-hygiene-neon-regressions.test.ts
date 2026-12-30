@@ -52,7 +52,7 @@ describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
     withTemp(
       'cache-ratchet',
       {
-        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`,
+        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`,
         'specs/pol.canon': spec,
         'src/pol.ts': `export function bad(x: unknown): Invoice { return x as unknown as Invoice; }\n`,
       },
@@ -63,7 +63,7 @@ describe('Neon cold-eyes audit regressions (#312 / #313)', () => {
       },
     );
 
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`);
+    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`);
     withTemp(
       'cache-subpkg',
       {
@@ -104,7 +104,7 @@ pub rule can_transfer(src: Account, dst: Account) -> Bool because "Allow transfe
 pub rule tied_fields(src: Account, dst: Account) -> Bool because "Allow verified source and premium destination." = src.id != dst.id and src.balance > 0 and dst.balance > 0 and src.balance != 5 and dst.balance != 9
 `;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 6\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
+      `[project]\nspecs_dir = "specs"\n[hygiene.clones]\nmin_nodes = 6\n[hygiene.code]\nstrictness = "warn"\npolicy_shadow = "warn"\nadapter_honesty = "off"\ncode_islands = "off"\ntest_hygiene = "off"\n`,
     );
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'specs/core_t.canon': spec }),
@@ -146,7 +146,7 @@ area ts_n
 pub record Invoice { amount: Int }
 pub rule helper_inc(x: Int) -> Int because "Increment helper rule." = x + 1
 `;
-    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`);
+    const cfg = parseCanonConfig(`[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`);
     const diags = analyzeTsHygiene({
       program: checkSpecs({ 'ts_n.canon': spec }),
       config: cfg,
@@ -226,7 +226,7 @@ law calc_if [pure] because "Direct conditional calc law." {
 }
 `;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[codegen.python]\nfeatures = ["app", "pydantic"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 6\ntest_patterns = ["tests/**"]\n`,
+      `[project]\nspecs_dir = "specs"\n[codegen.python]\nfeatures = ["app", "validator"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ntest_patterns = ["tests/**"]\n\n[hygiene.clones]\nmin_nodes = 6\n[hygiene.code]\nstrictness = "warn"\n`,
     );
     withTemp('py-neon', {}, dir => {
       const diags = analyzePythonHygiene({
@@ -284,7 +284,7 @@ law weak_ineq [pure] because "Weak inequality law must not trigger recitation." 
 }
 `;
     const cfg = parseCanonConfig(
-      `[project]\nspecs_dir = "specs"\n[codegen.rust]\nfeatures = ["app", "serde"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ncode_strictness = "warn"\nmin_clone_nodes = 4\ngenerated_type_clones = "error"\ngenerated_member_clones = "error"\ncontract_allowlist = ["src/orders.rs::AllowedDupStatus|orders::Status"]\ntest_patterns = ["tests/**"]\n`,
+      `[project]\nspecs_dir = "specs"\n[codegen.rust]\nfeatures = ["app", "validator"]\nout_dir = "src/gen"\ncaller_roots = ["src"]\nunused_pub = "warn"\n[hygiene]\ntest_patterns = ["tests/**"]\n\n[hygiene.clones]\nmin_nodes = 4\ngenerated_type_clones = "error"\ngenerated_member_clones = "error"\ncontract_allowlist = ["src/orders.rs::AllowedDupStatus|orders::Status"]\n[hygiene.code]\nstrictness = "warn"\n`,
     );
     const diags = analyzeRustHygiene({
       program: checkSpecs({ 'specs/orders.canon': spec }),

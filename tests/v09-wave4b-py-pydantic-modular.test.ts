@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../src/core/index.ts';
-import { compilePythonFamily, generatePythonPydanticCode, pythonPydanticEmitter } from '../src/targets/python/index.ts';
+import { compilePythonFamily, emitPythonPydanticFiles, generatePythonPydanticCode } from '../src/targets/python/index.ts';
 import { runPython } from './helpers/runtime-env.ts';
 
 function checkMultiArea(files: readonly { readonly file: string; readonly source: string }[]) {
@@ -116,7 +116,7 @@ pub record DoorCommand {
 describe('Wave 4B Python Pydantic parity (Laros Bugs 1, 2, 3)', () => {
   test('Bug 3: same-dir multi-area imports eliminate duplicate classes and preserve nominal identity (top-level & package)', () => {
     const program = checkMultiArea(MULTI_AREA_SPECS);
-    const files = compilePythonFamily(program, { features: ['pydantic'], codec: DEFAULT_CANON_CONFIG.codec, pub_only: true });
+    const files = compilePythonFamily(program, { features: ['validator'], codec: DEFAULT_CANON_CONFIG.codec, exports: 'pub_only' });
 
     const byPath = new Map(files.map(f => [f.path, f.content] as const));
     const l0Py = byPath.get('l0_pydantic_canon.py')!;
@@ -238,9 +238,9 @@ assert isinstance(u.sel, l0.Selector)
 
     // Subcase A: nested valid Python package directories
     const pkgFiles = compilePythonFamily(program, {
-      features: ['pydantic'],
+      features: ['validator'],
       codec: DEFAULT_CANON_CONFIG.codec,
-      pub_only: true,
+      exports: 'pub_only',
       areas: { l0: 'pkg/l0', ui: 'pkg/ui', door: 'pkg/door' },
     });
     const uiPkgPy = pkgFiles.find(f => f.path === 'pkg/ui/ui_pydantic_canon.py')!.content;
@@ -280,9 +280,9 @@ assert isinstance(u.shared_rec, l0.SharedRec)
 
     // Subcase B: non-identifier directory names (importlib fallback)
     const kebabFiles = compilePythonFamily(program, {
-      features: ['pydantic'],
+      features: ['validator'],
       codec: DEFAULT_CANON_CONFIG.codec,
-      pub_only: true,
+      exports: 'pub_only',
       areas: { l0: 'shared-l0', ui: 'app-ui', door: 'app-door' },
     });
     withTempDir(dir => {
@@ -312,9 +312,9 @@ assert ui._Selector is door._Selector is l0.Selector
 
     // Subcase C: explicit [codegen.python.imports] package override
     const importOverrideFiles = compilePythonFamily(program, {
-      features: ['pydantic'],
+      features: ['validator'],
       codec: DEFAULT_CANON_CONFIG.codec,
-      pub_only: true,
+      exports: 'pub_only',
       imports: { l0: 'custom_pkg.schemas' },
     });
     const uiOverridePy = importOverrideFiles.find(f => f.path === 'ui_pydantic_canon.py')!.content;
@@ -378,7 +378,7 @@ pub type UnusedUnion =
       },
     ]);
 
-    const files = compilePythonFamily(program, { features: ['pydantic'], codec: DEFAULT_CANON_CONFIG.codec, wire_only: true });
+    const files = compilePythonFamily(program, { features: ['validator'], codec: DEFAULT_CANON_CONFIG.codec, wire_only: true });
     const py = files.find(f => f.path === 'lazy_mod_pydantic_canon.py')!.content;
 
     expect(py).not.toContain('DeadInternal');
@@ -429,8 +429,8 @@ assert m._ADAPTERS_UnusedUnion is None
     expect(standalonePy).toContain('class _l0__SharedRec(BaseModel):');
     expect(standalonePy).toContain('class _l0__Selector(enum.IntEnum):');
 
-    // Also verify pythonPydanticEmitter.emitProgram directly builds peerCatalog
-    const emitted = pythonPydanticEmitter.emitProgram!(program, { codec: DEFAULT_CANON_CONFIG.codec });
+    // Also verify emitPythonPydanticFiles directly builds peerCatalog
+    const emitted = emitPythonPydanticFiles(program, { codec: DEFAULT_CANON_CONFIG.codec });
     const uiModular = emitted.find(f => f.path === 'ui_pydantic_canon.py')!.content;
     expect(uiModular).toContain('from .l0_pydantic_canon import');
     expect(uiModular).not.toContain('class _SharedRec(BaseModel):');

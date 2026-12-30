@@ -46,7 +46,7 @@ gen_dir = "generated"
 [codegen.ts]
 features = ["store"]
 out_dir = "src/store"
-pub_only = false
+exports = "auto"
 store_file_suffix = ".repo.canon.ts"
 int = "bigint"
 bigint_types = ["SeqId", "SeqId", "RowVer"]
@@ -62,7 +62,7 @@ shared = "@acme/shared-store/"
 [codegen.python]
 features = ["store"]
 out_dir = "py/store"
-pub_only = false
+exports = "auto"
 store_file_suffix = "_repo_canon.py"
 
 [codegen.python.areas]
@@ -70,7 +70,7 @@ locks = "services/locks/store"
 `);
     expect(cfg.codegen.ts?.features).toEqual(['store']);
     expect(cfg.codegen.ts?.out_dir).toBe('src/store');
-    expect(cfg.codegen.ts?.pub_only).toBe(false);
+    expect(cfg.codegen.ts?.exports).toBe('auto');
     expect(cfg.codegen.ts?.store_file_suffix).toBe('.repo.canon.ts');
     expect(cfg.codegen.ts?.decimal_runtime).toBe('metior');
     expect(cfg.codegen.ts?.bigint_types).toEqual(['SeqId', 'RowVer']);
@@ -80,7 +80,7 @@ locks = "services/locks/store"
 
     expect(cfg.codegen.python?.features).toEqual(['store']);
     expect(cfg.codegen.python?.out_dir).toBe('py/store');
-    expect(cfg.codegen.python?.pub_only).toBe(false);
+    expect(cfg.codegen.python?.exports).toBe('auto');
     expect(cfg.codegen.python?.store_file_suffix).toBe('_repo_canon.py');
     expect(cfg.codegen.python?.areas).toEqual({ locks: 'services/locks/store' });
 
@@ -88,10 +88,10 @@ locks = "services/locks/store"
     expect(collectCodegenOutputDirs(cfg)).toEqual(['generated', 'packages/locks/store', 'py/store', 'services/locks/store', 'src/store']);
   });
 
-  test('rejects legacy [codegen.ts_store] / [codegen.py_store] tables and invalid values', () => {
+  test('preserves unknown custom codegen tables and rejects invalid built-in values', () => {
+    expect(parseCanonConfig(`[codegen.ts_store]\nout_dir = "src/store"`).codegen.custom?.ts_store).toEqual({ out_dir: 'src/store' });
+    expect(parseCanonConfig(`[codegen.py_store]\nout_dir = "py/store"`).codegen.custom?.py_store).toEqual({ out_dir: 'py/store' });
     const badConfigs = [
-      `[codegen.ts_store]\nout_dir = "src/store"`,
-      `[codegen.py_store]\nout_dir = "py/store"`,
       `[codegen.ts]\nunknown_key = true`,
       `[codegen.ts]\nout_dir = "../escape"`,
       `[codegen.ts]\nstore_file_suffix = "store.ts"`,
@@ -125,7 +125,7 @@ describe('Canon 0.9 Track 3 — CLI usage, Option A rejection, routing, and lock
     for (const legacy of ['ts-store', 'store', 'ts-storeport', 'py-store', 'python-store', 'py-storeport']) {
       const res = resolveCliCodegenTarget(legacy);
       expect(res.ok).toBe(false);
-      expect(res.resolution).toBe('res_rejected_legacy');
+      expect(res.resolution).toBe('res_unknown');
     }
 
     const withCodegen = splitCheckAndCodegenTargets(['ts', 'python'], true);

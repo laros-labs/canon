@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { EmitterRegistry, checkProgram, emitProgram, format, parse, type CheckedFileInput } from '../src/core/index.ts';
-import { tsOracleEmitter } from '../src/targets/ts/index.ts';
+import { EmitterRegistry, checkProgram, emitProgram, format, parse, type CanonEmitter, type CheckedFileInput } from '../src/core/index.ts';
+import { tsFamilyEmitter } from '../src/targets/ts/index.ts';
 import { discoverCanonFiles } from '../src/cli/workspace.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -25,7 +25,11 @@ beforeAll(() => {
   const checked = checkProgram(inputs, { draft: false, strictImportsOnly: true });
   expect(checked.diagnostics).toEqual([]);
 
-  const emitted = emitProgram(checked.program, { registry: new EmitterRegistry().register(tsOracleEmitter), targets: ['ts'] });
+  const emitted = emitProgram(checked.program, {
+    registry: new EmitterRegistry().register(tsFamilyEmitter as unknown as CanonEmitter),
+    targets: ['ts'],
+    targetOptions: { ts: { features: ['oracle'] } },
+  });
   expect(emitted.length).toBe(1);
   expect(emitted[0]!.files.length).toBe(checked.program.areaOrder.length);
 
@@ -82,7 +86,7 @@ describe('Self-dogfooding Canon specs: strict oracle build and live canon test',
       cwd: ROOT,
     });
     expect(res.exitCode).toBe(0);
-    expect(JSON.parse(res.stdout.toString())).toEqual([]);
+    expect(JSON.parse(res.stdout.toString())).toEqual({ ok: true, diagnostics: [] });
   }, 240_000);
 
   test('co-located ts-app generated modules and canon.lock.json are fresh', () => {

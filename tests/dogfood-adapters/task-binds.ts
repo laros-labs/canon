@@ -318,29 +318,6 @@ task bugfix "Fix check_val" {
   }
 }
 
-function evalAlloyLintCase(c: string): string {
-  const snippetByCase: Record<string, string> = {
-    state_rec_e404: 'rec type Tree depth 3 = leaf | node(Tree, Tree)\nstate { t: Tree = leaf }\n',
-    invariant_oracle_only_e404:
-      'entity Box bound 2 { var label: String }\nrule hp(s: String) -> Bool because "Prefix." = starts_with(s, "ok")\ninvariant bad_inv because "Oracle op." { exists(b in instances(Box): hp(b.label)) }\n',
-    inductive_oracle_only_e404:
-      'entity Box bound 2 { var label: String }\nlaw bad_ind [reachable, inductive] because "Oracle op." { all(b in instances(Box): len(b.label) > 0) }\n',
-    non_inductive_w413:
-      'entity Box bound 2 { var label: String }\nrule hp(s: String) -> Bool because "Prefix." = starts_with(s, "ok")\nlaw sliced [reachable] because "Oracle op." { for any step: all(b in instances(Box): hp(b.label)) }\n',
-    pure_law_ok: 'law pure_ok [pure] because "Pure skips Alloy." { contains("abc", "b") and len([1, 2]) == 2 }\n',
-    set_comp_bag_sum_ok:
-      'entity Box bound 2 { var label: String }\nlaw bag_ok [reachable] because "Alloy ok." { for any step: sum([1 for b in instances(Box) where b.label == "ok"]) >= 0 and len([b for b in instances(Box) where b.label != "no"]) >= 0 }\n',
-    set_backed_map_of_ok:
-      'enum K = k1 | k2\nrule mk_map(ks: Set<K>) -> Map<K, Bool> because "Set-backed map." = map_of([k -> true for k in ks])\nlaw map_ok [pure] because "Map ok." { size(keys(mk_map({k1}))) == 1 }\n',
-  };
-  const body = snippetByCase[c];
-  if (body === undefined) throw new Error(`Unknown AlloyLintCase "${c}"`);
-  const ds = checkSpecSources([{ path: 'specs/alloy_lint.canon', content: `canon 1.0\narea alloy_lint\n${body}` }]).diagnostics;
-  if (ds.some(d => d.code === 'E404')) return 'alloy_lint_e404';
-  if (ds.some(d => d.code === 'W413')) return 'alloy_lint_w413';
-  return 'alloy_lint_clean';
-}
-
 function evalTaskV081Case(c: string): boolean {
   switch (c) {
     case 'help_and_init_scaffold': {
@@ -478,5 +455,4 @@ function evalTaskV081Case(c: string): boolean {
 export const liveTaskParseCase = createMemoProbe(evalTaskParseCase);
 export const liveTaskDiffCase = createMemoProbe(evalTaskDiffCase);
 export const liveTaskHookCase = createMemoProbe(evalTaskHookCase);
-export const liveAlloyLintCase = createMemoProbe(evalAlloyLintCase);
 export const liveTaskV081Case = createMemoProbe(evalTaskV081Case);

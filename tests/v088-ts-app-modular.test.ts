@@ -164,7 +164,8 @@ server = "shells/server/src/gen"
 
 [hygiene]
 max_code_lines = 5
-min_clone_nodes = 5
+[hygiene.clones]
+min_nodes = 5
 `,
       'specs/privacy_types.canon': PRIVACY_SPEC,
       'specs/metior.canon': METIOR_SPEC,
@@ -178,18 +179,18 @@ min_clone_nodes = 5
     expect({ status: cg.status, stderr: cg.stderr, out: cg.stdout }).toEqual({ status: 0, stderr: '', out: cg.stdout });
     expect(existsSync(join(ws, 'tests/.canon-gen'))).toBe(false);
 
-    // 2. Per-root _runtime.gen.ts (package isolation)
-    expect(existsSync(join(ws, 'src/core/gen/_runtime.gen.ts'))).toBe(true);
-    expect(existsSync(join(ws, 'packages/metior/src/gen/_runtime.gen.ts'))).toBe(true);
-    expect(existsSync(join(ws, 'shells/server/src/gen/_runtime.gen.ts'))).toBe(true);
+    // 2. Per-root _runtime.canon.ts (package isolation)
+    expect(existsSync(join(ws, 'src/core/gen/_runtime.canon.ts'))).toBe(true);
+    expect(existsSync(join(ws, 'packages/metior/src/gen/_runtime.canon.ts'))).toBe(true);
+    expect(existsSync(join(ws, 'shells/server/src/gen/_runtime.canon.ts'))).toBe(true);
 
     // 3. Split layout & stateless leaf omission
-    expect(existsSync(join(ws, 'src/core/gen/privacy_types.types.gen.ts'))).toBe(true);
-    expect(existsSync(join(ws, 'src/core/gen/privacy_types.rules.gen.ts'))).toBe(true);
-    expect(existsSync(join(ws, 'src/core/gen/privacy_types.transitions.gen.ts'))).toBe(false);
-    expect(existsSync(join(ws, 'src/core/gen/privacy_types.machine.gen.ts'))).toBe(false);
+    expect(existsSync(join(ws, 'src/core/gen/privacy_types.types.canon.ts'))).toBe(true);
+    expect(existsSync(join(ws, 'src/core/gen/privacy_types.rules.canon.ts'))).toBe(true);
+    expect(existsSync(join(ws, 'src/core/gen/privacy_types.transitions.canon.ts'))).toBe(false);
+    expect(existsSync(join(ws, 'src/core/gen/privacy_types.machine.canon.ts'))).toBe(false);
 
-    const privacyTypesTs = readFileSync(join(ws, 'src/core/gen/privacy_types.types.gen.ts'), 'utf8');
+    const privacyTypesTs = readFileSync(join(ws, 'src/core/gen/privacy_types.types.canon.ts'), 'utf8');
     expect(privacyTypesTs).not.toContain('ActionInput');
     expect(privacyTypesTs).not.toContain('QueryInput');
     expect(privacyTypesTs).not.toContain('Handlers');
@@ -197,13 +198,13 @@ min_clone_nodes = 5
     expect(privacyTypesTs).not.toContain('createInitial');
 
     // 4. Cross-area imports (no duplicated PrivacyTier / Metric in server)
-    const serverTypesTs = readFileSync(join(ws, 'shells/server/src/gen/server.types.gen.ts'), 'utf8');
-    const serverRulesTs = readFileSync(join(ws, 'shells/server/src/gen/server.rules.gen.ts'), 'utf8');
-    const serverTransTs = readFileSync(join(ws, 'shells/server/src/gen/server.transitions.gen.ts'), 'utf8');
+    const serverTypesTs = readFileSync(join(ws, 'shells/server/src/gen/server.types.canon.ts'), 'utf8');
+    const serverRulesTs = readFileSync(join(ws, 'shells/server/src/gen/server.rules.canon.ts'), 'utf8');
+    const serverTransTs = readFileSync(join(ws, 'shells/server/src/gen/server.transitions.canon.ts'), 'utf8');
     expect(serverTypesTs).not.toContain('export type PrivacyTier');
-    expect(serverRulesTs).toContain('../../../../src/core/gen/privacy_types.types.gen.ts');
-    expect(serverRulesTs).toContain('../../../../src/core/gen/privacy_types.rules.gen.ts');
-    expect(serverRulesTs).toContain('../../../../packages/metior/src/gen/metior.rules.gen.ts');
+    expect(serverRulesTs).toContain('../../../../src/core/gen/privacy_types.types.canon.ts');
+    expect(serverRulesTs).toContain('../../../../src/core/gen/privacy_types.rules.canon.ts');
+    expect(serverRulesTs).toContain('../../../../packages/metior/src/gen/metior.rules.canon.ts');
     expect(serverRulesTs).toContain('export function doorOutcomeForTier(');
     expect(serverTransTs).toContain('export function transitionInspectClaim(');
 
@@ -232,25 +233,25 @@ min_clone_nodes = 5
     expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 
     // 6. Execute camelCase pure rules & pure row-level DB transitions
-    const privacyRules = await import(join(ws, 'src/core/gen/privacy_types.rules.gen.ts'));
+    const privacyRules = await import(join(ws, 'src/core/gen/privacy_types.rules.canon.ts'));
     expect(privacyRules.privacyFloorOf('public', 'confidential')).toBe('confidential');
 
-    const metiorRules = await import(join(ws, 'packages/metior/src/gen/metior.rules.gen.ts'));
+    const metiorRules = await import(join(ws, 'packages/metior/src/gen/metior.rules.canon.ts'));
     expect(metiorRules.isClockPrecision(10)).toBe(true);
     expect(metiorRules.isClockPrecision(-1)).toBe(false);
 
-    const serverRules = await import(join(ws, 'shells/server/src/gen/server.rules.gen.ts'));
+    const serverRules = await import(join(ws, 'shells/server/src/gen/server.rules.canon.ts'));
     expect(serverRules.doorOutcomeForTier('public', { tickMs: 5, sourceName: 'ntp' })).toBe(true);
     expect(serverRules.doorOutcomeForTier('confidential', { tickMs: 5, sourceName: 'ntp' })).toBe(false);
 
-    const coreTransTs = readFileSync(join(ws, 'src/core/gen/core.transitions.gen.ts'), 'utf8');
+    const coreTransTs = readFileSync(join(ws, 'src/core/gen/core.transitions.canon.ts'), 'utf8');
     expect(coreTransTs).toContain('export function transitionCreateClaim(');
     expect(coreTransTs).toContain('export function transitionSealClaim(');
     expect(coreTransTs).toContain('export function transitionDeleteClaim(');
     expect(coreTransTs).not.toContain('BumpEpoch');
     expect(coreTransTs).not.toContain('ResetAllUnsealed');
 
-    const coreTrans = await import(join(ws, 'src/core/gen/core.transitions.gen.ts'));
+    const coreTrans = await import(join(ws, 'src/core/gen/core.transitions.canon.ts'));
     const createdRes = coreTrans.transitionCreateClaim({ claimNote: 'hello', tier: 'public' });
     expect(createdRes).toEqual({
       ok: true,
@@ -274,7 +275,7 @@ min_clone_nodes = 5
     const destroyed = coreTrans.transitionDeleteClaim({ c: { id: 'row-42', claimNote: 'temp', tier: 'public', isSealed: false } });
     expect(destroyed).toEqual({ ok: true, patches: {}, destroyed: ['row-42'], result: true });
 
-    const serverTrans = await import(join(ws, 'shells/server/src/gen/server.transitions.gen.ts'));
+    const serverTrans = await import(join(ws, 'shells/server/src/gen/server.transitions.canon.ts'));
     expect(serverTrans.transitionInspectClaim({ c: { claimNote: 'x', tier: 'internal', isSealed: true } })).toEqual({
       ok: true,
       patches: {},
@@ -285,7 +286,7 @@ min_clone_nodes = 5
     const chkFresh = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' });
     expect({ status: chkFresh.status, err: chkFresh.stderr }).toEqual({ status: 0, err: '' });
 
-    const rulesPath = join(ws, 'src/core/gen/privacy_types.rules.gen.ts');
+    const rulesPath = join(ws, 'src/core/gen/privacy_types.rules.canon.ts');
     const origRules = readFileSync(rulesPath, 'utf8');
     writeFileSync(rulesPath, `${origRules}\n// hand edit\n`, 'utf8');
     const chkStale = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app', '--check'], { cwd: ws, encoding: 'utf8' });
@@ -298,7 +299,7 @@ min_clone_nodes = 5
     expect(chkMiss.stderr).toContain('missing:');
     writeFileSync(rulesPath, origRules, 'utf8');
 
-    // 8. `canon check` auto-ignores `*.gen.ts` & `[codegen.ts]` dirs for W514/W515 while still flagging real `src/` files
+    // 8. `canon check` auto-ignores `*.canon.ts` & `[codegen.ts]` dirs for W514/W515 while still flagging real `src/` files
     const checkClean = spawnSync('bun', [BIN, 'check', '--json', '--no-cache'], { cwd: ws, encoding: 'utf8' });
     expect(checkClean.status).toBe(0);
     const cleanJson = JSON.parse(checkClean.stdout) as readonly { code: string; file: string }[];
@@ -343,15 +344,15 @@ privacy_types = "@laros/core/gen"
 
     const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
-    expect(existsSync(join(ws, 'shells/server/src/gen/server.machine.gen.ts'))).toBe(false);
-    expect(existsSync(join(ws, 'shells/server/src/gen/server.transitions.gen.ts'))).toBe(false);
-    const coreTypes = readFileSync(join(ws, 'src/core/gen/core.types.gen.ts'), 'utf8');
-    expect(coreTypes).toContain('"./privacy_types.types.gen.ts"');
+    expect(existsSync(join(ws, 'shells/server/src/gen/server.machine.canon.ts'))).toBe(false);
+    expect(existsSync(join(ws, 'shells/server/src/gen/server.transitions.canon.ts'))).toBe(false);
+    const coreTypes = readFileSync(join(ws, 'src/core/gen/core.types.canon.ts'), 'utf8');
+    expect(coreTypes).toContain('"./privacy_types.types.canon.ts"');
     expect(coreTypes).not.toContain('"@laros/core/gen/');
-    const srvRules = readFileSync(join(ws, 'shells/server/src/gen/server.rules.gen.ts'), 'utf8');
-    expect(srvRules).toContain('"@laros/core/gen/privacy_types.types.gen.ts"');
-    expect(srvRules).toContain('"@laros/core/gen/privacy_types.rules.gen.ts"');
-    expect(srvRules).toContain('"../../../../src/core/gen/metior.rules.gen.ts"');
+    const srvRules = readFileSync(join(ws, 'shells/server/src/gen/server.rules.canon.ts'), 'utf8');
+    expect(srvRules).toContain('"@laros/core/gen/privacy_types.types.canon.ts"');
+    expect(srvRules).toContain('"@laros/core/gen/privacy_types.rules.canon.ts"');
+    expect(srvRules).toContain('"../../../../src/core/gen/metior.rules.canon.ts"');
   });
 
   test('covers checkRefinement in machine, split types+transitions, missing out_dir fallback, omit option, and row exclusions', async () => {
@@ -420,14 +421,14 @@ action bad_live_hop(n: Node) -> Bool because "Calls live() on foreign pointer (e
     const cg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cg.status, err: cg.stderr }).toEqual({ status: 0, err: '' });
     // Missing out_dir falls back to project.gen_dir (not workspace root)
-    expect(existsSync(join(ws, '_runtime.gen.ts'))).toBe(false);
-    expect(existsSync(join(ws, 'tests/.canon-gen/_runtime.gen.ts'))).toBe(true);
-    expect(existsSync(join(ws, 'tests/.canon-gen/row_edge.rules.gen.ts'))).toBe(false);
-    expect(existsSync(join(ws, 'tests/.canon-gen/row_edge.machine.gen.ts'))).toBe(true);
-    expect(readFileSync(join(ws, 'tests/.canon-gen/row_edge.machine.gen.ts'), 'utf8')).toContain('checkRefinement');
-    expect(existsSync(join(ws, 'tests/.canon-gen/row_edge.transitions.gen.ts'))).toBe(true);
+    expect(existsSync(join(ws, '_runtime.canon.ts'))).toBe(false);
+    expect(existsSync(join(ws, 'tests/.canon-gen/_runtime.canon.ts'))).toBe(true);
+    expect(existsSync(join(ws, 'tests/.canon-gen/row_edge.rules.canon.ts'))).toBe(false);
+    expect(existsSync(join(ws, 'tests/.canon-gen/row_edge.machine.canon.ts'))).toBe(true);
+    expect(readFileSync(join(ws, 'tests/.canon-gen/row_edge.machine.canon.ts'), 'utf8')).toContain('checkRefinement');
+    expect(existsSync(join(ws, 'tests/.canon-gen/row_edge.transitions.canon.ts'))).toBe(true);
 
-    const trTs = readFileSync(join(ws, 'tests/.canon-gen/row_edge.transitions.gen.ts'), 'utf8');
+    const trTs = readFileSync(join(ws, 'tests/.canon-gen/row_edge.transitions.canon.ts'), 'utf8');
     expect(trTs).toContain('export function transitionBumpNode(');
     expect(trTs).not.toContain('BadCreatedMut');
     expect(trTs).not.toContain('BadLiveHop');
@@ -457,7 +458,7 @@ action bad_live_hop(n: Node) -> Bool because "Calls live() on foreign pointer (e
     const tsc = spawnSync(process.execPath, [TSC_BIN, '--project', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
     expect({ status: tsc.status, out: tsc.stdout, err: tsc.stderr }).toEqual({ status: 0, out: '', err: '' });
 
-    const trMod = await import(join(ws, 'tests/.canon-gen/row_edge.transitions.gen.ts'));
+    const trMod = await import(join(ws, 'tests/.canon-gen/row_edge.transitions.canon.ts'));
     const mk = trMod.transitionCreateNode({ c: 2 });
     expect(mk.ok).toBe(true);
     expect(Object.prototype.hasOwnProperty.call(mk.created.n, 'note')).toBe(false);
@@ -467,7 +468,7 @@ action bad_live_hop(n: Node) -> Bool because "Calls live() on foreign pointer (e
     expect(bumped).toEqual({ ok: true, patches: { n: { count: 4 } }, result: 4 });
   });
 
-  test('emits cross-area enum subset types locally in referencing area types.gen.ts with zero TS2304', async () => {
+  test('emits cross-area enum subset types locally in referencing area types.canon.ts with zero TS2304', async () => {
     const ws = makeWs('cross-subset', {
       'canon.toml': `[project]
 spec_version = "1.0"
@@ -549,12 +550,12 @@ action check_item(it: RecallItem, r: RetiredProvenanceStanding) -> Bool
     const chk = spawnSync(process.execPath, ['check', '-p', join(ws, 'tsconfig.json')], { cwd: ws, encoding: 'utf8' });
     expect({ status: chk.status, msg: chk.status === 0 ? '' : `${chk.stdout}\n${chk.stderr}` }).toEqual({ status: 0, msg: '' });
 
-    const recallTypes = await import(join(ws, 'src/core/gen/recall.types.gen.ts'));
+    const recallTypes = await import(join(ws, 'src/core/gen/recall.types.canon.ts'));
     expect(recallTypes.decodeElidableStanding('replaced')).toEqual({ ok: true, value: 'replaced' });
     expect(recallTypes.decodeElidableStanding('active').ok).toBe(false);
     expect(recallTypes.decodeRetiredProvenanceStanding('lost')).toEqual({ ok: true, value: 'lost' });
 
-    const recallRules = await import(join(ws, 'src/core/gen/recall.rules.gen.ts'));
+    const recallRules = await import(join(ws, 'src/core/gen/recall.rules.canon.ts'));
     expect(recallRules.isElidable('replaced')).toBe(true);
     expect(recallRules.isElidable('lapsed')).toBe(false);
   });
@@ -569,8 +570,9 @@ target = "typescript"
 
 [hygiene]
 max_code_lines = 5
-min_clone_nodes = 10
 
+[hygiene.clones]
+min_nodes = 10
 [codegen.ts]
 features = ["app"]
 file_suffix = ".canon.ts"
@@ -1024,7 +1026,7 @@ rule check_span(s: Span, r: VaultRole) -> Bool because "Standalone ts-app with u
     if (existsSync(join(ROOT, 'node_modules'))) symlinkSync(join(ROOT, 'node_modules'), join(inlineWs, 'node_modules'), 'dir');
     const inlineCg = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: inlineWs, encoding: 'utf8' });
     expect({ status: inlineCg.status, err: inlineCg.stderr }).toEqual({ status: 0, err: '' });
-    const inlineAppTs = readFileSync(join(inlineWs, 'src/gen/app.contract.gen.ts'), 'utf8');
+    const inlineAppTs = readFileSync(join(inlineWs, 'src/gen/app.contract.canon.ts'), 'utf8');
     expect(inlineAppTs).toContain('export type VaultRole = "owner" | "member";');
     expect(inlineAppTs).toContain('export type NanoInstant = bigint;');
     expect(inlineAppTs).toContain('readonly at: bigint;');

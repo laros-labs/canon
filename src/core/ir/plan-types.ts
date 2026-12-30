@@ -63,7 +63,10 @@ export type OperationId =
   | 'map_wire_decode'
   | 'store_transaction'
   | 'store_choose'
-  | 'witness_decode';
+  | 'witness_decode'
+  | 'workflow_step'
+  | 'view_projection'
+  | 'port_contract';
 
 /** Validated capability set for a single target family and enabled feature subset. */
 export interface TargetCapabilitySet {

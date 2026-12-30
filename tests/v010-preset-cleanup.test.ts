@@ -15,7 +15,7 @@ import { analyzePythonHygiene } from '../src/targets/python/analyzer.ts';
 import { analyzeRustHygiene } from '../src/targets/rust/hygiene.ts';
 import { analyzeTsHygiene } from '../src/targets/ts/hygiene.ts';
 
-const PURGED_CODES = ['W308', 'W409', 'E601', 'E602', 'E603', 'E604', 'W605'] as const;
+const PURGED_CODES = ['E601', 'E602', 'E603', 'E604', 'W605'] as const;
 
 function checkSpec(src: string, file = 'preset_demo.canon') {
   const p = parse(src, file, { checkFileName: false });
@@ -34,14 +34,16 @@ function checkSpec(src: string, file = 'preset_demo.canon') {
   return c.program;
 }
 
-describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps', () => {
-  test('purged diagnostic codes W308/W409/E601-W605 are absent from DiagnosticCode catalog', () => {
+describe('Canon 0.10.0 preset, diagnostic cleanup, and version: 1 stamps', () => {
+  test('purged diagnostic codes E601-W605 are absent while W308/W409 (VerificationBackend) and re-homed W538 remain active', () => {
     const diagSrc = readFileSync(join(process.cwd(), 'src/core/diagnostics.ts'), 'utf8');
     const unionBlock = diagSrc.slice(diagSrc.indexOf('export type DiagnosticCode ='), diagSrc.indexOf('export interface Diagnostic'));
     const allCodes = new Set([...unionBlock.matchAll(/'([EW]\d+)'/g)].map(m => m[1]!));
     for (const code of PURGED_CODES) {
       expect(allCodes.has(code)).toBe(false);
     }
+    expect(allCodes.has('W308')).toBe(true);
+    expect(allCodes.has('W409')).toBe(true);
     expect(allCodes.has('W538')).toBe(true);
     expect(allCodes.has('E231')).toBe(true);
     expect(allCodes.has('E341')).toBe(true);
@@ -49,33 +51,20 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
     expect(allCodes.has('E343')).toBe(true);
   });
 
-  test('W538 surfaces via canon check when reserved keys are explicitly authored and stays silent when omitted', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'canon-v010-w538-'));
+  test('legacy reserved config keys are rejected and active z3_timeout_ms passes canon check', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'canon-v010-cfg-'));
     try {
       const spec = `canon 1.0\n\narea demo\n\npub rule double(x: Int) -> Int\n  because "Double input."\n  = x * 2\n`;
       mkdirSync(join(dir, 'specs'), { recursive: true });
       writeFileSync(join(dir, 'specs/demo.canon'), spec);
 
-      // Omitted defaults: zero W538
-      writeFileSync(join(dir, 'canon.toml'), `[project]\n`);
+      writeFileSync(join(dir, 'canon.toml'), `[project]\n\n[verification]\nz3_timeout_ms = 5000\n`);
       const cleanRaw = execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'check', '--json'], { cwd: dir, encoding: 'utf8' });
       const cleanDiags = JSON.parse(cleanRaw) as { code: string }[];
       expect(cleanDiags.filter(d => d.code === 'W538')).toEqual([]);
 
-      // Explicit reserved keys: W538 for each authored key
-      writeFileSync(
-        join(dir, 'canon.toml'),
-        `[project]\nlocales = ["en", "ca"]\n\n[targets.python]\ntest_runner = "pytest"\n\n[verification]\nalloy_solver = "sat4j"\nz3_timeout_ms = 5000\n`,
-      );
-      const warnRaw = execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'check', '--json'], { cwd: dir, encoding: 'utf8' });
-      const warnDiags = JSON.parse(warnRaw) as { code: string; message: string }[];
-      const w538 = warnDiags.filter(d => d.code === 'W538');
-      expect(w538.length).toBeGreaterThanOrEqual(4);
-      const joined = w538.map(d => d.message).join('\n');
-      expect(joined).toContain('project.locales');
-      expect(joined).toContain('targets.python.test_runner');
-      expect(joined).toContain('verification.alloy_solver');
-      expect(joined).toContain('verification.z3_timeout_ms');
+      expect(() => parseCanonConfig('[project]\nlocales = ["en", "ca"]\n')).toThrow(/locales/);
+      expect(() => parseCanonConfig('[verification]\nalloy_solver = "sat4j"\n')).toThrow(/alloy_solver/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -100,7 +89,7 @@ describe('Canon 0.10.0 preset, W538, diagnostic cleanup, and version: 1 stamps',
       `[project]\n[hygiene]\npreset = "full"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\n`,
     );
     const overrideCfg = parseCanonConfig(
-      `[project]\n[hygiene]\npreset = "strict"\nspec_strictness = "standard"\ncode_strictness = "standard"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\nunused_pub = "warn"\n`,
+      `[project]\n[hygiene]\npreset = "strict"\n[hygiene.specs]\nstrictness = "standard"\n[hygiene.code]\nstrictness = "standard"\n[codegen.ts]\nout_dir = "gen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.python]\nout_dir = "pygen"\nfeatures = ["app"]\nunused_pub = "warn"\n[codegen.rust]\nout_dir = "rsgen"\nfeatures = ["app"]\nunused_pub = "warn"\n`,
     );
     expect(() => parseCanonConfig(`[project]\n[hygiene]\npreset = "standard"\n`)).toThrow(
       /Expected "hygiene\.preset" to be "none", "progressive", "full", or "strict"\./,

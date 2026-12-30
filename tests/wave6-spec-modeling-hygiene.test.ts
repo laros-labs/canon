@@ -98,7 +98,7 @@ describe('Wave 5.5 / Wave 6 — Spec-Modeling & Review Hygiene', () => {
     expect(w532.some(d => d.message.includes('small pure check'))).toBe(false);
   });
 
-  test('W539 detects all 5 modeling anti-patterns and ignores clean grid/ghost/enum idioms', () => {
+  test('W538 detects all 5 modeling anti-patterns and ignores clean grid/ghost/enum idioms', () => {
     const spec = [
       'canon 1.0',
       'area demo',
@@ -149,7 +149,7 @@ describe('Wave 5.5 / Wave 6 — Spec-Modeling & Review Hygiene', () => {
       '',
     ].join('\n');
     const { program, config } = runSpec(spec);
-    const w539 = checkSpecModelingHygiene(program, config).filter(d => d.code === 'W539');
+    const w539 = checkSpecModelingHygiene(program, config).filter(d => d.code === 'W538');
     expect(w539.some(d => d.message.includes('prio_rule'))).toBe(true);
     expect(w539.some(d => d.message.includes('soup_rule'))).toBe(true);
     expect(w539.some(d => d.message.includes('stringly_err'))).toBe(true);
@@ -159,7 +159,7 @@ describe('Wave 5.5 / Wave 6 — Spec-Modeling & Review Hygiene', () => {
     expect(w539.some(d => d.message.includes('good_hits'))).toBe(false);
   });
 
-  test('W539 defaults to warn, honors preset="none"/spec_modeling="off"/allowlist, and promotes under deny/strict', () => {
+  test('W538 defaults to warn, honors preset="none"/spec_modeling="off"/allowlist, and promotes under deny/strict', () => {
     const spec = [
       'canon 1.0',
       'area demo',
@@ -170,7 +170,7 @@ describe('Wave 5.5 / Wave 6 — Spec-Modeling & Review Hygiene', () => {
     const def = runSpec(spec, '');
     const defW539 = checkSpecModelingHygiene(def.program, def.config);
     expect(defW539).toHaveLength(1);
-    expect(defW539[0]!.code).toBe('W539');
+    expect(defW539[0]!.code).toBe('W538');
     expect(defW539[0]!.severity).toBe('warning');
 
     const denied = runSpec(spec, '[hygiene]\ndeny = ["W*"]\n');
@@ -184,14 +184,14 @@ describe('Wave 5.5 / Wave 6 — Spec-Modeling & Review Hygiene', () => {
     const presetNone = runSpec(spec, '[hygiene]\npreset = "none"\n');
     expect(checkSpecModelingHygiene(presetNone.program, presetNone.config)).toEqual([]);
 
-    const off = runSpec(spec, '[hygiene]\npreset = "strict"\nspec_modeling = "off"\n');
+    const off = runSpec(spec, '[hygiene]\npreset = "strict"\n\n[hygiene.specs]\nspec_modeling = "off"\n');
     expect(checkSpecModelingHygiene(off.program, off.config)).toEqual([]);
 
-    const allowed = runSpec(spec, '[hygiene]\npreset = "full"\nspec_hygiene_allowlist = ["W539|demo::stringly_err"]\n');
+    const allowed = runSpec(spec, '[hygiene]\npreset = "full"\n\n[hygiene.specs]\nallowlist = ["W538|demo::stringly_err"]\n');
     expect(checkSpecModelingHygiene(allowed.program, allowed.config)).toEqual([]);
   });
 
-  test('Neon review regressions: shared mixin W529, refuse-read counter W539, cross-param priority rule W539, and cases boolean soup', () => {
+  test('Neon review regressions: shared mixin W529, refuse-read counter W538, cross-param priority rule W538, and cases boolean soup', () => {
     const mixinSpec = [
       'canon 1.0',
       'area demo',
@@ -236,7 +236,7 @@ describe('Wave 5.5 / Wave 6 — Spec-Modeling & Review Hygiene', () => {
       '',
     ].join('\n');
     const md = runSpec(modSpec);
-    const w539 = checkSpecModelingHygiene(md.program, md.config).filter(d => d.code === 'W539');
+    const w539 = checkSpecModelingHygiene(md.program, md.config).filter(d => d.code === 'W538');
     expect(w539.some(d => d.message.includes('attempts'))).toBe(false);
     expect(w539.some(d => d.message.includes('rel_rule'))).toBe(false);
     expect(w539.some(d => d.message.includes('cases_soup'))).toBe(true);

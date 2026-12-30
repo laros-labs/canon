@@ -76,11 +76,10 @@ area canon_core
   binds fn live_area_origin_collision(existing_origin: AreaOrigin, incoming_origin: AreaOrigin, same_canonical_package: Bool) -> AreaCollisionVerdict = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveAreaOriginCollision
   binds fn live_dep_codegen_link_mode(origin: AreaOrigin, has_target_import_mapping: Bool) -> DepCodegenLinkMode = "../../tests/dogfood-adapters/dependencies-binds.ts"::liveDepCodegenLinkMode
   binds fn live_classify_const_decl(is_constant_expr: Bool, has_cycle: Bool, satisfies_refinement: Bool) -> ConstDeclVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyConstDecl
-  binds fn live_resolve_bytes_encoding(explicit: BytesEncoding?, has_legacy_wire_bytes: Bool) -> BytesEncoding = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveBytesEncoding
+  binds fn live_resolve_bytes_encoding(explicit: BytesEncoding?) -> BytesEncoding = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveBytesEncoding
   binds fn live_classify_entity_mixin_spread(has_primary_key_in_mixin: Bool, source: SpreadSourceKind, host: SpreadHostKind, has_cycle: Bool, has_field_collision: Bool) -> EntityMixinVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyEntityMixinSpread
   binds fn live_classify_view_field_partition(references_ghost_field: Bool, has_duplicate_field: Bool, has_omitted_non_ghost: Bool) -> ViewPartitionVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyViewFieldPartition
   binds fn live_classify_view_taint_access(field_class: ViewSourceFieldClass, site: ViewAccessSite) -> ViewTaintVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveClassifyViewTaintAccess
-  binds fn live_reserved_config_key_verdict(key: ReservedConfigKey, explicitly_authored: Bool) -> ReservedConfigKeyVerdict = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveReservedConfigKeyVerdict
   binds fn live_resolve_default_clone_floor(explicit_min_nodes: Int?) -> Int = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveDefaultCloneFloor
   binds fn live_resolve_default_near_clone_pct(explicit_near_pct: Int?) -> Int = "../../tests/dogfood-adapters/v010-completion-binds.ts"::liveResolveDefaultNearClonePct
 
@@ -104,9 +103,9 @@ enum RefinedCheckVerdict = refined_ok | runtime_disabled_e402 | type_mismatch_e2
 
 enum CoreRegressionCase = w230_mutated_field_next | contextual_keywords | statement_hole_draft_vs_strict | dead_actions_w412_vs_e405
 
-enum ClauseTargetQualifier = unqualified | for_typescript | for_python | for_rust
+enum ClauseTargetQualifier = unqualified | for_typescript | for_javascript | for_python | for_rust
 
-enum ActiveTarget = typescript | python | rust
+enum ActiveTarget = typescript | javascript | python | rust
 
 enum TypeCodecOverride = type_none | type_custom
 
@@ -179,16 +178,18 @@ grid refined_int_literal_verdict(sample: RefinedIntSample) -> RefinedCheckVerdic
 }
 
 pub grid clause_matches_target_policy(clause_target: ClauseTargetQualifier, active_target: ActiveTarget) -> Bool
-  because "Unqualified binding clauses activate under every target; target-qualified clauses activate only when matched."
+  because "Unqualified binding clauses activate under every target; target-qualified clauses activate only when matched across typescript, javascript, python, and rust."
 {
-  | clause_target  | active_target      | => active |
-  | unqualified    | _                  | => true   |
-  | for_typescript | typescript         | => true   |
-  | for_typescript | python, rust       | => false  |
-  | for_python     | python             | => true   |
-  | for_python     | typescript, rust   | => false  |
-  | for_rust       | rust               | => true   |
-  | for_rust       | typescript, python | => false  |
+  | clause_target  | active_target                  | => active |
+  | unqualified    | _                              | => true   |
+  | for_typescript | typescript                     | => true   |
+  | for_typescript | javascript, python, rust       | => false  |
+  | for_javascript | javascript                     | => true   |
+  | for_javascript | typescript, python, rust       | => false  |
+  | for_python     | python                         | => true   |
+  | for_python     | typescript, javascript, rust   | => false  |
+  | for_rust       | rust                           | => true   |
+  | for_rust       | typescript, javascript, python | => false  |
 }
 
 grid wire_codec_inheritance_policy(type_override: TypeCodecOverride, parent_codec: TypeCodecOverride, area_default: AreaDefaultCodec) -> ResolvedCodec
@@ -266,7 +267,7 @@ law owned_path_specificity_precedence [pure]
 }
 
 law live_core_regressions_ok [pure]
-  because "W230 next(), contextual keywords, draft W414 statement holes, and W412 seeded dead-actions hold in live checks."
+  because "W230 next(), contextual keywords, draft W404 statement holes, and W412 seeded dead-actions hold in live checks."
 {
   for any c: CoreRegressionCase:
     live_core_regression_case(c)

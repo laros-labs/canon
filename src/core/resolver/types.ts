@@ -189,6 +189,14 @@ export function resolveAreaTypesAndSigs(area: AreaEnv, program: ProgramEnv, diag
         }
         break;
       }
+      case 'WorkflowDecl': {
+        const info = area.workflowSigs?.get(decl.name.name);
+        if (info !== undefined) {
+          info.params = resolveParams(area, program, decl.params, diags);
+          info.returnType = resolveTypeExpr(area, program, decl.returnType, diags);
+        }
+        break;
+      }
       case 'RecordDecl':
         break;
 

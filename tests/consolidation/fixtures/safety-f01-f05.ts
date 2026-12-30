@@ -2,8 +2,9 @@ import { createRuntimeInitialState } from '../../../src/core/runtime/state.ts';
 import { runRuntimeAction } from '../../../src/core/runtime/step.ts';
 import { lowerProgram } from '../../../src/core/ir/lower.ts';
 import { stripGhostIr } from '../../../src/core/ir/strip-ghost.ts';
+import { buildEmitterProgramBundle } from '../../../src/core/emitter.ts';
 import { evaluateTransplantedLawWitnessRepro, makeZeroReproSpan } from '../../../src/core/task/repro.ts';
-import { tsStoreEmitter } from '../../../src/targets/ts/index.ts';
+import { tsFamilyEmitter } from '../../../src/targets/ts/family.ts';
 import { createSubprocessSpecAdapter } from '../../../src/targets/ts/protocol-adapter.ts';
 import { HandleTable, type EntityHandle } from '../../../src/core/adapter.ts';
 import type { CoverageWitnessFile } from '../../../src/core/runtime/coverage-witness.ts';
@@ -142,7 +143,12 @@ async function runF01(): Promise<FindingExecutionResult> {
 
   const stripped = stripGhostIr(lowerProgram(checkedCtrl.program)).areas.get('f01_ghost_ctrl')!;
   const strippedCtrlEffects = stripped.actions.find(a => a.name === 'bump_ctrl')?.effects.length ?? -1;
-  const files = emitRecord(tsStoreEmitter.emitProgram!(checkedCtrl.program, { defaultOutDir: 'gen' }));
+  const files = emitRecord(
+    tsFamilyEmitter.emitProgram!({
+      bundle: buildEmitterProgramBundle(checkedCtrl.program),
+      options: { features: ['store'], defaultOutDir: 'gen' },
+    }),
+  );
   const driver = `
 import { InMemoryF01GhostCtrlStorePort } from './gen/f01_ghost_ctrl.inmemory.canon.ts';
 import { bumpCtrl } from './gen/f01_ghost_ctrl.commands.canon.ts';

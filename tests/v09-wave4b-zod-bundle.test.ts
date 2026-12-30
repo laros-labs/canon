@@ -190,7 +190,7 @@ function buildMultiAreaProgram() {
 describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth dedupe', () => {
   test('Bug 1A, 2, 3A, 3B: cross-area imports, @__PURE__ IIFEs, z.infer refs, _depth dedupe, and strict tsc', () => {
     const program = buildMultiAreaProgram();
-    const files = compileTsFamily(program, { features: ['zod'], codegen: { pub_only: true } });
+    const files = compileTsFamily(program, { features: ['validator'], codegen: { exports: 'pub_only' } });
 
     const byPath = new Map(files.map(f => [f.path, f.content]));
     const l0Code = byPath.get('l0.zod.canon.ts')!;
@@ -247,8 +247,8 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
     const program = buildMultiAreaProgram();
 
     const relFiles = compileTsFamily(program, {
-      features: ['zod'],
-      codegen: { pub_only: true, areas: { l0: 'shared/l0', ui: 'apps/ui', door: 'apps/door' } },
+      features: ['validator'],
+      codegen: { exports: 'pub_only', areas: { l0: 'shared/l0', ui: 'apps/ui', door: 'apps/door' } },
     });
     const relByPath = new Map(relFiles.map(f => [f.path, f.content]));
     expect(relByPath.get('apps/ui/ui.zod.canon.ts')).toContain('from "../../shared/l0/l0.zod.canon.ts"');
@@ -260,9 +260,9 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
     runTscStrictNoUnused(dir, written);
 
     const aliasFiles = compileTsFamily(program, {
-      features: ['zod'],
+      features: ['validator'],
       codegen: {
-        pub_only: true,
+        exports: 'pub_only',
         areas: { l0: 'shared/l0', ui: 'apps/ui', door: 'apps/door' },
         imports: { l0: '@laros/l0', ui: '@laros/ui' },
       },
@@ -275,7 +275,7 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
 
   test('Bug 2: Bun.build tree-shakes 100% of unused codecs & sibling schemas (>85% reduction)', async () => {
     const program = buildMultiAreaProgram();
-    const files = compileTsFamily(program, { features: ['zod'], codegen: { pub_only: true } });
+    const files = compileTsFamily(program, { features: ['validator'], codegen: { exports: 'pub_only' } });
 
     const dir = makeTempDir('canon-w4b-shake-');
     writeEmittedFiles(dir, files);
@@ -315,11 +315,11 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
     const program = buildMultiAreaProgram();
 
     for (const codegen of [
-      { pub_only: true, wire_only: true },
-      { pub_only: true, zod_codecs: 'none' as const },
-      { pub_only: true, zod_codecs: 'none' as const, decimal_runtime: 'metior' as const },
+      { exports: 'pub_only' as const, wire_only: true },
+      { exports: 'pub_only' as const, zod_codecs: 'none' as const },
+      { exports: 'pub_only' as const, zod_codecs: 'none' as const, decimal_runtime: 'metior' as const },
     ]) {
-      const files = compileTsFamily(program, { features: ['zod'], codegen });
+      const files = compileTsFamily(program, { features: ['validator'], codegen });
       expect(files.length).toBe(3);
       for (const f of files) {
         expect(f.content).not.toContain('Codec =');
@@ -343,7 +343,7 @@ describe('Wave 4B — TS Zod bundle, cross-area imports, split codecs, and depth
 
   test('Bug 1B: zod_codecs: "split" emits .zod.canon.ts + .zod-codec.canon.ts, passes strict tsc & runtime round-trips', async () => {
     const program = buildMultiAreaProgram();
-    const files = compileTsFamily(program, { features: ['zod'], codegen: { pub_only: true, zod_codecs: 'split' } });
+    const files = compileTsFamily(program, { features: ['validator'], codegen: { exports: 'pub_only', zod_codecs: 'split' } });
 
     expect(files.map(f => f.path).sort()).toEqual([
       'door.zod-codec.canon.ts',
@@ -415,7 +415,7 @@ pub rec type Node depth 4 = leaf(Int) | wrap(List<Node>)
     const checked = checkProgram([{ file: 'expr_tree.canon', ast: parsed.ast! }]);
     expect(checked.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
     const files = compileTsFamily(checked.program, {
-      features: ['zod'],
+      features: ['validator'],
       codegen: { areas: { expr_tree: 'src/expr' }, zod_codecs: 'inline' },
     });
     const zodCode = files.find(f => f.path.endsWith('expr_tree.zod.canon.ts'))!.content;

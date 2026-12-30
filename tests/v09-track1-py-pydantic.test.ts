@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkProgram, DEFAULT_CANON_CONFIG, parse } from '../src/core/index.ts';
-import { generatePythonAppCode, generatePythonPydanticCode, pythonPydanticEmitter } from '../src/targets/python/index.ts';
+import { emitPythonPydanticFiles, generatePythonAppCode, generatePythonPydanticCode, pythonFamilyEmitter } from '../src/targets/python/index.ts';
 import { resolvePythonExec, runPython } from './helpers/runtime-env.ts';
 
 function checkSpec(source: string, file = 'py_v09.canon') {
@@ -252,17 +252,18 @@ print("EXTRA_OK")
 
   describe('Canon 0.9 Track 1: py-pydantic emitter A × B matrix', () => {
     test('emitter metadata and emitProgram routing', () => {
-      expect(pythonPydanticEmitter.id).toBe('py-pydantic');
-      expect(pythonPydanticEmitter.aliases).toContain('python-pydantic');
-      expect(pythonPydanticEmitter.aliases).toContain('pydantic');
+      expect(pythonFamilyEmitter.id).toBe('python');
+      expect(pythonFamilyEmitter.aliases).toContain('py');
+      expect(pythonFamilyEmitter.kind).toBe('emitter_language');
+      expect(pythonFamilyEmitter.features?.defaults).toEqual(['app']);
       const src = `canon 1.0
 area demo_py
 pub enum Status = status_open | status_closed
 `;
       const program = checkSpec(src, 'demo_py.canon');
-      const files = pythonPydanticEmitter.emitProgram!(program, {
+      const files = emitPythonPydanticFiles(program, {
         codec: DEFAULT_CANON_CONFIG.codec,
-        codegen: { out_dir: 'gen/py', pub_only: true, file_suffix: '_schema.py', areas: { demo_py: 'custom/py' }, enum_strip_prefix: true },
+        codegen: { out_dir: 'gen/py', exports: 'pub_only', file_suffix: '_schema.py', areas: { demo_py: 'custom/py' }, enum_strip_prefix: true },
       });
       expect(files.length).toBe(1);
       expect(files[0]!.path).toBe('custom/py/demo_py_schema.py');
@@ -351,14 +352,14 @@ pub rec type Expr depth 2 =
       const pyStrCode = generatePythonPydanticCode({
         area,
         program,
-        options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {}, enum_strip_prefix: true, wire_uuid: 'str' } },
+        options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { exports: 'pub_only', areas: {}, enum_strip_prefix: true, wire_uuid: 'str' } },
       });
       const pyUuidCode = generatePythonPydanticCode({
         area,
         program,
         options: {
           codec: DEFAULT_CANON_CONFIG.codec,
-          codegen: { pub_only: true, areas: {}, enum_strip_prefix: true, wire_uuid: 'native' },
+          codegen: { exports: 'pub_only', areas: {}, enum_strip_prefix: true, wire_uuid: 'native' },
         },
       });
 
@@ -604,7 +605,7 @@ pub type ResVal = Result<Int, String>
       const pyCode = generatePythonPydanticCode({
         area,
         program,
-        options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { pub_only: true, areas: {}, wire_uuid: 'native' } },
+        options: { codec: DEFAULT_CANON_CONFIG.codec, codegen: { exports: 'pub_only', areas: {}, wire_uuid: 'native' } },
       });
 
       expect(pyCode).toContain('Field(discriminator="from_")');

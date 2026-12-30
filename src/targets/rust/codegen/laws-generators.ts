@@ -95,18 +95,19 @@ function genExprForSemType(
   }
 }
 
-function wireExprForSemType(t: SemType, valExpr: string, depth = 0): string | null {
+function wireExprForSemType(t: SemType, valExpr: string, depth = 0, isRef = false): string | null {
   if (depth > 4) return null;
   const u = unwrapType(t);
+  const deref = isRef ? `*${valExpr}` : valExpr;
   switch (u.kind) {
     case 'bool':
-      return `WireValue::Bool(${valExpr})`;
+      return `WireValue::Bool(${deref})`;
     case 'int':
-      return `WireValue::Int((${valExpr}) as i128)`;
+      return `WireValue::Int((${deref}) as i128)`;
     case 'refined':
-      return u.base === 'int' ? `WireValue::Int((${valExpr}) as i128)` : `WireValue::Str((${valExpr}).clone())`;
+      return u.base === 'int' ? `WireValue::Int((${deref}) as i128)` : `WireValue::Str((${valExpr}).clone())`;
     case 'refined_alias':
-      return wireExprForSemType(u.base, valExpr, depth + 1);
+      return wireExprForSemType(u.base, valExpr, depth + 1, isRef);
     case 'string':
       return `WireValue::Str((${valExpr}).clone())`;
     case 'bytes':
@@ -116,21 +117,21 @@ function wireExprForSemType(t: SemType, valExpr: string, depth = 0): string | nu
     case 'lattice':
       return `WireValue::Str(String::from((${valExpr}).as_wire_str()))`;
     case 'option': {
-      const inner = wireExprForSemType(u.elem, 'x', depth + 1);
+      const inner = wireExprForSemType(u.elem, 'x', depth + 1, true);
       if (!inner) return null;
-      return `match &(${valExpr}) { Some(x) => ${inner}, None => WireValue::Null }`;
+      return `match ${isRef ? `(${valExpr})` : `&(${valExpr})`} { Some(x) => ${inner}, None => WireValue::Null }`;
     }
     case 'list':
     case 'set': {
-      const inner = wireExprForSemType(u.elem, 'x', depth + 1);
+      const inner = wireExprForSemType(u.elem, 'x', depth + 1, true);
       if (!inner) return null;
       return `WireValue::Array((${valExpr}).iter().map(|x| ${inner}).collect())`;
     }
     case 'decimal':
       return `WireValue::Str((${valExpr}).to_string())`;
     case 'map': {
-      const kWire = wireExprForSemType(u.key, 'k', depth + 1);
-      const vWire = wireExprForSemType(u.value, 'v', depth + 1);
+      const kWire = wireExprForSemType(u.key, 'k', depth + 1, true);
+      const vWire = wireExprForSemType(u.value, 'v', depth + 1, true);
       if (!kWire || !vWire) return null;
       return `WireValue::Array((${valExpr}).iter().map(|(k, v)| WireValue::Array(vec![${kWire}, ${vWire}])).collect())`;
     }

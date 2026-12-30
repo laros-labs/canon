@@ -17,7 +17,7 @@ export const STORE_RUNTIME_FILE_NAME = '_store_runtime.canon.ts';
 
 export interface TsStoreCodegenOptions {
   readonly out_dir?: string;
-  readonly pub_only?: boolean;
+  readonly exports?: 'auto' | 'pub_only';
   readonly file_suffix?: string;
   readonly areas?: Readonly<Record<string, string>>;
   readonly imports?: Readonly<Record<string, string>>;

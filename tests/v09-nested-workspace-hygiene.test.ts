@@ -24,6 +24,7 @@ target = "typescript"
 
 [hygiene]
 max_code_lines = 5
+[hygiene.clones]
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 `,
@@ -99,6 +100,7 @@ file_suffix = ".canon.ts"
 
 [hygiene]
 max_code_lines = 5
+[hygiene.clones]
 generated_type_clones = "warn"
 generated_member_clones = "warn"
 `,
@@ -121,7 +123,7 @@ example "ok" because "Check." { expect id(reader) == reader }
               '--target',
               'ts',
               '--features',
-              'zod',
+              'validator',
               '--out-dir',
               'packages/protocol/zod',
             ],
@@ -134,9 +136,9 @@ example "ok" because "Check." { expect id(reader) == reader }
             version: number;
             targets: Record<string, Record<string, string>>;
           };
-          expect(Object.keys(lockJson.targets).sort()).toEqual(['ts', 'ts:zod']);
+          expect(Object.keys(lockJson.targets).sort()).toEqual(['ts', 'ts:validator']);
           expect(Object.keys(lockJson.targets.ts!).some(k => k.includes('src/gen/'))).toBe(true);
-          expect(Object.keys(lockJson.targets['ts:zod']!).some(k => k.startsWith('zod/'))).toBe(true);
+          expect(Object.keys(lockJson.targets['ts:validator']!).some(k => k.startsWith('zod/'))).toBe(true);
 
           const lockSnapshot = readFileSync(lockPath, 'utf8');
 
@@ -149,7 +151,7 @@ example "ok" because "Check." { expect id(reader) == reader }
               '--target',
               'ts',
               '--features',
-              'zod',
+              'validator',
               '--out-dir',
               'packages/protocol/zod',
               '--check',
@@ -166,7 +168,7 @@ example "ok" because "Check." { expect id(reader) == reader }
           // External --out-dir outside workspace leaves canon.lock.json untouched
           mkdirSync(extOut, { recursive: true });
           const genExt = runCli(
-            ['codegen', '--config', 'packages/protocol/canon.toml', '--target', 'ts', '--features', 'zod', '--out-dir', extOut],
+            ['codegen', '--config', 'packages/protocol/canon.toml', '--target', 'ts', '--features', 'validator', '--out-dir', extOut],
             dir,
           );
           expect(genExt.status, `${genExt.stdout}\n${genExt.stderr}`).toBe(0);
@@ -174,7 +176,7 @@ example "ok" because "Check." { expect id(reader) == reader }
           expect(existsSync(join(extOut, 'proto.zod.canon.ts'))).toBe(true);
 
           // Tampering with locked .zod.canon.ts triggers BOTH W514 and E523
-          const zodRel = Object.keys(lockJson.targets['ts:zod']!).find(k => k.endsWith('.zod.canon.ts'))!;
+          const zodRel = Object.keys(lockJson.targets['ts:validator']!).find(k => k.endsWith('.zod.canon.ts'))!;
           const zodAbs = join(dir, 'packages', 'protocol', zodRel);
           writeFileSync(zodAbs, `${readFileSync(zodAbs, 'utf8')}\n// tampered\n`, 'utf8');
 

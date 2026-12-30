@@ -129,8 +129,9 @@ target = "typescript"
 [hygiene]
 max_spec_lines = 10
 max_adapter_lines = 8
-min_clone_nodes = 12
-min_canon_clone_nodes = 10
+[hygiene.clones]
+min_nodes = 12
+min_canon_nodes = 10
 `,
         'utf8',
       );
@@ -224,8 +225,9 @@ target = "typescript"
 max_spec_lines = 10
 max_adapter_lines = 8
 max_code_lines = 3
-min_clone_nodes = 12
-min_canon_clone_nodes = 10
+[hygiene.clones]
+min_nodes = 12
+min_canon_nodes = 10
 `,
         'utf8',
       );
@@ -264,9 +266,9 @@ min_canon_clone_nodes = 10
 specs_dir = "specs"
 target = "typescript"
 
-[hygiene]
-min_clone_nodes = 12
-near_clone_pct = 80
+[hygiene.clones]
+min_nodes = 12
+near_pct = 80
 `,
         'utf8',
       );
@@ -385,8 +387,9 @@ no_cycles = true
 
 [hygiene]
 max_adapter_lines = 4
-min_clone_nodes = 12
-near_clone_pct = 80
+[hygiene.clones]
+min_nodes = 12
+near_pct = 80
 `,
         'utf8',
       );
@@ -522,9 +525,9 @@ area poly
 specs_dir = "specs"
 targets = ["typescript", "python"]
 
-[hygiene]
-min_clone_nodes = 8
-min_canon_clone_nodes = 8
+[hygiene.clones]
+min_nodes = 8
+min_canon_nodes = 8
 `,
         'utf8',
       );

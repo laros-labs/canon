@@ -21,7 +21,7 @@ const SPEC_HYGIENE_CODES: ReadonlySet<DiagnosticCode> = new Set([
   'W535',
   'W536',
   'W537',
-  'W539',
+  'W538',
   'W829',
 ]);
 
@@ -497,45 +497,22 @@ function isExactCloneMatch(
   base: { readonly count: number; readonly members: ReadonlyMap<string, number> },
   cur: { readonly count: number; readonly members: ReadonlyMap<string, number> },
 ): boolean {
-  if (base.count !== cur.count) return false;
-  const totalRecordedInBase = [...base.members.values()].reduce((acc, n) => acc + n, 0);
-  if (totalRecordedInBase >= base.count) {
-    if (base.members.size !== cur.members.size) return false;
-    for (const [m, c] of cur.members.entries()) {
-      if (base.members.get(m) !== c) return false;
-    }
-    return true;
-  }
-  if (base.members.size === 0) return false;
-  for (const [m, bc] of base.members.entries()) {
-    if ((cur.members.get(m) ?? 0) < bc) return false;
+  if (base.count !== cur.count || base.members.size !== cur.members.size) return false;
+  for (const [m, c] of cur.members.entries()) {
+    if (base.members.get(m) !== c) return false;
   }
   return true;
 }
 
-/**
- * True when `cur` is a strict shrink of `base`: every current member still fits its recorded
- * baseline count, and members absent from the (possibly legacy truncated) baseline count at
- * most `unrecorded = max(0, base.count - totalRecordedInBase)` slots.
- */
+/** True when `cur` is a strict subset/shrink of `base`. */
 function isShrunkOfBaseline(
   base: { readonly count: number; readonly members: ReadonlyMap<string, number> },
   cur: { readonly count: number; readonly members: ReadonlyMap<string, number> },
 ): boolean {
   if (base.count <= cur.count) return false;
-  const totalRecordedInBase = [...base.members.values()].reduce((acc, n) => acc + n, 0);
-  const unrecorded = Math.max(0, base.count - totalRecordedInBase);
-  let overlap = 0;
-  let missing = 0;
   for (const [m, c] of cur.members.entries()) {
-    const baseCount = base.members.get(m) ?? 0;
-    overlap += Math.min(c, baseCount);
-    if (c > baseCount) {
-      missing += c - baseCount;
-      if (missing > unrecorded) return false;
-    }
+    if (c > (base.members.get(m) ?? 0)) return false;
   }
-  if (unrecorded > 0 && overlap === 0) return false;
   return true;
 }
 
@@ -544,15 +521,11 @@ function parseCloneRatchetKey(key: string): {
   readonly count: number;
   readonly members: ReadonlyMap<string, number>;
 } {
-  let rest = key;
-  let explicitCount: number | undefined;
   const m = /^n=(\d+)\|(.*)$/.exec(key);
-  if (m !== null) {
-    explicitCount = Number(m[1]);
-    rest = m[2]!;
-  }
+  const explicitCount = m !== null ? Number(m[1]) : 0;
+  const rest = m !== null ? m[2]! : key;
   const tokens = rest.length > 0 ? rest.split('|') : [];
   const members = new Map<string, number>();
   for (const t of tokens) members.set(t, (members.get(t) ?? 0) + 1);
-  return { raw: key, count: explicitCount ?? tokens.length, members };
+  return { raw: key, count: explicitCount > 0 ? explicitCount : tokens.length, members };
 }

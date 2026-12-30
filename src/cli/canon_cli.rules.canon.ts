@@ -66,7 +66,7 @@ export function resolveInheritedDepEntry(extends_active: boolean, in_root: boole
   if (in_member) { return "dep_win_member"; }
   return extends_active && in_root ? "dep_win_root" : "dep_win_none";
 }
-export function resolveTargetName(is_ts: boolean, is_python: boolean, is_rust: boolean, is_legacy: boolean): CanonResult<canon_core__TargetFamily, TargetNameError> { return ((_rw) => _rw.ok ? { ok: true as const, value: _rw.value } : { ok: false as const, value: _rw.value })(fn_resolve_target_name(is_ts, is_python, is_rust, is_legacy)); }
+export function resolveTargetName(is_ts: boolean, is_js: boolean, is_python: boolean, is_rust: boolean): CanonResult<canon_core__TargetFamily, TargetNameError> { return ((_rw) => _rw.ok ? { ok: true as const, value: _rw.value } : { ok: false as const, value: _rw.value })(fn_resolve_target_name(is_ts, is_js, is_python, is_rust)); }
 export function resolveTsExecMode(in_process_flag: boolean, has_hooks: boolean, worker_preferred: boolean): TsExecMode {
   if (in_process_flag) { return "ts_exec_in_process"; }
   if (has_hooks) { return "ts_exec_in_process"; }
@@ -89,23 +89,23 @@ export function witnessCacheCliValid(has_cache_flag: boolean, has_no_cache_flag:
   return !(has_cache_flag && has_no_cache_flag);
 }
 
-function fn_resolve_target_name(v_is_ts: boolean, v_is_python: boolean, v_is_rust: boolean, v_is_legacy: boolean): CanonResult<_O_canon_core__TargetFamily, _O_TargetNameError> {
+function fn_resolve_target_name(v_is_ts: boolean, v_is_js: boolean, v_is_python: boolean, v_is_rust: boolean): CanonResult<_O_canon_core__TargetFamily, _O_TargetNameError> {
   if (v_is_ts) {
+    if (v_is_js) { return err("res_unknown" as const); }
     if (v_is_python) { return err("res_unknown" as const); }
     if (v_is_rust) { return err("res_unknown" as const); }
-    if (v_is_legacy) { return err("res_unknown" as const); }
     return ok("fam_ts" as const);
+  }
+  if (v_is_js) {
+    if (v_is_python) { return err("res_unknown" as const); }
+    if (v_is_rust) { return err("res_unknown" as const); }
+    return ok("fam_js" as const);
   }
   if (v_is_python) {
     if (v_is_rust) { return err("res_unknown" as const); }
-    if (v_is_legacy) { return err("res_unknown" as const); }
     return ok("fam_python" as const);
   }
-  if (v_is_rust) {
-    if (v_is_legacy) { return err("res_unknown" as const); }
-    return ok("fam_rust" as const);
-  }
-  if (v_is_legacy) { return err("res_rejected_legacy" as const); }
+  if (v_is_rust) { return ok("fam_rust" as const); }
   return err("res_unknown" as const);
 }
 

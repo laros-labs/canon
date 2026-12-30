@@ -27,8 +27,8 @@ export const RATCHET_VERDICT_MEMBERS: readonly ["pass_clean", "pass_improved", "
 export function decodeRatchetVerdict(raw: unknown): DecodeResult<RatchetVerdict> { return _runDecoder(_dec_RatchetVerdict, raw); }
 export function assertRatchetVerdict(raw: unknown): RatchetVerdict { return _runAsserter("RatchetVerdict", decodeRatchetVerdict, raw); }
 
-export type RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_legacy_2_member_exact" | "clone_legacy_truncated_unchanged" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
-export const RATCHET_CLONE_RELATION_MEMBERS: readonly ["clone_absent", "clone_exact_match", "clone_new_or_expanded", "clone_shrunk", "clone_shrunk_from_5_group", "clone_legacy_2_member_exact", "clone_legacy_truncated_unchanged", "clone_unrelated_with_unrecorded_slots", "clone_duplicate_name_same_file_unrelated"] = /* @__PURE__ */ Object.freeze(["clone_absent", "clone_exact_match", "clone_new_or_expanded", "clone_shrunk", "clone_shrunk_from_5_group", "clone_legacy_2_member_exact", "clone_legacy_truncated_unchanged", "clone_unrelated_with_unrecorded_slots", "clone_duplicate_name_same_file_unrelated"] as const);
+export type RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
+export const RATCHET_CLONE_RELATION_MEMBERS: readonly ["clone_absent", "clone_exact_match", "clone_new_or_expanded", "clone_shrunk", "clone_shrunk_from_5_group", "clone_unrelated_with_unrecorded_slots", "clone_duplicate_name_same_file_unrelated"] = /* @__PURE__ */ Object.freeze(["clone_absent", "clone_exact_match", "clone_new_or_expanded", "clone_shrunk", "clone_shrunk_from_5_group", "clone_unrelated_with_unrecorded_slots", "clone_duplicate_name_same_file_unrelated"] as const);
 export function decodeRatchetCloneRelation(raw: unknown): DecodeResult<RatchetCloneRelation> { return _runDecoder(_dec_RatchetCloneRelation, raw); }
 export function assertRatchetCloneRelation(raw: unknown): RatchetCloneRelation { return _runAsserter("RatchetCloneRelation", decodeRatchetCloneRelation, raw); }
 
@@ -142,6 +142,21 @@ export const MUTATION_SCORE_VERDICT_MEMBERS: readonly ["mutation_score_ok", "mut
 export function decodeMutationScoreVerdict(raw: unknown): DecodeResult<MutationScoreVerdict> { return _runDecoder(_dec_MutationScoreVerdict, raw); }
 export function assertMutationScoreVerdict(raw: unknown): MutationScoreVerdict { return _runAsserter("MutationScoreVerdict", decodeMutationScoreVerdict, raw); }
 
+export type ProseAudience = "prose_dev_internal" | "prose_pub_user";
+export const PROSE_AUDIENCE_MEMBERS: readonly ["prose_dev_internal", "prose_pub_user"] = /* @__PURE__ */ Object.freeze(["prose_dev_internal", "prose_pub_user"] as const);
+export function decodeProseAudience(raw: unknown): DecodeResult<ProseAudience> { return _runDecoder(_dec_ProseAudience, raw); }
+export function assertProseAudience(raw: unknown): ProseAudience { return _runAsserter("ProseAudience", decodeProseAudience, raw); }
+
+export type ProseRefTargetKind = "pref_pub_const" | "pref_pub_symbol" | "pref_private_symbol" | "pref_ghost_symbol" | "pref_dropped_view_field" | "pref_pub_safe_example" | "pref_ghost_example" | "pref_private_example" | "pref_unresolved";
+export const PROSE_REF_TARGET_KIND_MEMBERS: readonly ["pref_pub_const", "pref_pub_symbol", "pref_private_symbol", "pref_ghost_symbol", "pref_dropped_view_field", "pref_pub_safe_example", "pref_ghost_example", "pref_private_example", "pref_unresolved"] = /* @__PURE__ */ Object.freeze(["pref_pub_const", "pref_pub_symbol", "pref_private_symbol", "pref_ghost_symbol", "pref_dropped_view_field", "pref_pub_safe_example", "pref_ghost_example", "pref_private_example", "pref_unresolved"] as const);
+export function decodeProseRefTargetKind(raw: unknown): DecodeResult<ProseRefTargetKind> { return _runDecoder(_dec_ProseRefTargetKind, raw); }
+export function assertProseRefTargetKind(raw: unknown): ProseRefTargetKind { return _runAsserter("ProseRefTargetKind", decodeProseRefTargetKind, raw); }
+
+export type ProseRefCheckVerdict = "pref_ok" | "pref_error_unresolved_e201" | "pref_error_ghost_leak_e320" | "pref_error_private_leak_e343";
+export const PROSE_REF_CHECK_VERDICT_MEMBERS: readonly ["pref_ok", "pref_error_unresolved_e201", "pref_error_ghost_leak_e320", "pref_error_private_leak_e343"] = /* @__PURE__ */ Object.freeze(["pref_ok", "pref_error_unresolved_e201", "pref_error_ghost_leak_e320", "pref_error_private_leak_e343"] as const);
+export function decodeProseRefCheckVerdict(raw: unknown): DecodeResult<ProseRefCheckVerdict> { return _runDecoder(_dec_ProseRefCheckVerdict, raw); }
+export function assertProseRefCheckVerdict(raw: unknown): ProseRefCheckVerdict { return _runAsserter("ProseRefCheckVerdict", decodeProseRefCheckVerdict, raw); }
+
 export type SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
 export const SPEC_STRICTNESS_PROFILE_MEMBERS: readonly ["strictness_standard", "strictness_warn", "strictness_strict"] = /* @__PURE__ */ Object.freeze(["strictness_standard", "strictness_warn", "strictness_strict"] as const);
 export function decodeSpecStrictnessProfile(raw: unknown): DecodeResult<SpecStrictnessProfile> { return _runDecoder(_dec_SpecStrictnessProfile, raw); }
@@ -213,7 +228,7 @@ type _O_SecretScanOutcome = "secret_scan_skipped" | "secret_scan_clean" | "secre
 type _O_RatchetBaselineState = "baseline_absent" | "baseline_present";
 type _O_RatchetLineDelta = "delta_lower" | "delta_equal" | "delta_higher";
 type _O_RatchetVerdict = "pass_clean" | "pass_improved" | "fail_regression";
-type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_legacy_2_member_exact" | "clone_legacy_truncated_unchanged" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
+type _O_RatchetCloneRelation = "clone_absent" | "clone_exact_match" | "clone_new_or_expanded" | "clone_shrunk" | "clone_shrunk_from_5_group" | "clone_unrelated_with_unrecorded_slots" | "clone_duplicate_name_same_file_unrelated";
 type _O_HookSpecLockMode = "deny" | "ask";
 type _O_HookHostFormat = "antigravity" | "claude";
 type _O_HookWireVerdict = "emit_allow" | "emit_agy_force_ask" | "emit_agy_deny" | "emit_claude_ask" | "emit_claude_deny";
@@ -236,6 +251,9 @@ type _O_MutationOperatorKind = "mut_negate_condition" | "mut_flip_comparison" | 
 type _O_MutantOutcome = "mutant_killed" | "mutant_survived" | "mutant_compile_error" | "mutant_timeout";
 type _O_MutantRunAction = "mut_act_timeout" | "mut_act_abort_infra" | "mut_act_compile_error" | "mut_act_killed" | "mut_act_survived";
 export type _O_MutationScoreVerdict = "mutation_score_ok" | "mutation_score_below_min" | "mutation_no_valid_mutants";
+type _O_ProseAudience = "prose_dev_internal" | "prose_pub_user";
+type _O_ProseRefTargetKind = "pref_pub_const" | "pref_pub_symbol" | "pref_private_symbol" | "pref_ghost_symbol" | "pref_dropped_view_field" | "pref_pub_safe_example" | "pref_ghost_example" | "pref_private_example" | "pref_unresolved";
+type _O_ProseRefCheckVerdict = "pref_ok" | "pref_error_unresolved_e201" | "pref_error_ghost_leak_e320" | "pref_error_private_leak_e343";
 export type _O_SpecStrictnessProfile = "strictness_standard" | "strictness_warn" | "strictness_strict";
 export type _O_SpecHygieneMode = "hygiene_off" | "hygiene_warn" | "hygiene_error";
 type _O_SpecHygieneCheckKind = "chk_law_recitation" | "chk_spec_islands" | "chk_domain_opacity" | "chk_unfactored_laws" | "chk_example_bloat" | "chk_witness_redundancy" | "chk_spec_modeling";
@@ -262,7 +280,7 @@ const _mapTo_RatchetLineDelta: Readonly<Record<string, _O_RatchetLineDelta>> = {
 function _dec_RatchetLineDelta(raw: unknown, path: string, errs: DecodeError[]): RatchetLineDelta { return _dEnum(raw, path, errs, _mapTo_RatchetLineDelta, RATCHET_LINE_DELTA_MEMBERS, "RatchetLineDelta") as RatchetLineDelta; }
 const _mapTo_RatchetVerdict: Readonly<Record<string, _O_RatchetVerdict>> = { pass_clean: "pass_clean", pass_improved: "pass_improved", fail_regression: "fail_regression" };
 function _dec_RatchetVerdict(raw: unknown, path: string, errs: DecodeError[]): RatchetVerdict { return _dEnum(raw, path, errs, _mapTo_RatchetVerdict, RATCHET_VERDICT_MEMBERS, "RatchetVerdict") as RatchetVerdict; }
-const _mapTo_RatchetCloneRelation: Readonly<Record<string, _O_RatchetCloneRelation>> = { clone_absent: "clone_absent", clone_exact_match: "clone_exact_match", clone_new_or_expanded: "clone_new_or_expanded", clone_shrunk: "clone_shrunk", clone_shrunk_from_5_group: "clone_shrunk_from_5_group", clone_legacy_2_member_exact: "clone_legacy_2_member_exact", clone_legacy_truncated_unchanged: "clone_legacy_truncated_unchanged", clone_unrelated_with_unrecorded_slots: "clone_unrelated_with_unrecorded_slots", clone_duplicate_name_same_file_unrelated: "clone_duplicate_name_same_file_unrelated" };
+const _mapTo_RatchetCloneRelation: Readonly<Record<string, _O_RatchetCloneRelation>> = { clone_absent: "clone_absent", clone_exact_match: "clone_exact_match", clone_new_or_expanded: "clone_new_or_expanded", clone_shrunk: "clone_shrunk", clone_shrunk_from_5_group: "clone_shrunk_from_5_group", clone_unrelated_with_unrecorded_slots: "clone_unrelated_with_unrecorded_slots", clone_duplicate_name_same_file_unrelated: "clone_duplicate_name_same_file_unrelated" };
 function _dec_RatchetCloneRelation(raw: unknown, path: string, errs: DecodeError[]): RatchetCloneRelation { return _dEnum(raw, path, errs, _mapTo_RatchetCloneRelation, RATCHET_CLONE_RELATION_MEMBERS, "RatchetCloneRelation") as RatchetCloneRelation; }
 const _mapTo_HookSpecLockMode: Readonly<Record<string, _O_HookSpecLockMode>> = { deny: "deny", ask: "ask" };
 function _dec_HookSpecLockMode(raw: unknown, path: string, errs: DecodeError[]): HookSpecLockMode { return _dEnum(raw, path, errs, _mapTo_HookSpecLockMode, HOOK_SPEC_LOCK_MODE_MEMBERS, "HookSpecLockMode") as HookSpecLockMode; }
@@ -308,6 +326,12 @@ const _mapTo_MutantRunAction: Readonly<Record<string, _O_MutantRunAction>> = { m
 function _dec_MutantRunAction(raw: unknown, path: string, errs: DecodeError[]): MutantRunAction { return _dEnum(raw, path, errs, _mapTo_MutantRunAction, MUTANT_RUN_ACTION_MEMBERS, "MutantRunAction") as MutantRunAction; }
 const _mapTo_MutationScoreVerdict: Readonly<Record<string, _O_MutationScoreVerdict>> = { mutation_score_ok: "mutation_score_ok", mutation_score_below_min: "mutation_score_below_min", mutation_no_valid_mutants: "mutation_no_valid_mutants" };
 function _dec_MutationScoreVerdict(raw: unknown, path: string, errs: DecodeError[]): MutationScoreVerdict { return _dEnum(raw, path, errs, _mapTo_MutationScoreVerdict, MUTATION_SCORE_VERDICT_MEMBERS, "MutationScoreVerdict") as MutationScoreVerdict; }
+const _mapTo_ProseAudience: Readonly<Record<string, _O_ProseAudience>> = { prose_dev_internal: "prose_dev_internal", prose_pub_user: "prose_pub_user" };
+function _dec_ProseAudience(raw: unknown, path: string, errs: DecodeError[]): ProseAudience { return _dEnum(raw, path, errs, _mapTo_ProseAudience, PROSE_AUDIENCE_MEMBERS, "ProseAudience") as ProseAudience; }
+const _mapTo_ProseRefTargetKind: Readonly<Record<string, _O_ProseRefTargetKind>> = { pref_pub_const: "pref_pub_const", pref_pub_symbol: "pref_pub_symbol", pref_private_symbol: "pref_private_symbol", pref_ghost_symbol: "pref_ghost_symbol", pref_dropped_view_field: "pref_dropped_view_field", pref_pub_safe_example: "pref_pub_safe_example", pref_ghost_example: "pref_ghost_example", pref_private_example: "pref_private_example", pref_unresolved: "pref_unresolved" };
+function _dec_ProseRefTargetKind(raw: unknown, path: string, errs: DecodeError[]): ProseRefTargetKind { return _dEnum(raw, path, errs, _mapTo_ProseRefTargetKind, PROSE_REF_TARGET_KIND_MEMBERS, "ProseRefTargetKind") as ProseRefTargetKind; }
+const _mapTo_ProseRefCheckVerdict: Readonly<Record<string, _O_ProseRefCheckVerdict>> = { pref_ok: "pref_ok", pref_error_unresolved_e201: "pref_error_unresolved_e201", pref_error_ghost_leak_e320: "pref_error_ghost_leak_e320", pref_error_private_leak_e343: "pref_error_private_leak_e343" };
+function _dec_ProseRefCheckVerdict(raw: unknown, path: string, errs: DecodeError[]): ProseRefCheckVerdict { return _dEnum(raw, path, errs, _mapTo_ProseRefCheckVerdict, PROSE_REF_CHECK_VERDICT_MEMBERS, "ProseRefCheckVerdict") as ProseRefCheckVerdict; }
 const _mapTo_SpecStrictnessProfile: Readonly<Record<string, _O_SpecStrictnessProfile>> = { strictness_standard: "strictness_standard", strictness_warn: "strictness_warn", strictness_strict: "strictness_strict" };
 function _dec_SpecStrictnessProfile(raw: unknown, path: string, errs: DecodeError[]): SpecStrictnessProfile { return _dEnum(raw, path, errs, _mapTo_SpecStrictnessProfile, SPEC_STRICTNESS_PROFILE_MEMBERS, "SpecStrictnessProfile") as SpecStrictnessProfile; }
 const _mapTo_SpecHygieneMode: Readonly<Record<string, _O_SpecHygieneMode>> = { hygiene_off: "hygiene_off", hygiene_warn: "hygiene_warn", hygiene_error: "hygiene_error" };

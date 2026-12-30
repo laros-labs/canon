@@ -300,17 +300,57 @@ def _from_wire(val, sem_type, codec: dict, oracle_mod):
         conv = tuple(_from_wire(a, at, codec, oracle_mod) for a, at in zip(args, exp_args))
         return oracle_mod.CanonVariant(tag, conv) if (oracle_mod and hasattr(oracle_mod, "CanonVariant")) else {"kind": tag, "args": conv}
     return val
-def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0):
+def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0, state=None):
     if depth > 4 or not isinstance(sem_type, dict): return None
     if sem_type.get("kind") == "refined_alias":
         wf = getattr(oracle_mod, f"wf_{sem_type.get('pyName') or sem_type.get('name', '')}", None) if oracle_mod else None
         for _ in range(64):
-            cand = _sample_fallback(sem_type.get("base"), oracle_mod, rng, depth)
+            cand = _sample_fallback(sem_type.get("base"), oracle_mod, rng, depth, state)
             if not callable(wf) or wf(cand): return cand
         raise _WireDecodeError(f"Could not sample refined_alias '{sem_type.get('name')}'")
     t = _unwrap_type(sem_type); k = t.get("kind")
     if k == "bool": return rng.choice([True, False])
     if k in ("int", "duration", "timestamp"): return rng.randint(0 if k == "timestamp" else -100, 10000 if k == "timestamp" else 100)
+    if k == "decimal":
+        prec, sc = int(t.get("precision", 18)), int(t.get("scale", 0))
+        hi = min(10 ** max(0, prec) - 1, 10000)
+        mant = rng.randint(-hi, hi)
+        return oracle_mod._canon_dec_from_mantissa(mant, sc) if (oracle_mod and hasattr(oracle_mod, "_canon_dec_from_mantissa")) else (_PyDecimal(mant) / (_PyDecimal(10) ** sc))
+    if k == "bytes":
+        lo = max(0, int(t.get("min", 0))) if t.get("min") is not None else 0
+        hi = min(16, max(lo, int(t.get("max", 8)))) if t.get("max") is not None else max(lo, 8)
+        return bytes(rng.getrandbits(8) for _ in range(rng.randint(lo, hi)))
+    if k == "interval":
+        et = t.get("elem")
+        sv = _sample_fallback(et, oracle_mod, rng, depth + 1, state)
+        ev = _sample_fallback(et, oracle_mod, rng, depth + 1, state)
+        if sv is None or ev is None: return None
+        cmp_fn = getattr(oracle_mod, "canon_compare", None)
+        if callable(cmp_fn):
+            if cmp_fn(sv, ev) > 0: sv, ev = ev, sv
+        else:
+            try:
+                if sv > ev: sv, ev = ev, sv
+            except TypeError: pass
+        return oracle_mod.interval_of(sv, ev) if (oracle_mod and hasattr(oracle_mod, "interval_of")) else {"start": sv, "end": ev}
+    if k == "entity":
+        if state is None: return None
+        ek = t.get("name") or ""
+        pool = _extract_dict(_get(state, "entities", default={})).get(ek)
+        if not isinstance(pool, dict) or not pool:
+            for dep in _extract_dict(_get(state, "imported", default={})).values():
+                dp = _extract_dict(_get(dep, "entities", default={})).get(ek)
+                if isinstance(dp, dict) and dp: pool = dp; break
+        return rng.choice(list(pool.keys())) if (isinstance(pool, dict) and pool) else None
+    if k == "atom":
+        if state is None: return None
+        ak = t.get("name") or ""
+        pool = _extract_dict(_get(state, "atoms", default={})).get(ak)
+        if not pool:
+            for dep in _extract_dict(_get(state, "imported", default={})).values():
+                dp = _extract_dict(_get(dep, "atoms", default={})).get(ak)
+                if dp: pool = dp; break
+        return rng.choice(list(pool)) if pool else None
     if k in ("string", "opaque"): return f"{t.get('name', 'Opaque')}#{rng.randint(1, 8)}" if k == "opaque" else "".join(rng.choices("abc012 ", k=rng.randint(0, 8)))
     if k == "refined":
         if t.get("base") == "int": return rng.randint(int(t["min"]), int(t["max"]))
@@ -318,15 +358,15 @@ def _sample_fallback(sem_type, oracle_mod, rng: random.Random, depth=0):
         al = {"digits": "0123456789", "hex": "0123456789abcdef"}.get(t.get("alphabet"), "abcxyz01")
         return "".join(rng.choices(al, k=rng.randint(max(0, int(t["min"])), min(24, max(0, int(t["max"]))))))
     if k in ("enum", "subset", "lattice"): ms = t.get("members") or []; return _from_wire(rng.choice(ms), t, {}, oracle_mod) if ms else None
-    if k == "option": return _from_wire(None if rng.random() < 0.25 else _sample_fallback(t.get("elem"), oracle_mod, rng, depth + 1), t, {}, oracle_mod)
-    if k == "result": b = rng.random() < 0.5; v = _sample_fallback(t["ok"] if b else t["err"], oracle_mod, rng, depth + 1); return oracle_mod.ok(v) if b else oracle_mod.err(v)
-    if k in ("list", "set"): return tuple(_sample_fallback(t["elem"], oracle_mod, rng, depth + 1) for _ in range(rng.randint(0, 3)))
-    if k == "tuple": return tuple(_sample_fallback(e, oracle_mod, rng, depth + 1) for e in (t.get("elems") or []))
-    if k == "map": ps = tuple((_sample_fallback(t["key"], oracle_mod, rng, depth + 1), _sample_fallback(t["value"], oracle_mod, rng, depth + 1)) for _ in range(rng.randint(0, 3))); return oracle_mod.canon_sort_entries(ps) if hasattr(oracle_mod, "canon_sort_entries") else ps
-    if k == "record": return _from_wire({fn: _sample_fallback(ft, oracle_mod, rng, depth + 1) for fn, ft in (t.get("fields") or {}).items()}, t, {}, oracle_mod)
+    if k == "option": return _from_wire(None if rng.random() < 0.25 else _sample_fallback(t.get("elem"), oracle_mod, rng, depth + 1, state), t, {}, oracle_mod)
+    if k == "result": b = rng.random() < 0.5; v = _sample_fallback(t["ok"] if b else t["err"], oracle_mod, rng, depth + 1, state); return oracle_mod.ok(v) if b else oracle_mod.err(v)
+    if k in ("list", "set"): return tuple(_sample_fallback(t["elem"], oracle_mod, rng, depth + 1, state) for _ in range(rng.randint(0, 3)))
+    if k == "tuple": return tuple(_sample_fallback(e, oracle_mod, rng, depth + 1, state) for e in (t.get("elems") or []))
+    if k == "map": ps = tuple((_sample_fallback(t["key"], oracle_mod, rng, depth + 1, state), _sample_fallback(t["value"], oracle_mod, rng, depth + 1, state)) for _ in range(rng.randint(0, 3))); return oracle_mod.canon_sort_entries(ps) if hasattr(oracle_mod, "canon_sort_entries") else ps
+    if k == "record": return _from_wire({fn: _sample_fallback(ft, oracle_mod, rng, depth + 1, state) for fn, ft in (t.get("fields") or {}).items()}, t, {}, oracle_mod)
     if k == "union":
         vs = list((t.get("variants") or {}).items()); vn, ats = rng.choice(vs) if vs else (None, [])
-        return oracle_mod.CanonVariant(vn, tuple(_sample_fallback(at, oracle_mod, rng, depth + 1) for at in ats)) if vn else None
+        return oracle_mod.CanonVariant(vn, tuple(_sample_fallback(at, oracle_mod, rng, depth + 1, state) for at in ats)) if vn else None
     return None
 def _run_binds_schema_checks(oracle_mod, schemas: list, base_codec: dict, seed: int, ws: str, spec_file: str, area: str, diags: list) -> int:
     ran, rng, arbs = 0, random.Random(seed), (getattr(oracle_mod, "arbitraries", None) or {})

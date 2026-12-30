@@ -3,11 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { EmitterRegistry, checkProgram, emitProgram, parse } from '../src/core/index.ts';
-import { tsAppEmitter } from '../src/targets/ts/app-emitter.ts';
-import { tsZodEmitter } from '../src/targets/ts/zod-emitter.ts';
-import { pythonAppEmitter } from '../src/targets/python/app-emitter.ts';
-import { pythonPydanticEmitter } from '../src/targets/python/pydantic-emitter.ts';
+import { EmitterRegistry, checkProgram, emitProgram, parse, type CanonEmitter } from '../src/core/index.ts';
+import { tsFamilyEmitter } from '../src/targets/ts/family.ts';
+import { pythonFamilyEmitter } from '../src/targets/python/family.ts';
 import { compileTsClosedDefaultExpr } from '../src/targets/ts/codegen/default-value.ts';
 import { compilePyClosedDefault } from '../src/targets/python/codegen/default-value.ts';
 import { compilePyDefaultWireExpr } from '../src/targets/python/codegen/app-codec.ts';
@@ -58,12 +56,15 @@ function writeTsConfig(dir: string, outDir: string): void {
 
 function emitFiles(src: string, area: string, target: 'ts-app' | 'ts-zod' | 'python-app' | 'py-pydantic', outDir: string): string[] {
   const { program } = checkInline(src, `${area}.canon`);
-  const reg = new EmitterRegistry()
-    .register(tsAppEmitter)
-    .register(tsZodEmitter)
-    .register(pythonAppEmitter)
-    .register(pythonPydanticEmitter);
-  const out = emitProgram(program, { registry: reg, targets: [target] });
+  const isTs = target.startsWith('ts-');
+  const feat = target.endsWith('-app') ? 'app' : 'validator';
+  const id = isTs ? 'ts' : 'python';
+  const reg = new EmitterRegistry().register((isTs ? tsFamilyEmitter : pythonFamilyEmitter) as unknown as CanonEmitter);
+  const out = emitProgram(program, {
+    registry: reg,
+    targets: [id],
+    targetOptions: { [id]: { features: [feat] } },
+  });
   const written: string[] = [];
   for (const f of out[0]?.files ?? []) {
     const abs = join(outDir, f.path);

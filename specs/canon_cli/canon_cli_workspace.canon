@@ -10,6 +10,7 @@ area canon_cli_workspace
   binds fn live_section_inheritance(section: ConfigSectionKey) -> Bool = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveSectionInheritance
   binds fn live_member_selection(has_filter: Bool, matches_rel_posix_path: Bool, matches_basename: Bool) -> MemberSelectVerdict = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveMemberSelection
   binds fn live_multi_member_exit(selection_valid: Bool, all_members_passed: Bool, has_usage_error: Bool) -> Int = "../../tests/dogfood-adapters/workspace-members-binds.ts"::liveMultiMemberExit
+  binds fn live_doc_routing_and_js_ok(tool: PackageToolchainKind, layout: DocRoutingLayout) -> Bool = "../../tests/dogfood-adapters/doc-routing-binds.ts"::liveDocRoutingAndJsOk
 
 use canon_registry::{ RegisteredEmitter, TargetName, is_registered_id }
 use canon_targets::effective_fc_seed

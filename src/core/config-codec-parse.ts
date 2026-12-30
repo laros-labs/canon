@@ -3,7 +3,7 @@
  * (split from `config-codec.ts` to keep files ≤ 400 lines).
  */
 
-import type { CodecOpts, Expr, FieldInit } from './ast.ts';
+import type { CodecOpts, Expr } from './ast.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv } from './env-state.ts';
 import { unwrapParen } from './refinement-atoms.ts';
@@ -14,8 +14,6 @@ import type {
   CodecFieldCase,
   CodecFieldOptionMode,
   CodecIntMode,
-  CodecJsonSchemaMode,
-  CodecJsonSchemaRecursionMode,
   CodecOptionMode,
   CodecOptions,
   CodecTemporalMode,
@@ -34,7 +32,6 @@ export const VALID_CODEC_TOP_LEVEL_KEYS: readonly string[] = [
   'wire',
   'fields',
   'variants',
-  'members',
   'enum_variants',
   'union_style',
   'tag_field',
@@ -45,8 +42,6 @@ export const VALID_CODEC_TOP_LEVEL_KEYS: readonly string[] = [
   'decimal',
   'temporal',
   'bytes_encoding',
-  'json_schema',
-  'json_schema_recursion',
 ];
 const VALID_CODEC_TOP_LEVEL_KEY_SET = new Set(VALID_CODEC_TOP_LEVEL_KEYS);
 
@@ -319,8 +314,6 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
   let decimal: CodecDecimalMode | undefined;
   let temporal: CodecTemporalMode | undefined;
   let bytes_encoding: CodecBytesEncoding | undefined;
-  let json_schema: CodecJsonSchemaMode | undefined;
-  let json_schema_recursion: CodecJsonSchemaRecursionMode | undefined;
 
   for (const f of opts.fields) {
     switch (f.name.name) {
@@ -368,7 +361,6 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
         if (res?.enum_variants !== undefined) enum_variants = { ...(enum_variants ?? {}), ...res.enum_variants };
         break;
       }
-      case 'members':
       case 'enum_variants': {
         const m = parseFieldStringMap(f.value);
         if (m !== undefined) enum_variants = { ...(enum_variants ?? {}), ...m };
@@ -411,16 +403,6 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
         if (v === 'base64' || v === 'base64url' || v === 'hex' || v === 'raw') bytes_encoding = v;
         break;
       }
-      case 'json_schema': {
-        const v = asStrLit(f.value);
-        if (v === 'best_effort' || v === 'strict') json_schema = v;
-        break;
-      }
-      case 'json_schema_recursion': {
-        const v = asStrLit(f.value);
-        if (v === 'unroll' || v === 'cyclic_ref') json_schema_recursion = v;
-        break;
-      }
     }
   }
   return {
@@ -441,18 +423,11 @@ export function parseAstCodecOpts(opts: CodecOpts | undefined): CodecOptions {
     ...(decimal !== undefined ? { decimal } : {}),
     ...(temporal !== undefined ? { temporal } : {}),
     ...(bytes_encoding !== undefined ? { bytes_encoding } : {}),
-    ...(json_schema !== undefined ? { json_schema } : {}),
-    ...(json_schema_recursion !== undefined ? { json_schema_recursion } : {}),
   };
 }
 
-/** Defensively extracts `CodecOpts` from an area `codec` or `binds_*` clause. */
+/** Extracts `CodecOpts` from an area `codec` or `binds_*` clause. */
 export function extractRawCodecOpts(node: unknown): CodecOpts | undefined {
   if (typeof node !== 'object' || node === null) return undefined;
-  const rec = node as { codecOpts?: CodecOpts; codec?: CodecOpts; opts?: CodecOpts; fields?: readonly FieldInit[] };
-  if (rec.codecOpts !== undefined) return rec.codecOpts;
-  if (rec.codec !== undefined) return rec.codec;
-  if (rec.opts !== undefined) return rec.opts;
-  if (Array.isArray(rec.fields)) return { fields: rec.fields, span: (node as { span: CodecOpts['span'] }).span };
-  return undefined;
+  return (node as { codecOpts?: CodecOpts }).codecOpts;
 }

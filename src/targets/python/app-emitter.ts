@@ -1,6 +1,7 @@
 import { disambiguateAppContractTypeNames, resolveAreaAppCodec, pascalAreaName } from '../../core/app-codec.ts';
 import type { CodecOptions } from '../../core/config-codec.ts';
-import type { CanonEmitter, EmitContext, EmittedFile } from '../../core/emitter.ts';
+import type { TsFamilyCodegenConfig } from '../../core/config-codegen.ts';
+import type { EmitContext } from '../../core/emitter.ts';
 import { lowerProgram } from '../../core/ir/lower.ts';
 import { buildNameTables } from '../../core/ir/name-tables.ts';
 import { stripGhostIr } from '../../core/ir/strip-ghost.ts';
@@ -44,7 +45,16 @@ function buildPyWireNamesWithoutCollisions(
 export function generatePythonAppCode(ctx: EmitContext): string {
   const { area, program } = ctx;
   const manifestCodec = ctx.options?.codec as CodecOptions | undefined;
-  const codegenCfg = ctx.options?.codegen as { readonly imports?: Readonly<Record<string, string>> } | undefined;
+  const codegenCfg = ctx.options?.codegen as
+    | {
+        readonly imports?: Readonly<Record<string, string>>;
+        readonly exports?: 'auto' | 'pub_only';
+        readonly file_suffix?: string;
+        readonly enum_strip_prefix?: boolean;
+        readonly enum_prefixes?: Readonly<Record<string, string>>;
+        readonly int?: 'bigint' | 'number';
+      }
+    | undefined;
   const irArea = stripGhostIr(lowerProgram(program)).areas.get(area.areaName)!;
   const tables = buildNameTables(area, program, irArea, PY_KEYWORDS);
   const oraclePyNameByKey = new Map<string, string>();
@@ -65,7 +75,21 @@ export function generatePythonAppCode(ctx: EmitContext): string {
   };
   const wireCtx: PyCompileContext = { ...baseShape, pyNameByKey: wirePyNameByKey };
   const oracleCtx: PyCompileContext = { ...baseShape, pyNameByKey: oraclePyNameByKey };
-  const meta = resolveAreaAppCodec(area, manifestCodec, 'python', program);
+  const codecCfg: TsFamilyCodegenConfig | undefined =
+    codegenCfg !== undefined &&
+    (codegenCfg.int !== undefined || codegenCfg.enum_strip_prefix !== undefined || codegenCfg.enum_prefixes !== undefined)
+      ? {
+          runtime_roots: [],
+          areas: {},
+          imports: {},
+          bigint_types: [],
+          bigint_areas: [],
+          ...(codegenCfg.int !== undefined ? { int: codegenCfg.int } : {}),
+          ...(codegenCfg.enum_strip_prefix !== undefined ? { enum_strip_prefix: codegenCfg.enum_strip_prefix } : {}),
+          enum_prefixes: codegenCfg.enum_prefixes ?? {},
+        }
+      : undefined;
+  const meta = resolveAreaAppCodec(area, manifestCodec, 'python', program, codecCfg);
   const areaPascal = pascalAreaName(area.areaName);
   const areaStem = area.areaName.replace(/[^A-Za-z0-9_]/g, '_');
   const usedPublicNames = new Set<string>([
@@ -148,15 +172,3 @@ export function generatePythonAppCode(ctx: EmitContext): string {
 
   return lines.join('\n');
 }
-
-/** Built-in Canon emitter producing stdlib-only Python 3.12+ application contracts (`python-app`). */
-export const pythonAppEmitter: CanonEmitter = {
-  id: 'python-app',
-  aliases: ['py-app', 'py-contract', 'py-contracts'],
-  description: 'Python 3.12+ application contracts, strict wire decoders, pure decisions, and immutable state transitions',
-  emitArea(ctx: EmitContext): readonly EmittedFile[] {
-    const stem = ctx.area.areaName.replace(/[^A-Za-z0-9_]/g, '_');
-    const safeStem = /^[0-9]/.test(stem) ? `_${stem}` : stem;
-    return [{ path: `${safeStem}_contract.py`, content: generatePythonAppCode(ctx) }];
-  },
-};

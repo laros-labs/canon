@@ -498,7 +498,7 @@ task feature "Add app rule and handler with allowlist" {
       );
       writeFileSync(
         join(dir, 'canon.toml'),
-        '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[hygiene]\nclone_allowlist = ["checkDomainPolicy|sameDomainSig", "handle|sameDomainSig"]\n',
+        '[project]\nspecs_dir = "specs"\ngen_dir = ".canon-gen"\ntarget = "typescript"\n[hygiene.clones]\nallowlist = ["checkDomainPolicy|sameDomainSig", "handle|sameDomainSig"]\n',
         'utf8',
       );
       const allowRes = runCli(dir, ['task', 'verify', '--json']);

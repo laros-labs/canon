@@ -15,8 +15,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { makeDiagnostic, makeSpan, type Diagnostic } from '../../core/diagnostics.ts';
 import type { AreaEnv, ProgramEnv } from '../../core/env.ts';
+import { formatDecimal } from '../../core/eval/decimal.ts';
+import type { CanonValue } from '../../core/eval/values.ts';
 import { getOrLowerArea } from '../../core/ir/lower.ts';
-import type { IrAction } from '../../core/ir/types.ts';
+import { verifyExamples } from '../../core/runtime/examples.ts';
 import type { SemType } from '../../core/types.ts';
 import { generateRustAppFiles } from './app-emitter.ts';
 import { evaluateAdapterStep } from './codegen/adapter-factory.ts';
@@ -79,16 +81,170 @@ function genParamExprRs(t: SemType, rngVar: string, areaMod: string): string | n
   );
 }
 
-function buildActionSamplerArm(act: IrAction, areaMod: string, rngVar: string): string | null {
-  const variant = `${areaMod}::ActionInput::${rsPascalName(act.name)}`;
-  if (act.params.length === 0) return variant;
+function buildCallableSamplerArm(
+  cal: { readonly name: string; readonly params: readonly { readonly name: string; readonly type: SemType }[] },
+  enumName: 'ActionInput' | 'QueryInput',
+  areaMod: string,
+  rngVar: string,
+): string | null {
+  const variant = `${areaMod}::${enumName}::${rsPascalName(cal.name)}`;
+  if (cal.params.length === 0) return variant;
   const fieldExprs: string[] = [];
-  for (const p of act.params) {
+  for (const p of cal.params) {
     const g = genParamExprRs(p.type, rngVar, areaMod);
     if (!g) return null;
     fieldExprs.push(`${escapeRustIdent(rsSnakeName(p.name))}: ${g}`);
   }
   return `${variant} { ${fieldExprs.join(', ')} }`;
+}
+
+function serializeStepArgsJson(
+  params: readonly { readonly name: string }[],
+  argVals: readonly CanonValue[],
+): Record<string, unknown> | undefined {
+  const args: Record<string, unknown> = {};
+  for (let i = 0; i < params.length; i++) {
+    const av = argVals[i];
+    const j = av !== undefined ? canonValueToWireJson(av) : undefined;
+    if (j === undefined) return undefined;
+    args[params[i]!.name] = j;
+  }
+  return args;
+}
+
+function canonValueToWireJson(val: CanonValue): unknown | undefined {
+  switch (val.kind) {
+    case 'unit': return null;
+    case 'bool': return val.value;
+    case 'int': return Number.isSafeInteger(Number(val.value)) ? Number(val.value) : val.value.toString();
+    case 'string': return val.value;
+    case 'enum':
+    case 'lattice': return val.member;
+    case 'timestamp':
+    case 'duration': return Number(val.ticks);
+    case 'handle': return `${val.entityKind}#${val.id}`;
+    case 'decimal': return formatDecimal(val);
+    case 'bytes': {
+      let bin = '';
+      for (const b of val.value) bin += String.fromCharCode(b);
+      return btoa(bin);
+    }
+    case 'interval': {
+      const start = canonValueToWireJson(val.start);
+      const end = canonValueToWireJson(val.end);
+      return start === undefined || end === undefined ? undefined : { start, end };
+    }
+    case 'result': {
+      const inner = canonValueToWireJson(val.value);
+      return inner === undefined ? undefined : { ok: val.ok, value: inner };
+    }
+    case 'union': {
+      if (val.args.length === 0) return { kind: val.variant };
+      const wireArgs: unknown[] = [];
+      for (const arg of val.args) {
+        const j = canonValueToWireJson(arg);
+        if (j === undefined) return undefined;
+        wireArgs.push(j);
+      }
+      return { kind: val.variant, args: wireArgs };
+    }
+    case 'option': return val.value === null ? null : canonValueToWireJson(val.value);
+    case 'list':
+    case 'set':
+    case 'tuple': {
+      const out: unknown[] = [];
+      for (const el of val.elements) {
+        const j = canonValueToWireJson(el);
+        if (j === undefined) return undefined;
+        out.push(j);
+      }
+      return out;
+    }
+    case 'map': {
+      const out: unknown[] = [];
+      for (const e of val.entries) {
+        const k = canonValueToWireJson(e.key);
+        const v = canonValueToWireJson(e.value);
+        if (k === undefined || v === undefined) return undefined;
+        out.push([k, v]);
+      }
+      return out;
+    }
+    case 'record': {
+      const out: Record<string, unknown> = {};
+      for (const f of val.fields) {
+        const fv = canonValueToWireJson(f.value);
+        if (fv === undefined) return undefined;
+        out[f.name] = fv;
+      }
+      return out;
+    }
+    default: return undefined;
+  }
+}
+
+const ctorExprPlaceholder = '__CANON_AD_CTOR__';
+
+function buildRustQueryReplayLines(area: AreaEnv, program: ProgramEnv, areaMod: string): string[] {
+  const irArea = getOrLowerArea(area, program);
+  if (irArea.queries.length === 0) return [];
+  const seedInfo = verifyExamples(area, program, [], undefined, { draft: true, seedCollection: true });
+  const plans = (seedInfo.queryReplayPlans ?? []).filter(p => !p.hasCustomSetup);
+  const lines: string[] = [];
+  for (const plan of plans) {
+    const stepStmts: string[] = [];
+    let valid = true;
+    for (const st of plan.steps) {
+      if (st.kind === 'action') {
+        const act = irArea.actions.find(a => a.name === st.name);
+        const args = act !== undefined ? serializeStepArgsJson(act.params, st.argVals) : undefined;
+        if (args === undefined) { valid = false; break; }
+        const json = JSON.stringify(JSON.stringify({ action: st.name, args }));
+        stepStmts.push(
+          `            match WireValue::parse_json(${json}).and_then(|w| ${areaMod}::decode_action_input(&w)) {`,
+          '                Ok(_op) => {',
+          `                    let (_exp_out, _next_st) = match ${areaMod}::step_${areaMod}_action(&q_ref_state, _op.clone()) { ${areaMod}::StepOutcome::Ok { state, outcome } => (Some(outcome), state), ${areaMod}::StepOutcome::Disabled => (None, q_ref_state.clone()) };`,
+          '                    if let Ok((_act_out, _)) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ad.step_action(&_op))) {',
+          '                        actions_run += 1;',
+          '                        if Some(&_act_out) != _exp_out.as_ref() { outcome_ok = false; detail = format!("query replay action outcome mismatch: expected {_exp_out:?}, got {_act_out:?}"); break \'_qreplay; }',
+          '                        q_ref_state = _next_st;',
+          '                    } else { outcome_ok = false; detail = String::from("query replay step_action panicked"); break \'_qreplay; }',
+          '                }',
+          '                Err(_e) => { outcome_ok = false; detail = format!("query replay action decode failed: {_e}"); break \'_qreplay; }',
+          '            }',
+        );
+      } else {
+        const qry = irArea.queries.find(q => q.name === st.name);
+        const args = qry !== undefined ? serializeStepArgsJson(qry.params, st.argVals) : undefined;
+        if (args === undefined) { valid = false; break; }
+        const json = JSON.stringify(JSON.stringify({ query: st.name, args }));
+        stepStmts.push(
+          `            match WireValue::parse_json(${json}).and_then(|w| ${areaMod}::decode_query_input(&w)) {`,
+          '                Ok(_q) => {',
+          `                    let _exp_q = ${areaMod}::run_${areaMod}_query(&q_ref_state, _q.clone());`,
+          '                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ad.run_query(&_q))) {',
+          '                        Ok(_act_q) => { queries_run += 1; if _act_q != _exp_q { projection_ok = false; detail = format!("query replay mismatch: expected {_exp_q:?}, got {_act_q:?}"); break \'_qreplay; } }',
+          '                        Err(_) => { projection_ok = false; detail = String::from("query replay run_query panicked"); break \'_qreplay; }',
+          '                    }',
+          '                }',
+          '                Err(_e) => { projection_ok = false; detail = format!("query replay query decode failed: {_e}"); break \'_qreplay; }',
+          '            }',
+        );
+      }
+    }
+    if (!valid || stepStmts.length === 0) continue;
+    lines.push(
+      '    if outcome_ok && projection_ok {',
+      `        let mut q_ref_state = ${areaMod}::create_initial_${areaMod}_state();`,
+      `        if let Ok(ref mut ad) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ${ctorExprPlaceholder})) {`,
+      "            '_qreplay: {",
+      ...stepStmts,
+      '            }',
+      '        }',
+      '    }',
+    );
+  }
+  return lines;
 }
 
 /** Collects `binds adapter` clauses targeting Rust (`for rust` / `for rs` or unqualified). */
@@ -135,8 +291,12 @@ export function runLiveRustAdapterChecks(params: {
   const areaPascal = rsPascalName(area.areaName);
   const oracleMod = `${areaMod}_oracle`;
   const samplableActions = irArea.actions
-    .map(a => buildActionSamplerArm(a, areaMod, 'rng'))
+    .map(a => buildCallableSamplerArm(a, 'ActionInput', areaMod, 'rng'))
     .filter((s): s is string => s !== null);
+  const samplableQueries = irArea.queries
+    .map(q => buildCallableSamplerArm(q, 'QueryInput', areaMod, 'rng'))
+    .filter((s): s is string => s !== null);
+  const queryReplayLinesRaw = buildRustQueryReplayLines(area, program, areaMod);
   const diagnostics: Diagnostic[] = [];
   const crashes: string[] = [];
   const witnesses: RustWitnessOut[] = [];
@@ -159,11 +319,28 @@ export function runLiveRustAdapterChecks(params: {
     }
 
     const hasNew = /\bfn\s+new\s*\(/.test(adSrc);
+    const hasRunQuery = /\bfn\s+run_query\s*\(/.test(adSrc);
     const ctor = hasNew ? `user_adapter::${ad.symbol}::new()` : `user_adapter::${ad.symbol}::default()`;
+    const queryReplayLines = hasRunQuery ? queryReplayLinesRaw.map(l => l.replaceAll(ctorExprPlaceholder, ctor)) : [];
     const sampleArm =
       samplableActions.length > 0
         ? `match rng.gen_usize(${samplableActions.length}) { ${samplableActions.map((s, i) => `${i} => ${s},`).join(' ')} _ => unreachable!() }`
         : '';
+    const querySweepLines =
+      hasRunQuery && samplableQueries.length > 0
+        ? [
+            `        for _qi in 0..${samplableQueries.length} {`,
+            `            if !outcome_ok || !projection_ok { break; }`,
+            `            let _q = match _qi { ${samplableQueries.map((s, i) => `${i} => ${s},`).join(' ')} _ => unreachable!() };`,
+            `            let _exp_q_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ${areaMod}::run_${areaMod}_query(&ref_state, _q.clone())));`,
+            `            let Ok(_exp_q) = _exp_q_res else { continue; };`,
+            '            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ad.run_query(&_q))) {',
+            '                Ok(_act_q) => { queries_run += 1; if _act_q != _exp_q { projection_ok = false; detail = format!("query mismatch: expected {_exp_q:?}, got {_act_q:?}"); break; } }',
+            '                Err(_) => { projection_ok = false; detail = String::from("adapter run_query() panicked"); break; }',
+            '            }',
+            '        }',
+          ]
+        : [];
     const driver = [
       '#![forbid(unsafe_code)]',
       '#![allow(dead_code, unused_imports, unused_variables, unused_mut)]',
@@ -214,7 +391,9 @@ export function runLiveRustAdapterChecks(params: {
             '        }',
           ]
         : []),
+      ...querySweepLines,
       '    } else { outcome_ok = false; detail = String::from("adapter constructor panicked"); }',
+      ...queryReplayLines,
       '    let out = WireValue::Object(vec![',
       '        (String::from("outcomeOk"), WireValue::Bool(outcome_ok)),',
       '        (String::from("isRefused"), WireValue::Bool(is_refused)),',
@@ -296,7 +475,7 @@ export function runRustConcurrencyChecks(params: {
   const areaPascal = rsPascalName(area.areaName);
   const oracleMod = `${areaMod}_oracle`;
   const samplableActions = irArea.actions
-    .map(a => buildActionSamplerArm(a, areaMod, 'rng'))
+    .map(a => buildCallableSamplerArm(a, 'ActionInput', areaMod, 'rng'))
     .filter((s): s is string => s !== null);
   const canRun = samplableActions.length > 0 && appCode.includes(`pub fn step_${areaMod}_action`);
   if (!canRun) {

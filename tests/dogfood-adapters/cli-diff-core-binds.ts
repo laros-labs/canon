@@ -300,7 +300,7 @@ console.log(JSON.stringify({ ok: !bad, diagnostics: bad ? [
             diffDis.status === 0 &&
             !(disJson.changed_symbols?.some(s => s.area === 'sample') ?? true) &&
             cg.status === 0 &&
-            existsSync(join(dir, 'out-gen/rules.oracle.gen.ts')) &&
+            existsSync(join(dir, 'out-gen/rules.contract.canon.ts')) &&
             strictOn.status === 1 &&
             onDiags.find(d => d.code === 'E701')?.span.start.line === 3
           );

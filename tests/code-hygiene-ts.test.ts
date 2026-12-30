@@ -104,7 +104,7 @@ export function unrelated(a: number, b: number): number {
           content: `export function boundExport(ctx: OrderCtx, limit: number): boolean { return ctx.active && ctx.total > 0 && ctx.total <= limit && ['admin', 'owner'].includes(ctx.role); }\n`,
         },
         {
-          path: 'src/gen/orders.gen.ts',
+          path: 'tests/.canon-gen/orders.canon.ts',
           content: `export function genShadow(ctx: OrderCtx, limit: number): boolean { return ctx.active && ctx.total > 0 && ctx.total <= limit && ['admin', 'owner'].includes(ctx.role); }\n`,
         },
       ],
@@ -332,7 +332,7 @@ pub rule can_buy(c: Cart, cap: Int) -> Bool
     withTemp(
       'cli',
       {
-        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "standard"\n`,
+        'canon.toml': `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "standard"\n`,
         'specs/shop.canon': spec,
         'src/shop.ts': `export function dup(c: Cart, cap: number): boolean { return c.active && c.total > 0 && c.total <= cap && ['buyer', 'vip'].includes(c.role); }\n`,
         'tests/shop.test.ts': `import { expect, test } from 'bun:test';\n${baseTests(4)}\n`,
@@ -340,24 +340,24 @@ pub rule can_buy(c: Cart, cap: Int) -> Bool
       dir => {
         expect(runCanon(['check', '--no-cache'], dir).status).toBe(0);
 
-        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`, 'utf8');
+        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`, 'utf8');
         const warnRun = runCanon(['check', '--no-cache', '--json'], dir);
         expect(warnRun.status).toBe(0);
         const warnCodes = new Set((JSON.parse(warnRun.stdout) as Array<{ code: string }>).map(d => d.code));
         expect(warnCodes.has('W534')).toBe(true);
         expect(warnCodes.has('W537')).toBe(true);
 
-        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "strict"\n`, 'utf8');
+        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "strict"\n`, 'utf8');
         expect(runCanon(['check', '--no-cache'], dir).status).toBe(1);
 
         writeFileSync(
           join(dir, 'canon.toml'),
-          `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\ndeny = ["W534"]\n`,
+          `[project]\nspecs_dir = "specs"\n[hygiene]\ndeny = ["W534"]\n\n[hygiene.code]\nstrictness = "warn"\n`,
           'utf8',
         );
         expect(runCanon(['check', '--no-cache'], dir).status).toBe(1);
 
-        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene]\ncode_strictness = "warn"\n`, 'utf8');
+        writeFileSync(join(dir, 'canon.toml'), `[project]\nspecs_dir = "specs"\n[hygiene.code]\nstrictness = "warn"\n`, 'utf8');
         expect(runCanon(['check', '--no-cache', '--ratchet-update'], dir).status).toBe(0);
         expect(runCanon(['check', '--no-cache', '--ratchet'], dir).status).toBe(0);
 

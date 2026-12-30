@@ -270,7 +270,7 @@ describe('Release Gate #11 Â· SQL Store Driver & Transactional Equivalence (G09â
     // 2. Generated TS InMemory<Area>Store
     const tmp = mkdtempSync(join(tmpdir(), 'canon-g11-inmem-'));
     try {
-      const emitted = generateTsStoreProgram(program, { defaultOutDir: 'gen', pub_only: false });
+      const emitted = generateTsStoreProgram(program, { defaultOutDir: 'gen', exports: 'auto' });
       writeEmitted(tmp, emitted);
       const inMemMod = await import(pathToFileURL(join(tmp, 'gen/claims.inmemory.canon.ts')).href);
       const cmdMod = await import(pathToFileURL(join(tmp, 'gen/claims.commands.canon.ts')).href);

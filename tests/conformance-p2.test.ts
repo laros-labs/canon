@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkProgram, emitProgram, EmitterRegistry, parse, parseCanonConfig, RESERVED_CANON_CONFIG_KEYS } from '../src/core/index.ts';
-import { pythonOracleEmitter, RESERVED_PYTHON_TARGET_KEYS } from '../src/targets/python/index.ts';
-import { RESERVED_TS_TARGET_KEYS, tsOracleEmitter } from '../src/targets/ts/index.ts';
+import { checkProgram, emitProgram, EmitterRegistry, parse, parseCanonConfig } from '../src/core/index.ts';
+import { pythonFamilyEmitter } from '../src/targets/python/index.ts';
+import { tsFamilyEmitter } from '../src/targets/ts/index.ts';
 import { gitRun, initGitRepo, makeWs, PY_BIN, ROOT, runCli } from './helpers/conformance.ts';
 
 describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tarball', () => {
@@ -52,11 +52,11 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
 
     const filteredOk = runCli(dir, ['test', '--area', 'probe', '--json']);
     expect(filteredOk.status).toBe(0);
-    expect(JSON.parse(filteredOk.stdout)).toEqual([]);
+    expect(JSON.parse(filteredOk.stdout)).toEqual({ ok: true, diagnostics: [] });
 
     const unfiltered = runCli(dir, ['test', '--json']);
     expect(unfiltered.status).toBe(1);
-    const unDiags = JSON.parse(unfiltered.stdout) as { code: string }[];
+    const unDiags = (JSON.parse(unfiltered.stdout) as { diagnostics: { code: string }[] }).diagnostics;
     expect(unDiags.some(d => d.code === 'E205')).toBe(true);
     expect(unDiags.some(d => d.code.startsWith('E1'))).toBe(true);
 
@@ -70,7 +70,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     });
     const depFail = runCli(depDir, ['test', '--area', 'probe', '--json']);
     expect(depFail.status).toBe(1);
-    const depDiags = JSON.parse(depFail.stdout) as { code: string; file: string }[];
+    const depDiags = (JSON.parse(depFail.stdout) as { diagnostics: { code: string; file: string }[] }).diagnostics;
     expect(depDiags.some(d => d.code.startsWith('E1') && d.file === 'specs/dep.canon')).toBe(true);
     expect(depDiags.some(d => d.code.startsWith('E1') && d.file === 'specs/dep2.canon')).toBe(true);
   }, 15000);
@@ -105,22 +105,19 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
   test('#11 Config parses hygiene.scan_secrets, rejects invalid fingerprints/versions, and emitProgram requires explicit registry cleanly', () => {
     const fp = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789';
     const secCfg = parseCanonConfig(
-      `[hygiene]\nscan_secrets = true\n[hygiene.secrets]\ndisabled_rules = ["slack-token"]\nallowlist_fingerprints = ["${fp}"]\n`,
+      `[hygiene.secrets]\nenabled = true\ndisabled_rules = ["slack-token"]\nallowlist_fingerprints = ["${fp}"]\n`,
     );
     expect(secCfg.hygiene.scan_secrets).toBe(true);
     expect(secCfg.hygiene.secrets?.disabled_rules).toEqual(['slack-token']);
     expect(secCfg.hygiene.secrets?.allowlist_fingerprints).toEqual([fp]);
     expect(() => parseCanonConfig('[hygiene.secrets]\nallowlist_fingerprints = ["not-a-hash"]\n')).toThrow(/64-hex/);
     expect(() => parseCanonConfig('[project]\nspec_version = "9.9"\n')).toThrow(/spec_version/);
-    expect(RESERVED_CANON_CONFIG_KEYS).not.toContain('hygiene.scan_secrets');
-    expect(RESERVED_TS_TARGET_KEYS).toEqual([]);
-    expect(RESERVED_PYTHON_TARGET_KEYS).toContain('test_runner');
 
     const src = `canon 1.0\narea sample\nrule f(x: Int) -> Int because "Id." = x\n`;
     const checked = checkProgram([{ file: 'specs/sample.canon', ast: parse(src, 'specs/sample.canon').ast! }]);
     expect(() => emitProgram(checked.program)).toThrow(/requires an explicit EmitterRegistry/);
 
-    const reg = new EmitterRegistry().register(tsOracleEmitter).register(pythonOracleEmitter);
+    const reg = new EmitterRegistry().register(tsFamilyEmitter as any).register(pythonFamilyEmitter as any);
     const outs = emitProgram(checked.program, { registry: reg, targets: ['ts', 'python'] });
     expect(outs.map(o => o.targetId)).toEqual(['ts', 'python']);
   });
@@ -140,7 +137,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
         `export function dup_${i}(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  const c = b - 3;\n  if (c > 10) return c + 5;\n  return c;\n}`,
     ).join('\n');
     const tsDir = makeWs({
-      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[hygiene]\nmin_clone_nodes = 15\n`,
+      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "typescript"\n[hygiene.clones]\nmin_nodes = 15\n`,
       'tsconfig.json': JSON.stringify({
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', strict: true },
       }),
@@ -159,7 +156,7 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
         `def dup_${i}(x: int) -> int:\n    a = x + 1\n    b = a * 2\n    c = b - 3\n    if c > 10:\n        return c + 5\n    return c`,
     ).join('\n\n');
     const pyDir = makeWs({
-      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[hygiene]\nmin_clone_nodes = 15\n`,
+      'canon.toml': `[project]\nspecs_dir = "specs"\ngen_dir = "gen"\ntarget = "python"\n[hygiene.clones]\nmin_nodes = 15\n`,
       'specs/h.canon': `canon 1.0\narea h\n  owns code "src/"\n`,
       'src/dups.py': pyHelpers,
     });
@@ -280,15 +277,15 @@ describe('Shared Conformance Suite — P2 CLI/Scale, Case Study, and Release Tar
     // Programmatic Node 22+ API smoke test from extracted package
     const apiScript = `
 import { checkProgram, emitProgram, EmitterRegistry, parse } from '@laros/canon';
-import { tsOracleEmitter } from '@laros/canon/targets/ts';
-import { pythonOracleEmitter } from '@laros/canon/targets/python';
+import { tsFamilyEmitter } from '@laros/canon/targets/ts';
+import { pythonFamilyEmitter } from '@laros/canon/targets/python';
 const src = ${JSON.stringify(`${m![1]!}\n`)};
 const parsed = parse(src, 'refund_policy.canon');
 const checked = checkProgram([{ file: 'refund_policy.canon', ast: parsed.ast }]);
 let threwMigration = false;
 try { emitProgram(checked.program); } catch (e) { threwMigration = String(e.message).includes('EmitterRegistry'); }
 if (!threwMigration) process.exit(4);
-const reg = new EmitterRegistry().register(tsOracleEmitter).register(pythonOracleEmitter);
+const reg = new EmitterRegistry().register(tsFamilyEmitter).register(pythonFamilyEmitter);
 const out = emitProgram(checked.program, { registry: reg, targets: ['ts', 'python'] });
 console.log(JSON.stringify(out.map((o) => o.targetId)));
 `;

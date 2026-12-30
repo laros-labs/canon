@@ -12,6 +12,7 @@ import type { TsWorkerPayload, TsWorkerResult } from './ts-worker.ts';
 export interface TsSubprocessRunParams {
   readonly specFiles: readonly { readonly file: string; readonly content: string }[];
   readonly config: CanonConfig;
+  readonly activeTarget?: 'typescript' | 'javascript';
   readonly workspaceRoot: string;
   readonly outGenDir: string;
   readonly activeAreaNames: readonly string[];
@@ -71,13 +72,6 @@ function resolveWorkerRuntime(
 ): { readonly ok: true; readonly cmd: string; readonly kind: 'bun' | 'node' } | { readonly ok: false; readonly error: string } {
   const tsCfg = resolveTsTargetConfig(config);
   const explicit = tsCfg.hasExplicitTestRunner;
-
-  if (tsCfg.test_runner === 'vitest') {
-    return {
-      ok: false,
-      error: 'targets.typescript.test_runner = "vitest" is not supported for subprocess execution; use "bun" or "node".',
-    };
-  }
 
   if (tsCfg.test_runner === 'node') {
     if (!isRunningUnderBun() && !isCompiledBunExecutable()) {
@@ -165,6 +159,7 @@ export function executeTsAreasInSubprocess(params: TsSubprocessRunParams): TsWor
       ...(params.draft ? { draft: true } : {}),
       ...(params.concurrency ? { concurrency: true } : {}),
       ...(params.progress ? { progress: true } : {}),
+      ...(params.activeTarget !== undefined ? { activeTarget: params.activeTarget } : {}),
       ...(params.strictImportsOnly ? { strictImportsOnly: true } : {}),
       ...(params.witnessCacheDir !== undefined ? { witnessCacheDir: params.witnessCacheDir } : {}),
       ...(params.disableWitnessCache ? { disableWitnessCache: true } : {}),

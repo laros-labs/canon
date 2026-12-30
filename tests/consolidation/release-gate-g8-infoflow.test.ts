@@ -153,7 +153,7 @@ describe('Permanent Differential Release Gate #8: Information-Flow Equivalence (
       writeFileSync(join(dir, 'specs/g8_records.canon'), RECORDS_SPEC);
       writeFileSync(
         join(dir, 'canon.toml'),
-        `[project]\n[codec]\noption = "null"\nbytes_encoding = "hex"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app", "zod"]\n[codegen.python]\nout_dir = "gen_py"\nfeatures = ["app", "pydantic"]\n[codegen.rust]\nout_dir = "gen_rs"\nfeatures = ["app", "serde"]\n`,
+        `[project]\n[codec]\noption = "null"\nbytes_encoding = "hex"\n[codegen.ts]\nout_dir = "gen_ts"\nfeatures = ["app", "validator"]\n[codegen.python]\nout_dir = "gen_py"\nfeatures = ["app", "validator"]\n[codegen.rust]\nout_dir = "gen_rs"\nfeatures = ["app", "validator"]\n`,
       );
       for (const t of ['ts', 'python', 'rust']) {
         execFileSync('bun', [join(process.cwd(), 'src/cli/bin.ts'), 'codegen', '--target', t], { cwd: dir, encoding: 'utf8' });

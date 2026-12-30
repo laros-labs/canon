@@ -2,41 +2,45 @@
 
 Canon's semantic code hygiene engine detects policy shadows, adapter dishonesty, boundary cast bypasses, dead or duplicated code exports, semantically duplicated AST skeletons, unused generated contracts, and weak or unrolled tests across TypeScript, Python 3.12+, and Rust (Edition 2024).
 
-All four new semantic code checks (`W534`–`W537`) are off by default under `code_strictness = "standard"` and opt in via `canon.toml`, per-check overrides, `deny` promotions, and downward-only ratchets.
+All four new semantic code checks (`W534`–`W537`) are off by default under `[hygiene.code] strictness = "standard"` and opt in via `canon.toml`, per-check overrides, `deny` promotions, and downward-only ratchets.
 
 ## Configuration
 
-Configure semantic code hygiene under `[hygiene]` in `canon.toml`:
+Configure the hygiene preset at `[hygiene]`, clone detection under `[hygiene.clones]`, and code checks under `[hygiene.code]` in `canon.toml`:
 
 ```toml
 [hygiene]
-preset = "progressive"           # "none" | "progressive" | "full" | "strict"
-clone_mode = "progressive"       # "progressive" (default) | "all" | "off"
-clone_steps = [80, 70, 60, 50]   # descending node ladder (default floor 50)
-near_clone_pct = 80              # default near-clone similarity (100 = exact-only)
-policy_shadow = "warn"           # W534 override ("off" | "warn" | "error")
-adapter_honesty = "error"        # W535 override ("off" | "warn" | "error")
-code_islands = "warn"            # W536 override ("off" | "warn" | "error")
-test_hygiene = "warn"            # W537 override ("off" | "warn" | "error")
+preset = "progressive"               # "none" | "progressive" | "full" | "strict"
+ratchet_file = ".canon/hygiene-ratchet.json"
+deny = ["W534", "W535"]
+
+[hygiene.clones]
+mode = "progressive"                 # "progressive" (default) | "all" | "off"
+steps = [80, 70, 60, 50]             # descending node ladder (default floor 50)
+near_pct = 80                        # default near-clone similarity (100 = exact-only)
+
+[hygiene.code]
+policy_shadow = "warn"               # W534 override ("off" | "warn" | "error")
+adapter_honesty = "error"            # W535 override ("off" | "warn" | "error")
+code_islands = "warn"                # W536 override ("off" | "warn" | "error")
+test_hygiene = "warn"                # W537 override ("off" | "warn" | "error")
 max_adapter_action_complexity = 10   # W422 per-hook cyclomatic complexity budget (default 10)
 max_adapter_action_branch_depth = 4  # W422 per-hook nested branch-depth budget (default 4)
-code_hygiene_allowlist = [
+allowlist = [
   "src/compat/legacy.ts::parseLegacyPayload",
   "W536|src/public-api.ts::helperHook",
 ]
-ratchet_file = ".canon/hygiene-ratchet.json"
-deny = ["W534", "W535"]
 ```
 
 - `preset = "none"` disables all hygiene checks (including progressive clones and `W514`) unless explicitly overridden.
 - `preset = "progressive"` enables `W528`–`W537` as warnings with progressive band scanning (`W514`: `[1000, 800, 700, 600]`, `W515`: `[80, 70, 60, 50]` down to `50` with low-entropy template filtering, `W536` twins: `[95, 88, 80]`, `W537` unrolled test groups: `[6, 4, 3]`) and `unused_pub = "warn"` when codegen is configured.
 - `preset = "full"` disables progressive banding and scans the full floor immediately as warnings.
 - `preset = "strict"` disables progressive banding and promotes checks and `unused_pub` to errors.
-- Per-check overrides (`policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`) override `preset`/`code_strictness`, and `deny` promotes listed diagnostic codes to errors consistently across plain `canon check`, `--ratchet`, config `ratchet_file`, and `--ratchet-update`.
-- `code_hygiene_allowlist` accepts `<file>::<symbol>`, `<code>|<file>::<symbol>`, or `<code>|<file>` entries.
+- Per-check overrides (`policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`) override `preset`/`strictness`, and `deny` promotes listed diagnostic codes to errors consistently across plain `canon check`, `--ratchet`, config `ratchet_file`, and `--ratchet-update`.
+- `[hygiene.code] allowlist` accepts `<file>::<symbol>`, `<code>|<file>::<symbol>`, or `<code>|<file>` entries.
 - Inline suppression pragmas (`// canon-allow: <code> <reason>` in TS/Rust, `# canon-allow: <code> <reason>` in Python; `@canon-allow` is also recognized) suppress `W421`, `W422`, `W534`, `W535`, `W536`, and `W537` findings on the annotated declaration/block only when a non-empty reason is provided. Bare pragmas without a reason are rejected.
 
-Pillar 5 contract hygiene is configured under `[codegen.<family>]` (`unused_pub = "off" | "warn" | "error"`, `caller_roots`, `unused_pub_ignore_areas`) and `[hygiene]` (`generated_type_clones`, `generated_member_clones`, `contract_allowlist`).
+Pillar 5 contract hygiene is configured under `[codegen]` / `[codegen.<family>]` (`unused_pub = "off" | "warn" | "error"`, `caller_roots`, `unused_pub_ignore_areas`) and `[hygiene.clones]` (`generated_type_clones`, `generated_member_clones`, `contract_allowlist`).
 
 ## The Six Pillars
 
@@ -47,7 +51,7 @@ Detects hand-written pure functions in TypeScript, Python, and Rust that duplica
 - **Exact e-graph shadow:** lifts pure code functions (`if`/early-return, ternary, `switch`/`match`, `matches!`, `in`/`not in`, De Morgan, `any`/`all`, `.iter().filter(...).count() > 0`, `let` locals, class-property arrows, closure ref patterns) into Canon's normalized `CanonNormNode` representation. Canonicalizes flipped `if` branches, associative/commutative ordering (preserving duplicates for `+` and `*`), and structural role-signature parameter renumbering (`swappedParams` and `extraParam`).
 - **Drifted domain shadow:** flags functions sharing nominal domain types or enum-member string literals with a `.canon` rule when normalized 4-gram shingle overlap is `>= 75%`.
 - **Scope and honesty note:** matching uses pure structural normalization and nominal domain-type or enum-member overlap. Tiny primitive comparators (`min`/`max` on `bigint` with zero domain-type overlap and `< 14` normalized nodes) are exempted, while `refined_alias` domain types (such as `type PriorityLevel = Int where ...`) keep their nominal identity. Async, unsafe, and I/O functions using unrelated field vocabularies are intentionally out of scope.
-- **Exemptions:** generated files (`canon.lock.json` / `gen_dir` / `*.gen.ts`) and exact `(file, name)` `binds fn` targets (including extensionless and `crate::mod` paths) are exempt.
+- **Exemptions:** generated files (`canon.lock.json` / `gen_dir` / `*.canon.ts`) and exact `(file, name)` `binds fn` targets (including extensionless and `crate::mod` paths) are exempt.
 
 ```canon
 canon 1.0
@@ -107,7 +111,7 @@ Brings full 3-target parity across TypeScript, Python, and Rust:
 
 - **`W518` / `E518` (`unused_pub`):** checks generated `pub` types, rules, grids, actions, and queries against non-test callers under `caller_roots` (respecting `unused_pub_ignore_areas`, transitive type dependencies, module-alias attribute calls in Python, and `#[cfg(test)]` exclusion + generated-module import checks in Rust).
 - **`W525`:** flags hand-written enums, literal unions, interfaces, `@dataclass`/`BaseModel`/`TypedDict` classes, and Rust `enum`/`struct` declarations duplicating generated Canon contracts.
-- **`W526`:** flags hand-written member slices/tuples, `z.enum([...])`, literal `dict` lookup tables, and `match` lookup tables duplicating generated Canon enums (honoring `contract_allowlist` and `generated_type_clones`/`generated_member_clones` severities across all 3 targets).
+- **`W526`:** flags hand-written member slices/tuples, `z.enum([...])`, literal `dict` lookup tables, and `match` lookup tables duplicating generated Canon enums (honoring `contract_allowlist` and `generated_type_clones`/`generated_member_clones` severities under `[hygiene.clones]` across all 3 targets).
 
 ### `W537` — Test Hygiene
 

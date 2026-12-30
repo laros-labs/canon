@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil } from './args.ts';
 import { EMBEDDED_DOC_PAGES, type EmbeddedDocPage } from './embedded-docs-pages.ts';
 import { EMBEDDED_LLMS_MD } from './embedded-llms.ts';
 import { EMBEDDED_REVIEW_MD } from './embedded-review.ts';
 import { EMBEDDED_SKILL_MD } from './embedded-skill.ts';
+import { DOCS_CLI_OPTIONS, SKILL_INSTALL_CLI_OPTIONS } from './option-schemas.ts';
 
 function docsUsage(): string {
   return [
@@ -36,16 +38,16 @@ function findDocPage(query: string): EmbeddedDocPage | undefined {
 function skillUsage(): string {
   return [
     'Usage:',
-    '  canon skill [print | install [--global] [--dir <path>]]',
+    '  canon skill [print | install [--global] [--out-dir <path>]]',
     '',
     'Commands:',
-    '  print        Print the embedded SKILL.md (default)',
-    '  install      Write SKILL.md into .agents/skills/canon/ and .claude/skills/canon/',
+    '  print            Print the embedded SKILL.md (default)',
+    '  install          Write SKILL.md into .agents/skills/canon/ and .claude/skills/canon/',
     '',
     'Options:',
-    '  --global     Install into ~/.agents/skills/ and ~/.claude/skills/',
-    '  --dir <path> Install into <path>/canon/SKILL.md',
-    '  -h, --help   Show this help message',
+    '  -g, --global     Install into ~/.agents/skills/ and ~/.claude/skills/',
+    '  --out-dir <path> Install into <path>/canon/SKILL.md',
+    '  -h, --help       Show this help message',
   ].join('\n');
 }
 
@@ -53,35 +55,28 @@ function writeOutText(text: string): void {
   process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
-/** Handles `canon docs [--full | --list | --skill | --review | <page>]` and alias `canon llms`. */
+/** Handles `canon docs [--full | --list | --skill | --review | <page>]`. */
 export function runDocs(argv: readonly string[]): number {
-  let mode: 'llms' | 'full' | 'list' | 'skill' | 'review' | 'page' | null = null;
-  let pageQuery: string | null = null;
-  for (const arg of argv) {
-    if (arg === '--help' || arg === '-h') {
-      console.log(docsUsage());
-      return 0;
-    }
-    if (arg === '--skill' || arg === '--review' || arg === '--full' || arg === '--all' || arg === '--list') {
-      const nextMode = arg === '--skill' ? 'skill' : arg === '--review' ? 'review' : arg === '--list' ? 'list' : 'full';
-      if (mode !== null && mode !== nextMode) {
-        console.error(`canon docs: options and page arguments cannot be combined\n${docsUsage()}`);
-        return 2;
-      }
-      mode = nextMode;
-      continue;
-    }
-    if (arg.startsWith('-')) {
-      console.error(`canon docs: unknown option "${arg}"\n${docsUsage()}`);
-      return 2;
-    }
-    if (mode !== null) {
-      console.error(`canon docs: options and page arguments cannot be combined\n${docsUsage()}`);
-      return 2;
-    }
-    mode = 'page';
-    pageQuery = arg;
+  if (hasHelpFlag(argv)) {
+    console.log(docsUsage());
+    return 0;
   }
+  const parsed = parseCliWithNodeUtil('docs', argv, DOCS_CLI_OPTIONS);
+  if (parsed === null) return 2;
+
+  const modes: ('full' | 'list' | 'skill' | 'review' | 'page')[] = [];
+  if (parsed.values.full === true || parsed.values.all === true) modes.push('full');
+  if (parsed.values.list === true) modes.push('list');
+  if (parsed.values.skill === true) modes.push('skill');
+  if (parsed.values.review === true) modes.push('review');
+  if (parsed.positionals.length > 0) modes.push('page');
+
+  if (modes.length > 1 || parsed.positionals.length > 1) {
+    console.error(`canon docs: options and page arguments cannot be combined\n${docsUsage()}`);
+    return 2;
+  }
+
+  const mode = modes[0] ?? 'llms';
   if (mode === 'list') {
     writeOutText(EMBEDDED_DOC_PAGES.map(p => `${p.slug} — ${p.label}`).join('\n'));
     return 0;
@@ -92,7 +87,8 @@ export function runDocs(argv: readonly string[]): number {
     return 0;
   }
   if (mode === 'page') {
-    const found = findDocPage(pageQuery!);
+    const pageQuery = parsed.positionals[0]!;
+    const found = findDocPage(pageQuery);
     if (found === undefined) {
       console.error(`canon docs: unknown page "${pageQuery}". Run "canon docs --list" to see available pages.`);
       return 2;
@@ -105,7 +101,7 @@ export function runDocs(argv: readonly string[]): number {
   return 0;
 }
 
-/** Handles `canon skill [print | install [--global] [--dir <path>]]`. */
+/** Handles `canon skill [print | install [--global] [--out-dir <path>]]`. */
 export function runSkill(argv: readonly string[]): number {
   const sub = argv[0];
   if (sub === '--help' || sub === '-h') {
@@ -113,12 +109,15 @@ export function runSkill(argv: readonly string[]): number {
     return 0;
   }
   if (sub === undefined || sub === 'print') {
-    for (const extra of argv.slice(sub === undefined ? 0 : 1)) {
-      if (extra === '--help' || extra === '-h') {
-        console.log(skillUsage());
-        return 0;
-      }
-      console.error(`canon skill: unknown option "${extra}"\n${skillUsage()}`);
+    const rest = sub === undefined ? argv : argv.slice(1);
+    if (hasHelpFlag(rest)) {
+      console.log(skillUsage());
+      return 0;
+    }
+    const parsed = parseCliWithNodeUtil('skill', rest, {});
+    if (parsed === null) return 2;
+    if (parsed.positionals.length > 0) {
+      console.error(formatCliUsageError('skill', `unexpected argument "${parsed.positionals[0]}"`));
       return 2;
     }
     writeOutText(EMBEDDED_SKILL_MD);
@@ -129,39 +128,25 @@ export function runSkill(argv: readonly string[]): number {
     return 2;
   }
 
-  let globalInstall = false;
-  let customDir: string | null = null;
-  for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg === '--help' || arg === '-h') {
-      console.log(skillUsage());
-      return 0;
-    }
-    if (arg === '--global' || arg === '-g') {
-      globalInstall = true;
-      continue;
-    }
-    if (arg === '--dir') {
-      const nextVal = argv[++i];
-      if (nextVal === undefined || nextVal.length === 0) {
-        console.error(`canon skill install: "--dir" requires a path\n${skillUsage()}`);
-        return 2;
-      }
-      customDir = nextVal;
-      continue;
-    }
-    if (arg.startsWith('--dir=')) {
-      const val = arg.slice('--dir='.length);
-      if (val.length === 0) {
-        console.error(`canon skill install: "--dir=" requires a path\n${skillUsage()}`);
-        return 2;
-      }
-      customDir = val;
-      continue;
-    }
-    console.error(`canon skill install: unknown option "${arg}"\n${skillUsage()}`);
+  const installArgs = argv.slice(1);
+  if (hasHelpFlag(installArgs)) {
+    console.log(skillUsage());
+    return 0;
+  }
+  const parsed = parseCliWithNodeUtil('skill install', installArgs, SKILL_INSTALL_CLI_OPTIONS);
+  if (parsed === null) return 2;
+  if (parsed.positionals.length > 0) {
+    console.error(formatCliUsageError('skill install', `unexpected argument "${parsed.positionals[0]}"`));
     return 2;
   }
+
+  const globalInstall = parsed.values.global === true;
+  const rawOutDir = parsed.values['out-dir'];
+  if (typeof rawOutDir === 'string' && rawOutDir.trim().length === 0) {
+    console.error(`canon skill install: "--out-dir" requires a non-empty path\n${skillUsage()}`);
+    return 2;
+  }
+  const customDir = typeof rawOutDir === 'string' ? rawOutDir : null;
 
   const baseRoot = globalInstall ? homedir() : process.cwd();
   const targetFiles =

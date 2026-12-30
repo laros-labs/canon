@@ -12,7 +12,7 @@ import { rsModName, toPascal } from './store-context.ts';
 
 export interface RsAdapterCodegenOptions {
   readonly out_dir?: string;
-  readonly pub_only?: boolean;
+  readonly exports?: 'auto' | 'pub_only';
   readonly file_suffix?: string;
   readonly areas?: Readonly<Record<string, string>>;
 }

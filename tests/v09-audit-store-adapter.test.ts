@@ -9,7 +9,7 @@ import type { EmittedFile } from '../src/core/emitter.ts';
 import { getOrLowerArea, lowerProgram } from '../src/core/ir/lower.ts';
 import { planTransaction } from '../src/core/ir/plan-transaction.ts';
 import { parse } from '../src/core/parser.ts';
-import { tsStoreEmitter } from '../src/targets/ts/index.ts';
+import { generateTsStoreProgram } from '../src/targets/ts/index.ts';
 import { emitGeneralAdapterFile } from '../src/targets/ts/codegen/adapter-factory.ts';
 import { compileStoreBuiltin } from '../src/targets/ts/codegen/store-combinators-emit.ts';
 import { emitStoreCommandsFile } from '../src/targets/ts/codegen/store-commands.ts';
@@ -213,7 +213,7 @@ function buildIrWithBogusBuiltin(program: ReturnType<typeof compileSpec>) {
 describe('v09 audit: StorePort & Adapter Factories (#2, #9, #10, #11, #12, #15/#22 parity)', () => {
   test('TS store: #2 duplicate creates & unique index, #9 builtins, #10 no await-in-sync-cb, #11 pub_only closure, #15/#22 combinators', async () => {
     const program = compileSpec([{ file: 'audit_store.canon', source: AUDIT_STORE_SPEC }]);
-    const emitted = tsStoreEmitter.emitProgram!(program, { codegen: { pub_only: true } });
+    const emitted = generateTsStoreProgram(program, { codegen: { exports: 'pub_only' } });
     const cmdFile = emitted.find(f => f.path.endsWith('.commands.canon.ts'))!;
     expect(cmdFile).toBeDefined();
 
@@ -291,7 +291,7 @@ describe('v09 audit: StorePort & Adapter Factories (#2, #9, #10, #11, #12, #15/#
 
   test('Python store: #2 duplicate creates & unique index, #9 builtins, #11 pub_only closure', () => {
     const program = compileSpec([{ file: 'audit_store.canon', source: AUDIT_STORE_SPEC }]);
-    const emitted = generatePythonStoreFiles(program, { pub_only: true });
+    const emitted = generatePythonStoreFiles(program, { exports: 'pub_only' });
     const cmdFile = emitted.find(f => f.path.endsWith('_commands_canon.py'))!;
     expect(cmdFile).toBeDefined();
     expect(cmdFile.content).toContain('async def _query_priv_item_score(');

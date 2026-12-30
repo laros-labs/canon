@@ -3,10 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkProgram, parse } from '../src/core/index.ts';
+import { checkProgram, parse, parseCanonConfig } from '../src/core/index.ts';
+import { buildEmitterProgramBundle } from '../src/core/emitter-sdk.ts';
 import { escapeRustIdent, escapeRustIdentUnique } from '../src/targets/rust/codegen/context.ts';
 import { generateRustRuntimeFile } from '../src/targets/rust/codegen/runtime-v09.ts';
 import { compileRustFamily, rustFamilyEmitter } from '../src/targets/rust/family.ts';
+import { rustTargetPlugin } from '../src/targets/rust/plugin.ts';
 
 function compileSpecToProgram(source: string, fileName?: string) {
   const m = /^\s*area\s+([A-Za-z0-9_]+)/m.exec(source);
@@ -75,8 +77,8 @@ pub record Item {
 pub rule is_high(i: Item) -> Bool because "priority check" = i.prio == Priority::high
 `);
     const appOnly = compileRustFamily(prog, { features: ['app'] });
-    const appThenSerde = compileRustFamily(prog, { features: ['app', 'serde', 'store'] });
-    const reversedOrder = compileRustFamily(prog, { features: ['adapter', 'oracle', 'store', 'serde', 'app'] });
+    const appThenSerde = compileRustFamily(prog, { features: ['app', 'validator', 'store'] });
+    const reversedOrder = compileRustFamily(prog, { features: ['adapter', 'oracle', 'store', 'validator', 'app'] });
 
     const findApp = (files: readonly { path: string; content: string }[]) => files.find(f => f.path.endsWith('iso_demo.canon.rs'))!.content;
 
@@ -352,5 +354,108 @@ fn main() {
 `,
     );
     expect(out.trim()).toBe('STATEFUL_OK');
+  });
+
+  test('Canon 1.0 emitter/plugin contract and automatic workflow emission under app (-D warnings clean)', () => {
+    expect(rustFamilyEmitter.id).toBe('rust');
+    expect(rustFamilyEmitter.aliases).toEqual(['rs']);
+    expect(rustFamilyEmitter.kind).toBe('emitter_language');
+    expect(rustFamilyEmitter.manifestKey).toBe('rust');
+    expect(rustFamilyEmitter.features).toEqual({
+      supported: ['app', 'validator', 'store', 'port', 'oracle', 'adapter'],
+      defaults: ['app'],
+      autoDerive: true,
+    });
+    expect(rustTargetPlugin.emitter).toBe(rustFamilyEmitter);
+    expect(rustTargetPlugin.runtime).toEqual({
+      bindsQualifier: 'rust',
+      sourceExtensions: ['.rs'],
+      skipDirs: ['target'],
+      supportsLiveTests: true,
+      supportsAdapters: true,
+      supportsWorkflows: true,
+      supportsConcurrency: true,
+    });
+
+    const cfg = parseCanonConfig('[project]\nspec_version = "1.0"\ntarget = "rust"\n[codegen.rust]\nout_dir = "src/gen"\nfeatures = ["app", "validator"]\n');
+    expect(rustFamilyEmitter.isConfigured!(cfg)).toBe(true);
+    const plainCfg = parseCanonConfig('[project]\nspec_version = "1.0"\ntarget = "rust"\n');
+    expect(rustFamilyEmitter.isConfigured!(plainCfg)).toBe(false);
+    expect(rustTargetPlugin.cacheInputFingerprint!({ program: compileSpecToProgram('canon 1.0\narea fp_a\n'), config: cfg, workspaceRoot: '/v' })).toContain('edition:2024');
+
+    // Area without workflows emits ZERO .workflows.canon.rs files
+    const noWfProg = compileSpecToProgram('canon 1.0\narea plain_rs\npub rule id(x: Int) -> Int because "Returns the input value unchanged." = x\n');
+    const noWfBundle = buildEmitterProgramBundle(noWfProg, undefined, 'rust');
+    const noWfFiles = rustFamilyEmitter.emitProgram!({ bundle: noWfBundle, options: { features: ['app'] } });
+    expect(noWfFiles.some(f => f.path.endsWith('.workflows.canon.rs'))).toBe(false);
+
+    // Area with workflow emits <stem>.workflows.canon.rs automatically under app via EmitProgramInput
+    const wfProg = compileSpecToProgram(`canon 1.0
+area checkout_wf
+
+state {
+  paid: Int = 0
+}
+
+query current_paid() -> Int because "read paid amount" {
+  return state.paid
+}
+
+action record_paid(amount: Int) -> Unit because "record paid amount" {
+  requires amount > 0
+  state.paid := amount
+}
+
+pub workflow settle(amount: Int) -> Int
+  requires amount > 0
+  refuse when amount > 1000 with "over_limit" because "cap single settlement"
+  ensures res => res >= amount
+  because "settle payment via query and action"
+{
+  step prev = current_paid()
+  step record_paid(amount)
+  return prev + amount
+}
+`);
+    const wfBundle = buildEmitterProgramBundle(wfProg, undefined, 'rust');
+    const res = rustFamilyEmitter.resolveOptions!({ config: plainCfg, program: wfProg });
+    expect(res.lockKey).toBe('rust');
+    const suffixes = rustFamilyEmitter.getGeneratedSuffixes!(res.options);
+    expect(suffixes).toContain('.workflows.canon.rs');
+    const wfFiles = rustFamilyEmitter.emitProgram!({ bundle: wfBundle, options: { features: ['app'], out_dir: '' } });
+    const wfFile = wfFiles.find(f => f.path === 'checkout_wf.workflows.canon.rs');
+    expect(wfFile).toBeDefined();
+    const rsFiles: Record<string, string> = {};
+    for (const f of wfFiles) rsFiles[f.path.replace('.canon.rs', '.rs')] = f.content;
+
+    const out = runRustBinary(
+      rsFiles,
+      `
+#[path = "_runtime.rs"]
+mod _runtime;
+#[path = "checkout_wf.rs"]
+mod checkout_wf;
+#[path = "checkout_wf.workflows.rs"]
+mod wf;
+
+struct Mock { paid: i64, trace: Vec<&'static str> }
+impl wf::SettleDeps for Mock {
+    fn query_checkout_wf_current_paid(&mut self) -> i64 { self.trace.push("query"); self.paid }
+    fn action_checkout_wf_record_paid(&mut self, amt: i64) { self.trace.push("action"); self.paid = amt; }
+    fn begin_tx(&mut self) { self.trace.push("begin_tx"); }
+    fn commit_tx(&mut self) { self.trace.push("commit_tx"); }
+}
+
+fn main() {
+    let mut m = Mock { paid: 10, trace: vec![] };
+    assert_eq!(wf::run_settle(&mut m, wf::SettleInput { amount: 0 }), wf::WorkflowOutcome::Disabled);
+    assert_eq!(wf::run_settle(&mut m, wf::SettleInput { amount: 2000 }), wf::WorkflowOutcome::Refused("over_limit".to_string()));
+    assert_eq!(wf::run_settle(&mut m, wf::SettleInput { amount: 50 }), wf::WorkflowOutcome::Ok(60));
+    assert_eq!(m.trace, vec!["query", "begin_tx", "action", "commit_tx"]);
+    println!("WF_FAMILY_OK");
+}
+`,
+    );
+    expect(out.trim()).toBe('WF_FAMILY_OK');
   });
 });

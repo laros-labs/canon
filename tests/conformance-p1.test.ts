@@ -57,7 +57,7 @@ law always_distinct [pure] because "False claim that two independent bits cannot
       });
       const res = runCli(dir, ['test', '--json']);
       expect(res.status).toBe(1);
-      const diags = JSON.parse(res.stdout) as { code: string; message: string }[];
+      const diags = (JSON.parse(res.stdout) as { ok: boolean; diagnostics: { code: string; message: string }[] }).diagnostics;
       expect(diags.some(d => d.code === 'E506' && d.message.includes('always_distinct'))).toBe(true);
     }
 

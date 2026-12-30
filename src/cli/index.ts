@@ -34,12 +34,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (cmd === 'task') return runTask(rest);
   if (cmd === 'diff') return runDiff(rest);
   if (cmd === 'hook') return runHook(rest);
-  if (cmd === 'docs' || cmd === 'llms') return runDocs(rest);
+  if (cmd === 'docs') return runDocs(rest);
   if (cmd === 'exports') return runExports(rest);
   if (cmd === 'skill') return runSkill(rest);
   console.error(`canon: unknown subcommand "${cmd}"\n${usage()}`);
   return 2;
 }
-
-/** Backwards-compatible alias for {@link main}. */
-export const mainAsync = main;

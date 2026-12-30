@@ -253,8 +253,20 @@ export function resolveImportCandidates(baseTarget: string): string[] {
     const mapped = EXT_MAP[jsMatch[0]];
     if (mapped !== undefined) candidates.push(`${stem}${mapped}`);
     candidates.push(`${stem}.ts`, `${stem}.tsx`);
-  } else if (!/\.(ts|tsx|mts|cts|json)$/.test(clean)) {
-    candidates.push(`${clean}.ts`, `${clean}.tsx`, `${clean}.mts`, `${clean}.cts`, `${clean}/index.ts`, `${clean}/index.tsx`);
+  } else if (!/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|json)$/.test(clean)) {
+    candidates.push(
+      `${clean}.ts`,
+      `${clean}.tsx`,
+      `${clean}.mts`,
+      `${clean}.cts`,
+      `${clean}.js`,
+      `${clean}.mjs`,
+      `${clean}.cjs`,
+      `${clean}/index.ts`,
+      `${clean}/index.tsx`,
+      `${clean}/index.js`,
+      `${clean}/index.mjs`,
+    );
   }
   return candidates;
 }
@@ -271,6 +283,7 @@ export function createTsConfigResolver(
     readonly fileMap?: ReadonlyMap<string, SourceFileInput>;
     readonly resolutionHost?: ts.ModuleResolutionHost;
     readonly forTypeChecker?: boolean;
+    readonly checkJs?: boolean;
   },
 ): TsConfigResolver {
   const absRoot = resolveFsPath(workspaceRoot);
@@ -278,6 +291,7 @@ export function createTsConfigResolver(
   const ts = getTypeScript();
   const host = opts?.resolutionHost ?? ts.sys;
   const forTypeChecker = opts?.forTypeChecker === true;
+  const checkJs = opts?.checkJs === true;
 
   const relInsideRoot = (fileName: string): string | null => {
     const rel = toPosixPath(relative(absRoot, fileName));
@@ -322,6 +336,7 @@ export function createTsConfigResolver(
       module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       allowJs: true,
+      ...(checkJs ? { checkJs: true } : {}),
     };
     let merged: ts.CompilerOptions = baseDefaults;
     const rawContent = readFileInHost(normAbs);

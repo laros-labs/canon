@@ -30,7 +30,8 @@ import {
   type GlueEvidenceKind,
 } from '../../core/glue/role-checks.ts';
 import { matchesGlobPattern, matchesOwnedPathPattern, toPosixPath } from '../../core/paths.ts';
-import { clauseMatchesTarget, type TargetAnalysisContext } from '../../core/target.ts';
+import type { TargetAnalysisContext } from '../../core/target.ts';
+import { clauseMatchesTsFamilyTarget, type TsFamilyTargetFlavor } from './target-match.ts';
 import { loadWorkspaceGeneratedLockMap } from '../shared-lock.ts';
 import { boundaryRuleApplies } from './canon_typescript.rules.canon.ts';
 import {
@@ -230,6 +231,7 @@ function classifyRoleInFiles(
   entry: GlueOwnershipEntry,
   role: GlueRole,
   entryFiles: readonly string[],
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
 ): { readonly resolved: GlueRole; readonly symbol: ExportEvidence; readonly evidence: GlueEvidenceKind; readonly detail?: string } {
   const queue = [...entryFiles];
   const seenFiles = new Set<string>();
@@ -351,7 +353,8 @@ function classifyRoleInFiles(
     bound_export: () => {
       const areaEnv = ctx.program.areas.get(entry.area);
       const boundClauses = (areaEnv?.header.clauses ?? []).filter(
-        (c): c is Extract<typeof c, { kind: 'binds_fn' }> => c.kind === 'binds_fn' && clauseMatchesTarget(c.forTarget?.name, 'typescript'),
+        (c): c is Extract<typeof c, { kind: 'binds_fn' }> =>
+          c.kind === 'binds_fn' && clauseMatchesTsFamilyTarget(c.forTarget?.name, targetFlavor),
       );
       if (boundClauses.length === 0) {
         return {
@@ -507,6 +510,7 @@ export function checkTsGlueRoleEvidence(
   glueIndex: GlueOwnershipIndex,
   seen: Set<string>,
   diags: Diagnostic[],
+  targetFlavor: TsFamilyTargetFlavor = 'typescript',
 ): void {
   const testPatterns = ctx.config.hygiene.test_patterns;
   const allNonTestTs = [...ws.sourceFiles.keys()].filter(fp => !isTestFile(fp, testPatterns));
@@ -548,7 +552,7 @@ export function checkTsGlueRoleEvidence(
         }
         continue;
       }
-      const obs = classifyRoleInFiles(ctx, ws, contractEnv, entry, role, entryFiles);
+      const obs = classifyRoleInFiles(ctx, ws, contractEnv, entry, role, entryFiles, targetFlavor);
       const res = evaluateGlueRoleEvidence({
         entry,
         declared: role,

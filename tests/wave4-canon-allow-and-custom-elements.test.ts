@@ -113,6 +113,7 @@ pub rule is_ready() -> Bool
 spec_version = "1.0"
 [hygiene]
 preset = "progressive"
+[hygiene.code]
 code_islands = "warn"
 `);
     const baseFields = new Map([
@@ -167,6 +168,7 @@ pub rule is_ready() -> Bool
 spec_version = "1.0"
 [hygiene]
 preset = "strict"
+[hygiene.code]
 code_islands = "warn"
 `);
     const diags: Diagnostic[] = [];
@@ -244,6 +246,7 @@ pub rule is_ready() -> Bool
 spec_version = "1.0"
 [hygiene]
 preset = "strict"
+[hygiene.code]
 code_islands = "warn"
 `);
     const diags: Diagnostic[] = [];
@@ -340,6 +343,7 @@ pub rule is_ready() -> Bool
 spec_version = "1.0"
 [hygiene]
 preset = "strict"
+[hygiene.code]
 code_islands = "warn"
 `);
     const rsContent = `
@@ -394,6 +398,7 @@ pub rule is_ready() -> Bool
 spec_version = "1.0"
 [hygiene]
 preset = "strict"
+[hygiene.code]
 code_islands = "warn"
 `);
     const diags: Diagnostic[] = [];

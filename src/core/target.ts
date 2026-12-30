@@ -71,76 +71,114 @@ export interface TargetReuseResult {
 }
 
 /**
- * Language-specific target plugin interface mirroring {@link CanonEmitter} for
- * code boundary checks, schema inspection, hygiene, and structural code surface diffs.
+ * Pure runtime and workspace capability metadata declared by every {@link CanonTargetPlugin}.
  */
-export interface CanonTargetPlugin {
+export interface TargetRuntimeCapabilities {
+  readonly bindsQualifier: string;
+  readonly sourceExtensions: readonly string[];
+  readonly skipDirs?: readonly string[];
+  readonly supportsLiveTests: boolean;
+  readonly supportsAdapters: boolean;
+  readonly supportsWorkflows: boolean;
+  readonly supportsConcurrency: boolean;
+}
+
+/**
+ * Context passed to {@link CanonTargetPlugin.cacheInputFingerprint} for check-cache invalidation.
+ */
+export interface TargetCacheContext {
+  readonly program: ProgramEnv;
+  readonly config: CanonConfig;
+  readonly workspaceRoot: string;
+  readonly files?: readonly SourceFileInput[];
+}
+
+/**
+ * Language-specific target plugin interface pairing a canonical {@link CanonEmitter}
+ * and {@link TargetRuntimeCapabilities} with code boundary, hygiene, and surface analyzers.
+ */
+export interface CanonTargetPlugin<TOptions = Readonly<Record<string, unknown>>> {
   readonly id: string;
   readonly aliases?: readonly string[];
   readonly description?: string;
-  readonly emitter?: CanonEmitter;
+  readonly emitter: CanonEmitter<TOptions>;
+  readonly runtime: TargetRuntimeCapabilities;
   validateConfig?(config: CanonConfig): void;
   analyzeBoundaries?(ctx: TargetAnalysisContext): readonly Diagnostic[];
   analyzeHygiene?(ctx: TargetAnalysisContext): readonly Diagnostic[];
   analyzeCodeSurface?(ctx: TargetCodeSurfaceContext): CodeSurfaceDelta;
   analyzeReuse?(ctx: TargetReuseContext): TargetReuseResult;
+  cacheInputFingerprint?(ctx: TargetCacheContext): readonly string[];
+}
+
+function isTargetRuntimeCapabilities(value: unknown): value is TargetRuntimeCapabilities {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.bindsQualifier !== 'string' || obj.bindsQualifier.trim().length === 0) return false;
+  if (!Array.isArray(obj.sourceExtensions) || obj.sourceExtensions.some(ext => typeof ext !== 'string' || ext.trim().length === 0)) {
+    return false;
+  }
+  if (obj.skipDirs !== undefined && (!Array.isArray(obj.skipDirs) || obj.skipDirs.some(d => typeof d !== 'string'))) {
+    return false;
+  }
+  return (
+    typeof obj.supportsLiveTests === 'boolean' &&
+    typeof obj.supportsAdapters === 'boolean' &&
+    typeof obj.supportsWorkflows === 'boolean' &&
+    typeof obj.supportsConcurrency === 'boolean'
+  );
 }
 
 export function isCanonTargetPlugin(value: unknown): value is CanonTargetPlugin {
   if (!hasValidPluginIdentity(value)) return false;
-  if (value.emitter !== undefined && !isCanonEmitter(value.emitter)) return false;
-  return (
-    value.emitter !== undefined ||
-    typeof value.validateConfig === 'function' ||
-    typeof value.analyzeBoundaries === 'function' ||
-    typeof value.analyzeHygiene === 'function' ||
-    typeof value.analyzeCodeSurface === 'function' ||
-    typeof value.analyzeReuse === 'function'
-  );
+  if (!isCanonEmitter(value.emitter)) return false;
+  if (!isTargetRuntimeCapabilities(value.runtime)) return false;
+  return true;
+}
+
+const BUILTIN_CLAUSE_QUALIFIERS = Object.freeze({
+  typescript: 'for_typescript',
+  javascript: 'for_javascript',
+  python: 'for_python',
+  rust: 'for_rust',
+} as const);
+
+type BuiltinActiveTarget = keyof typeof BUILTIN_CLAUSE_QUALIFIERS;
+
+function isBuiltinActiveTarget(value: string): value is BuiltinActiveTarget {
+  return Object.hasOwn(BUILTIN_CLAUSE_QUALIFIERS, value);
 }
 
 /**
- * Registry of {@link CanonTargetPlugin} implementations keyed by id and alias.
+ * Normalizes built-in language target identifiers and aliases into canonical `for <target>` qualifiers.
  */
 export function canonicalTargetId(raw: string): string {
   const clean = raw.trim().toLowerCase();
-  if (clean === 'ts' || clean === 'typescript') {
-    return 'typescript';
-  }
-  if (clean === 'py' || clean === 'python') {
-    return 'python';
-  }
-  if (clean === 'rs' || clean === 'rust') {
-    return 'rust';
-  }
+  if (clean === 'ts' || clean === 'typescript') return 'typescript';
+  if (clean === 'js' || clean === 'javascript' || clean === 'jsdoc') return 'javascript';
+  if (clean === 'py' || clean === 'python') return 'python';
+  if (clean === 'rs' || clean === 'rust') return 'rust';
   return clean;
 }
 
-/** Returns `true` when `raw` matches any known built-in Canon target/emitter alias. */
+/** Returns `true` when `raw` matches any known built-in Canon language target alias. */
 export function isKnownTargetAlias(raw: string): boolean {
-  const canon = canonicalTargetId(raw);
-  return canon === 'typescript' || canon === 'python' || canon === 'rust';
+  return isBuiltinActiveTarget(canonicalTargetId(raw));
+}
+
+function matchCanonicalTargets(canonClause: string | undefined, canonActive: string): boolean {
+  if (isBuiltinActiveTarget(canonActive) && (canonClause === undefined || isBuiltinActiveTarget(canonClause))) {
+    const q = canonClause === undefined ? 'unqualified' : BUILTIN_CLAUSE_QUALIFIERS[canonClause];
+    return clauseMatchesTargetPolicy(q, canonActive);
+  }
+  return canonClause === undefined || canonClause === canonActive;
 }
 
 /** Returns `true` when a `binds ...` clause's optional `for <target>` applies to `activeTarget`. */
 export function clauseMatchesTarget(clauseTarget: string | undefined, activeTarget: string): boolean {
   const canonActive = canonicalTargetId(activeTarget);
   const canonClause = clauseTarget === undefined ? undefined : canonicalTargetId(clauseTarget);
-  if (
-    (canonActive === 'typescript' || canonActive === 'python' || canonActive === 'rust') &&
-    (canonClause === undefined || canonClause === 'typescript' || canonClause === 'python' || canonClause === 'rust')
-  ) {
-    const q =
-      canonClause === undefined
-        ? 'unqualified'
-        : canonClause === 'typescript'
-          ? 'for_typescript'
-          : canonClause === 'python'
-            ? 'for_python'
-            : 'for_rust';
-    return clauseMatchesTargetPolicy(q, canonActive);
-  }
-  return canonClause === undefined || canonClause === canonActive;
+  return matchCanonicalTargets(canonClause, canonActive);
 }
 
 /** Resolves ordered deduplicated workspace targets from `--target` overrides or `canon.toml`. */
@@ -175,16 +213,22 @@ export function joinDir(dir: string, file: string): string {
   return clean.length > 0 ? `${clean}/${file}` : file;
 }
 
+/**
+ * Registry of {@link CanonTargetPlugin} implementations keyed by id and alias.
+ */
 export class TargetRegistry {
   private readonly inner = new AliasRegistry<CanonTargetPlugin>({
     kindLabel: 'Target',
     duplicateNoun: 'plugin',
-    invalidMessage: 'Invalid CanonTargetPlugin: expected non-empty string "id" and at least one capability.',
+    invalidMessage: 'Invalid CanonTargetPlugin: expected non-empty string "id", valid "emitter", and "runtime" capabilities.',
     isValid: isCanonTargetPlugin,
   });
 
-  register(plugin: CanonTargetPlugin, options?: { readonly override?: boolean }): this {
-    this.inner.register(plugin, options);
+  register<TOptions = Readonly<Record<string, unknown>>>(
+    plugin: CanonTargetPlugin<TOptions>,
+    options?: { readonly override?: boolean },
+  ): this {
+    this.inner.register(plugin as unknown as CanonTargetPlugin, options);
     return this;
   }
 
@@ -198,6 +242,21 @@ export class TargetRegistry {
 
   list(): readonly CanonTargetPlugin[] {
     return this.inner.list();
+  }
+
+  /** Resolves a registered plugin's canonical qualifier (or falls back to built-in `canonicalTargetId`). */
+  canonicalId(raw: string): string {
+    const trimmed = raw.trim();
+    const found = this.inner.get(trimmed) ?? this.inner.get(trimmed.toLowerCase());
+    if (found !== undefined) return found.runtime.bindsQualifier || found.id;
+    return canonicalTargetId(trimmed);
+  }
+
+  /** Matches a `for <target>` clause against `activeTarget` using registered plugins and generated `clauseMatchesTargetPolicy`. */
+  clauseMatchesTarget(clauseTarget: string | undefined, activeTarget: string): boolean {
+    const canonActive = this.canonicalId(activeTarget);
+    const canonClause = clauseTarget === undefined ? undefined : this.canonicalId(clauseTarget);
+    return matchCanonicalTargets(canonClause, canonActive);
   }
 
   clone(): TargetRegistry {

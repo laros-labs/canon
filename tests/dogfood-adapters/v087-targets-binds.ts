@@ -23,7 +23,7 @@ export const liveNoCyclesBoundary = memoTuple((target: string, graphShape: strin
     project: { ...DEFAULT_CANON_CONFIG.project, target: target === 'python' ? ('python' as const) : ('typescript' as const) },
     boundaries: { ...DEFAULT_CANON_CONFIG.boundaries, no_cycles: noCyclesEnabled },
   };
-  if (target === 'typescript') {
+  if (target === 'typescript' || target === 'javascript') {
     const ast = parse('canon 1.0\narea app\n  owns code "src/"\n', 'specs/app.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/app.canon', ast }]);
     const files =
@@ -77,7 +77,7 @@ export const liveNoCyclesBoundary = memoTuple((target: string, graphShape: strin
 });
 
 export const liveBarrelBoundary = memoTuple((target: string, importer: string, importPath: string, barrelConfigured: boolean): string => {
-  if (target === 'typescript') {
+  if (target === 'typescript' || target === 'javascript') {
     const ast = parse('canon 1.0\narea core_mod\n  owns code "src/mod/"\n', 'specs/mod.canon').ast!;
     const { program } = checkProgram([{ file: 'specs/mod.canon', ast }]);
     const config = {

@@ -441,8 +441,8 @@ exports = "pub_only"
     );
     const cgInline = spawnSync('bun', [BIN, 'codegen', '--target', 'ts', '--features', 'app'], { cwd: ws, encoding: 'utf8' });
     expect({ status: cgInline.status, err: cgInline.stderr }).toEqual({ status: 0, err: '' });
-    expect(existsSync(join(ws, 'src/inline/dormant.contract.gen.ts'))).toBe(false);
-    const ledgerInline = readFileSync(join(ws, 'src/inline/ledger.contract.gen.ts'), 'utf8');
+    expect(existsSync(join(ws, 'src/inline/dormant.contract.canon.ts'))).toBe(false);
+    const ledgerInline = readFileSync(join(ws, 'src/inline/ledger.contract.canon.ts'), 'utf8');
     expect(ledgerInline).toContain('export type Cents = number;');
     expect(ledgerInline).toContain('ActionInput');
   });

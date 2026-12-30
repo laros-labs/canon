@@ -1,46 +1,63 @@
 /**
- * Unified Option A `rust` target family compiler (`id: 'rust'`, aliases: `['rs']`).
+ * Unified Canon 1.0 `rust` target family compiler (`id: 'rust'`, aliases: `['rs']`).
  *
- * Orchestrates isolated feature emitters (`app`, `serde`, `store`, `oracle`,
- * `adapter`) with Edition 2024 ONLY and strict Option A isolation: pure `app`
+ * Orchestrates isolated feature emitters (`app`, `validator`, `store`, `port`,
+ * `oracle`, `adapter`) with Edition 2024 ONLY and strict isolation: pure `app`
  * bytes are byte-identical regardless of companion features or their ordering.
+ * Automatically emits `<stem>.workflows.canon.rs` under `app` when an area
+ * declares `workflow` blocks.
  */
 
-import { resolveEffectiveRustCodegenConfig } from '../../core/codegen-auto.ts';
-import type { CodecOptions } from '../../core/config-codec.ts';
-import { normalizeFamilyAreaFeatures } from '../../core/config-codegen-family.ts';
-import type { CanonEmitter, EmittedFile } from '../../core/emitter.ts';
-import { isExternalArea, type ProgramEnv } from '../../core/env.ts';
-import { joinDir, scopeProgramAreas } from '../../core/target.ts';
-import { buildTargetCapabilities, isTargetFeatureAllowed } from '../../core/ir/operation-inventory.ts';
-import { lowerAndValidateExecution } from '../../core/ir/plan-execution.ts';
-import type { WirePlan } from '../../core/ir/plan-types.ts';
-import { resolveWirePlan } from '../../core/ir/wire-plan/index.ts';
-import { getAreaExternPlans } from '../../core/checker/extern-check.ts';
-import { ensureAreaPortPlans } from '../../core/checker/port-check.ts';
-import { collectExternDependentRules } from '../../core/glue/extern-rule-emit.ts';
-import { emitRustExternsModule } from './codegen/glue-externs.ts';
-import { emitRustPortsModule } from './codegen/glue-ports.ts';
+import {
+  buildEmitterProgramBundle,
+  buildTargetCapabilities,
+  collectExternDependentRules,
+  ensureAreaExternPlans,
+  ensureAreaPortPlans,
+  getOrLowerArea,
+  isExternalArea,
+  isTargetFeatureAllowed,
+  joinDir,
+  lowerAndValidateExecution,
+  normalizeFamilyAreaFeatures,
+  resolveEffectiveRustCodegenConfig,
+  resolveEmitterLockKey,
+  resolveWirePlan,
+  scopeProgramAreas,
+  type CanonConfig,
+  type CanonEmitter,
+  type CodecOptions,
+  type EmitProgramInput,
+  type EmittedFile,
+  type EmitterOptionResolution,
+  type EmitterProgramBundle,
+  type EmitterResolveContext,
+  type ProgramEnv,
+  type WirePlan,
+} from '../../core/emitter-sdk.ts';
 import { generateRustAdapterProgram } from './adapter-emitter.ts';
 import { generateRustAppFiles } from './app-emitter.ts';
 import { planRsFeatureEmission } from './canon_rust.rules.canon.ts';
 import { rsAreaFileStem, type RustFamilyCodegenConfig, type RustFamilyCompileOptions, type RustFeature } from './codegen/context.ts';
+import { emitRustExternsModule } from './codegen/glue-externs.ts';
+import { emitRustPortsModule } from './codegen/glue-ports.ts';
 import { generateRustRuntimeFile } from './codegen/runtime-v09.ts';
+import { emitRustWorkflowModule } from './codegen/workflow-emit.ts';
 import { generateRustOracleCode } from './emitter.ts';
 import { generateRustSerdeCode } from './serde-emitter.ts';
 import { generateRustStoreFiles } from './store-emitter.ts';
 
 export type { RustFeature, RustFamilyCodegenConfig, RustFamilyCompileOptions } from './codegen/context.ts';
 
-const CANONICAL_RUST_FEATURE_ORDER: readonly RustFeature[] = ['app', 'serde', 'store', 'oracle', 'adapter', 'port'];
+const CANONICAL_RUST_FEATURE_ORDER: readonly RustFeature[] = ['app', 'validator', 'store', 'port', 'oracle', 'adapter'];
 
-const RUST_FEATURE_TO_CORE: Readonly<Record<RustFeature, 'feat_app' | 'feat_serde' | 'feat_store' | 'feat_oracle' | 'feat_adapter'>> = {
+const RUST_FEATURE_TO_CORE: Readonly<Record<RustFeature, 'feat_app' | 'feat_validator' | 'feat_store' | 'feat_port' | 'feat_oracle' | 'feat_adapter'>> = {
   app: 'feat_app',
-  serde: 'feat_serde',
+  validator: 'feat_validator',
   store: 'feat_store',
+  port: 'feat_port',
   oracle: 'feat_oracle',
   adapter: 'feat_adapter',
-  port: 'feat_app',
 };
 
 const APP_ONLY_KEYS: readonly string[] = [
@@ -49,7 +66,6 @@ const APP_ONLY_KEYS: readonly string[] = [
   'split',
   'file_suffix',
   'exports',
-  'pub_only',
   'wire_only',
   'areas',
   'imports',
@@ -96,7 +112,7 @@ function normalizeRustFeatures(raw: unknown, label = 'Rust target "features"'): 
 const normalizeRustAreaFeatures = (raw: unknown): ReadonlyMap<string, readonly RustFeature[]> =>
   normalizeFamilyAreaFeatures(raw, 'Rust', normalizeRustFeatures);
 
-function resolveOptions(options?: RustFamilyCompileOptions | Readonly<Record<string, unknown>>): {
+function resolveRustCompileOptions(options?: RustFamilyCompileOptions | Readonly<Record<string, unknown>>): {
   readonly codegen: RustFamilyCodegenConfig;
   readonly codec?: CodecOptions;
   readonly features: readonly RustFeature[];
@@ -125,12 +141,54 @@ function resolveOptions(options?: RustFamilyCompileOptions | Readonly<Record<str
   };
 }
 
-/** Compiles the requested feature subset of the unified `rust` target family. */
-export function compileRustFamily(
-  program: ProgramEnv,
+function collectRustOutputDirs(options: RustFamilyCompileOptions, program?: ProgramEnv): readonly string[] {
+  const cfg = options.config ?? (options.codegen as RustFamilyCodegenConfig | undefined);
+  const dirs = new Set<string>();
+  const baseOut = options.out_dir ?? cfg?.out_dir ?? options.defaultOutDir;
+  if (baseOut !== undefined && baseOut.length > 0) dirs.add(baseOut);
+  if (cfg?.adapter_out_dir !== undefined && cfg.adapter_out_dir.length > 0) dirs.add(cfg.adapter_out_dir);
+  for (const d of Object.values(cfg?.areas ?? {})) {
+    if (d.length > 0) dirs.add(d);
+  }
+  if (program !== undefined && cfg?.auto_areas === true) {
+    const eff = resolveEffectiveRustCodegenConfig(
+      {
+        areas: cfg.areas ?? {},
+        ...(cfg.features !== undefined ? { features: cfg.features } : {}),
+        ...(cfg.area_features !== undefined ? { area_features: cfg.area_features } : {}),
+        auto_areas: true,
+        ...(cfg.auto_features !== undefined ? { auto_features: cfg.auto_features } : {}),
+      },
+      program,
+    );
+    for (const d of Object.values(eff?.areas ?? {})) {
+      if (d.length > 0) dirs.add(d);
+    }
+  }
+  return [...dirs];
+}
+
+function collectRustSuffixes(options: RustFamilyCompileOptions): readonly string[] {
+  const cfg = options.config ?? (options.codegen as RustFamilyCodegenConfig | undefined);
+  return [
+    cfg?.file_suffix ?? '.canon.rs',
+    cfg?.validator_file_suffix ?? '.serde.canon.rs',
+    cfg?.store_file_suffix ?? '.store.canon.rs',
+    cfg?.oracle_file_suffix ?? '.oracle.canon.rs',
+    cfg?.adapter_file_suffix ?? '.adapter.canon.rs',
+    '.externs.canon.rs',
+    '.ports.canon.rs',
+    '.workflows.canon.rs',
+  ];
+}
+
+function compileRustFromBundle(
+  bundle: EmitterProgramBundle,
   options?: RustFamilyCompileOptions | Readonly<Record<string, unknown>>,
 ): readonly EmittedFile[] {
-  const rawResolved = resolveOptions(options);
+  const program = bundle.program;
+  const rawResolved = resolveRustCompileOptions(options);
+  const effCodec = rawResolved.codec ?? bundle.codec;
   const effCfg = resolveEffectiveRustCodegenConfig(
     {
       areas: rawResolved.codegen.areas ?? {},
@@ -153,6 +211,7 @@ export function compileRustFamily(
           areaFeatures: effCfg.area_features !== undefined ? normalizeRustAreaFeatures(effCfg.area_features) : rawResolved.areaFeatures,
         }
       : rawResolved;
+
   const files: EmittedFile[] = [];
   const emittedPaths = new Set<string>();
   const pushUnique = (file: EmittedFile): void => {
@@ -184,8 +243,8 @@ export function compileRustFamily(
     ) {
       throw new Error(validation.diagnostics.map(d => `${d.code}: ${d.message}`).join('; '));
     }
-    if (afs.includes('app') || afs.includes('serde')) {
-      const wirePlan = resolveWirePlan(area, program, resolved.codec, 'rust');
+    if (afs.includes('app') || afs.includes('validator')) {
+      const wirePlan = bundle.wirePlans.get(area.areaName) ?? resolveWirePlan(area, program, effCodec, 'rust');
       const wireErrors = wirePlan.diagnostics ?? [];
       if (wireErrors.length > 0) {
         throw new Error(wireErrors.map(d => `${d.code}: ${d.message}`).join('; '));
@@ -204,7 +263,7 @@ export function compileRustFamily(
 
   const plan = planRsFeatureEmission(
     (areasByFeature.get('app')?.length ?? 0) > 0,
-    (areasByFeature.get('serde')?.length ?? 0) > 0,
+    (areasByFeature.get('validator')?.length ?? 0) > 0,
     (areasByFeature.get('store')?.length ?? 0) > 0,
     (areasByFeature.get('oracle')?.length ?? 0) > 0,
     (areasByFeature.get('adapter')?.length ?? 0) > 0,
@@ -214,13 +273,12 @@ export function compileRustFamily(
   const isInlineRuntime = resolved.codegen.runtime === 'inline';
 
   if (plan.emit_app) {
-    // Strict Option A isolation: pure `app` sees ONLY app config + codec.
     const appCfg = pickAppConfig(resolved.codegen);
     for (const area of areasByFeature.get('app')!) {
       const out = generateRustAppFiles({
         area,
         program,
-        codec: resolved.codec,
+        codec: effCodec,
         config: appCfg,
         outDir: resolved.outDir,
         skipRuntimeShake: resolved.skipRuntimeShake,
@@ -228,12 +286,26 @@ export function compileRustFamily(
       });
       for (const h of out.usedRuntimeHelpers) allRuntimeHelpers.add(h);
       for (const f of out.files) pushUnique(f);
+
+      const irArea = bundle.ir.areas.get(area.areaName) ?? getOrLowerArea(area, program);
+      if (irArea.workflows !== undefined && irArea.workflows.length > 0) {
+        const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
+        const stem = rsAreaFileStem(area.areaName);
+        pushUnique({
+          path: joinDir(dir, `${stem}.workflows.canon.rs`),
+          content: emitRustWorkflowModule(area.areaName, irArea.workflows, {
+            area,
+            program,
+            importTypesFrom: `super::${stem}`,
+          }),
+        });
+      }
     }
   }
 
   if (plan.emit_serde) {
-    const suffix = resolved.codegen.serde_file_suffix ?? '.serde.canon.rs';
-    for (const area of areasByFeature.get('serde')!) {
+    const suffix = resolved.codegen.validator_file_suffix ?? '.serde.canon.rs';
+    for (const area of areasByFeature.get('validator')!) {
       const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
       const stem = rsAreaFileStem(area.areaName);
       pushUnique({
@@ -241,7 +313,7 @@ export function compileRustFamily(
         content: generateRustSerdeCode({
           area,
           program,
-          codec: resolved.codec,
+          codec: effCodec,
           config: resolved.codegen,
           outDir: dir,
           wirePlan: wirePlans.get(area.areaName),
@@ -256,7 +328,7 @@ export function compileRustFamily(
     const storeCfg: Record<string, unknown> = {
       ...(resolved.outDir ? { out_dir: resolved.outDir } : {}),
       ...(resolved.codegen.areas !== undefined ? { areas: resolved.codegen.areas } : {}),
-      ...(resolved.codegen.pub_only !== undefined ? { pub_only: resolved.codegen.pub_only } : {}),
+      ...(resolved.codegen.exports !== undefined ? { exports: resolved.codegen.exports } : {}),
       ...(resolved.codegen.store_file_suffix !== undefined ? { file_suffix: resolved.codegen.store_file_suffix } : {}),
       ...(resolved.codegen.int !== undefined ? { int: resolved.codegen.int } : {}),
     };
@@ -279,15 +351,13 @@ export function compileRustFamily(
 
   if (plan.emit_adapter) {
     const adapterAreas = new Set(areasByFeature.get('adapter')!.map(a => a.areaName));
-    const adapterProgram =
-      adapterAreas.size === program.areaOrder.length
-        ? program
-        : { ...program, areaOrder: program.areaOrder.filter(a => adapterAreas.has(a.areaName)) };
+    const adapterProgram = scopeProgramAreas(program, adapterAreas);
+    const hasExplicitAdapterOut = resolved.codegen.adapter_out_dir !== undefined;
     const adapterOutDir = resolved.codegen.adapter_out_dir ?? resolved.outDir;
     const adapterCfg: Record<string, unknown> = {
       ...(adapterOutDir ? { out_dir: adapterOutDir } : {}),
-      ...(resolved.codegen.areas !== undefined ? { areas: resolved.codegen.areas } : {}),
-      ...(resolved.codegen.pub_only !== undefined ? { pub_only: resolved.codegen.pub_only } : {}),
+      ...(hasExplicitAdapterOut ? { areas: {} } : resolved.codegen.areas !== undefined ? { areas: resolved.codegen.areas } : {}),
+      ...(resolved.codegen.exports !== undefined ? { exports: resolved.codegen.exports } : {}),
       ...(resolved.codegen.adapter_file_suffix !== undefined ? { file_suffix: resolved.codegen.adapter_file_suffix } : {}),
     };
     for (const f of generateRustAdapterProgram(adapterProgram, { codegen: adapterCfg, defaultOutDir: adapterOutDir })) {
@@ -300,9 +370,12 @@ export function compileRustFamily(
     pushUnique({ path: joinDir(resolved.outDir, '_runtime.canon.rs'), content: generateRustRuntimeFile(allRuntimeHelpers, skipShake) });
   }
 
-  for (const area of areasByFeature.get('app') ?? []) {
-    if (isExternalArea(area)) continue;
-    const plans = [...getAreaExternPlans(area).values()];
+  const externAreasSeen = new Set<string>();
+  for (const area of [...(areasByFeature.get('app') ?? []), ...(areasByFeature.get('store') ?? [])]) {
+    if (isExternalArea(area) || externAreasSeen.has(area.areaName)) continue;
+    externAreasSeen.add(area.areaName);
+    const areaPlans = bundle.externPlans.get(area.areaName) ?? ensureAreaExternPlans(area, program);
+    const plans = [...areaPlans.values()];
     if (plans.length === 0) continue;
     const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
     const stem = rsAreaFileStem(area.areaName);
@@ -314,9 +387,10 @@ export function compileRustFamily(
 
   const portAreas = areasByFeature.get('port');
   if (portAreas !== undefined && portAreas.length > 0) {
-    for (const area of program.areaOrder) {
-      if (isExternalArea(area) || !portAreas.some(a => a.areaName === area.areaName)) continue;
-      const portPlans = [...ensureAreaPortPlans(area, program).values()];
+    for (const area of portAreas) {
+      if (isExternalArea(area)) continue;
+      const areaPortPlans = bundle.portPlans.get(area.areaName) ?? ensureAreaPortPlans(area, program);
+      const portPlans = [...areaPortPlans.values()];
       if (portPlans.length === 0) continue;
       const dir = resolved.codegen.areas?.[area.areaName] ?? resolved.outDir;
       const stem = rsAreaFileStem(area.areaName);
@@ -330,12 +404,82 @@ export function compileRustFamily(
   return files;
 }
 
-/** Unified `rust` family `CanonEmitter` (`id: 'rust'`, aliases: `['rs']`). */
-export const rustFamilyEmitter: CanonEmitter = {
+/** Compiles the requested feature subset of the unified `rust` target family. */
+export function compileRustFamily(
+  program: ProgramEnv,
+  options?: RustFamilyCompileOptions | Readonly<Record<string, unknown>>,
+): readonly EmittedFile[] {
+  const rawCodec = (options as Readonly<Record<string, unknown>> | undefined)?.codec as CodecOptions | undefined;
+  const bundle = buildEmitterProgramBundle(program, rawCodec, 'rust');
+  return compileRustFromBundle(bundle, options);
+}
+
+/** Unified Canon 1.0 `rust` family `CanonEmitter` (`id: 'rust'`, aliases: `['rs']`). */
+export const rustFamilyEmitter: CanonEmitter<RustFamilyCompileOptions> = {
   id: 'rust',
   aliases: ['rs'],
-  description: 'Unified Rust Edition 2024 target family (app, serde, store, oracle, adapter)',
-  emitProgram(program: ProgramEnv, options?: Readonly<Record<string, unknown>>): readonly EmittedFile[] {
-    return compileRustFamily(program, options);
+  kind: 'emitter_language',
+  manifestKey: 'rust',
+  description: 'Unified Rust Edition 2024 target family (app, validator, store, port, oracle, adapter)',
+  features: {
+    supported: CANONICAL_RUST_FEATURE_ORDER,
+    defaults: ['app'],
+    autoDerive: true,
+  },
+  isConfigured(config: CanonConfig): boolean {
+    return config.codegen.rust !== undefined;
+  },
+  resolveOptions(ctx: EmitterResolveContext): EmitterOptionResolution<RustFamilyCompileOptions> {
+    const rsCfg = ctx.config.codegen.rust as unknown as RustFamilyCodegenConfig | undefined;
+    const effCfg = resolveEffectiveRustCodegenConfig(ctx.config.codegen.rust, ctx.program);
+    const mergedCfg: RustFamilyCodegenConfig = {
+      ...(rsCfg ?? {}),
+      ...(effCfg !== undefined
+        ? {
+            areas: effCfg.areas,
+            ...(effCfg.features !== undefined ? { features: effCfg.features as readonly RustFeature[] } : {}),
+            ...(effCfg.area_features !== undefined ? { area_features: effCfg.area_features as Readonly<Record<string, readonly RustFeature[]>> } : {}),
+          }
+        : {}),
+      ...(ctx.cliOutDir !== undefined ? { out_dir: ctx.cliOutDir } : {}),
+    };
+    const explicitFeatures =
+      ctx.cliFeatures !== undefined && ctx.cliFeatures.length > 0
+        ? normalizeRustFeatures(ctx.cliFeatures)
+        : undefined;
+    const activeFeatures =
+      explicitFeatures ??
+      normalizeRustFeatures(mergedCfg.features);
+    const hasRoutingConfig =
+      rsCfg !== undefined &&
+      (rsCfg.out_dir !== undefined ||
+        rsCfg.adapter_out_dir !== undefined ||
+        Object.keys(mergedCfg.areas ?? {}).length > 0 ||
+        rsCfg.auto_areas === true);
+    const routedToWorkspace = !ctx.usedExplicitOutDir && hasRoutingConfig;
+    const lockFeatures = ctx.usedExplicitOutDir ? activeFeatures : explicitFeatures;
+    const lockKey = resolveEmitterLockKey(rustFamilyEmitter, lockFeatures);
+    const defaultOutDir = routedToWorkspace ? (mergedCfg.out_dir ?? ctx.defaultOutDir ?? '') : '';
+    const cleanedCfg = ctx.usedExplicitOutDir ? { ...mergedCfg, out_dir: undefined, areas: {} } : mergedCfg;
+    return {
+      options: {
+        config: cleanedCfg,
+        codec: ctx.config.codec,
+        features: activeFeatures,
+        ...(defaultOutDir ? { defaultOutDir } : {}),
+      },
+      routedToWorkspace,
+      lockKey,
+      activeFeatures,
+    };
+  },
+  getOutputDirs(options: RustFamilyCompileOptions, program?: ProgramEnv): readonly string[] {
+    return collectRustOutputDirs(options, program);
+  },
+  getGeneratedSuffixes(options: RustFamilyCompileOptions): readonly string[] {
+    return collectRustSuffixes(options);
+  },
+  emitProgram(input: EmitProgramInput<RustFamilyCompileOptions>): readonly EmittedFile[] {
+    return compileRustFromBundle(input.bundle, input.options);
   },
 };

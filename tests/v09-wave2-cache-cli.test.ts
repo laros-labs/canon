@@ -236,7 +236,7 @@ pub rule calc(x: Int) -> Int because "Add one." = x + 1
 
   test('P1: workspace --changed secret scan scopes via --relative and skips nested canon.toml subdirs', () => {
     const ws = makeTmpDir('sec-changed', {
-      'canon.toml': '[workspace]\nmembers = ["packages/*"]\n[hygiene]\nscan_secrets = true\n',
+      'canon.toml': '[workspace]\nmembers = ["packages/*"]\n[hygiene.secrets]\nenabled = true\n',
       'src/root.ts': 'export const r = 1;\n',
       'packages/sub/canon.toml': 'extends = "//"\n',
       'packages/sub/src/sub.ts': 'export const s = 1;\n',

@@ -1,7 +1,15 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, posix as pathPosix, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_CANON_CONFIG, parseCanonConfig, type CanonConfig, type CanonDependencyEntry, type ChangedSourceFile, type SourceFileInput } from '../core/index.ts';
+import {
+  DEFAULT_CANON_CONFIG,
+  parseCanonConfig,
+  type CanonConfig,
+  type CanonDependencyEntry,
+  type CanonTargetPlugin,
+  type ChangedSourceFile,
+  type SourceFileInput,
+} from '../core/index.ts';
 import { toPosixPath } from '../core/paths.ts';
 import { configSectionInherits } from './canon_cli_workspace.rules.canon.ts';
 import { resolveInheritedDepEntry } from './canon_cli.rules.canon.ts';
@@ -220,6 +228,12 @@ export function discoverCanonFiles(cwd: string, specsDir: string): string[] {
 const PYTHON_SKIP_DIRS = new Set(['.venv', 'venv', '__pycache__', '.pytest_cache', '.hypothesis', '.mypy_cache', '.ruff_cache']);
 const RUST_SKIP_DIRS = new Set(['target']);
 
+/** Returns `true` when `targetId` selects the built-in JavaScript (`ESM + JSDoc`) target plugin. */
+export function isJsTargetId(targetId: string): boolean {
+  const clean = targetId.trim().toLowerCase();
+  return clean === 'js' || clean === 'javascript' || clean === 'jsdoc';
+}
+
 /** Returns `true` when `targetId` selects the built-in Python target plugin. */
 export function isPythonTargetId(targetId: string): boolean {
   const clean = targetId.trim().toLowerCase();
@@ -232,28 +246,45 @@ export function isRustTargetId(targetId: string): boolean {
   return clean === 'rust' || clean === 'rs';
 }
 
-function isTargetSourcePath(filePath: string, isPython: boolean, isRust = false): boolean {
+function matchesRuntimeExtensions(filePath: string, exts: readonly string[], excludeDts: boolean): boolean {
+  if (excludeDts && filePath.endsWith('.d.ts')) return false;
+  return exts.some(ext => filePath.endsWith(ext));
+}
+
+function isTargetSourcePath(filePath: string, isPython: boolean, isRust = false, isJs = false): boolean {
   if (isPython) return filePath.endsWith('.py');
   if (isRust) return filePath.endsWith('.rs');
+  if (isJs) return /\.(js|jsx|mjs|cjs)$/.test(filePath);
   return /\.(ts|tsx|mts|cts)$/.test(filePath) && !filePath.endsWith('.d.ts');
 }
 
-function shouldSkipTargetDir(name: string, isPython: boolean, isRust = false): boolean {
+function shouldSkipTargetDir(name: string, isPython: boolean, isRust = false, extraSkipDirs?: ReadonlySet<string>): boolean {
   if (name === 'node_modules' || name === '.git' || name === 'dist' || name === '.canon' || name.startsWith('.tmp-')) {
     return true;
   }
+  if (extraSkipDirs !== undefined && extraSkipDirs.has(name)) return true;
   if (isPython && PYTHON_SKIP_DIRS.has(name)) return true;
   if (isRust && RUST_SKIP_DIRS.has(name)) return true;
   return false;
 }
 
 /**
- * Walks target-language workspace source files (`.ts`/`.tsx`/`.mts`/`.cts` for TS, `.py` for Python, `.rs` for Rust),
- * skipping dependency/cache/build directories and generated oracle output (`gen_dir`).
+ * Walks target-language workspace source files driven by `plugin.runtime.{sourceExtensions,skipDirs}`
+ * (falling back to built-in language extensions when `plugin` is omitted), skipping dependency/build
+ * directories and generated oracle output (`gen_dir`).
  */
-export function collectWorkspaceTargetFiles(cwd: string, genDir: string, targetId: string): SourceFileInput[] {
+export function collectWorkspaceTargetFiles(
+  cwd: string,
+  genDir: string,
+  targetId: string,
+  plugin?: Pick<CanonTargetPlugin, 'runtime'>,
+): SourceFileInput[] {
   const isPython = isPythonTargetId(targetId);
   const isRust = isRustTargetId(targetId);
+  const isJs = isJsTargetId(targetId);
+  const runtimeExts = plugin?.runtime?.sourceExtensions;
+  const excludeDts = plugin?.runtime?.bindsQualifier === 'typescript' || (!isPython && !isRust && !isJs);
+  const extraSkipDirs = plugin?.runtime?.skipDirs !== undefined ? new Set(plugin.runtime.skipDirs) : undefined;
   const out: SourceFileInput[] = [];
   const skipPrefix = toPosixRel(genDir);
 
@@ -265,14 +296,19 @@ export function collectWorkspaceTargetFiles(cwd: string, genDir: string, targetI
       return;
     }
     for (const entry of entries) {
-      if (shouldSkipTargetDir(entry.name, isPython, isRust)) continue;
+      if (shouldSkipTargetDir(entry.name, isPython, isRust, extraSkipDirs)) continue;
       const abs = join(absDir, entry.name);
       const rel = relDir === '' ? entry.name : pathPosix.join(relDir, entry.name);
       if (skipPrefix !== '' && (rel === skipPrefix || rel.startsWith(`${skipPrefix}/`))) continue;
       if (entry.isDirectory()) {
         if (existsSync(join(abs, 'canon.toml'))) continue;
         walk(abs, rel);
-      } else if (entry.isFile() && isTargetSourcePath(entry.name, isPython, isRust)) {
+      } else if (
+        entry.isFile() &&
+        (runtimeExts !== undefined
+          ? matchesRuntimeExtensions(entry.name, runtimeExts, excludeDts)
+          : isTargetSourcePath(entry.name, isPython, isRust, isJs))
+      ) {
         try {
           out.push({ path: rel, content: readFileSync(abs, 'utf8') });
         } catch {
@@ -427,6 +463,7 @@ export function readChangedTargetFiles(
   | { readonly ok: false; readonly error: string; readonly files: readonly ChangedSourceFile[] } {
   const isPython = isPythonTargetId(targetId);
   const isRust = isRustTargetId(targetId);
+  const isJs = isJsTargetId(targetId);
   const repoRoot = resolveGitTopLevel(cwd) ?? cwd;
   const diffRes = runGit(repoRoot, ['diff', '--name-status', '-M', '-z', baseRef]);
   if (!diffRes.ok) {
@@ -439,12 +476,12 @@ export function readChangedTargetFiles(
 
   const byRepoRel = new Map<string, string | undefined>();
   for (const ch of parseGitNameStatusZ(diffRes.stdout)) {
-    if (isTargetSourcePath(ch.repoRel, isPython, isRust)) {
+    if (isTargetSourcePath(ch.repoRel, isPython, isRust, isJs)) {
       byRepoRel.set(ch.repoRel, ch.status.startsWith('R') ? ch.oldRepoRel : undefined);
     }
   }
   for (const p of untrackedRes.stdout.split('\0')) {
-    if (p.length > 0 && isTargetSourcePath(p, isPython, isRust) && !byRepoRel.has(p)) {
+    if (p.length > 0 && isTargetSourcePath(p, isPython, isRust, isJs) && !byRepoRel.has(p)) {
       byRepoRel.set(p, undefined);
     }
   }

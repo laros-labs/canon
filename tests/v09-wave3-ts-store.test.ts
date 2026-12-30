@@ -10,7 +10,7 @@ import { parse } from '../src/core/parser.ts';
 import type { AreaEnv, CallableEntry } from '../src/core/env.ts';
 import { createRuntimeInitialState } from '../src/core/runtime/state.ts';
 import { runRuntimeAction } from '../src/core/runtime/step.ts';
-import { tsStoreEmitter, writeAndLoadAreaOracle } from '../src/targets/ts/index.ts';
+import { generateTsStoreProgram, writeAndLoadAreaOracle } from '../src/targets/ts/index.ts';
 
 function getAction(area: AreaEnv, name: string): Extract<CallableEntry, { kind: 'action' }> {
   const found = area.callables.get(name);
@@ -99,7 +99,7 @@ pub action apply_discount(c: Cart, tier: Tier, promo: Promo, base: Int) -> Int b
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, {});
+      const emitted = generateTsStoreProgram(prog, {});
       writeEmitted(dir, emitted);
       runStrictTsc(
         dir,
@@ -240,7 +240,7 @@ pub action drop_node(n: Node) -> Unit because "Destroys node." {
       ]);
 
       // 1. StorePort InMemoryStore
-      const storeFiles = tsStoreEmitter.emitProgram!(prog, {});
+      const storeFiles = generateTsStoreProgram(prog, {});
       writeEmitted(dir, storeFiles);
       runStrictTsc(
         dir,
@@ -337,7 +337,7 @@ pub action link_and_next_terminal(a: Item, b: Item) -> Item? because "Tests next
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, {});
+      const emitted = generateTsStoreProgram(prog, {});
       writeEmitted(dir, emitted);
       runStrictTsc(
         dir,
@@ -485,7 +485,7 @@ pub action replace_item(existing: Item, new_val: Int) -> Int ! Err because "Repl
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, {});
+      const emitted = generateTsStoreProgram(prog, {});
       writeEmitted(dir, emitted);
       runStrictTsc(
         dir,
@@ -541,7 +541,7 @@ pub action noop() -> Unit because "No-op action." { }
 `,
         },
       ]);
-      const emitted = tsStoreEmitter.emitProgram!(prog, {});
+      const emitted = generateTsStoreProgram(prog, {});
       writeEmitted(dir, emitted);
       // Verify strict tsc with typed consumer asserting NodeOracleRow uses EntityHandle<"Node">
       writeFileSync(

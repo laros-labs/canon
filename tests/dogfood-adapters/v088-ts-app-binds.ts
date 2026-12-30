@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { checkProgram, createDefaultEmitterRegistry, parse, parseCanonConfig } from '../../src/core/index.ts';
 import { getOrLowerArea } from '../../src/core/ir/lower.ts';
 import { executeCodegen, parseCodegenArgs } from '../../src/cli/cmd-codegen.ts';
-import { tsFamilyEmitter, tsTargetPlugin } from '../../src/targets/ts/index.ts';
+import { tsFamilyEmitter } from '../../src/targets/ts/index.ts';
 import { analyzeRowLevelAction } from '../../src/targets/ts/codegen/app-row-analysis.ts';
 
 function memoProbe<T>(fn: (key: string) => T): (key: string) => T {
@@ -15,43 +15,6 @@ function memoProbe<T>(fn: (key: string) => T): (key: string) => T {
     cache.set(key, res);
     return res;
   };
-}
-
-const hygieneProbe = memoProbe((key: string): boolean => {
-  const [isGenStr, inDirStr] = key.split('|') as [string, string];
-  const isGen = isGenStr === '1';
-  const inDir = inDirStr === '1';
-  const cfg = parseCanonConfig(`
-[project]
-spec_version = "1.0"
-specs_dir = "specs"
-[hygiene]
-max_code_lines = 4
-min_clone_nodes = 5
-${inDir ? '[codegen.ts]\nfeatures = ["app"]\nout_dir = "src/gen"\n' : ''}
-`);
-  const parsed = parse('canon 1.0\narea sample\nrule id(x: Int) -> Int because "Id." = x\n', 'specs/sample.canon');
-  const prog = checkProgram([{ file: 'specs/sample.canon', ast: parsed.ast! }]).program;
-  const relPath = isGen
-    ? inDir
-      ? 'src/gen/sample.types.gen.ts'
-      : 'src/sample.types.gen.ts'
-    : inDir
-      ? 'src/gen/custom.ts'
-      : 'src/custom.ts';
-  const fnBody =
-    'export function f(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  return b + 3;\n}\nexport function g(x: number): number {\n  const a = x + 1;\n  const b = a * 2;\n  return b + 3;\n}\n';
-  const diags = tsTargetPlugin.analyzeHygiene!({
-    program: prog,
-    config: cfg,
-    workspaceRoot: '/v',
-    files: [{ path: relPath, content: fnBody }],
-  });
-  return !diags.some(d => d.code === 'W514' || d.code === 'W515');
-});
-
-export function liveTsAppHygieneExempt(isGenSuffix: boolean, inCodegenDir: boolean): boolean {
-  return hygieneProbe(`${isGenSuffix ? '1' : '0'}|${inCodegenDir ? '1' : '0'}`);
 }
 
 const rowProbe = memoProbe((key: string): boolean => {
