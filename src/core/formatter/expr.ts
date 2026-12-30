@@ -262,8 +262,67 @@ export function formatExpr(expr: Expr, indent = '', cc?: CommentCursor): string 
     case 'if':
       return `if ${formatExpr(expr.cond, indent, cc)} then ${formatExpr(expr.thenExpr, indent, cc)} else ${formatExpr(expr.elseExpr, indent, cc)}`;
     case 'let': {
-      const t = expr.type !== undefined ? `: ${formatTypeExpr(expr.type, indent, cc)}` : '';
-      return `let ${expr.name.name}${t} = ${formatExpr(expr.value, indent, cc)}; ${formatExpr(expr.body, indent, cc)}`;
+      const bindings: {
+        readonly name: string;
+        readonly type?: TypeExpr;
+        readonly value: Expr;
+        readonly span: Expr['span'];
+      }[] = [];
+      let cur: Expr = expr;
+      while (cur.kind === 'let') {
+        bindings.push({
+          name: cur.name.name,
+          ...(cur.type !== undefined ? { type: cur.type } : {}),
+          value: cur.value,
+          span: cur.span,
+        });
+        cur = cur.body;
+      }
+      const tail = cur;
+      const formattedBindings = bindings.map((b, idx) => {
+        const leading = idx > 0 ? (cc?.takeLeading(b.span.start.offset) ?? []) : [];
+        const valLeading = cc?.takeLeading(b.value.span.start.offset) ?? [];
+        const t = b.type !== undefined ? `: ${formatTypeExpr(b.type, indent, cc)}` : '';
+        const val = formatExpr(b.value, indent, cc);
+        const nextStartLine = idx + 1 < bindings.length ? bindings[idx + 1]!.span.start.line : tail.span.start.line;
+        const trailing = nextStartLine > b.value.span.end.line ? (cc?.takeSameLineTrailing(b.value.span.end.line) ?? []) : [];
+        return { text: `let ${b.name}${t} = ${val};`, leading, valLeading, trailing, hasNewline: val.includes('\n'), name: b.name, t, val };
+      });
+      const tailLeading = cc?.takeLeading(tail.span.start.offset) ?? [];
+      const tailText = formatExpr(tail, indent, cc);
+      const anyComment =
+        tailLeading.length > 0 ||
+        formattedBindings.some(b => b.leading.length > 0 || b.valLeading.length > 0 || b.trailing.length > 0);
+      const singleLine = `${formattedBindings.map(b => b.text).join(' ')} ${tailText}`;
+      const tailFirstLine = tailText.split('\n', 1)[0] ?? '';
+      const singleHeaderLen = indent.length + formattedBindings.map(b => b.text).join(' ').length + 1 + tailFirstLine.length;
+      const tailIsInlineMatch =
+        bindings.length === 1 && tail.kind === 'match' && !formattedBindings[0]!.hasNewline && !anyComment && singleHeaderLen <= 100;
+      const shouldBreak =
+        bindings.length >= 2 ||
+        anyComment ||
+        formattedBindings.some(b => b.hasNewline) ||
+        (tailText.includes('\n') && !tailIsInlineMatch) ||
+        (!tailText.includes('\n') && indent.length + singleLine.length > 100);
+      if (!shouldBreak) {
+        return singleLine;
+      }
+      const lines: string[] = [];
+      for (let i = 0; i < formattedBindings.length; i++) {
+        const b = formattedBindings[i]!;
+        if (i > 0) appendComments(lines, b.leading, indent);
+        const prefix = i === 0 ? '' : indent;
+        if (b.valLeading.length > 0) {
+          lines.push(`${prefix}let ${b.name}${b.t} =`);
+          appendComments(lines, b.valLeading, `${indent}  `);
+          lines.push(suffixTrailing(`${indent}  ${b.val};`, b.trailing));
+        } else {
+          lines.push(suffixTrailing(`${prefix}${b.text}`, b.trailing));
+        }
+      }
+      appendComments(lines, tailLeading, indent);
+      lines.push(`${indent}${tailText}`);
+      return lines.join('\n');
     }
     case 'match': {
       const prio = expr.byPriority ? 'by priority ' : '';

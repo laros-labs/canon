@@ -63,9 +63,12 @@ export interface VerificationConfig {
 
 export type { HookSpecLockMode };
 
+export type HookPostEditHygieneMode = 'off' | 'warn' | 'block';
+
 export interface HookConfig {
   readonly spec_lock_mode: HookSpecLockMode;
   readonly blind_spec_reads: boolean;
+  readonly post_edit_hygiene?: HookPostEditHygieneMode;
 }
 
 export interface GovernanceConfig {
@@ -112,7 +115,7 @@ export const DEFAULT_CANON_CONFIG: CanonConfig = {
   boundaries: DEFAULT_BOUNDARIES_CONFIG,
   hygiene: DEFAULT_HYGIENE_CONFIG,
   governance: { enabled: false, require_decisions: false },
-  hook: { spec_lock_mode: 'deny', blind_spec_reads: false },
+  hook: { spec_lock_mode: 'deny', blind_spec_reads: false, post_edit_hygiene: 'warn' },
 };
 
 const ALLOWED_ROOT_KEYS = new Set([
@@ -151,7 +154,7 @@ const ALLOWED_VERIFICATION_KEYS = new Set([
 const ALLOWED_AREA_VERIFICATION_KEYS = new Set(['fc_runs']);
 const ALLOWED_ADAPTER_KEYS = new Set(['fc_runs', 'fc_seed', 'fc_max_steps', 'concurrency_trials']);
 const ALLOWED_GOVERNANCE_KEYS = new Set(['enabled', 'require_decisions', 'verify_cmd', 'max_hook_output_lines']);
-const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads']);
+const ALLOWED_HOOK_KEYS = new Set(['spec_lock_mode', 'blind_spec_reads', 'post_edit_hygiene']);
 
 /** Parse and validate a `canon.toml` manifest string into a `CanonConfig`. */
 export function parseCanonConfig(source: string): CanonConfig {
@@ -297,7 +300,15 @@ export function parseCanonConfig(source: string): CanonConfig {
     throw new CanonConfigError(`Expected "hook.spec_lock_mode" to be "deny" or "ask", got "${rawLockMode}".`);
   }
   const blindSpecReads = readTomlScalar(hookT.blind_spec_reads, 'hook.blind_spec_reads', 'boolean', false);
-  const hook: HookConfig = { spec_lock_mode: rawLockMode ?? 'deny', blind_spec_reads: blindSpecReads };
+  const rawPostEdit = readTomlScalar(hookT.post_edit_hygiene, 'hook.post_edit_hygiene', 'opt_string');
+  if (rawPostEdit !== undefined && rawPostEdit !== 'off' && rawPostEdit !== 'warn' && rawPostEdit !== 'block') {
+    throw new CanonConfigError(`Expected "hook.post_edit_hygiene" to be "off", "warn", or "block", got "${rawPostEdit}".`);
+  }
+  const hook: HookConfig = {
+    spec_lock_mode: rawLockMode ?? 'deny',
+    blind_spec_reads: blindSpecReads,
+    post_edit_hygiene: rawPostEdit ?? 'warn',
+  };
 
   const workspace = parseWorkspaceConfig(raw.workspace);
   const extendsVal = parseMemberExtends(raw.extends);

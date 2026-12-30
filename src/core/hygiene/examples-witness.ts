@@ -4,6 +4,12 @@
  */
 
 import { collectLocalHygieneAreas } from './law-recitation.ts';
+import {
+  analyzeCallableClosure,
+  checkAreaExtendedExampleBloat,
+  checkAreaGridRecitation,
+  collectProseEmbeddedExamples,
+} from './examples-witness-extra.ts';
 import { classifyExampleHygiene } from '../canon_guardrails.rules.canon.ts';
 import { selectProgressiveBand } from '../clone-groups.ts';
 import type { CanonConfig } from '../config.ts';
@@ -13,6 +19,7 @@ import { fileForSpan, type AreaEnv, type ProgramEnv } from '../env.ts';
 import { isSpecHygieneAllowlisted } from '../hygiene-canon.ts';
 import { attachSpecHygieneRatchetKey } from '../hygiene-ratchet.ts';
 import { canonicalExprKey } from '../ir/egraph-canon.ts';
+import { getOrLowerArea } from '../ir/lower.ts';
 import { unwrapType } from '../types.ts';
 import type { IrArea, IrExample, IrExpr } from '../ir/types.ts';
 import { verifySingleExample, type SingleExampleTraceResult } from '../runtime/examples.ts';
@@ -348,6 +355,13 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
   for (const { area, irArea } of collectLocalHygieneAreas(program)) {
     const areaIsTrulyStateful =
       irArea.stateFields.length > 0 || irArea.actions.length > 0 || area.spec.decls.some(d => d.kind === 'EntityDecl');
+    const proseEmbedded = collectProseEmbeddedExamples(area.areaName, program);
+    const { lawBacked, usesBindsOrExtern } = analyzeCallableClosure(
+      area,
+      irArea,
+      program,
+      a => getOrLowerArea(a, program),
+    );
 
     if (bloatMode !== 'hygiene_off') {
       const severity: 'warning' | 'error' = bloatMode === 'hygiene_error' ? 'error' : 'warning';
@@ -399,10 +413,12 @@ export function checkExamplesWitnessHygiene(program: ProgramEnv, config: CanonCo
       for (const item of selectProgressiveBand(overSteps, x => x.score, [40, 25, 15], maxSteps, progressive).items) {
         diags.push(item.diag);
       }
+      checkAreaExtendedExampleBloat(area, irArea, program, config, severity, proseEmbedded, lawBacked, diags);
     }
 
     if (witnessMode !== 'hygiene_off') {
       const severity: 'warning' | 'error' = witnessMode === 'hygiene_error' ? 'error' : 'warning';
+      checkAreaGridRecitation(area, irArea, program, config, severity, proseEmbedded, usesBindsOrExtern, diags);
       checkAreaWitnessRedundancy(area, irArea, program, config, severity, diags);
     }
   }

@@ -269,5 +269,17 @@ export function runTaskInit(args: readonly string[]): number {
   writeFileSync(taskDiskPath, rendered, 'utf8');
   const taskRel = toPosixPath(relative(workspaceRoot, taskDiskPath));
   console.log(`Created ${taskRel}`);
+  const hasPostToolHook = ['.claude/settings.json', '.agents/hooks.json'].some(rel => {
+    const p = resolve(workspaceRoot, rel);
+    if (!existsSync(p)) return false;
+    try {
+      return readFileSync(p, 'utf8').includes('hook post-tool');
+    } catch {
+      return false;
+    }
+  });
+  if (!hasPostToolHook) {
+    console.log('Hint: run "canon hook install" to enable fast post-edit .canon hygiene feedback.');
+  }
   return 0;
 }

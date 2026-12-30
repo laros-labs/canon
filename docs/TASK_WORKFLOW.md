@@ -56,6 +56,15 @@ In Claude Code format, blocked calls write the explanation to stderr (truncated 
 - **Hook bypass attempts**: `git commit --no-verify`, `-n`, `HUSKY=0`, and `git -c core.hooksPath=...` are always blocked.
 - **Interactive in-chat unlock (`[hook] spec_lock_mode = "ask"`)**: Set `spec_lock_mode = "ask"` under `[hook]` in `canon.toml` (or pass `--spec-lock-mode ask`) to prompt for one-click in-chat confirmation (`force_ask` in Antigravity, `permissionDecision: "ask"` in Claude Code) on spec/manifest/task-scope locks instead of hard-denying; `--no-verify` bypasses and malformed inputs remain hard-denied.
 
+### Post-Edit Spec Hygiene Hook (`canon hook post-tool`)
+
+Run `canon hook install` (or `--host claude|antigravity|all`) to idempotently wire both `PreToolUse` and `PostToolUse` into `.claude/settings.json` and `.agents/hooks.json` without clobbering existing hooks. Immediately after any `.canon` edit:
+
+- Non-edit tools and non-`.canon` edits exit `0` immediately (`<1ms`).
+- `.canon/task.canon` edits validate via `parseTaskContract` instead of `checkProgram`.
+- Area edits load only the owning area, all sibling `fragment area` files, and transitive `use`/`reads` deps (suppressing cascade `E203` errors when any fragment fails to parse), running static `checkProgram` and spec hygiene (`W514`, `W515`, `W528`–`W538`) without Z3 or target codegen.
+- Control behavior via `[hook] post_edit_hygiene = "off" | "warn" | "block"` (default `"warn"`), `CANON_HOOK_POST_EDIT_MODE`, or `--mode`. Native Antigravity receives `{"overwriteResult": ...}` (never `decision`); Claude Code receives `hookSpecificOutput.additionalContext` or `{"decision": "block", "reason": ...}` when `mode = "block"` and an `error` fires.
+
 ## Scaffold a contract
 
 Scaffold `.canon/task.canon` before starting a non-trivial change:

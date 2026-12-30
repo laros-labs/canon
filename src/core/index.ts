@@ -1,4 +1,4 @@
-export const VERSION = '1.0.0-rc2';
+export const VERSION = '1.0.0-rc3';
 
 export { codecForTypeEntry } from './app-codec.ts';
 export {

@@ -253,7 +253,8 @@ pub rule conflicting_answers(hits: List<StubAnswer>) -> Bool
 
 pub rule resolve_echo_stub(call: GenericCall, stubs: List<StubAnswer>) -> OfflineExternStubVerdict
   because "Qualified instantiations and byte values form the key. Echo is the fixture postcondition."
-  = let hits = list_filter(stubs, fn(s) => s.call == call); classify_offline_extern_stub(conflicting_answers(hits), len(hits) > 0, list_all(hits, fn(h) => run_echo(call.argument, some(h.answer), none).guard == guard_pass_value))
+  = let hits = list_filter(stubs, fn(s) => s.call == call);
+  classify_offline_extern_stub(conflicting_answers(hits), len(hits) > 0, list_all(hits, fn(h) => run_echo(call.argument, some(h.answer), none).guard == guard_pass_value))
 
 pub record EchoRun {
   frozen: Bytes
@@ -268,7 +269,9 @@ pub rule response_fits(response: Bytes?, frozen: Bytes) -> Bool
 
 pub rule run_echo(buffer: Bytes, response: Bytes?, previous: Bytes?) -> EchoRun
   because "Snapshot a borrowed frame before invoking the provider. Legal domain errors and guard failures cannot publish a replacement."
-  = let frozen = bytes_slice(buffer, 0, byte_len(buffer)); let guard = classify_extern_runtime_guard(byte_len(frozen) <= MAX_FRAME, byte_len(frozen) > 0, response_fits(response, frozen), response == none, response == none or response == some(frozen)); { frozen: frozen, calls: if guard == guard_abort_input_e506 then 0 else 1, guard: guard, published: if guard == guard_pass_value then response else previous }
+  = let frozen = bytes_slice(buffer, 0, byte_len(buffer));
+  let guard = classify_extern_runtime_guard(byte_len(frozen) <= MAX_FRAME, byte_len(frozen) > 0, response_fits(response, frozen), response == none, response == none or response == some(frozen));
+  { frozen: frozen, calls: if guard == guard_abort_input_e506 then 0 else 1, guard: guard, published: if guard == guard_pass_value then response else previous }
 
 pub record EchoVector {
   frame: Bytes

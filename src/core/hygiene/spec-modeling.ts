@@ -27,6 +27,13 @@ import {
   isPositiveCounterIncrement,
   preEffectsMentionField,
 } from './spec-modeling-checks.ts';
+import {
+  buildEntityCreateSiteIndex,
+  checkConstantZeroEntityFields,
+  checkGridGatedBooleanSoup,
+  checkParallelLetPipelineInCallable,
+  checkParallelLetPipelineInRule,
+} from './spec-modeling-extra.ts';
 
 function emitW539(
   diags: Diagnostic[],
@@ -91,6 +98,7 @@ export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfi
   if (mode === 'hygiene_off') return [];
   const severity = mode === 'hygiene_error' ? 'error' : 'warning';
   const diags: Diagnostic[] = [];
+  const createSiteIndex = buildEntityCreateSiteIndex(program);
 
   for (const area of program.areaOrder) {
     if (isExternalArea(area) || !areaObligationsForOrigin(area.origin).check_hygiene) continue;
@@ -103,9 +111,13 @@ export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfi
         const returnType = entry !== undefined && 'returnType' in entry ? entry.returnType : undefined;
         const irRule = irArea.rulesByName.get(decl.name.name);
         const isFinitePrio = decl.kind === 'RuleDecl' && checkFinitePriorityRule(decl, area, paramTypes);
-        const isBoolSoup = decl.kind === 'RuleDecl' && checkGatedBooleanSoup(irRule);
+        const isBoolSoup =
+          decl.kind === 'RuleDecl'
+            ? checkGatedBooleanSoup(irRule)
+            : checkGridGatedBooleanSoup(decl, paramTypes);
         const isStringly = returnType !== undefined && checkStringlyCodeOutput(decl, paramTypes, returnType);
-        const v = classifySpecModeling(isFinitePrio, isBoolSoup, isStringly, false, false);
+        const isParallelLet = decl.kind === 'RuleDecl' && checkParallelLetPipelineInRule(irRule);
+        const v = classifySpecModeling(isFinitePrio, isBoolSoup, isStringly, false, false, isParallelLet, false);
         if (v === 'spec_finite_priority_rule_w539') {
           emitW539(
             diags,
@@ -127,7 +139,9 @@ export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfi
             decl.name.name,
             'gated_boolean_soup',
             decl.span,
-            `Rule "${area.areaName}::${decl.name.name}" takes >=3 Bool parameters with >=2 strictly polarity-gated flags.`,
+            decl.kind === 'GridDecl'
+              ? `Grid "${area.areaName}::${decl.name.name}" packs >=5 Bool columns into parallel/co-activating gated flag clusters.`
+              : `Rule "${area.areaName}::${decl.name.name}" takes >=3 Bool parameters with >=2 strictly polarity-gated flags.`,
             'Model gated boolean flag groups (e.g. "has_x" + "x_*") as an Option<T> or named-field union variant instead of passing pre-computed boolean flags.',
           );
         } else if (v === 'spec_stringly_code_output_w539') {
@@ -142,13 +156,46 @@ export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfi
             `Public ${decl.kind === 'GridDecl' ? 'grid' : 'rule'} "${area.areaName}::${decl.name.name}" returns a closed set of snake_case String code literals.`,
             'Return a typed "pub enum" (using "codec with { enum_variants: ... }" or "enum_strip_prefix = true" for wire strings) instead of raw snake_case String error/reason literals.',
           );
+        } else if (v === 'spec_parallel_let_pipeline_w539') {
+          emitW539(
+            diags,
+            area,
+            config,
+            severity,
+            decl.name.name,
+            'parallel_let_pipeline',
+            decl.span,
+            `Rule "${area.areaName}::${decl.name.name}" repeats parallel cloned "let" pipeline lanes.`,
+            'Extract a shared helper rule parameterized by lane/axis (e.g. enum tag or config record) instead of duplicating parallel "let" stage pipelines.',
+          );
+        }
+      } else if (decl.kind === 'ActionDecl' || decl.kind === 'QueryDecl') {
+        const irCallable =
+          decl.kind === 'ActionDecl'
+            ? irArea.actions.find(a => a.name === decl.name.name)
+            : irArea.queries.find(q => q.name === decl.name.name);
+        if (
+          checkParallelLetPipelineInCallable(irCallable) &&
+          classifySpecModeling(false, false, false, false, false, true, false) === 'spec_parallel_let_pipeline_w539'
+        ) {
+          emitW539(
+            diags,
+            area,
+            config,
+            severity,
+            decl.name.name,
+            'parallel_let_pipeline',
+            decl.span,
+            `${decl.kind === 'ActionDecl' ? 'Action' : 'Query'} "${area.areaName}::${decl.name.name}" repeats parallel cloned "let" pipeline lanes in pre-effects.`,
+            'Extract a shared helper rule parameterized by lane/axis instead of duplicating parallel "let" stage pipelines.',
+          );
         }
       } else if (decl.kind === 'EntityDecl' || decl.kind === 'RecordDecl') {
         const names = decl.fields.map(f => f.name.name);
-        if (
-          checkUnrolledIndexedFields(names) &&
-          classifySpecModeling(false, false, false, true, false) === 'spec_unrolled_indexed_fields_w539'
-        ) {
+        const isUnrolled = checkUnrolledIndexedFields(names);
+        const zeroFields = decl.kind === 'EntityDecl' ? checkConstantZeroEntityFields(decl, area, createSiteIndex) : null;
+        const v = classifySpecModeling(false, false, false, isUnrolled, false, false, zeroFields !== null);
+        if (v === 'spec_unrolled_indexed_fields_w539') {
           emitW539(
             diags,
             area,
@@ -159,6 +206,18 @@ export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfi
             decl.span,
             `${decl.kind === 'EntityDecl' ? 'Entity' : 'Record'} "${area.areaName}::${decl.name.name}" unrolls sequential numbered field clusters.`,
             'Extract a child entity (with key/index/acyclic relations) or reusable record/mixin instead of unrolling numbered "<stem>1_*", "<stem>2_*" fields.',
+          );
+        } else if (v === 'spec_constant_zero_entity_fields_w539' && zeroFields !== null) {
+          emitW539(
+            diags,
+            area,
+            config,
+            severity,
+            decl.name.name,
+            'constant_zero_entity_fields',
+            decl.span,
+            `Entity "${area.areaName}::${decl.name.name}" leaves ${zeroFields.length} un-defaulted fields (${zeroFields.join(', ')}) initialized exclusively to zero/empty literals at every create site.`,
+            'Declare default values (= none / = {} / = [] / = false) on entity fields that always start empty so create sites stay concise and explicit.',
           );
         }
       }
@@ -222,7 +281,7 @@ export function checkSpecModelingHygiene(program: ProgramEnv, config: CanonConfi
       if (mutCount === 0 || !hasIncrement || !onlyMonotonic || readOutside) continue;
       if (otherReadDecls.some(d => declMentionsField(d, c.field))) continue;
       if (!invariantsAndLaws.some(d => declMentionsField(d, c.field))) continue;
-      if (classifySpecModeling(false, false, false, false, true) === 'spec_unmarked_ghost_counter_w539') {
+      if (classifySpecModeling(false, false, false, false, true, false, false) === 'spec_unmarked_ghost_counter_w539') {
         emitW539(
           diags,
           area,

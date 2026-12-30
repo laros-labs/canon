@@ -171,6 +171,19 @@ max_adapter_lines = 400
 
 ---
 
+## Modeling Rubric (When to Use What)
+
+Run `canon docs --review` for the full construct-selection rubric and rewrite table:
+
+- **`grid`**: finite multi-factor lookup tables (never recite rows in an `example`; classify 5–7 `Bool` inputs into small `enum`s first, then combine in a 2D `grid`).
+- **`rule`**: pure computations and reusable helpers (factor repeated `a` vs `b` pipelines into a private `record` + helper `rule(items, kind)` instead of copy-pasted semicolon-chained `let`s).
+- **`law [pure]`**: universal ordering, tie-breaker, symmetry, round-trip, or exemption rules across all inputs (fuzzed by `fast-check`, proved by Z3 SMT).
+- **`law [any]` / `law [reachable]`**: single-state invariants / multi-step live adapter properties (keep `implies` at top level or `where <guard>:`, never buried inside `let`).
+- **`example`**: ONLY 1–4 line concrete walkthroughs (named `let`s, embeddable via `@["..."]`), stateful traces, deterministic query replay, or bug `repro`s. Never grab-bags of unrelated `expect`s or magic spans.
+- **`port` + `workflow`**: multi-step I/O + transactions using statement-level `match` and `step sleep(ms)` (never dummy sentinel `let` matches).
+
+---
+
 ## Offline Reference Pages
 
 The full `docs/` corpus is embedded in the `canon` binary:

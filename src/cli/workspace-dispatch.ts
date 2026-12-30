@@ -185,6 +185,9 @@ export function parseCanonAreaHeaderName(source: string): string | undefined {
       } else if (ch === '/' && source[i + 1] === '/') {
         i += 2;
         while (i < n && source[i] !== '\n') i++;
+      } else if (ch === '-' && source[i + 1] === '-') {
+        i += 2;
+        while (i < n && source[i] !== '\n') i++;
       } else if (ch === '/' && source[i + 1] === '*') {
         i += 2;
         while (i + 1 < n && !(source[i] === '*' && source[i + 1] === '/')) i++;

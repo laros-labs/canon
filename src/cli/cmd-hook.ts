@@ -13,6 +13,8 @@ import {
   type TaskHookContext,
 } from '../core/index.ts';
 import { canonicalDiskPath, formatCliUsageError, hasHelpFlag, parseCliWithNodeUtil, subcommandUsage } from './args.ts';
+import { runHookInstall } from './hook-install.ts';
+import { runHookPostTool } from './hook-post-run.ts';
 import { makeRealPathResolver } from './task-git.ts';
 import { discoverCanonFiles, readGitCanonConfig, readGitCanonSpecs, resolveCliWorkspaceConfig, resolveGitTopLevel } from './workspace.ts';
 
@@ -76,13 +78,15 @@ function parseHookEnvelopeHint(rawStdin: string): { readonly cwd?: string; reado
   return { isAntigravityEnvelope: false };
 }
 
-/** Runs `canon hook pre-tool` evaluating stdin tool payload against spec protection rules. */
+/** Runs `canon hook <pre-tool|post-tool|install>`. */
 export function runHook(args: readonly string[]): number {
   const [subcmd, ...rest] = args;
   if (subcmd === '--help' || subcmd === '-h') {
     console.log(subcommandUsage('hook'));
     return 0;
   }
+  if (subcmd === 'post-tool') return runHookPostTool(rest);
+  if (subcmd === 'install') return runHookInstall(rest);
   if (subcmd !== 'pre-tool') {
     console.error(`canon hook: unknown hook "${subcmd ?? ''}"\n${subcommandUsage('hook')}`);
     return 2;

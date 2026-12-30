@@ -2,25 +2,27 @@ canon 1.0
 
 fragment area canon_guardrails
 
-pub enum SpecModelingVerdict = spec_modeling_ok | spec_finite_priority_rule_w539 | spec_gated_boolean_soup_w539 | spec_stringly_code_output_w539 | spec_unrolled_indexed_fields_w539 | spec_unmarked_ghost_counter_w539
+pub enum SpecModelingVerdict = spec_modeling_ok | spec_finite_priority_rule_w539 | spec_gated_boolean_soup_w539 | spec_stringly_code_output_w539 | spec_unrolled_indexed_fields_w539 | spec_unmarked_ghost_counter_w539 | spec_parallel_let_pipeline_w539 | spec_constant_zero_entity_fields_w539
 
-pub grid classify_spec_modeling(is_finite_priority_rule: Bool, has_gated_boolean_soup: Bool, has_stringly_code_output: Bool, has_unrolled_indexed_fields: Bool, has_unmarked_ghost_counter: Bool) -> SpecModelingVerdict
+pub grid classify_spec_modeling(is_finite_priority_rule: Bool, has_gated_boolean_soup: Bool, has_stringly_code_output: Bool, has_unrolled_indexed_fields: Bool, has_unmarked_ghost_counter: Bool, has_parallel_let_pipeline: Bool, has_constant_zero_entity_fields: Bool) -> SpecModelingVerdict
   because "Classifies Canon 1.0 spec-modeling anti-patterns in deterministic precedence order for W538."
 {
-  | is_finite_priority_rule | has_gated_boolean_soup | has_stringly_code_output | has_unrolled_indexed_fields | has_unmarked_ghost_counter | => verdict                           |
-  | true                    | _                      | _                        | _                           | _                          | => spec_finite_priority_rule_w539    |
-  | false                   | true                   | _                        | _                           | _                          | => spec_gated_boolean_soup_w539      |
-  | false                   | false                  | true                     | _                           | _                          | => spec_stringly_code_output_w539    |
-  | false                   | false                  | false                    | true                        | _                          | => spec_unrolled_indexed_fields_w539 |
-  | false                   | false                  | false                    | false                       | true                       | => spec_unmarked_ghost_counter_w539  |
-  | false                   | false                  | false                    | false                       | false                      | => spec_modeling_ok                  |
+  | is_finite_priority_rule | has_gated_boolean_soup | has_stringly_code_output | has_unrolled_indexed_fields | has_unmarked_ghost_counter | has_parallel_let_pipeline | has_constant_zero_entity_fields | => verdict                               |
+  | true                    | _                      | _                        | _                           | _                          | _                         | _                               | => spec_finite_priority_rule_w539        |
+  | false                   | true                   | _                        | _                           | _                          | _                         | _                               | => spec_gated_boolean_soup_w539          |
+  | false                   | false                  | true                     | _                           | _                          | _                         | _                               | => spec_stringly_code_output_w539        |
+  | false                   | false                  | false                    | true                        | _                          | _                         | _                               | => spec_unrolled_indexed_fields_w539     |
+  | false                   | false                  | false                    | false                       | true                       | _                         | _                               | => spec_unmarked_ghost_counter_w539      |
+  | false                   | false                  | false                    | false                       | false                      | true                      | _                               | => spec_parallel_let_pipeline_w539       |
+  | false                   | false                  | false                    | false                       | false                      | false                     | true                            | => spec_constant_zero_entity_fields_w539 |
+  | false                   | false                  | false                    | false                       | false                      | false                     | false                           | => spec_modeling_ok                      |
 }
 
 law classify_spec_modeling_clean_and_precedence [pure]
   because "Clean specs pass W538, and finite priority rules take highest precedence."
 {
-  for any a: Bool, b: Bool, c: Bool, d: Bool:
-    (classify_spec_modeling(false, false, false, false, false) == spec_modeling_ok) and (classify_spec_modeling(true, a, b, c, d) == spec_finite_priority_rule_w539)
+  for any a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool:
+    (classify_spec_modeling(false, false, false, false, false, false, false) == spec_modeling_ok) and (classify_spec_modeling(true, a, b, c, d, e, f) == spec_finite_priority_rule_w539)
 }
 
 pub grid resolve_spec_modeling_mode(profile: SpecStrictnessProfile, has_override: Bool, override_mode: SpecHygieneMode, in_deny_list: Bool) -> SpecHygieneMode
@@ -45,7 +47,9 @@ law resolve_spec_modeling_mode_default_warn [pure]
 example "spec_modeling_verdicts"
   because "Spot-checks deterministic W538 verdict precedence."
 {
-  expect classify_spec_modeling(false, false, false, false, false) == spec_modeling_ok
-  expect classify_spec_modeling(false, true, true, false, false) == spec_gated_boolean_soup_w539
-  expect classify_spec_modeling(false, false, false, false, true) == spec_unmarked_ghost_counter_w539
+  expect classify_spec_modeling(false, false, false, false, false, false, false) == spec_modeling_ok
+  expect classify_spec_modeling(false, true, true, false, false, false, false) == spec_gated_boolean_soup_w539
+  expect classify_spec_modeling(false, false, false, false, true, true, false) == spec_unmarked_ghost_counter_w539
+  expect classify_spec_modeling(false, false, false, false, false, true, true) == spec_parallel_let_pipeline_w539
+  expect classify_spec_modeling(false, false, false, false, false, false, true) == spec_constant_zero_entity_fields_w539
 }

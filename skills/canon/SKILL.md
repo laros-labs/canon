@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript, JavaScript, Python, or Rust (Edition 2024) `SpecAdapter` bindings, running `canon check`/`test`/`codegen`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: '1.0.0-rc2'
+  version: '1.0.0-rc3'
 ---
 
 # Working with Canon (`@laros/canon`)
@@ -28,6 +28,8 @@ canon fmt [--check] [-p <member>] [files...]    # Canonical 2-space formatting &
 canon diff [<base_ref>] [--target <id>]... [-p <member>] [--json] [--strict] # AST, grid_flips, and target code_surface diff
 canon task <init|status|context|lock-spec|verify|finish|abort> # Scoped task contract workflow
 canon hook pre-tool [--decision <id>] [--format claude|antigravity] [--spec-lock-mode deny|ask]
+canon hook post-tool [--config <path>] [--format claude|antigravity|agent-plugin] [--mode off|warn|block]
+canon hook install [--host claude|antigravity|all]
 canon docs [--full | --list | --skill | --review | <page>] # Print offline LLMS.md, full docs/, single page, SKILL.md, or review checklist
 canon skill [print|install [--global] [--out-dir <path>]]
 ```
@@ -60,6 +62,22 @@ Follow these rules closely — they eliminate almost every agent parse/check err
 - **Boundaries ergonomics (`[boundaries]`)**: Supports ordered `layers` (flat list, array of stacks, or `{ folders, except? }` tables; `E522` on upward imports — cannot import higher layer, bottom-to-top), positive DAG `[boundaries.graphs."<root>/"]` (`subfolder = ["allowed_sibling", ...]`; `E522` on unlisted edges across TS/Python/Rust), `from_areas`/`to_areas` on `forbid_imports` and `from_areas` on `allow_imports` (resolving `owns code`, `[code_areas]`, and `[codegen.<target>.areas]`), `workspace_packages` (`true` or `{ roots?, except? }`; `E522` on undeclared bare or relative cross-workspace imports, allowing `devDependencies` in test files), `barrel` glob patterns and folder shorthand (`barrel = ["packages/ui/src/*/"]`, defaulting to `index.ts`) plus `auto_barrel` (`"index.ts"` or `{ file, roots?, except? }`; `E517`), optional array defaults to `[]`, and `enum_branch_allow` deriving `folders` from `areas`. Strict longest-prefix `owns code` carve-outs and same-area strict-child `owns glue` carve-outs are allowed without `E825` (`owns(area)` never admits carved-out glue).
 - **Secret scanning (`E527`)**: Enable `[hygiene.secrets]` (`enabled` defaults to `true` when the table is present; `@laros/celo/ci`) and run `canon check --changed` in CI; allowlist intentional fixtures only by 64-hex SHA-256 fingerprint in `allowlist_fingerprints`.
 - **Semantic spec & code hygiene (`W528`–`W538` + progressive `W514`/`W515`)**: Configure `[hygiene] preset = "none" | "progressive" | "full" | "strict"` and structured subtables `[hygiene.clones]` (`mode = "progressive"`, `steps = [80, 70, 60, 50]`, `min_nodes = 50`, `min_canon_nodes = 25`, `near_pct = 80`), `[hygiene.specs]` (`strictness`, `law_recitation`, `spec_islands`, `domain_opacity`, `unfactored_laws`, `example_bloat`, `witness_redundancy`, `spec_modeling`, `allowlist`), and `[hygiene.code]` (`strictness`, `policy_shadow`, `adapter_honesty`, `code_islands`, `test_hygiene`, `allowlist`), plus top-level `deny` and downward-only `--ratchet` / `--ratchet-update`. `W538` flags finite priority rules, gated boolean soup, stringly `pub` code outputs, unrolled indexed fields, and unmarked ghost counters. See `docs/reference/spec-hygiene.md` and `docs/reference/code-hygiene.md`.
+
+### Modeling Rubric (When to Use What)
+
+Run `canon docs --review` for the full rubric and checklist. Quick rules:
+
+| Need | Use | Avoid |
+| --- | --- | --- |
+| Closed categories / subsets / monotonic tiers | `enum`, `subset`, `partition`, `lattice` | Raw `String` codes / `Int` magic numbers |
+| Finite multi-factor lookup / policy table | `grid` (exhaustive & disjoint) | 5–7 positional `Bool`s, `if/else` chains, or row-by-row `example`s |
+| Repeated pure pipeline (`a` vs `b`) | Private `record` + helper `rule(items, kind)` | Copy-pasted `let a_x = ...; let b_x = ...;` semicolon walls |
+| Universal ordering, tie-breaker, round-trip, exemption | `law [pure]` (`fast-check` + Z3) | Grab-bag `example`s with magic numbers |
+| Single-state / multi-step live property | `law [any]` / `law [reachable]` (top-level `implies` or `where`) | `implies` buried inside `let` |
+| Doc walkthrough, stateful trace, query replay, bug `repro` | `example` (1–4 lines, named `let`s) | Grid recitations or 10+ unrelated `expect`s |
+| Multi-step I/O + transactions | `port` + `workflow` (stmt `match`, `step sleep(ms)`) | Dummy sentinel `let` matches |
+
+Classify 5–7 `Bool` inputs into small per-subject `enum`s (`grid route_fit(...) -> RouteFit`), then combine them in a 2D `grid`. Keep `example`s short; move every universal rule to `law [pure]`.
 
 ## 3. Binding Live Code (TypeScript & Python 3.12+)
 

@@ -4,6 +4,26 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc3] - 2026-12-30
+
+### Added
+
+- **Post-Edit `.canon` Hygiene Hook (`canon hook post-tool` & `canon hook install`)**: Added fast scoped `PostToolUse` checking across native Antigravity (`protojson` `overwriteResult`, never `decision`), portable `agent-plugin`, and Claude Code (advisory or `block` on errors/`[hygiene].deny`), new `[hook].post_edit_hygiene = "off" | "warn" | "block"` (default `"warn"`), `.canon/task.canon` validation, multi-fragment loading with parse-error cascade suppression, monorepo `extends = "//"` routing, idempotent `canon hook install`, and a `canon task init` setup hint.
+- **Expanded Spec Hygiene (`W538`, `W532`, `W533`)**:
+  - `W538` (on by default): added `parallel_let_pipeline`, `gated_boolean_soup` on `GridDecl`, and `constant_zero_entity_fields` in `canon_spec_modeling.canon` and `src/core/hygiene/spec-modeling*.ts`.
+  - `W532`: added `mixed_stateful_pure_dump`, `unbacked_pure_sweep_or_grab_bag`, and `redundant_given_defaults` (assigned `create` only).
+  - `W533`: added `grid_recitation` (fires even in single-example areas, exempting `@["..."]` prose walkthroughs and `binds fn`/`extern fn` grids).
+- **Construct Selection & Modeling Rubric**: Added the decision table, hard `grid` vs `law` vs `example` rules, and anti-pattern rewrites to `docs/SPEC_REVIEW.md` (`canon docs --review`), `skills/canon/SKILL.md`, and `LLMS.md`.
+
+### Changed
+
+- **`canon fmt` Multi-Line `let` Spines**: Unwinds contiguous `let` chains onto indented lines (`k >= 2`, multiline RHS/tail, comments, or >100 cols) while keeping short single `let`s inline and preserving trailing comment ownership.
+
+### Fixed
+
+- Fixed `parseCanonAreaHeaderName` to skip Canon `--` line comments.
+- Fixed Neon review findings on `rc3`: recovered-AST parse-error cascade suppression, `set_comp`/`map_of.comp` traversal and stateful/entity builtins (`instances`, `live`, `scan_all`, `at`, `next`, `once`, `historically`, `unchanged`, `unchanged_all`) in `examples-witness-extra.ts`, `let` trailing/leading-value comment handling in `formatter/expr.ts`, `map_empty()` in `isZeroInitExpr`, explicit `ratchet_file` opt-in and out-of-`specs_dir` isolation in `hook-post-run.ts`, `hook install --config` error reporting, strict `maxLines` truncation off-by-1, and object/string failed-edit detection in `hook-post.ts`.
+
 ## [1.0.0-rc2] - 2026-12-30
 
 ### Added

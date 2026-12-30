@@ -127,12 +127,14 @@ export function classifySpecLiveness(reachable_from_live_root: boolean, is_pub_s
   if (has_structural_shadow_twin) { return "decl_shadow_twin_w529"; }
   return reachable_from_live_root || is_pub_surface ? "decl_live_ok" : "decl_spec_island_w529";
 }
-export function classifySpecModeling(is_finite_priority_rule: boolean, has_gated_boolean_soup: boolean, has_stringly_code_output: boolean, has_unrolled_indexed_fields: boolean, has_unmarked_ghost_counter: boolean): SpecModelingVerdict {
+export function classifySpecModeling(is_finite_priority_rule: boolean, has_gated_boolean_soup: boolean, has_stringly_code_output: boolean, has_unrolled_indexed_fields: boolean, has_unmarked_ghost_counter: boolean, has_parallel_let_pipeline: boolean, has_constant_zero_entity_fields: boolean): SpecModelingVerdict {
   if (is_finite_priority_rule) { return "spec_finite_priority_rule_w539"; }
   if (has_gated_boolean_soup) { return "spec_gated_boolean_soup_w539"; }
   if (has_stringly_code_output) { return "spec_stringly_code_output_w539"; }
   if (has_unrolled_indexed_fields) { return "spec_unrolled_indexed_fields_w539"; }
-  return has_unmarked_ghost_counter ? "spec_unmarked_ghost_counter_w539" : "spec_modeling_ok";
+  if (has_unmarked_ghost_counter) { return "spec_unmarked_ghost_counter_w539"; }
+  if (has_parallel_let_pipeline) { return "spec_parallel_let_pipeline_w539"; }
+  return has_constant_zero_entity_fields ? "spec_constant_zero_entity_fields_w539" : "spec_modeling_ok";
 }
 export function classifyTestHygiene(has_zero_or_trivial_assertions: boolean, mocks_subject_under_test: boolean, recites_exhaustively_bound_rule: boolean, unrolled_clone_group_ge_3: boolean): TestHygieneVerdict {
   if (has_zero_or_trivial_assertions) { return "test_vacuous_or_self_mock_w537"; }

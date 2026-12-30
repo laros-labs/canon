@@ -188,21 +188,38 @@ Remediation: collapse repeated per-variant laws into one `for any v: MyEnum:` la
 
 ### `W532` — Example Bloat
 
-Caps oversized `example` blocks so specifications stay readable and maintainable:
+Caps oversized and unfocused `example` blocks so specifications stay readable and maintainable:
 
 - Total lines exceeding `max_example_lines` (default `80`, under `[hygiene.specs]`).
 - Total `step` calls exceeding `max_example_steps` (default `15`, under `[hygiene.specs]`).
-- Pure examples (zero `step` calls) containing more than `15` `expect` assertions.
+- Pure examples (zero `step` calls) containing more than `15` `expect` assertions in stateful areas.
+- **Mixed stateful/pure dumps (`mixed_stateful_pure_dump`):** stateful examples (`stepCount >= 1` or entity/state setup) containing `>= 6` `expect` assertions disconnected from state and state-tainted locals.
+- **Unbacked pure sweeps & grab-bags (`unbacked_pure_sweep_or_grab_bag`):** non-prose-embedded examples running `>= 3` composite/magic-literal assertions on a single unbacked non-finite pure rule (`params >= 2`), or `>= 8` pure `expect`s across `>= 4` distinct local pure callees without backing `law`/`invariant` coverage (exempting `@["..."]` prose walkthroughs and `binds fn`/`extern fn` rules).
+- **Redundant defaulted `create` fields (`redundant_given_defaults`):** `given x = create Entity { ... }` blocks explicitly repeating `>= 3` fields that match the entity's declared `defaultValue` (never flags typed `given x: Entity { ... }`).
 
-Remediation: split long scenarios into focused single-property examples or replace repetitive pure value dumps with a compact `grid` or quantified `law`.
+Remediation: split long scenarios into focused single-property examples, omit fields covered by entity defaults, or move pure value sweeps into quantified `law [pure]` properties.
 
 ### `W533` — Witness Redundancy
 
 Executes examples with dynamic `onTraceHit` tracking over branches, match arms, grid rows, loops, and quantifiers to detect examples whose assertions add zero new branch or trace coverage beyond earlier examples in the same area.
 
+Also flags **finite-grid row recitations (`grid_recitation`)** even in single-example areas: zero-step, zero-`let`, zero-`given` examples with `>= 6` ground closed `expect`s targeting local `GridDecl`s covering `>= min(|dom(g)|, ceil(0.8 * rows))` rows (exempting `@["..."]` prose walkthroughs and `binds fn`/`extern fn` grids).
+
 Post-witness `EvalAbortError` exceptions inside traced `exists(...)` probes are caught safely so coverage tracing never alters short-circuit evaluation semantics.
 
-Remediation: drop redundant duplicate examples or adjust inputs so each example exercises a distinct branch, edge case, or refusal path.
+Remediation: drop redundant duplicate examples or grid row recitations (grids prove exhaustiveness and disjointness statically), or adjust inputs so each example exercises a distinct branch, edge case, or refusal path.
+
+### `W538` — Spec-Modeling Anti-Patterns (Enabled by Default)
+
+Defaults to `"warn"` even under `strictness = "standard"` (promoted to `"error"` under `strictness = "strict"` or `deny = ["W*"]`):
+
+- **Finite priority rules (`finite_priority_rule`):** finite multi-factor `by priority` rules that belong in a total `grid`.
+- **Gated boolean soup (`gated_boolean_soup`):** `RuleDecl` with `>= 3` `Bool` params and `>= 2` polarity-gated flags, or `GridDecl` with `>= 5` `Bool` cols exhibiting parallel axis clusters (`*_gen`/`*_priv`) or two distinct co-active `Bool` gates (linear waterfalls are exempt).
+- **Stringly code outputs (`stringly_code_output`):** `pub` rules/grids returning closed sets of snake_case `String` literals instead of a `pub enum`.
+- **Unrolled indexed fields (`unrolled_indexed_fields`):** entities/records with sequential numbered field clusters (`a_1`, `a_2`, `a_3`).
+- **Unmarked ghost counters (`unmarked_ghost_counter`):** monotonic counters that belong under `ghost`.
+- **Parallel `let` pipelines (`parallel_let_pipeline`):** contiguous `let` spines (`k >= 4`) duplicating `>= 2` matched stage pairs (`>= 12` IR nodes per lane) across parallel lanes; extract a private helper `rule` parameterized by an `enum`.
+- **Constant-zero entity fields (`constant_zero_entity_fields`):** entities with `>= 6` non-key, non-ghost fields where `>= 5` un-defaulted `Option`/`Set`/`List`/`Map`/`Bool` fields are initialized solely to `none`/`{}`/`[]`/`false` at every `create` site; declare entity field defaults instead.
 
 ## Related Documentation
 

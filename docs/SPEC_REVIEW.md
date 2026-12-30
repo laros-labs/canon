@@ -4,6 +4,47 @@ Review Canon 1.0 specifications for architectural hygiene, honest contract seman
 
 Use this checklist for human spec PR reviews, automated review passes, or `canon docs --review` offline lookups.
 
+## 0. Construct Selection & Modeling Rubric (When to Write What)
+
+Choose the simplest construct that states the contract once, without duplicating lookup tables or hiding universal rules inside magic-number examples:
+
+| What you are modeling | Use this | Do NOT use this |
+| --- | --- | --- |
+| Closed set of categories, subsets, or monotonic tiers | `enum`, `subset`, `partition`, or `lattice` | `String` codes or `Int` magic numbers |
+| Finite multi-factor lookup / policy table (2–4 small columns) | `grid` (exhaustive & disjoint, `E301`–`E306`) | `if/else` chain, 5–7 `Bool` parameters, or row-by-row `example` |
+| Pure computation, pipeline, or reusable per-item/per-route helper | `rule` (factor repeated pipelines into private helpers) | Copy-pasted `let a_x = ...; let b_x = ...;` semicolon walls |
+| Audience-scoped projection / redaction / information flow | `[pub] view` + `declassify(...) because "..."` | Manual copy records or `if viewer == ...` inside `query` |
+| Persistent mutable state, commands, reads, and always-true state rules | `state` + `action` + `query` + `invariant` | Pure `rule` with pre-computed `Bool` flags (`W538`) |
+| Multi-step orchestration across queries, external I/O, and transactions | `port` + `[pub] workflow` (statement-level `match`, `step sleep(ms)`) | Dummy sentinel `let` matches or I/O inside `action` (`E822`) |
+| Universal algebraic, ordering, tie-breaker, or boundary rule across all inputs | `law [pure]` (fuzzed by `fast-check`, proved by Z3 SMT) | Hardcoded `example` pairs with magic spans/numbers |
+| Single-state invariant or cross-function rule over any valid hydrated state | `law [any]` | Enumerating states by hand |
+| Multi-step history / reachable transition / live adapter fuzzing | `law [reachable]` (top-level `implies` or `where <guard>:`) | `implies` buried inside `let` (hides antecedent coverage) |
+| Doc walkthrough (`@["..."]`), stateful trace, query replay, or bug `repro` | `example` (1–4 lines, named `let` bindings) | Grid row recitations or grab-bags of 10+ unrelated `expect`s |
+| Internal rationale vs user-facing docs | `prose { ... }` (dev) vs `pub prose { ... }` (user, no private/ghost leaks) | Raw comments duplicating spec signatures |
+
+### Hard Rules: `grid` vs `law` vs `example`
+
+1. **`grid` states every finite row once.** Never copy every row of a `grid` into an `example` to "test" it. Add a `law [pure]` only if there is a cross-function invariant (for example, that tampered states always reject).
+2. **`law [pure]` replaces magic-number `example` assertions.** Any ordering rule, tie-breaker, symmetry, idempotence, round-trip, or exemption (`a > b => cmp < 0`, `credential => not suppressed`) belongs in `for any ...:` so `fast-check` fuzzes it and Z3 can prove it over all inputs.
+3. **`example` earns its keep in only three cases:**
+   - A 1–4 line concrete walkthrough embedded in `prose {}` via `@["title"]`, using named `let` bindings so the reader sees *why* it passes.
+   - A stateful multi-step trace (`given` + `step`) or deterministic `query` replay on a live adapter.
+   - A minimal bug `repro` regression.
+
+### High-Frequency Anti-Patterns & Rewrites
+
+| Anti-pattern | Why it hurts | Rewrite |
+| --- | --- | --- |
+| **Grid-recitation `example`** (`expect f(a) == x` for every input of `f`) | Doubles maintenance, adds zero verification power | Delete it; `grid` already enforces exhaustiveness & disjointness |
+| **Grab-bag `example`** (4 unrelated behaviors, magic `0..5` / `0..8` spans) | Hides the real rule and checks only 3 points | Split universal properties into `law [pure]`; keep at most one short named-`let` walkthrough |
+| **Boolean-soup `grid`** (`f(has_a, has_b, clean_a, ok_a, surv_a, ok_b, surv_b)`) | 128-cell unreadable table, easy to swap positional `Bool`s | Classify each sub-domain into a 3–5 variant `enum` via a tiny helper `grid`, then write a 2D `grid(gen_fit, priv_fit)` |
+| **Duplicated `let` semicolon wall** (`let init_a = ...; let init_b = ...;`) | Hard to read, obscures shared logic, ugly Markdown output | Extract a private `record` + helper `rule` parameterized by the distinguishing `enum`, formatted across lines |
+| **Tautological `binds fn` `law`** (`expect fn(x) == fn(x)`) | Proves nothing | State the independent declarative spec rule/grid/postcondition and bind `fn` against it |
+| **Cartesian `law` blowup (`W413`)** (`for any a: A, b: B, c: C, d: D:`) | Starves exploration and timeouts | Split into separate laws or dispatch over one scenario `enum` |
+| **Pre-computed `Bool` inputs (`W538`)** (`has_cycle: Bool`, `is_valid: Bool`) | Hides real domain logic behind caller flags | Derive directly from state (`terminal(...)`, entity lookups) |
+| **Buried `implies` inside `let` in `[reachable]` laws** | `unwrapTopImplies` misses it; breaks guard-hit coverage | Put `implies` at top level of `{ ... }` or use `for any ... where <guard>:` |
+| **Dummy sentinel `let` matches in `workflow`** | Triples workflow size with fake `unknown` fallbacks | Use statement-level `match` (arms can `step` and `return`) and `step sleep(ms)` |
+
 ## 1. Architecture and Area Boundaries
 
 - **One canonical owner per entity.** Define core entities (such as `Record`, `Claim`, `Account`) once in their owning area rather than duplicating shadow entities across multiple areas.
