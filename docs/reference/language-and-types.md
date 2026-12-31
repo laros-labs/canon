@@ -91,13 +91,33 @@ Use `where` with `self` to constrain an alias or record, for example `type Cents
 
 - `String(len: 1..16, alphabet: digits)` or open-ended `String(len: 1..)`
 - `String(pattern: "^[a-z0-9-]+$")`
-- `String(format: iana_timezone | iso_date | uuid | email | slug)`
+- `String(format: iana_timezone | iso_date | uuid | email | slug | https_url)`
 - `String(sample: ["UTC", "Europe/Madrid"])`
 - `List<Int>(len: 1..)` and `Map<String, Int>(len: 1..)`
 
 Built-in `format` constraints fuzz from curated valid domain samples and validate real inputs strictly across Core, TypeScript (`ts`), and Python (`python`), including values outside the sample pool. A `sample` pool constrains fuzzing and world solving without rejecting other valid strings at runtime. Simple integer intervals, length bounds, and regex patterns can drive generation directly; a filter-based generator can produce `W309` if it may struggle to find enough valid values.
 
 A subset can be used where its enum is expected, and a refined alias can be used where its base is expected. Membership guards narrow variables and stable field paths in their true branches. After an action or query's `requires` clause, the narrowed type is available in the rest of the body. A pattern such as `let route in LocalRoutes` both tests membership and binds the narrowed value.
+
+## Depth-bounded recursive rules (`rec rule ... depth N`)
+
+Pure rules may recurse over recursive ADTs or bounded integers when declared with `rec rule ... depth N` (with literal `N` or a `const` `Int`, `1 <= N <= 64`, `E227`):
+
+```canon
+rec type Tree depth 8 = | leaf(Int) | node(Tree, Tree)
+
+pub rec rule tree_size(t: Tree) -> Int depth 8
+  because "Count nodes in a bounded tree."
+  = match t {
+    | leaf(_) => 1
+    | node(let l, let r) => 1 + tree_size(l) + tree_size(r)
+  }
+```
+
+- Every rule in a mutually recursive cycle (`A <-> B`) must declare `rec rule ... depth N`; any cycle containing a non-`rec` rule or a `grid` is rejected with `E210`.
+- Every `rec rule` (and its full SCC) must be pure (`E212` if it reads `state` or `instances` or calls a `StateReader` rule).
+- At runtime, each top-level entry initializes a recursion budget `_rem = N` and decrements it on recursive edges inside the SCC; exceeding the bound aborts cleanly (`E506` in Core, `RangeError` in TypeScript/JavaScript, `RecursionError` in Python, `panic!` in Rust) while keeping exported signatures unchanged.
+- In SMT verification, `rec rule` calls unroll up to `N` levels and never emit an unbounded `proved` (`smt_unsat`) verdict when a recursive branch is truncated at depth `N`.
 
 ## Ghost specs and StorePort annotations
 

@@ -304,6 +304,7 @@ function defaultStringForRefined(t: Extract<SemType, { readonly kind: 'refined' 
   if (t.format === 'iso_date') return '2025-01-01';
   if (t.format === 'iana_timezone') return 'UTC';
   if (t.format === 'slug') return 'slug';
+  if (t.format === 'https_url') return 'https://api.example.com/v1/chat/completions';
   const len = Number.isFinite(t.min) ? Math.max(0, Math.ceil(t.min)) : 0;
   const ch = t.alphabet === 'digits' ? '0' : 'a';
   return ch.repeat(len);

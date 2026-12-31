@@ -46,12 +46,13 @@ export function formatSemType(t: SemType, seen?: ReadonlySet<string>): string {
       return 'AnyResult';
     case 'enum':
     case 'lattice':
-    case 'opaque':
     case 'type_param':
     case 'atom':
     case 'entity':
     case 'refined_alias':
       return t.name;
+    case 'opaque':
+      return t.displayName ?? t.name;
     case 'union':
       return t.displayName ?? t.name;
     case 'tuple':

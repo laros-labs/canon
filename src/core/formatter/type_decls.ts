@@ -153,7 +153,8 @@ export function formatRecordDecl(d: RecordDecl, cc: CommentCursor): string {
 
 export function formatTypeDecl(d: TypeDecl, cc?: CommentCursor): string {
   if (d.def.kind === 'opaque') {
-    return `opaque type ${d.name.name}`;
+    const tp = d.typeParams !== undefined && d.typeParams.length > 0 ? `<${d.typeParams.map(t => t.name).join(', ')}>` : '';
+    return `opaque type ${d.name.name}${tp}`;
   }
   const head = formatRecGenericHeader('type', d.name.name, d.isRec, d.typeParams, d.maxDepth, d.maxDepthRef);
   if (d.def.kind === 'union') {

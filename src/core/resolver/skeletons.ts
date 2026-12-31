@@ -196,12 +196,14 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
 
       case 'TypeDecl': {
         if (decl.def.kind === 'opaque') {
+          const typeParams = extractTypeParams(area, decl.typeParams, `opaque type "${decl.name.name}"`, diags);
           addType(decl.name.name, {
             area: area.areaName,
             name: decl.name.name,
             semType: { kind: 'opaque', area: area.areaName, name: decl.name.name },
             span: decl.name.span,
             decl,
+            ...(typeParams !== undefined ? { typeParams } : {}),
           });
           break;
         }
@@ -277,6 +279,8 @@ export function populateAreaSkeletons(area: AreaEnv, diags: Diagnostic[]): void 
           area: area.areaName,
           name: decl.name.name,
           ...(decl.isGhost ? { isGhost: true } : {}),
+          ...(decl.isRec ? { isRec: true } : {}),
+          ...(decl.maxDepth !== undefined ? { maxDepth: decl.maxDepth.value } : {}),
           ...(typeParams !== undefined ? { typeParams } : {}),
           params: [],
           returnType: { kind: 'error' },

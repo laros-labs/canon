@@ -5,6 +5,8 @@
  * (zero hand-written shadow duplicates). Pure module — zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
+import type { ProgramEnv } from '../env.ts';
+import { getOrLowerArea } from '../ir/lower.ts';
 import type { IrExpr, IrWorkflowStmt } from '../ir/types.ts';
 import type { SemType } from '../types.ts';
 import {
@@ -125,8 +127,9 @@ export function collectWorkflowTypes(
     for (const s of stmts) {
       switch (s.kind) {
         case 'wf_let': out.push(s.type); walkExpr(s.value); break;
-        case 'wf_step_action': case 'wf_step_query': case 'wf_step_port':
+        case 'wf_step_action': case 'wf_step_query': case 'wf_step_port': case 'wf_step_workflow':
           out.push(s.resultType); for (const a of s.args) walkExpr(a); break;
+        case 'wf_for': out.push(s.itemType); walkExpr(s.iter); walkStmts(s.body); break;
         case 'wf_if': walkExpr(s.cond); walkStmts(s.thenStmts); walkStmts(s.elseStmts); break;
         case 'wf_match':
           walkExpr(s.scrutinee);
@@ -173,12 +176,21 @@ export interface WorkflowStateFieldRef {
   readonly type: SemType;
 }
 
+export interface WorkflowSubCallRef {
+  readonly key: string;
+  readonly area: string;
+  readonly name: string;
+  readonly argTypes: readonly SemType[];
+  readonly resultType: SemType;
+}
+
 export interface WorkflowDepsPlan {
   readonly actions: Map<string, WorkflowStepSig>;
   readonly queries: Map<string, WorkflowStepSig>;
   readonly ports: Map<string, WorkflowStepSig>;
   readonly rules: Map<string, WorkflowRuleRef>;
   readonly stateFields: Map<string, WorkflowStateFieldRef>;
+  readonly workflows?: Map<string, WorkflowSubCallRef>;
   usesSleep?: boolean;
 }
 
@@ -250,7 +262,7 @@ export function collectWorkflowExprDeps(
   walk(expr);
 }
 
-/** Collects all step, rule, and `state_field` dependencies across a workflow's contracts and body. */
+/** Collects all step, rule, and `state_field` dependencies across a workflow's contracts and body (transitively over stepped sub-workflows when `program` is provided). */
 export function collectWorkflowDeps(
   wf: {
     readonly requires: readonly IrExpr[];
@@ -259,6 +271,7 @@ export function collectWorkflowDeps(
     readonly body: readonly IrWorkflowStmt[];
   },
   defaultArea = '',
+  program?: ProgramEnv,
 ): WorkflowDepsPlan {
   const out: WorkflowDepsPlan = {
     actions: new Map(),
@@ -266,42 +279,120 @@ export function collectWorkflowDeps(
     ports: new Map(),
     rules: new Map(),
     stateFields: new Map(),
+    workflows: new Map(),
     usesSleep: false,
   };
+  const visitedWfs = new Set<string>();
+  const walkWorkflow = (
+    curWf: {
+      readonly requires: readonly IrExpr[];
+      readonly refuses: readonly { readonly cond: IrExpr; readonly error: IrExpr }[];
+      readonly ensures: readonly { readonly pred: IrExpr }[];
+      readonly body: readonly IrWorkflowStmt[];
+    },
+    curArea: string,
+    includeRules: boolean,
+  ): void => {
+    const exprSink = includeRules
+      ? out
+      : { rules: new Map<string, WorkflowRuleRef>(), stateFields: out.stateFields };
+    const walkStmts = (stmts: readonly IrWorkflowStmt[]): void => {
+      for (const s of stmts) {
+        if (s.kind === 'wf_let') {
+          collectWorkflowExprDeps(s.value, exprSink, curArea);
+        } else if (s.kind === 'wf_step_action') {
+          const k = `${s.area}::${s.action}`;
+          if (!out.actions.has(k)) out.actions.set(k, { area: s.area, name: s.action, argTypes: s.args.map(a => a.type), resultType: s.resultType });
+          for (const a of s.args) collectWorkflowExprDeps(a, exprSink, curArea);
+        } else if (s.kind === 'wf_step_query') {
+          const k = `${s.area}::${s.query}`;
+          if (!out.queries.has(k)) out.queries.set(k, { area: s.area, name: s.query, argTypes: s.args.map(a => a.type), resultType: s.resultType });
+          for (const a of s.args) collectWorkflowExprDeps(a, exprSink, curArea);
+        } else if (s.kind === 'wf_step_port') {
+          const k = `${s.area}::${s.port}::${s.op}`;
+          if (!out.ports.has(k)) out.ports.set(k, { area: s.area, name: s.op, port: s.port, argTypes: s.args.map(a => a.type), resultType: s.resultType });
+          for (const a of s.args) collectWorkflowExprDeps(a, exprSink, curArea);
+        } else if (s.kind === 'wf_step_workflow') {
+          const k = `${s.area}::${s.workflow}`;
+          if (includeRules && !out.workflows!.has(k)) {
+            out.workflows!.set(k, { key: k, area: s.area, name: s.workflow, argTypes: s.args.map(a => a.type), resultType: s.resultType });
+          }
+          for (const a of s.args) collectWorkflowExprDeps(a, exprSink, curArea);
+          if (program !== undefined && !visitedWfs.has(k)) {
+            visitedWfs.add(k);
+            const targetArea = program.areas.get(s.area);
+            const calleeWf = targetArea !== undefined ? getOrLowerArea(targetArea, program).workflows?.find(w => w.name === s.workflow) : undefined;
+            if (calleeWf !== undefined) walkWorkflow(calleeWf, s.area, false);
+          }
+        } else if (s.kind === 'wf_for') {
+          collectWorkflowExprDeps(s.iter, exprSink, curArea);
+          walkStmts(s.body);
+        } else if (s.kind === 'wf_if') {
+          collectWorkflowExprDeps(s.cond, exprSink, curArea);
+          walkStmts(s.thenStmts);
+          walkStmts(s.elseStmts);
+        } else if (s.kind === 'wf_match') {
+          collectWorkflowExprDeps(s.scrutinee, exprSink, curArea);
+          for (const arm of s.arms) walkStmts(arm.stmts);
+        } else if (s.kind === 'wf_step_sleep') {
+          out.usesSleep = true;
+          collectWorkflowExprDeps(s.duration, exprSink, curArea);
+        } else if (s.kind === 'wf_return') {
+          collectWorkflowExprDeps(s.value, exprSink, curArea);
+        }
+      }
+    };
+    for (const r of curWf.requires) collectWorkflowExprDeps(r, exprSink, curArea);
+    for (const rf of curWf.refuses) { collectWorkflowExprDeps(rf.cond, exprSink, curArea); collectWorkflowExprDeps(rf.error, exprSink, curArea); }
+    for (const en of curWf.ensures) collectWorkflowExprDeps(en.pred, exprSink, curArea);
+    walkStmts(curWf.body);
+  };
+  walkWorkflow(wf, defaultArea, true);
+  return out;
+}
+
+/**
+ * Returns `selected` plus any private local workflows in `allWorkflows` transitively
+ * referenced via `wf_step_workflow`, preserving declaration order.
+ */
+export function collectReachableLocalWorkflows<T extends { readonly name: string; readonly body: readonly IrWorkflowStmt[] }>(
+  selected: readonly T[],
+  allWorkflows: readonly T[],
+  areaName: string,
+): readonly T[] {
+  const byName = new Map(allWorkflows.map(w => [w.name, w]));
+  const included = new Set<string>(selected.map(w => w.name));
+  const queue: T[] = [...selected];
   const walkStmts = (stmts: readonly IrWorkflowStmt[]): void => {
     for (const s of stmts) {
-      if (s.kind === 'wf_let') {
-        collectWorkflowExprDeps(s.value, out, defaultArea);
-      } else if (s.kind === 'wf_step_action') {
-        const k = `${s.area}::${s.action}`;
-        if (!out.actions.has(k)) out.actions.set(k, { area: s.area, name: s.action, argTypes: s.args.map(a => a.type), resultType: s.resultType });
-        for (const a of s.args) collectWorkflowExprDeps(a, out, defaultArea);
-      } else if (s.kind === 'wf_step_query') {
-        const k = `${s.area}::${s.query}`;
-        if (!out.queries.has(k)) out.queries.set(k, { area: s.area, name: s.query, argTypes: s.args.map(a => a.type), resultType: s.resultType });
-        for (const a of s.args) collectWorkflowExprDeps(a, out, defaultArea);
-      } else if (s.kind === 'wf_step_port') {
-        const k = `${s.area}::${s.port}::${s.op}`;
-        if (!out.ports.has(k)) out.ports.set(k, { area: s.area, name: s.op, port: s.port, argTypes: s.args.map(a => a.type), resultType: s.resultType });
-        for (const a of s.args) collectWorkflowExprDeps(a, out, defaultArea);
+      if (s.kind === 'wf_step_workflow' && s.area === areaName && !included.has(s.workflow)) {
+        const hit = byName.get(s.workflow);
+        if (hit !== undefined) {
+          included.add(hit.name);
+          queue.push(hit);
+        }
       } else if (s.kind === 'wf_if') {
-        collectWorkflowExprDeps(s.cond, out, defaultArea);
         walkStmts(s.thenStmts);
         walkStmts(s.elseStmts);
       } else if (s.kind === 'wf_match') {
-        collectWorkflowExprDeps(s.scrutinee, out, defaultArea);
-        for (const arm of s.arms) walkStmts(arm.stmts);
-      } else if (s.kind === 'wf_step_sleep') {
-        out.usesSleep = true;
-        collectWorkflowExprDeps(s.duration, out, defaultArea);
-      } else if (s.kind === 'wf_return') {
-        collectWorkflowExprDeps(s.value, out, defaultArea);
+        for (const a of s.arms) walkStmts(a.stmts);
+      } else if (s.kind === 'wf_for') {
+        walkStmts(s.body);
       }
     }
   };
-  for (const r of wf.requires) collectWorkflowExprDeps(r, out, defaultArea);
-  for (const rf of wf.refuses) { collectWorkflowExprDeps(rf.cond, out, defaultArea); collectWorkflowExprDeps(rf.error, out, defaultArea); }
-  for (const en of wf.ensures) collectWorkflowExprDeps(en.pred, out, defaultArea);
-  walkStmts(wf.body);
+  while (queue.length > 0) walkStmts(queue.shift()!.body);
+  return allWorkflows.filter(w => included.has(w.name));
+}
+
+/** Collects all parameter, result, and state-field types across a list of `WorkflowDepsPlan`s. */
+export function collectWorkflowDepTypes(depsList: readonly WorkflowDepsPlan[]): SemType[] {
+  const out: SemType[] = [];
+  for (const d of depsList) {
+    for (const s of [...d.actions.values(), ...d.queries.values(), ...d.ports.values()]) {
+      out.push(...s.argTypes, s.resultType);
+    }
+    for (const sf of d.stateFields.values()) out.push(sf.type);
+  }
   return out;
 }

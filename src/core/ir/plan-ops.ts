@@ -198,7 +198,10 @@ export function detectGhostLeak(irArea: IrArea, ghostSymbols?: GhostSymbols, uns
       case 'wf_step_action':
       case 'wf_step_query':
       case 'wf_step_port':
+      case 'wf_step_workflow':
         return stmt.args.some(a => exprRefsGhost(a, areaName, symbols, erased));
+      case 'wf_for':
+        return exprRefsGhost(stmt.iter, areaName, symbols, erased) || stmt.body.some(s => hasWorkflowStmtLeak(s, erased));
       case 'wf_if':
         return (
           exprRefsGhost(stmt.cond, areaName, symbols, erased) ||
@@ -363,8 +366,14 @@ export function collectUsedOps(
         break;
       case 'wf_step_action':
       case 'wf_step_query':
+      case 'wf_step_workflow':
         scanType(stmt.resultType, src);
         for (const a of stmt.args) visitIrExpr(a, v);
+        break;
+      case 'wf_for':
+        scanType(stmt.itemType, src);
+        visitIrExpr(stmt.iter, v);
+        for (const s of stmt.body) scanWorkflowStmt(s, src);
         break;
       case 'wf_if':
         visitIrExpr(stmt.cond, v);

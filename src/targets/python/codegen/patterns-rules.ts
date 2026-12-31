@@ -71,15 +71,24 @@ export function emitPyRuleFunction(
     baseCtx.externDepPlan !== undefined ? (buildProgramExternDepPlan(baseCtx.program).get(ir.area)?.ownerAreasForDecl(ir.name) ?? []) : [];
   const pDecls = isReader ? ['ctx: EvalCtx', ...decls] : [...decls];
   if (ownerAreas.length > 0) pDecls.push(`_externs: ${externsParamTypePy(ownerAreas)}`);
+  const isRecRule = ir.isRec === true && ir.maxDepth !== undefined;
+  if (isRecRule) pDecls.push(`_rem: int = ${ir.maxDepth}`);
   const rCtx = clonePyCtx(baseCtx, {
     ctxVar: 'ctx',
     vars: rVars,
     varTypes: rTypes,
     activeExternVar: ownerAreas.length > 0 ? '_externs' : undefined,
     activeExternOwners: ownerAreas.length > 0 ? ownerAreas : undefined,
+    activeRecScc: isRecRule ? new Set((ir.recScc ?? [ir.name]).map(m => pyCallableKey(ir.area, m))) : undefined,
   });
   const retPy = resolveTypeNamePy(ir.returnType, baseCtx);
   lines.push(`def ${ruleToEmit.fnName}(${pDecls.join(', ')}) -> ${retPy}:`);
+  if (isRecRule) {
+    lines.push(
+      '    if _rem < 0:',
+      `        raise RecursionError(${JSON.stringify(`rec rule "${ir.name}" exceeded depth ${ir.maxDepth}`)})`,
+    );
+  }
   const retRf = compilePyRefinementExpr('_ret', ir.returnType, `return of ${ir.name}`, baseCtx);
   const pushRet = (exprCode: string, pad: string): void => {
     lines.push(...(retRf === null ? [`${pad}return ${exprCode}`] : [`${pad}_ret = ${exprCode}`, `${pad}return ${retRf}`]));

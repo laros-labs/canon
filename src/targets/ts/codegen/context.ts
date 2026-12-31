@@ -45,6 +45,7 @@ export interface CompileContext {
   readonly externCodecMeta?: AppCodecMeta;
   readonly activeExternVar?: string;
   readonly activeExternOwners?: readonly string[];
+  readonly activeRecScc?: ReadonlySet<string>;
 }
 
 /** Formats the `ctx` parameter declaration for a `StateReader` rule or query in `ownerAreaName`. */
@@ -72,6 +73,7 @@ export function cloneCompileCtx(
     stripGhost: boolean | undefined;
     activeExternVar: string | undefined;
     activeExternOwners: readonly string[] | undefined;
+    activeRecScc: ReadonlySet<string> | undefined;
   }>,
 ): CompileContext {
   return {
@@ -101,6 +103,13 @@ export function cloneCompileCtx(
         : {}
       : ctx.activeExternVar !== undefined
         ? { activeExternVar: ctx.activeExternVar }
+        : {}),
+    ...(overrides !== undefined && 'activeRecScc' in overrides
+      ? overrides.activeRecScc !== undefined
+        ? { activeRecScc: overrides.activeRecScc }
+        : {}
+      : ctx.activeRecScc !== undefined
+        ? { activeRecScc: ctx.activeRecScc }
         : {}),
     ...(overrides !== undefined && 'activeExternOwners' in overrides
       ? overrides.activeExternOwners !== undefined

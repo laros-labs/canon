@@ -204,6 +204,14 @@ export function compilePyBuiltin(
       return `(tuple(${compileExpr(args[0]!, ctx)}) + tuple(${compileExpr(args[1]!, ctx)}))`;
     case 'concat_str':
       return `((${compileExpr(args[0]!, ctx)}) + (${compileExpr(args[1]!, ctx)}))`;
+    case 'int_to_str':
+      return `str(${compileExpr(args[0]!, ctx)})`;
+    case 'slice_str':
+      return `canon_slice_str(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)})`;
+    case 'join_str':
+      return `(${compileExpr(args[1]!, ctx)}).join(${compileExpr(args[0]!, ctx)})`;
+    case 'index_of_str':
+      return `canon_index_of_str(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}${args[2] !== undefined ? `, ${compileExpr(args[2], ctx)}` : ''})`;
     case 'trim':
       return `(${compileExpr(args[0]!, ctx)}).strip()`;
     case 'lower_ascii':

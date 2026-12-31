@@ -12,6 +12,7 @@ import { collectAreaPubSurface, resolveTsAppExportFilter } from './codegen/app-m
 import { buildNameTables, typeKey } from './codegen/names.ts';
 import { emitCodecConvertExpr, emitTypeDepthHelper, wireDiffersFromDomain } from './codegen/zod-codec.ts';
 import { buildBytesHelperBlocks } from './codegen/bytes-runtime.ts';
+import { TS_IS_HTTPS_URL_LINES } from './codegen/string-formats.ts';
 import { emitTsViewZodSchemaLines } from './codegen/const-view-emit.ts';
 import { buildJsonSchemaIdMetaExpr, buildWhereJsonSchemaMetaExpr } from './codegen/zod-json-schema-meta.ts';
 import {
@@ -96,6 +97,9 @@ function appendRuntimeHelpers(lines: string[], state: ZodEmitState, depthHelpers
       '}',
       '',
     );
+  }
+  if (state.usesHttpsUrl) {
+    lines.push(...TS_IS_HTTPS_URL_LINES, '');
   }
   if (state.usesBytesCodec) {
     const candidates = buildBytesHelperBlocks().filter(

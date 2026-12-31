@@ -55,6 +55,10 @@ Decl            ::= LatticeDecl
                   | ProseDecl
                   | WorkflowDecl
 
+RuleDecl        ::= "pub"? "ghost"? "rec"? "rule" SnakeIdent TypeParams? "(" ParamList? ")"
+                    "->" TypeExpr ("depth" (IntLit | Ident))? ("by" "priority")? Because RuleBody
+                                                                   (* `depth` required iff `rec` *)
+
 SectionHeading  ::= ("#" | "##" | "###") TextLine
 ProseDecl       ::= "pub"? "prose" "{" ProseBody "}"             (* contextual keyword; @[Symbol] / @embed(...) checked *)
 
@@ -67,6 +71,7 @@ WorkflowDecl    ::= "pub"? "workflow" SnakeIdent "(" ParamList? ")" "->" TypeExp
 WorkflowStmt    ::= "let" SnakeIdent (":" TypeExpr)? "=" Expr
                   | "step" (SnakeIdent "=")? QualifiedName "(" ArgList? ")"
                   | "step" "sleep" "(" Expr ")"
+                  | "for" SnakeIdent "in" Expr "limit" Expr "{" WorkflowStmt* "}"
                   | "if" Expr "{" WorkflowStmt* "}" ("else" "{" WorkflowStmt* "}")?
                   | "match" Expr "{" MatchWorkflowArm+ "}"
                   | "return" Expr
@@ -88,7 +93,7 @@ TypeDecl        ::= "record" Ident TypeParams? "{" RecordMember* "}" ("where" Ex
                   | "rec" "record" Ident TypeParams? "depth" IntLit "{" RecordMember* "}" ("where" Expr)? CodecOpts?
                   | "type" Ident TypeParams? "=" TypeDef CodecOpts?
                   | "rec" "type" Ident TypeParams? "depth" IntLit "=" TypeDef CodecOpts?
-OpaqueDecl      ::= "opaque" "type" Ident
+OpaqueDecl      ::= "opaque" "type" Ident TypeParams?
 TypeParams      ::= "<" Ident ("," Ident)* ">"                     (* compile-time monomorphized *)
 
 RecordMember    ::= "..." TypeRef ("<" TypeExpr ("," TypeExpr)* ">")? ","?  (* structural mixin *)

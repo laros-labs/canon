@@ -124,6 +124,10 @@ function collectRefsFromAstDecl(d: Decl, area: AreaEnv, out: Set<string>): void 
           } else if (s.kind === 'wf_match') {
             collectRefsFromAstExpr(s.scrutinee, area, out);
             for (const arm of s.arms) walkAstWf(arm.stmts);
+          } else if (s.kind === 'wf_for') {
+            collectRefsFromAstExpr(s.iter, area, out);
+            collectRefsFromAstExpr(s.limit, area, out);
+            walkAstWf(s.body);
           } else if (s.kind === 'wf_step_sleep') {
             collectRefsFromAstExpr(s.duration, area, out);
           } else if (s.kind === 'wf_return') {
@@ -268,6 +272,16 @@ function collectLiveRoots(area: AreaEnv, irArea: IrArea, out: Set<string>, seen:
           out.add(declKey(s.area, s.port));
           onType(s.resultType);
           for (const a of s.args) onExpr(a);
+          break;
+        case 'wf_step_workflow':
+          out.add(declKey(s.area, s.workflow));
+          onType(s.resultType);
+          for (const a of s.args) onExpr(a);
+          break;
+        case 'wf_for':
+          onType(s.itemType);
+          onExpr(s.iter);
+          walkIrWfStmts(s.body);
           break;
         case 'wf_if':
           onExpr(s.cond);

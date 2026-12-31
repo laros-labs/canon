@@ -327,10 +327,26 @@ function compileResidualExpr(
       if (name === 'trim') return `${a0}.trim()`;
       if (name === 'lower_ascii') return `${a0}.toLowerCase()`;
       if (name === 'upper_ascii') return `${a0}.toUpperCase()`;
+      if (name === 'int_to_str') return `String(${a0})`;
       if (a1 === null) return null;
       if (name === 'starts_with') return `${a0}.startsWith(${a1})`;
       if (name === 'ends_with') return `${a0}.endsWith(${a1})`;
       if (name === 'contains') return `${a0}.includes(${a1})`;
+      if (name === 'concat_str') return `(${a0} + ${a1})`;
+      if (name === 'join_str') return `${a0}.join(${a1})`;
+      if (name === 'slice_str') {
+        const a2 = u.args[2] !== undefined ? rec(u.args[2]) : null;
+        if (a2 === null) return null;
+        const toBi = (v: string) => (big ? v : `BigInt(Math.trunc(${v}))`);
+        return `((_s, _st, _en) => { const _c = Array.from(_s); const _n = BigInt(_c.length); const _sb = ${toBi('_st')}; const _eb = ${toBi('_en')}; const _lo = _sb < 0n ? 0n : _sb > _n ? _n : _sb; const _hi = _eb < _lo ? _lo : _eb > _n ? _n : _eb; return _c.slice(Number(_lo), Number(_hi)).join(''); })(${a0}, ${a1}, ${a2})`;
+      }
+      if (name === 'index_of_str') {
+        const a2 = u.args[2] !== undefined ? rec(u.args[2]) : big ? '0n' : '0';
+        if (a2 === null) return null;
+        const toBi = (v: string) => (big ? v : `BigInt(Math.trunc(${v}))`);
+        const ret = (v: string) => (big ? v : `Number(${v})`);
+        return `((_s, _sub, _f) => { const _c = Array.from(_s); const _n = BigInt(_c.length); const _fb = ${toBi('_f')}; const _st = _fb < 0n ? 0n : _fb; if (_st > _n) return null; if (_sub.length === 0) return ${ret('_st')}; const _sc = Array.from(_sub); const _m = _sc.length; const _lim = _c.length - _m; for (let _i = Number(_st); _i <= _lim; _i++) { let _ok = true; for (let _j = 0; _j < _m; _j++) { if (_c[_i + _j] !== _sc[_j]) { _ok = false; break; } } if (_ok) return ${big ? 'BigInt(_i)' : '_i'}; } return null; })(${a0}, ${a1}, ${a2})`;
+      }
       if (name === 'min') return big ? `(${a0} < ${a1} ? ${a0} : ${a1})` : `Math.min(${a0}, ${a1})`;
       if (name === 'max') return big ? `(${a0} > ${a1} ? ${a0} : ${a1})` : `Math.max(${a0}, ${a1})`;
       return null;
@@ -416,7 +432,7 @@ export function lowerWhereToZodChains(
 export function buildZodRefinedPrimitive(
   u: Extract<SemType, { kind: 'refined' }>,
   opts: CodecOptions,
-): { readonly expr: string; readonly usesIanaTz: boolean } {
+): { readonly expr: string; readonly usesIanaTz: boolean; readonly usesHttpsUrl?: boolean } {
   if (u.base === 'int') {
     const isBig = opts.int === 'bigint';
     let expr = isBig ? 'z.bigint()' : 'z.int()';
@@ -450,5 +466,10 @@ export function buildZodRefinedPrimitive(
     expr +=
       '.check((ctx) => { if (!_canonIsIanaTimezone(ctx.value)) ctx.issues.push({ code: "custom", message: "Invalid IANA timezone", input: ctx.value }); })';
   }
-  return { expr, usesIanaTz };
+  const usesHttpsUrl = u.format === 'https_url';
+  if (usesHttpsUrl) {
+    expr +=
+      '.check((ctx) => { if (!_canonIsHttpsUrl(ctx.value)) ctx.issues.push({ code: "custom", message: "Invalid HTTPS URL", input: ctx.value }); })';
+  }
+  return { expr, usesIanaTz, ...(usesHttpsUrl ? { usesHttpsUrl: true } : {}) };
 }

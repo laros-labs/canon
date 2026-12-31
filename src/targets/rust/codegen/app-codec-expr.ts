@@ -136,13 +136,13 @@ export function emitDecodeExpr(
       const extraArm = strictExtra
         ? `_ => return Err(DecodeError::new(${pExpr}, "extra_key", format!("unexpected interval key: {k}"))),`
         : '_ => {},';
-      const elemLo = emitDecodeExpr(u.elem, '_lo_w', `&format!("{}.start", ${pExpr})`, ctx, opts);
-      const elemHi = emitDecodeExpr(u.elem, '_hi_w', `&format!("{}.end", ${pExpr})`, ctx, opts);
+      const elemLo = emitDecodeExpr(u.elem, '_lo_w', `&if (${pExpr}).is_empty() { "start".to_string() } else { format!("{}.start", ${pExpr}) }`, ctx, opts);
+      const elemHi = emitDecodeExpr(u.elem, '_hi_w', `&if (${pExpr}).is_empty() { "end".to_string() } else { format!("{}.end", ${pExpr}) }`, ctx, opts);
       return `match ${wExpr} { WireValue::Object(entries) => { let mut _lo_opt = None; let mut _hi_opt = None; for (k, v) in entries { match k.as_str() { "start" => { if _lo_opt.is_some() { return Err(DecodeError::new(${pExpr}, "duplicate_key", "duplicate interval start")); } _lo_opt = Some(v); }, "end" => { if _hi_opt.is_some() { return Err(DecodeError::new(${pExpr}, "duplicate_key", "duplicate interval end")); } _hi_opt = Some(v); }, ${extraArm} } } let _lo_w = _lo_opt.ok_or_else(|| DecodeError::new(${pExpr}, "missing_field", "missing interval start"))?; let _hi_w = _hi_opt.ok_or_else(|| DecodeError::new(${pExpr}, "missing_field", "missing interval end"))?; let _lo = ${elemLo}; let _hi = ${elemHi}; CanonInterval::new(_lo, _hi).map_err(|e| e.with_path(${pExpr}))? }, _ => return Err(DecodeError::new(${pExpr}, "expected_object", "expected interval object")) }`;
     }
     case 'option':
       if (needsBoxedOption(u.elem)) {
-        const inner = emitDecodeExpr(u.elem, '_ov', `&format!("{}.value", ${pExpr})`, ctx, opts, ownerKey);
+        const inner = emitDecodeExpr(u.elem, '_ov', `&if (${pExpr}).is_empty() { "value".to_string() } else { format!("{}.value", ${pExpr}) }`, ctx, opts, ownerKey);
         return `match ${wExpr} { WireValue::Object(_oe) => { let _tag = _oe.iter().find(|(k, _)| k == "tag").and_then(|(_, v)| match v { WireValue::Str(s) => Some(s.as_str()), _ => None }).ok_or_else(|| DecodeError::new(${pExpr}, "missing_tag", "missing option tag"))?; match _tag { "none" => { if _oe.iter().any(|(k, _)| k != "tag") { return Err(DecodeError::new(${pExpr}, "extra_key", "unexpected key on none option")); } None }, "some" => { if _oe.iter().any(|(k, _)| k != "tag" && k != "value") { return Err(DecodeError::new(${pExpr}, "extra_key", "unexpected key on some option")); } let _ov = _oe.iter().find(|(k, _)| k == "value").map(|(_, v)| v).ok_or_else(|| DecodeError::new(${pExpr}, "missing_field", "missing option value"))?; Some(${inner}) }, _ => return Err(DecodeError::new(${pExpr}, "invalid_tag", format!("unknown option tag {_tag}"))), } }, _ => return Err(DecodeError::new(${pExpr}, "expected_object", "expected boxed option object")) }`;
       }
       return `match ${wExpr} { WireValue::Null => None, _ => Some(${emitDecodeExpr(u.elem, wExpr, pExpr, ctx, opts, ownerKey)}) }`;
@@ -164,8 +164,8 @@ export function emitDecodeExpr(
       return `match ${wExpr} { WireValue::Array(_arr) if _arr.len() == ${u.elems.length} => { ${elems} ${tup} }, _ => return Err(DecodeError::new(${pExpr}, "expected_tuple", "expected tuple array of length ${u.elems.length}")) }`;
     }
     case 'result': {
-      const okDec = emitDecodeExpr(u.ok, '_v', `&format!("{}.value", ${pExpr})`, ctx, opts, ownerKey);
-      const errDec = emitDecodeExpr(u.err, '_v', `&format!("{}.value", ${pExpr})`, ctx, opts, ownerKey);
+      const okDec = emitDecodeExpr(u.ok, '_v', `&if (${pExpr}).is_empty() { "value".to_string() } else { format!("{}.value", ${pExpr}) }`, ctx, opts, ownerKey);
+      const errDec = emitDecodeExpr(u.err, '_v', `&if (${pExpr}).is_empty() { "value".to_string() } else { format!("{}.value", ${pExpr}) }`, ctx, opts, ownerKey);
       const strictExtra = (opts.extra_keys ?? 'reject') === 'reject';
       const extraCheck = strictExtra
         ? `if entries.iter().any(|(k, _)| k != "ok" && k != "value") { return Err(DecodeError::new(${pExpr}, "extra_key", "unexpected key on result object")); }`
@@ -180,7 +180,7 @@ export function emitDecodeExpr(
       const entries = [...u.fields.entries()];
       const fieldDecs = entries.map(([fn, ft]) => {
         const rf = rsSnakeName(fn);
-        const fExpr = emitDecodeExpr(ft, '_fv', `&format!("{}.${fn}", ${pExpr})`, ctx, opts);
+        const fExpr = emitDecodeExpr(ft, '_fv', `&if (${pExpr}).is_empty() { ${JSON.stringify(fn)}.to_string() } else { format!("{}.${fn}", ${pExpr}) }`, ctx, opts);
         return `let _fv = _obj.iter().find(|(k, _)| k == "${fn}").map(|(_, v)| v).ok_or_else(|| DecodeError::new(${pExpr}, "missing_field", "missing field ${fn}"))?; let ${rf} = ${fExpr};`;
       }).join(' ');
       const fieldInit = entries.map(([fn]) => rsSnakeName(fn)).join(', ');

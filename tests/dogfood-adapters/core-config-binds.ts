@@ -17,7 +17,6 @@ spec_version = "1.0"
 specs_dir = "specs"
 gen_dir = "tests/.canon-gen"
 target = "ts"
-locales = ["en", "es", "ca"]
 
 [targets.typescript]
 tsconfig = "tsconfig.app.json"

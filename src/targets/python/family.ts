@@ -284,6 +284,8 @@ function emitPythonFamilyFeatures(
                 ...(opts.enum_strip_prefix !== undefined ? { enum_strip_prefix: opts.enum_strip_prefix } : {}),
                 ...(opts.enum_prefixes !== undefined ? { enum_prefixes: opts.enum_prefixes } : {}),
                 importTypesFrom: `${baseMod}${appModStem}`,
+                resolveCrossAreaWorkflowsFrom: (ownerArea: string): string =>
+                  `${pyModuleName(ownerArea).replace(/_oracle_gen$/, '')}_workflows_canon`,
               }),
             });
           }

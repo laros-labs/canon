@@ -33,6 +33,7 @@ export function safePyWfIdent(name: string): string {
 
 export interface PyWfHelperFlags {
   needsDecimalHelpers: boolean;
+  needsSetSort?: boolean;
 }
 
 export interface PyWfRuleCallTarget {
@@ -47,6 +48,7 @@ export interface PyWfExprEnv {
   readonly stateRoot: string;
   readonly ruleCalls: ReadonlyMap<string, PyWfRuleCallTarget>;
   readonly defaultArea: string;
+  readonly activeRecScc?: ReadonlySet<string>;
   readonly areaMeta?: AppCodecMeta;
   readonly codec?: CodecOptions;
 }
@@ -421,6 +423,10 @@ function emitPyWfBuiltin(name: string, args: readonly IrExpr[], env: PyWfExprEnv
     case 'upper_ascii': return `(${a[0]}).upper()`;
     case 'trim': return `(${a[0]}).strip()`;
     case 'concat_str': return `(${a.map(x => `str(${x})`).join(' + ')})`;
+    case 'int_to_str': return `str(${a[0]})`;
+    case 'join_str': return `(${a[1]}).join(${a[0]})`;
+    case 'slice_str': return `(lambda _s, _st, _en: (lambda _lo: _s[_lo:max(_lo, min(_en, len(_s)))])(max(0, min(_st, len(_s)))))(${a[0]}, ${a[1]}, ${a[2]})`;
+    case 'index_of_str': return `(lambda _s, _sub, _f=0: (lambda _st: None if _st > len(_s) else (_st if _sub == "" else (lambda _i: None if _i < 0 else _i)(_s.find(_sub, _st))))(max(0, _f)))(${a.join(', ')})`;
     case 'min':
       if (hasDecArg) { env.helpers.needsDecimalHelpers = true; return `_wf_dec_min(${a[0]}, ${a[1]})`; }
       return `min(${a[0]}, ${a[1]})`;
@@ -572,7 +578,8 @@ export function emitPyWfExpr(expr: IrExpr, envOrVars: PyWfExprEnv | ReadonlyMap<
         const key = `${t.area || env.defaultArea}::${t.name}`;
         const resolved = env.ruleCalls.get(key);
         if (resolved !== undefined) {
-          const fullArgs = resolved.needsState ? [...args, env.stateRoot] : args;
+          const fullArgs = resolved.needsState ? [...args, env.stateRoot] : [...args];
+          if (t.kind === 'rule' && env.activeRecScc?.has(key)) fullArgs.push('_rem - 1');
           return `${resolved.ident}(${fullArgs.join(', ')})`;
         }
       }

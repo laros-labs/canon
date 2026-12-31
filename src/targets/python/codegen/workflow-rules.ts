@@ -152,6 +152,10 @@ export function emitInlinedPyRule(
   if (ruleCalls.get(`${irRule.area}::${irRule.name}`)?.needsState === true) {
     paramDecls.push('_wf_deps_state: Any');
   }
+  const isRecRule = irRule.isRec === true && irRule.maxDepth !== undefined;
+  if (isRecRule) {
+    paramDecls.push(`_rem: int = ${irRule.maxDepth}`);
+  }
   const env: PyWfExprEnv = {
     vars,
     helpers,
@@ -159,12 +163,16 @@ export function emitInlinedPyRule(
     stateRoot: '_wf_deps_state',
     ruleCalls,
     defaultArea: irRule.area,
+    ...(isRecRule ? { activeRecScc: new Set((irRule.recScc ?? [irRule.name]).map(m => `${irRule.area}::${m}`)) } : {}),
     ...(codecEnv?.areaMeta !== undefined ? { areaMeta: codecEnv.areaMeta } : {}),
     ...(codecEnv?.codec !== undefined ? { codec: codecEnv.codec } : {}),
   };
   const retTy = pyWfType(irRule.returnType);
+  const recGuardLines = isRecRule
+    ? ['    if _rem < 0:', `        raise RecursionError(${JSON.stringify(`rec rule "${irRule.name}" exceeded depth ${irRule.maxDepth}`)})`]
+    : [];
   if (irRule.body.kind === 'expr') {
-    return `def ${ident}(${paramDecls.join(', ')}) -> ${retTy}:\n    return ${emitPyWfExpr(irRule.body.expr, env)}`;
+    return [`def ${ident}(${paramDecls.join(', ')}) -> ${retTy}:`, ...recGuardLines, `    return ${emitPyWfExpr(irRule.body.expr, env)}`].join('\n');
   }
   const fallback =
     irRule.body.otherwise?.kind === 'expr'
@@ -172,6 +180,7 @@ export function emitInlinedPyRule(
       : `    raise RuntimeError(${JSON.stringify(`Non-exhaustive cases in rule "${irRule.name}"`)})`;
   return [
     `def ${ident}(${paramDecls.join(', ')}) -> ${retTy}:`,
+    ...recGuardLines,
     ...irRule.body.branches.flatMap(br => emitPyCasesBranch(br, irRule, vars, env)),
     fallback,
   ].join('\n');

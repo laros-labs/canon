@@ -33,9 +33,9 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E207` | Partition overlap                                                         |
 | `E208` | Type annotation required                                                  |
 | `E209` | Recursive type                                                            |
-| `E210` | Recursive rule                                                            |
+| `E210` | Recursive rule or grid cycle without `rec rule ... depth N` on every member |
 | `E211` | Static field mutation                                                     |
-| `E212` | Impure in pure context                                                    |
+| `E212` | Impure expression in pure context (grids, generic rules, `rec rule`s)     |
 | `E213` | Temporal outside reachable                                                |
 | `E214` | Action called inside an expression                                        |
 | `E215` | Duplicate field assign or conflicting `next_seq(state.<field>)`           |
@@ -50,7 +50,7 @@ Use the exit status to distinguish failed checks from CLI errors. See [CLI and M
 | `E224` | Inconsistent pattern binders                                              |
 | `E225` | Cross area assume                                                         |
 | `E226` | Invalid lattice order                                                     |
-| `E227` | Polymorphic or unbounded recursion                                        |
+| `E227` | Polymorphic or unbounded recursion (`rec type`/`rec record`/`rec rule` depth out of range) |
 | `E228` | Invalid callable phase                                                    |
 | `E229` | Reads area cycle                                                          |
 | `W230` | Return reads a mutated field without `next`                               |

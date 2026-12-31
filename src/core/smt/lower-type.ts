@@ -79,6 +79,9 @@ export interface SmtLowerContext {
   usesNonlinearInt: boolean;
   usesDatatypes: boolean;
   nextId: number;
+  recTruncatedDepth?: number;
+  readonly recTruncatedRuleNames: Set<string>;
+  recUnrollSteps: number;
   lowerWhere?: WhereLowerHook;
 }
 
@@ -99,6 +102,8 @@ export function createSmtLowerContext(
     usesNonlinearInt: false,
     usesDatatypes: false,
     nextId: 0,
+    recTruncatedRuleNames: new Set(),
+    recUnrollSteps: 0,
     ...(lowerWhere !== undefined ? { lowerWhere } : {}),
   };
 }

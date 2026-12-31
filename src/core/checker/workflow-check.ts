@@ -23,13 +23,13 @@ import {
   type WorkflowCallContext,
 } from '../workflow/types.ts';
 import { getAreaPortPlans } from './port-check.ts';
-import { checkWfMatchStmt, checkWfSleepStmt, stmtsAlwaysReturn } from './workflow-check-stmts.ts';
+import { checkWfForStmt, checkWfMatchStmt, checkWfSleepStmt, checkWfSubWorkflowStep, stmtsAlwaysReturn } from './workflow-check-stmts.ts';
 
 export type ResolvedWorkflowStepTarget =
   | { readonly kind: 'action'; readonly area: string; readonly action: string; readonly entry: Extract<CallableEntry, { readonly kind: 'action' }>; readonly resultType: SemType }
   | { readonly kind: 'query'; readonly area: string; readonly query: string; readonly entry: Extract<CallableEntry, { readonly kind: 'query' }>; readonly resultType: SemType }
   | { readonly kind: 'port'; readonly area: string; readonly port: string; readonly op: string; readonly opPlan: PortOpPlan; readonly resultType: SemType }
-  | { readonly kind: 'workflow'; readonly area: string; readonly workflow: string; readonly params: readonly ParamInfo[]; readonly returnType: SemType };
+  | { readonly kind: 'workflow'; readonly area: string; readonly workflow: string; readonly params: readonly ParamInfo[]; readonly returnType: SemType; readonly isPub: boolean; readonly hasRefuses: boolean };
 
 function callableResultType(entry: Extract<CallableEntry, { readonly kind: 'action' | 'query' }>): SemType {
   return entry.errorType.kind !== 'never'
@@ -41,6 +41,13 @@ function isCrossAreaStepAllowed(area: AreaEnv, targetAreaName: string): boolean 
   if (targetAreaName === area.areaName) return true;
   if (checkAreaImportAllowed(area, targetAreaName) !== null) return false;
   return area.readsAreas.has(targetAreaName) || area.spec.uses.some(u => u.area.name === targetAreaName);
+}
+
+function makeWfStepTarget(owner: AreaEnv, name: string): Extract<ResolvedWorkflowStepTarget, { readonly kind: 'workflow' }> | null {
+  const wfSig = owner.workflowSigs?.get(name);
+  if (wfSig === undefined) return null;
+  const wfDecl = owner.workflows.get(name);
+  return { kind: 'workflow', area: owner.areaName, workflow: name, params: wfSig.params, returnType: wfSig.returnType, isPub: wfDecl?.isPub === true, hasRefuses: (wfDecl?.refuses.length ?? 0) > 0 };
 }
 
 /** Resolves a `step` qualified target (`action`, `query`, `Port.op`, or `workflow`) across local and imported areas. */
@@ -59,10 +66,8 @@ export function resolveWorkflowStepTarget(
     if (call !== undefined && call.kind === 'query') {
       return { kind: 'query', area: call.area, query: call.name, entry: call, resultType: callableResultType(call) };
     }
-    const wfSig = area.workflowSigs?.get(name);
-    if (wfSig !== undefined) {
-      return { kind: 'workflow', area: area.areaName, workflow: name, params: wfSig.params, returnType: wfSig.returnType };
-    }
+    const wfHit = makeWfStepTarget(area, name);
+    if (wfHit !== null) return wfHit;
     return null;
   }
 
@@ -86,10 +91,8 @@ export function resolveWorkflowStepTarget(
       if (call !== undefined && call.kind === 'query') {
         return { kind: 'query', area: otherArea.areaName, query: call.name, entry: call, resultType: callableResultType(call) };
       }
-      const wfSig = otherArea.workflowSigs?.get(second);
-      if (wfSig !== undefined) {
-        return { kind: 'workflow', area: otherArea.areaName, workflow: second, params: wfSig.params, returnType: wfSig.returnType };
-      }
+      const wfHit = makeWfStepTarget(otherArea, second);
+      if (wfHit !== null) return wfHit;
     }
     // 3. Port declared in an explicitly imported (`reads` / `use`) dependency area
     for (const depArea of program.areaOrder) {
@@ -236,7 +239,7 @@ function checkForbiddenWorkflowCallers(area: AreaEnv, program: ProgramEnv, diags
   }
 }
 
-function checkExprGhostDependency(
+export function checkExprGhostDependency(
   expr: Expr,
   wfName: string,
   ctx: CheckContext,
@@ -290,7 +293,7 @@ function checkExprGhostDependency(
   });
 }
 
-function checkWorkflowArgs(
+export function checkWorkflowArgs(
   args: readonly Expr[],
   params: readonly { readonly name: string; readonly type: SemType }[],
   targetLabel: string,
@@ -409,23 +412,12 @@ function checkWorkflowStmts(
           checkWorkflowArgs(stmt.args, resolved.entry.params, resolved.action, stmt.span, ctx, area, diags);
           if (stmt.bind !== undefined) bindLocal(ctx, stmt.bind, resolved.resultType, 'Step binding');
         } else {
-          let set = wfEdges.get(wfKey);
-          if (set === undefined) {
-            set = new Set();
-            wfEdges.set(wfKey, set);
-          }
-          set.add(`${resolved.area}::${resolved.workflow}`);
-          addDiag(
-            diags,
-            'E832',
-            fileForSpan(area, stmt.target.span),
-            stmt.target.span,
-            `Workflow "${wf.name.name}" cannot call workflow "${resolved.workflow}" via "step"; workflows may only invoke actions, queries, or port operations.`,
-            { area: area.areaName },
-          );
-          checkWorkflowArgs(stmt.args, resolved.params, resolved.workflow, stmt.span, ctx, area, diags);
-          if (stmt.bind !== undefined) bindLocal(ctx, stmt.bind, resolved.returnType, 'Step binding');
+          checkWfSubWorkflowStep(stmt, resolved, wf, wfKey, ctx, area, program, diags, wfEdges);
         }
+        break;
+      }
+      case 'wf_for': {
+        checkWfForStmt(stmt, ctx, wf, returnType, area, program, diags, wfEdges, exhaustiveMatches, recordExprWfCalls, checkWorkflowStmts);
         break;
       }
       case 'wf_if': {
@@ -525,6 +517,8 @@ export function checkAreaWorkflows(area: AreaEnv, program: ProgramEnv, diags: Di
             scanStmts(s.elseStmts);
           } else if (s.kind === 'wf_match') {
             for (const arm of s.arms) scanStmts(arm.stmts);
+          } else if (s.kind === 'wf_for') {
+            scanStmts(s.body);
           }
         }
       };

@@ -128,6 +128,22 @@ export function compileStoreBuiltin(
       return `(${compileExpr(args[0]!, ctx)}).endsWith(${compileExpr(args[1]!, ctx)})`;
     case 'concat_str':
       return `((${compileExpr(args[0]!, ctx)}) + (${compileExpr(args[1]!, ctx)}))`;
+    case 'int_to_str':
+      return `String(${compileExpr(args[0]!, ctx)})`;
+    case 'join_str':
+      return `(${compileExpr(args[0]!, ctx)}).join(${compileExpr(args[1]!, ctx)})`;
+    case 'slice_str': {
+      const iT = ctx.usesBigInt ? 'bigint' : 'number';
+      const toBi = (v: string) => (ctx.usesBigInt ? v : `BigInt(Math.trunc(${v}))`);
+      return `((_s: string, _st: ${iT}, _en: ${iT}): string => { const _cps = Array.from(_s); const _n = BigInt(_cps.length); const _sb = ${toBi('_st')}; const _eb = ${toBi('_en')}; const _lo = _sb < 0n ? 0n : _sb > _n ? _n : _sb; const _hi = _eb < _lo ? _lo : _eb > _n ? _n : _eb; return _cps.slice(Number(_lo), Number(_hi)).join(''); })(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${compileExpr(args[2]!, ctx)})`;
+    }
+    case 'index_of_str': {
+      const iT = ctx.usesBigInt ? 'bigint' : 'number';
+      const toBi = (v: string) => (ctx.usesBigInt ? v : `BigInt(Math.trunc(${v}))`);
+      const ret = (v: string) => (ctx.usesBigInt ? v : `Number(${v})`);
+      const fromArg = args[2] !== undefined ? compileExpr(args[2], ctx) : ctx.usesBigInt ? '0n' : '0';
+      return `((_s: string, _sub: string, _f: ${iT}): ${iT} | null => { const _cps = Array.from(_s); const _n = BigInt(_cps.length); const _fb = ${toBi('_f')}; const _st = _fb < 0n ? 0n : _fb; if (_st > _n) return null; if (_sub.length === 0) return ${ret('_st')}; const _sc = Array.from(_sub); const _m = _sc.length; const _lim = _cps.length - _m; for (let _i = Number(_st); _i <= _lim; _i++) { let _ok = true; for (let _j = 0; _j < _m; _j++) { if (_cps[_i + _j] !== _sc[_j]) { _ok = false; break; } } if (_ok) return ${ctx.usesBigInt ? 'BigInt(_i)' : '_i'}; } return null; })(${compileExpr(args[0]!, ctx)}, ${compileExpr(args[1]!, ctx)}, ${fromArg})`;
+    }
     case 'trim':
       return `(${compileExpr(args[0]!, ctx)}).trim()`;
     case 'lower_ascii':

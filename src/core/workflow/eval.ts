@@ -15,8 +15,19 @@ import type { IrParam, IrWorkflow, IrWorkflowStmt } from '../ir/types-v010.ts';
 import { runRuntimeAction, stepRuntimeQuery } from '../runtime/step.ts';
 import { makeStateReaderHooks, type RuntimeState } from '../runtime/types.ts';
 import { resolvePortContract, type WorkflowPortOpContract } from './eval-contracts.ts';
+import {
+  clonePauseFrames,
+  enterForLoopFrame,
+  enterSubWorkflowFrame,
+  replaceEnv,
+  resolveActiveWorkflowContext,
+  unwindToEnclosingSubCall,
+  type WorkflowCallFrame,
+  type WorkflowLoopState,
+  type WorkflowPauseFrame,
+} from './eval-frames.ts';
 
-export type { IrParam, IrWorkflow, IrWorkflowStmt, WorkflowPortOpContract };
+export type { IrParam, IrWorkflow, IrWorkflowStmt, WorkflowCallFrame, WorkflowLoopState, WorkflowPauseFrame, WorkflowPortOpContract };
 export type IrWorkflowParam = IrParam;
 
 export interface WorkflowPortReceipt {
@@ -54,12 +65,6 @@ export interface WorkflowStepEvent {
   readonly tags?: readonly ('read_only' | 'idempotent')[];
   readonly receiptKey?: string;
   readonly isRetry?: boolean;
-}
-
-export interface WorkflowPauseFrame {
-  readonly stmts: readonly IrWorkflowStmt[];
-  readonly nextIndex: number;
-  readonly restoreEnv?: ReadonlyMap<string, CanonValue>;
 }
 
 export interface WorkflowResumeSnapshot {
@@ -241,11 +246,7 @@ export function executeWorkflow(
 
   if (opts?.resumeFrom !== undefined) {
     for (const [k, v] of opts.resumeFrom.env) env.set(k, v);
-    frames = opts.resumeFrom.frames.map(f => ({
-      stmts: f.stmts,
-      nextIndex: f.nextIndex,
-      ...(f.restoreEnv !== undefined ? { restoreEnv: new Map(f.restoreEnv) } : {}),
-    }));
+    frames = clonePauseFrames(opts.resumeFrom.frames);
   } else {
     if (args.length !== wf.params.length) {
       return {
@@ -286,12 +287,30 @@ export function executeWorkflow(
     frames = [{ stmts: wf.body, nextIndex: 0 }];
   }
 
-  const snapshotFrames = (): WorkflowPauseFrame[] =>
-    frames.map(f => ({
-      stmts: f.stmts,
-      nextIndex: f.nextIndex,
-      ...(f.restoreEnv !== undefined ? { restoreEnv: new Map(f.restoreEnv) } : {}),
-    }));
+  const snapshotFrames = (): WorkflowPauseFrame[] => clonePauseFrames(frames);
+
+  const stateForArea = (targetArea: AreaEnv): RuntimeState =>
+    targetArea.areaName === area.areaName ? state : (state.imported?.get(targetArea.areaName) ?? state);
+
+  const completeSubCall = (subCall: WorkflowCallFrame, retVal: CanonValue): WorkflowOutcome | null => {
+    const subOutcome = checkWorkflowEnsures(
+      subCall.wf,
+      retVal,
+      subCall.baseEnv,
+      subCall.irArea,
+      subCall.area,
+      program,
+      stateForArea(subCall.area),
+      events,
+      receipts,
+      elapsedMs,
+      callExternalFn,
+    );
+    if (subOutcome.status !== 'ok') return { ...subOutcome, state };
+    replaceEnv(env, subCall.callerEnv);
+    if (subCall.bindName !== undefined) env.set(subCall.bindName, retVal);
+    return null;
+  };
 
   const withUpdatedAreaState = (targetArea: string, nextAreaState: RuntimeState): RuntimeState => {
     if (targetArea === area.areaName) return nextAreaState;
@@ -340,38 +359,67 @@ export function executeWorkflow(
       const top = frames[frames.length - 1]!;
       if (top.nextIndex >= top.stmts.length) {
         frames.pop();
-        if (top.restoreEnv !== undefined) {
-          env.clear();
-          for (const [k, v] of top.restoreEnv) env.set(k, v);
+        if (top.loop !== undefined) {
+          replaceEnv(env, top.loop.restoreEnv);
+          const nextIter = top.loop.index + 1;
+          if (nextIter < top.loop.items.length) {
+            env.set(top.loop.binder, top.loop.items[nextIter]!);
+            frames.push({
+              stmts: top.loop.bodyStmts,
+              nextIndex: 0,
+              restoreEnv: top.loop.restoreEnv,
+              loop: { ...top.loop, index: nextIter },
+            });
+          }
+          continue;
         }
+        if (top.subCall !== undefined) {
+          const failed = completeSubCall(top.subCall, { kind: 'unit' });
+          if (failed !== null) return failed;
+          continue;
+        }
+        if (top.restoreEnv !== undefined) replaceEnv(env, top.restoreEnv);
         continue;
       }
+      const active = resolveActiveWorkflowContext(frames, wf, area, irArea);
+      const curWf = active.wf;
+      const curArea = active.area;
+      const curIrArea = active.irArea;
+      const curAreaState = stateForArea(curArea);
       const stmt = top.stmts[top.nextIndex]!;
       frames[frames.length - 1] = {
-        stmts: top.stmts,
+        ...top,
         nextIndex: top.nextIndex + 1,
-        ...(top.restoreEnv !== undefined ? { restoreEnv: top.restoreEnv } : {}),
       };
 
       switch (stmt.kind) {
         case 'wf_let': {
-          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
-          env.set(stmt.name, evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks));
+          const hooks = makeStateReaderHooks(curAreaState, curArea, undefined, callExternalFn);
+          env.set(stmt.name, evalIrExpr(stmt.value, env, curIrArea, curArea, program, undefined, 0, hooks));
           break;
         }
         case 'wf_if': {
-          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
-          const cond = evalIrExpr(stmt.cond, env, irArea, area, program, undefined, 0, hooks, { kind: 'bool' });
+          const hooks = makeStateReaderHooks(curAreaState, curArea, undefined, callExternalFn);
+          const cond = evalIrExpr(stmt.cond, env, curIrArea, curArea, program, undefined, 0, hooks, { kind: 'bool' });
           if (cond.kind !== 'bool') {
-            return { status: 'error', message: `Workflow "${wf.name}" if condition did not evaluate to Bool.`, state, events, receipts, elapsedMs };
+            return { status: 'error', message: `Workflow "${curWf.name}" if condition did not evaluate to Bool.`, state, events, receipts, elapsedMs };
           }
           const branch = cond.value ? stmt.thenStmts : stmt.elseStmts;
           if (branch.length > 0) frames.push({ stmts: branch, nextIndex: 0, restoreEnv: new Map(env) });
           break;
         }
+        case 'wf_for': {
+          const err = enterForLoopFrame(stmt, active, curAreaState, program, env, frames, callExternalFn);
+          if (err !== null) {
+            return err.kind === 'disabled'
+              ? { status: 'disabled', reason: err.reason, state, events, receipts, elapsedMs }
+              : { status: 'error', message: err.message, state, events, receipts, elapsedMs };
+          }
+          break;
+        }
         case 'wf_match': {
-          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
-          const scrVal = evalIrExpr(stmt.scrutinee, env, irArea, area, program, undefined, 0, hooks);
+          const hooks = makeStateReaderHooks(curAreaState, curArea, undefined, callExternalFn);
+          const scrVal = evalIrExpr(stmt.scrutinee, env, curIrArea, curArea, program, undefined, 0, hooks);
           let matched = false;
           for (const arm of stmt.arms) {
             const bindings = matchIrPattern(arm.pattern, scrVal);
@@ -385,38 +433,47 @@ export function executeWorkflow(
             break;
           }
           if (!matched) {
-            return { status: 'error', message: `Non-exhaustive match in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
+            return { status: 'error', message: `Non-exhaustive match in workflow "${curWf.name}".`, state, events, receipts, elapsedMs };
           }
           break;
         }
         case 'wf_step_sleep': {
-          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
-          const durVal = evalIrExpr(stmt.duration, env, irArea, area, program, undefined, 0, hooks);
+          const hooks = makeStateReaderHooks(curAreaState, curArea, undefined, callExternalFn);
+          const durVal = evalIrExpr(stmt.duration, env, curIrArea, curArea, program, undefined, 0, hooks);
           let ms: bigint;
           if (durVal.kind === 'int') {
             ms = durVal.value;
           } else if (durVal.kind === 'duration') {
             ms = durVal.ticks;
           } else {
-            return { status: 'error', message: `Workflow "${wf.name}" step sleep expects Int or Duration.`, state, events, receipts, elapsedMs };
+            return { status: 'error', message: `Workflow "${curWf.name}" step sleep expects Int or Duration.`, state, events, receipts, elapsedMs };
           }
           if (ms < 0n) {
-            return { status: 'error', message: `Workflow "${wf.name}" step sleep received negative duration ${ms.toString()}.`, state, events, receipts, elapsedMs };
+            return { status: 'error', message: `Workflow "${curWf.name}" step sleep received negative duration ${ms.toString()}.`, state, events, receipts, elapsedMs };
           }
           elapsedMs += ms;
-          const paused = recordStepAndMaybePause({ kind: 'sleep', area: area.areaName, target: 'sleep', ms, args: [durVal], result: { kind: 'unit' } }, undefined, { kind: 'unit' });
+          const paused = recordStepAndMaybePause({ kind: 'sleep', area: curArea.areaName, target: 'sleep', ms, args: [durVal], result: { kind: 'unit' } }, undefined, { kind: 'unit' });
           if (paused !== null) return paused;
           break;
         }
+        case 'wf_step_workflow': {
+          const err = enterSubWorkflowFrame(stmt, active, curAreaState, stateForArea, program, env, frames, callExternalFn);
+          if (err !== null) {
+            return err.kind === 'disabled'
+              ? { status: 'disabled', reason: err.reason, state, events, receipts, elapsedMs }
+              : { status: 'error', message: err.message, state, events, receipts, elapsedMs };
+          }
+          break;
+        }
         case 'wf_step_action': {
-          const ownerArea = program.areas.get(stmt.area) ?? area;
+          const ownerArea = program.areas.get(stmt.area) ?? curArea;
           const entry = ownerArea.callables.get(stmt.action);
           if (entry === undefined || entry.kind !== 'action') {
-            return { status: 'error', message: `Unknown action "${stmt.area}::${stmt.action}" in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
+            return { status: 'error', message: `Unknown action "${stmt.area}::${stmt.action}" in workflow "${curWf.name}".`, state, events, receipts, elapsedMs };
           }
           const targetState = resolveStepAreaState(stmt.area);
           if ('status' in targetState) return targetState;
-          const stepArgs = evalArgs(stmt.args, env, irArea, area, program, state, callExternalFn);
+          const stepArgs = evalArgs(stmt.args, env, curIrArea, curArea, program, curAreaState, callExternalFn);
           const res = runRuntimeAction(entry, stepArgs, targetState, ownerArea, program, undefined, callExternalFn);
           if (res.status === 'disabled') return { status: 'disabled', reason: res.detail, state, events, receipts, elapsedMs };
           if (res.status === 'error') return { status: 'error', message: res.message, state, events, receipts, elapsedMs };
@@ -439,14 +496,14 @@ export function executeWorkflow(
           break;
         }
         case 'wf_step_query': {
-          const ownerArea = program.areas.get(stmt.area) ?? area;
+          const ownerArea = program.areas.get(stmt.area) ?? curArea;
           const entry = ownerArea.callables.get(stmt.query);
           if (entry === undefined || entry.kind !== 'query') {
-            return { status: 'error', message: `Unknown query "${stmt.area}::${stmt.query}" in workflow "${wf.name}".`, state, events, receipts, elapsedMs };
+            return { status: 'error', message: `Unknown query "${stmt.area}::${stmt.query}" in workflow "${curWf.name}".`, state, events, receipts, elapsedMs };
           }
           const targetState = resolveStepAreaState(stmt.area);
           if ('status' in targetState) return targetState;
-          const stepArgs = evalArgs(stmt.args, env, irArea, area, program, state, callExternalFn);
+          const stepArgs = evalArgs(stmt.args, env, curIrArea, curArea, program, curAreaState, callExternalFn);
           const res = stepRuntimeQuery(entry, stepArgs, targetState, ownerArea, program, callExternalFn);
           if (res.status === 'disabled') return { status: 'disabled', reason: res.detail, state, events, receipts, elapsedMs };
           if (res.status === 'error') return { status: 'error', message: res.message, state, events, receipts, elapsedMs };
@@ -466,13 +523,13 @@ export function executeWorkflow(
           break;
         }
         case 'wf_step_port': {
-          const ownerArea = program.areas.get(stmt.area) ?? area;
-          const stepArgs = evalArgs(stmt.args, env, irArea, area, program, state, callExternalFn);
-          const contract = resolvePortContract(ownerArea, program, stmt.port, stmt.op, state, callExternalFn, opts?.portContracts);
+          const ownerArea = program.areas.get(stmt.area) ?? curArea;
+          const portState = resolveStepAreaState(stmt.area);
+          if ('status' in portState) return portState;
+          const stepArgs = evalArgs(stmt.args, env, curIrArea, curArea, program, curAreaState, callExternalFn);
+          const contract = resolvePortContract(ownerArea, program, stmt.port, stmt.op, portState, callExternalFn, opts?.portContracts);
           for (const reqCheck of contract.requires ?? []) {
-            if (!reqCheck(stepArgs)) {
-              return { status: 'error', message: `Port contract requires failed for ${stmt.port}.${stmt.op}.`, state, events, receipts, elapsedMs };
-            }
+            if (!reqCheck(stepArgs)) return { status: 'error', message: `Port contract requires failed for ${stmt.port}.${stmt.op}.`, state, events, receipts, elapsedMs };
           }
           const key = portReceiptKey(stmt.port, stmt.op, stepArgs);
           const prior = receiptMap.get(key);
@@ -522,8 +579,14 @@ export function executeWorkflow(
           break;
         }
         case 'wf_return': {
-          const hooks = makeStateReaderHooks(state, area, undefined, callExternalFn);
-          const retVal = evalIrExpr(stmt.value, env, irArea, area, program, undefined, 0, hooks);
+          const hooks = makeStateReaderHooks(curAreaState, curArea, undefined, callExternalFn);
+          const retVal = evalIrExpr(stmt.value, env, curIrArea, curArea, program, undefined, 0, hooks);
+          const subCall = unwindToEnclosingSubCall(frames);
+          if (subCall !== null) {
+            const failed = completeSubCall(subCall, retVal);
+            if (failed !== null) return failed;
+            break;
+          }
           return checkWorkflowEnsures(wf, retVal, env, irArea, area, program, state, events, receipts, elapsedMs, callExternalFn);
         }
       }

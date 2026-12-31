@@ -169,6 +169,10 @@ function buildStringKeyJsonSchema(keyType: SemType): JsonObj {
     else if (u.format === 'email') schema['format'] = 'email';
     else if (u.format === 'iso_date') schema['format'] = 'date';
     else if (u.format === 'slug') patterns.push('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    else if (u.format === 'https_url') {
+      schema['format'] = 'uri';
+      patterns.push('^https://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?([/?#][^\\s\\x00-\\x1f\\x7f]*)?$');
+    }
     if (patterns.length === 1) schema['pattern'] = patterns[0];
     else if (patterns.length > 1) schema['allOf'] = patterns.map(pattern => ({ pattern }));
   }

@@ -13,10 +13,11 @@ import {
   type ProgramEnv,
 } from '../env.ts';
 import { checkExpr, checkOutcome, checkPattern, makeBaseContext, narrowCondition, synthExpr } from '../expr.ts';
+import { resolveConstIntValue } from '../checker/const-eval.ts';
 import { callableEntitiesAllowedInArea } from './cross-area.ts';
 import { withTypeParams } from './generics.ts';
 import { canonicalTargetId } from '../target.ts';
-import { topoSortDag } from './topo.ts';
+import { computeSccs, topoSortDag } from './topo.ts';
 
 function localCallableName(qname: QualifiedName, area: AreaEnv): string | null {
   const segs = qname.segments;
@@ -146,14 +147,67 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
     }
   }
 
-  const ruleOrder = topoSortCallables(ruleNames, ruleEdges, 'rule/grid', area, diags);
+  const MAX_REC_RULE_DEPTH = 64;
+  for (const name of ruleNames) {
+    const entry = area.callables.get(name);
+    if (entry === undefined || entry.kind !== 'rule' || !entry.isRec) continue;
+    const rawDepth =
+      entry.decl.maxDepthRef !== undefined
+        ? (resolveConstIntValue(area, program, entry.decl.maxDepthRef.name) ?? area.constInts?.get(entry.decl.maxDepthRef.name))
+        : entry.decl.maxDepth?.value;
+    if (typeof rawDepth !== 'number' || !Number.isInteger(rawDepth) || rawDepth < 1 || rawDepth > MAX_REC_RULE_DEPTH) {
+      const span = entry.decl.maxDepthRef?.span ?? entry.decl.maxDepth?.span ?? entry.decl.name.span;
+      addDiag(
+        diags,
+        'E227',
+        fileForSpan(area, span),
+        span,
+        `Recursive rule "${entry.name}" requires "depth N" with 1 <= N <= ${MAX_REC_RULE_DEPTH}.`,
+        { area: area.areaName },
+      );
+      entry.maxDepth = undefined;
+    } else {
+      entry.maxDepth = rawDepth;
+    }
+  }
+
+  const ruleSccs = computeSccs(ruleNames, name => ruleEdges.get(name) ?? []);
+  const cyclicRecSccs: string[][] = [];
+  for (const scc of ruleSccs) {
+    const isCyclic = scc.length > 1 || (scc.length === 1 && (ruleEdges.get(scc[0]!)?.has(scc[0]!) ?? false));
+    if (isCyclic) {
+      const allRecRules = scc.every(n => {
+        const e = area.callables.get(n);
+        return e !== undefined && e.kind === 'rule' && e.isRec === true;
+      });
+      if (allRecRules) {
+        const sortedScc = [...scc].sort();
+        for (const n of sortedScc) {
+          const e = area.callables.get(n);
+          if (e?.kind === 'rule') e.recScc = sortedScc;
+        }
+        cyclicRecSccs.push(sortedScc);
+      } else {
+        const sccSet = new Set(scc);
+        topoSortCallables(
+          scc,
+          new Map(scc.map(n => [n, new Set([...(ruleEdges.get(n) ?? [])].filter(d => sccSet.has(d)))] as const)),
+          'rule/grid',
+          area,
+          diags,
+        );
+      }
+    } else if (scc.length === 1) {
+      const e = area.callables.get(scc[0]!);
+      if (e?.kind === 'rule' && e.isRec === true) e.recScc = [e.name];
+    }
+  }
+
   const checkOrder = topoSortCallables(checkNames, checkEdges, 'check', area, diags);
   topoSortCallables(effectNames, effectEdges, 'effect', area, diags);
   topoSortCallables(queryNames, queryEdges, 'query', area, diags);
 
-  for (const name of ruleOrder) {
-    const entry = area.callables.get(name);
-    if (entry === undefined || (entry.kind !== 'rule' && entry.kind !== 'grid')) continue;
+  const checkRuleReadsState = (entry: Extract<CallableEntry, { kind: 'rule' }>): boolean => {
     let readsState = false;
     const ctx = makeBaseContext(area, program, [], 'state_rule', {
       onStateRead: () => {
@@ -161,55 +215,112 @@ export function checkAreaRulesAndPurity(area: AreaEnv, program: ProgramEnv, diag
       },
     });
     for (const p of entry.params) ctx.locals.set(p.name, p.type);
-    if (entry.kind === 'rule') {
-      withTypeParams(area, entry.typeParams, () => {
-        if (entry.decl.body.kind === 'expr') checkExpr(entry.decl.body.expr, entry.returnType, ctx);
-        else {
-          let curCtx = ctx;
-          for (const sk of entry.decl.body.skips) {
-            checkExpr(sk.condition, { kind: 'bool' }, curCtx);
-            curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
-          }
-          for (const wh of entry.decl.body.whens) {
-            checkExpr(wh.condition, { kind: 'bool' }, curCtx);
-            const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
-            checkOutcome(wh.outcome, entry.returnType, thenCtx);
-            curCtx = elseCtx;
-          }
-          if (entry.decl.body.otherwise !== undefined) checkOutcome(entry.decl.body.otherwise, entry.returnType, curCtx);
+    withTypeParams(area, entry.typeParams, () => {
+      if (entry.decl.body.kind === 'expr') checkExpr(entry.decl.body.expr, entry.returnType, ctx);
+      else {
+        let curCtx = ctx;
+        for (const sk of entry.decl.body.skips) {
+          checkExpr(sk.condition, { kind: 'bool' }, curCtx);
+          curCtx = narrowCondition(sk.condition, curCtx).elseCtx;
         }
-      });
+        for (const wh of entry.decl.body.whens) {
+          checkExpr(wh.condition, { kind: 'bool' }, curCtx);
+          const { thenCtx, elseCtx } = narrowCondition(wh.condition, curCtx);
+          checkOutcome(wh.outcome, entry.returnType, thenCtx);
+          curCtx = elseCtx;
+        }
+        if (entry.decl.body.otherwise !== undefined) checkOutcome(entry.decl.body.otherwise, entry.returnType, curCtx);
+      }
+    });
+    return readsState;
+  };
+
+  const emitImpureRuleDiag = (entry: Extract<CallableEntry, { kind: 'rule' }>): void => {
+    if (entry.isRec) {
+      addDiag(
+        diags,
+        'E212',
+        fileForSpan(area, entry.decl.name.span),
+        entry.decl.name.span,
+        `Recursive rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`,
+        { area: area.areaName },
+      );
+    } else if (entry.typeParams !== undefined && entry.typeParams.length > 0) {
+      addDiag(
+        diags,
+        'E212',
+        fileForSpan(area, entry.decl.name.span),
+        entry.decl.name.span,
+        `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`,
+        { area: area.areaName },
+      );
+    }
+  };
+
+  const checkGridPurity = (entry: Extract<CallableEntry, { kind: 'grid' }>): void => {
+    let readsState = false;
+    const ctx = makeBaseContext(area, program, [], 'state_rule', {
+      onStateRead: () => {
+        readsState = true;
+      },
+    });
+    for (const p of entry.params) ctx.locals.set(p.name, p.type);
+    for (const sk of entry.decl.skips) checkExpr(sk.condition, { kind: 'bool' }, ctx);
+    for (const row of entry.decl.rows) {
+      for (let i = 0; i < row.patterns.length; i++)
+        checkPattern(row.patterns[i]!, entry.params[i]?.type ?? { kind: 'error' as const }, ctx);
+      checkOutcome(row.outcome, entry.returnType, ctx);
+    }
+    if (readsState) {
+      entry.purity = 'state_reader';
+      addDiag(
+        diags,
+        'E212',
+        fileForSpan(area, entry.decl.name.span),
+        entry.decl.name.span,
+        `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`,
+        { area: area.areaName },
+      );
+    } else entry.purity = 'pure';
+  };
+
+  for (const scc of ruleSccs) {
+    if (scc.length > 1) {
+      const ruleEntries = scc
+        .map(n => area.callables.get(n))
+        .filter((e): e is Extract<CallableEntry, { kind: 'rule' }> => e !== undefined && e.kind === 'rule');
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const entry of ruleEntries) {
+          if (entry.purity === 'state_reader') continue;
+          if (checkRuleReadsState(entry)) {
+            entry.purity = 'state_reader';
+            changed = true;
+          }
+        }
+      }
+      for (const entry of ruleEntries) {
+        if (entry.purity === 'state_reader') emitImpureRuleDiag(entry);
+      }
+      for (const n of scc) {
+        const entry = area.callables.get(n);
+        if (entry?.kind === 'grid') checkGridPurity(entry);
+      }
+      continue;
+    }
+    const name = scc[0]!;
+    const entry = area.callables.get(name);
+    if (entry === undefined || (entry.kind !== 'rule' && entry.kind !== 'grid')) continue;
+    if (entry.kind === 'rule') {
+      const readsState = checkRuleReadsState(entry);
       entry.purity = readsState ? 'state_reader' : 'pure';
-      if (readsState && entry.typeParams !== undefined && entry.typeParams.length > 0) {
-        addDiag(
-          diags,
-          'E212',
-          fileForSpan(area, entry.decl.name.span),
-          entry.decl.name.span,
-          `Generic rule "${entry.name}" must be pure and cannot read mutable state or call StateReader rules.`,
-          { area: area.areaName },
-        );
-      }
+      if (readsState) emitImpureRuleDiag(entry);
     } else {
-      for (const sk of entry.decl.skips) checkExpr(sk.condition, { kind: 'bool' }, ctx);
-      for (const row of entry.decl.rows) {
-        for (let i = 0; i < row.patterns.length; i++)
-          checkPattern(row.patterns[i]!, entry.params[i]?.type ?? { kind: 'error' as const }, ctx);
-        checkOutcome(row.outcome, entry.returnType, ctx);
-      }
-      if (readsState) {
-        entry.purity = 'state_reader';
-        addDiag(
-          diags,
-          'E212',
-          fileForSpan(area, entry.decl.name.span),
-          entry.decl.name.span,
-          `Grid "${entry.name}" cannot read mutable state or call StateReader rules.`,
-          { area: area.areaName },
-        );
-      } else entry.purity = 'pure';
+      checkGridPurity(entry);
     }
   }
+  void cyclicRecSccs;
 
   for (const name of checkOrder) {
     const entry = area.callables.get(name);

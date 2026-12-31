@@ -17,14 +17,14 @@ import {
 } from '../../../core/emitter-sdk.ts';
 import type { ParamInfo } from '../../../core/env.ts';
 import { getOrLowerArea } from '../../../core/ir/lower.ts';
-import { typeKey } from '../../../core/ir/name-tables.ts';
-import { escapeRustIdent, rsAreaFileStem, rsBuildVariantMap, rsPascalName, rsSnakeName, type RsCompileContext } from './context.ts';
+import { callableKey, typeKey } from '../../../core/ir/name-tables.ts';
+import { escapeRustIdent, rsAreaFileStem, rsBuildVariantMap, rsPascalName, rsSnakeName, rsStrLit, type RsCompileContext } from './context.ts';
 import { ruleParamUsed } from './rules.ts';
 import { emitRustRuleBody } from './rules-cases.ts';
 import { emitRustRuntimeBlocks } from './runtime-v09.ts';
 import { findRecursiveTypes } from './types-scc.ts';
 import { classifyRsParamMode, rsParamType, type RsParamMode } from './types-traits.ts';
-import type { RustWfCtx, RustWfRuleCallTarget } from './workflow-expr.ts';
+import { syncRsRuntimeFlags, type RustWfCtx, type RustWfRuleCallTarget } from './workflow-expr.ts';
 
 export interface RustWorkflowRuleResolveOptions {
   readonly area?: AreaEnv;
@@ -331,17 +331,50 @@ export function emitInlinedRsRule(
     tmpCounter: { value: 0 },
   };
   const retTy = rsType(irRule.returnType);
+  const syncFlags = (rCtx: RsCompileContext): void => syncRsRuntimeFlags(ctx, rCtx);
+  if (irRule.isRec === true && irRule.maxDepth !== undefined) {
+    const bare = ident.startsWith('r#') ? ident.slice(2) : ident;
+    const helperIdent = `_rec_${bare}`;
+    const sccKeys = new Set((irRule.recScc ?? [irRule.name]).map(m => callableKey(irRule.area, m)));
+    const recRuleFnByKey = new Map(ruleFnByKey);
+    const areaRules = ctx.rsCtx.program?.areas.get(irRule.area);
+    if (areaRules !== undefined && ctx.rsCtx.program !== undefined) {
+      for (const m of irRule.recScc ?? [irRule.name]) {
+        const mk = callableKey(irRule.area, m);
+        if (mk === callableKey(irRule.area, irRule.name)) recRuleFnByKey.set(mk, bare);
+      }
+    }
+    const recCtx: RsCompileContext = { ...ruleCtx, ruleFnByKey: recRuleFnByKey, activeRecScc: sccKeys };
+    const bodyLines: string[] = [
+      '    if __canon_rec_rem < 0 {',
+      `        panic!(${rsStrLit(`rec rule "${irRule.name}" exceeded depth ${irRule.maxDepth}`)});`,
+      '    }',
+    ];
+    emitRustRuleBody(bodyLines, irRule, rsParams, recCtx);
+    syncFlags(recCtx);
+    const fwdArgs: string[] = [];
+    if (needsState && areaStateStruct !== undefined) fwdArgs.push('_state');
+    for (const p of irRule.params) {
+      const rId = escapeRustIdent(rsSnakeName(p.name));
+      fwdArgs.push(rId);
+    }
+    fwdArgs.push(`${irRule.maxDepth}i32`);
+    const wrapParams: string[] = [];
+    if (needsState && areaStateStruct !== undefined) wrapParams.push(`_state: &${areaStateStruct}`);
+    for (const p of irRule.params) wrapParams.push(`${escapeRustIdent(rsSnakeName(p.name))}: ${rsParamType(p.type, ctx.rsCtx)}`);
+    const helperSig = params.length > 0 ? `${params.join(', ')}, __canon_rec_rem: i32` : '__canon_rec_rem: i32';
+    return [
+      `fn ${ident}(${wrapParams.join(', ')}) -> ${retTy} {`,
+      `    ${helperIdent}(${fwdArgs.join(', ')})`,
+      '}',
+      ...(helperIdent.includes('__') ? ['#[allow(non_snake_case)]'] : []),
+      `fn ${helperIdent}(${helperSig}) -> ${retTy} {`,
+      ...bodyLines,
+      '}',
+    ].join('\n');
+  }
   const bodyLines: string[] = [];
   emitRustRuleBody(bodyLines, irRule, rsParams, ruleCtx);
-  // Sync runtime helper flags back into ctx.
-  for (const h of ruleCtx.usedRuntimeHelpers) {
-    ctx.rsCtx.usedRuntimeHelpers.add(h);
-    if (h === 'CanonDecimal') ctx.usesDecimal = true;
-    if (h === 'CanonRoundingMode') ctx.usesRoundingMode = true;
-    if (h === 'CanonTimestamp') ctx.usesTimestamp = true;
-    if (h === 'CanonDuration') ctx.usesDuration = true;
-    if (h === 'CanonInterval') ctx.usesInterval = true;
-    if (h === 'WireValue') ctx.usesWireValue = true;
-  }
+  syncFlags(ruleCtx);
   return [`fn ${ident}(${params.join(', ')}) -> ${retTy} {`, ...bodyLines, '}'].join('\n');
 }

@@ -413,6 +413,28 @@ function parseWorkflowStmt(p: ParserCursor): WorkflowStmt {
     };
   }
 
+  if (p.matchKw('for') || (atCtxWord(p, 'for') && Boolean(p.advance()))) {
+    const binder = p.expectContextualIdent('snake', 'Loop item binding');
+    p.expectKw('in');
+    const iter = parseExpr(p, false);
+    if (atCtxWord(p, 'limit')) {
+      p.advance();
+    } else {
+      const tok = p.peek();
+      p.errorAt('E101', tok.span, `Expected "limit" after workflow "for" iterable, got ${p.describeToken(tok)}.`);
+    }
+    const limit = parseExpr(p, false);
+    const body = parseWorkflowBlock(p);
+    return {
+      kind: 'wf_for',
+      binder,
+      iter,
+      limit,
+      body,
+      span: makeSpan(start, p.prev().span.end),
+    };
+  }
+
   if (p.matchKw('return')) {
     const value = parseExpr(p, true);
     return { kind: 'wf_return', value, span: makeSpan(start, value.span.end) };

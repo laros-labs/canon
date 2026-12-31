@@ -1,4 +1,5 @@
 import type { RuleDecl } from '../ast.ts';
+import { getAreaPortPlans } from '../checker/port-check.ts';
 import type { AreaEnv, CallableEntry, ConstructorEntry, ProgramEnv, TypeDeclEntry } from '../env.ts';
 import { inferTypeParams, instantiateGenericType, mangleGenericName, substituteSemType, typeKeySegment } from '../resolver/generics.ts';
 import { unwrapType, type SemType } from '../types.ts';
@@ -35,7 +36,7 @@ export function recordGeneratedType(state: ProgramMonoState | undefined, t: SemT
   visited.add(t);
 
   const u = unwrapType(t);
-  if ((u.kind === 'record' || u.kind === 'union') && u.genericBaseName !== undefined && u.area !== undefined && u.name !== undefined) {
+  if ((u.kind === 'record' || u.kind === 'union' || u.kind === 'opaque') && u.genericBaseName !== undefined && u.area !== undefined && u.name !== undefined) {
     let areaMap = state.generatedByArea.get(u.area);
     if (areaMap === undefined) {
       areaMap = new Map();
@@ -192,5 +193,15 @@ export function collectAreaGeneratedTypes(area: AreaEnv, state: ProgramMonoState
     for (const p of c.params) recordGeneratedType(state, p.type);
     if ('returnType' in c) recordGeneratedType(state, c.returnType);
     if ('errorType' in c) recordGeneratedType(state, c.errorType);
+  }
+  for (const wf of area.workflowSigs?.values() ?? []) {
+    for (const p of wf.params) recordGeneratedType(state, p.type);
+    recordGeneratedType(state, wf.returnType);
+  }
+  for (const pp of getAreaPortPlans(area).values()) {
+    for (const op of pp.ops) {
+      for (const p of op.contract.params) recordGeneratedType(state, p.type);
+      recordGeneratedType(state, op.contract.returnType);
+    }
   }
 }

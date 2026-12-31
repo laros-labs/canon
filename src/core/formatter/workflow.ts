@@ -42,13 +42,19 @@ function formatWorkflowStmts(stmts: readonly WorkflowStmt[], indent: string, cc:
       case 'wf_step_sleep':
         lines.push(`${indent}step sleep(${formatExpr(stmt.duration, indent, cc)})`);
         break;
+      case 'wf_for': {
+        lines.push(`${indent}for ${stmt.binder.name} in ${formatExpr(stmt.iter, indent, cc)} limit ${formatExpr(stmt.limit, indent, cc)} {`);
+        lines.push(...formatWorkflowStmts(stmt.body, `${indent}  `, cc));
+        lines.push(`${indent}}`);
+        break;
+      }
       case 'wf_match': {
         const bp = stmt.byPriority === true ? 'by priority ' : '';
         lines.push(`${indent}match ${bp}${formatExpr(stmt.scrutinee, indent, cc)} {`);
         for (const arm of stmt.arms) {
           const pat = formatPattern(arm.pattern);
           const single = arm.stmts.length === 1 ? arm.stmts[0]! : undefined;
-          const isBlock = single === undefined || single.kind === 'wf_if' || single.kind === 'wf_match';
+          const isBlock = single === undefined || single.kind === 'wf_if' || single.kind === 'wf_match' || single.kind === 'wf_for';
           if (!isBlock) {
             const inner = formatWorkflowStmts([single], '', cc)[0]!.trim();
             lines.push(`${indent}  | ${pat} => ${inner}`);

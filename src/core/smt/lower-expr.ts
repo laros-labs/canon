@@ -15,6 +15,7 @@ import { lowerBinaryToSmt, lowerBuiltinToSmt } from './lower-ops.ts';
 import { lowerIrPatListToSmt, lowerIrPatToSmt } from './lower-pat.ts';
 import {
   createSmtLowerContext,
+  declareSmtVar,
   resolveFiniteSetDomain,
   smtTermEquals,
   smtTermIte,
@@ -30,6 +31,14 @@ export interface SmtEnv {
   readonly self?: SmtTerm;
   readonly inlineDepth: number;
   readonly currentArea: AreaEnv;
+  readonly recBudgets?: ReadonlyMap<string, number>;
+}
+
+const MAX_SMT_REC_UNROLL_STEPS = 512;
+
+function smtRecRuleSccKey(rule: IrRule): string {
+  const members = rule.recScc !== undefined && rule.recScc.length > 0 ? [...rule.recScc].sort().join(',') : rule.name;
+  return `${rule.area}::${members}`;
 }
 
 export function createSmtContextWithWhere(area: AreaEnv, program: ProgramEnv, maxInlineDepth = 8): SmtLowerContext {
@@ -48,14 +57,44 @@ function inlinePureRuleCall(
   if (irRule.purity !== 'pure') {
     return { supported: false, reason: `Cannot inline StateReader rule "${irRule.name}" in pure SMT.` };
   }
-  if (env.inlineDepth >= ctx.maxInlineDepth) {
+  let nextRecBudgets = env.recBudgets;
+  let nextInlineDepth = env.inlineDepth + 1;
+  if (irRule.isRec === true && irRule.maxDepth !== undefined) {
+    const sccKey = smtRecRuleSccKey(irRule);
+    const prevRem = env.recBudgets?.get(sccKey);
+    const nextRem = prevRem === undefined ? irRule.maxDepth : prevRem - 1;
+    if (nextRem < 0) {
+      const truncTerm = declareSmtVar(`rec_trunc_${irRule.name}`, irRule.returnType, ctx);
+      if (!truncTerm.supported) return truncTerm;
+      ctx.recTruncatedDepth =
+        ctx.recTruncatedDepth === undefined ? irRule.maxDepth : Math.min(ctx.recTruncatedDepth, irRule.maxDepth);
+      ctx.recTruncatedRuleNames.add(irRule.name);
+      return truncTerm;
+    }
+    ctx.recUnrollSteps += 1;
+    if (ctx.recUnrollSteps > MAX_SMT_REC_UNROLL_STEPS) {
+      return {
+        supported: false,
+        reason: `Recursive rule "${irRule.name}" exceeded SMT unrolling budget (${MAX_SMT_REC_UNROLL_STEPS}).`,
+      };
+    }
+    const updated = new Map(env.recBudgets);
+    updated.set(sccKey, nextRem);
+    nextRecBudgets = updated;
+    nextInlineDepth = env.inlineDepth;
+  } else if (env.inlineDepth >= ctx.maxInlineDepth) {
     return { supported: false, reason: `Rule inlining depth exceeded (${ctx.maxInlineDepth}) on "${irRule.name}".` };
   }
   const locals = new Map<string, SmtTerm>();
   for (let i = 0; i < irRule.params.length; i++) {
     locals.set(irRule.params[i]!.name, argTerms[i]!);
   }
-  const nextEnv: SmtEnv = { locals, inlineDepth: env.inlineDepth + 1, currentArea: ownerArea };
+  const nextEnv: SmtEnv = {
+    locals,
+    inlineDepth: nextInlineDepth,
+    currentArea: ownerArea,
+    ...(nextRecBudgets !== undefined ? { recBudgets: nextRecBudgets } : {}),
+  };
 
   if (irRule.body.kind === 'expr') {
     return lowerIrExprToSmt(irRule.body.expr, nextEnv, ctx);

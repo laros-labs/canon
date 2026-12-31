@@ -216,7 +216,7 @@ export function buildRsMappedDepPlan(
         // Bridge cross-crate `WireValue` / `DecodeError` via RFC-8259 JSON so separate
         // `_runtime` modules still share exact nominal types without E0308/E0277.
         pushUse(
-          `fn from_wire_${localStem}(w: &WireValue, path: &str) -> DecodeResult<${localRsName}> { ${p}::from_json_${extStem}(&w.to_json_string()).map_err(|_e| { let _p = if _e.path == "$" { path.to_string() } else { let _s = _e.path.trim_start_matches("$.").trim_start_matches('$'); if _s.is_empty() { path.to_string() } else if _s.starts_with('[') { format!("{path}{_s}") } else { format!("{path}.{_s}") } }; DecodeError::new(_p, _e.code, _e.message) }) }`,
+          `fn from_wire_${localStem}(w: &WireValue, path: &str) -> DecodeResult<${localRsName}> { ${p}::from_json_${extStem}(&w.to_json_string()).map_err(|_e| { let _p = if _e.path == "$" { path.to_string() } else { let _s = _e.path.trim_start_matches("$.").trim_start_matches('$'); if _s.is_empty() { path.to_string() } else if _s.starts_with('[') { format!("{path}{_s}") } else if path.is_empty() { _s.to_string() } else { format!("{path}.{_s}") } }; DecodeError::new(_p, _e.code, _e.message) }) }`,
           useLines,
           seenUses,
         );

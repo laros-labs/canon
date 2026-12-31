@@ -10,8 +10,10 @@
  */
 
 import {
+  collectReachableLocalWorkflows,
   collectUnboundResultActionErrors,
   collectWorkflowDeps,
+  getOrLowerArea,
   unwrapType,
   type AreaEnv,
   type IrParam,
@@ -26,18 +28,16 @@ import { ensureAreaPortPlans } from '../../../core/checker/port-check.ts';
 import { irExprMentionsLocal, stripOuterParens } from './expr-ownership.ts';
 import { escapeRustIdent, rsPascalName, rsSnakeName } from './context.ts';
 import { emitRustPreamble } from './preamble.ts';
-import { emitRustRuntimeBlocks } from './runtime-v09.ts';
-import { needsBoxForEdge } from './types-scc.ts';
 import { classifyRsParamMode } from './types-traits.ts';
 import { compileRsWfMatchArmAlts, emitRsWfExpr, rsWfType, type RustWfCtx } from './workflow-expr.ts';
 import {
   buildRsStateFieldExprMap,
   emitInlinedRsRule,
   emitRsStateSnapshotStructs,
-  emitStandaloneDecimalRuntime,
   makeWorkflowRsContext,
   resolveRustWorkflowRules,
 } from './workflow-rules.ts';
+import { collectRsDepsMethodSpecs, emitRsWfCollectedDefs, emitRsWfForStmt, emitRsWfSubWorkflowStmt, type RsSubWorkflowLookup } from './workflow-subcall.ts';
 
 export type { IrParam, IrWorkflow, IrWorkflowStmt };
 export type WorkflowParam = IrParam;
@@ -48,6 +48,7 @@ export interface RustWorkflowEmitOptions {
   readonly importTypesFrom?: string;
   readonly includePrivate?: boolean;
   readonly resolveCrossAreaModPath?: (ownerArea: string) => string | undefined;
+  readonly resolveCrossAreaWorkflowsFrom?: (ownerArea: string) => string | undefined;
   readonly isExportedFromArea?: (ownerArea: string, ruleFnName: string) => boolean;
 }
 
@@ -55,8 +56,9 @@ function stmtsMentionLocal(stmts: readonly IrWorkflowStmt[], name: string): bool
   return stmts.some(s => {
     switch (s.kind) {
       case 'wf_let': return irExprMentionsLocal(s.value, name);
-      case 'wf_step_action': case 'wf_step_query': case 'wf_step_port':
+      case 'wf_step_action': case 'wf_step_query': case 'wf_step_port': case 'wf_step_workflow':
         return s.args.some(a => irExprMentionsLocal(a, name));
+      case 'wf_for': return irExprMentionsLocal(s.iter, name) || stmtsMentionLocal(s.body, name);
       case 'wf_if': return irExprMentionsLocal(s.cond, name) || stmtsMentionLocal(s.thenStmts, name) || stmtsMentionLocal(s.elseStmts, name);
       case 'wf_match': return irExprMentionsLocal(s.scrutinee, name) || s.arms.some(a => stmtsMentionLocal(a.stmts, name));
       case 'wf_step_sleep': return irExprMentionsLocal(s.duration, name);
@@ -113,6 +115,7 @@ function emitRsStmts(
   formatRefuseErr: (errExpr: string, errType: SemType) => string,
   emitReturn: (exprCode: string, curCtx: RustWfCtx, ind: string, out: string[]) => void,
   out: string[],
+  subLookup?: RsSubWorkflowLookup,
 ): boolean {
   const vars = new Map(ctx.vars);
   const varTypes = new Map(ctx.varTypes);
@@ -196,12 +199,29 @@ function emitRsStmts(
       case 'wf_if': {
         out.push(`${indent}if ${stripOuterParens(emitRsWfExpr(stmt.cond, curCtx, false))} {`);
         const nextInd = `${indent}    `;
-        const thenRet = emitRsStmts(stmt.thenStmts, curCtx, nextInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out);
+        const thenRet = emitRsStmts(stmt.thenStmts, curCtx, nextInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out, subLookup);
         const hasElse = stmt.elseStmts.length > 0;
         if (hasElse) out.push(`${indent}} else {`);
-        const elseRet = hasElse && emitRsStmts(stmt.elseStmts, curCtx, nextInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out);
+        const elseRet = hasElse && emitRsStmts(stmt.elseStmts, curCtx, nextInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out, subLookup);
         out.push(`${indent}}`);
         if (thenRet && elseRet) return true;
+        break;
+      }
+      case 'wf_for': {
+        const used = stmtsMentionLocal(stmt.body, stmt.binder) || ensuresPreds.some(en => irExprMentionsLocal(en.pred, stmt.binder));
+        emitRsWfForStmt(stmt, curCtx, indent, used, subLookup?.tmpCounter ?? { value: 0 }, (bCtx, bInd) => {
+          emitRsStmts(stmt.body, bCtx, bInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out, subLookup);
+        }, out);
+        break;
+      }
+      case 'wf_step_workflow': {
+        const used = stmt.bind !== undefined && isUsedAfter(i, stmt.bind);
+        const bound = emitRsWfSubWorkflowStmt(stmt, curCtx, indent, depsVar, stateVar, used, subLookup!, out);
+        if (bound !== null) {
+          vars.set(bound.bindRaw, bound.bindIdent);
+          varTypes.set(bound.bindRaw, bound.bindType);
+          borrowedParams.delete(bound.bindIdent);
+        }
         break;
       }
       case 'wf_step_sleep': {
@@ -234,7 +254,7 @@ function emitRsStmts(
             out.push(`${armInd}${alt.patternText}${alt.guard ? ` if ${alt.guard}` : ''} => {`);
             for (const uStmt of alt.unboxStmts) out.push(`${bodyInd}${uStmt}`);
             const armCtx: RustWfCtx = { ...curCtx, vars: armVars, varTypes: armTypes, rsCtx: { ...curCtx.rsCtx, borrowedParams: armBorrowed } };
-            if (!emitRsStmts(arm.stmts, armCtx, bodyInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out)) allArmsRet = false;
+            if (!emitRsStmts(arm.stmts, armCtx, bodyInd, depsVar, stateVar, ensuresPreds, formatRefuseErr, emitReturn, out, subLookup)) allArmsRet = false;
             out.push(`${armInd}}`);
           }
         }
@@ -258,6 +278,7 @@ function emitSingleRustWorkflow(
   ctx: RustWfCtx,
   program: ProgramEnv | undefined,
   areaStateStructOverride?: ReadonlyMap<string, string>,
+  resolveCrossAreaWorkflowsFrom?: (ownerArea: string) => string | undefined,
 ): string {
   const wfPascal = rsPascalName(wf.name);
   const okType = rsWfType(wf.returnType, ctx);
@@ -289,6 +310,7 @@ function emitSingleRustWorkflow(
     deps.queries.size > 0 ||
     deps.ports.size > 0 ||
     deps.stateFields.size > 0 ||
+    (deps.workflows?.size ?? 0) > 0 ||
     deps.usesSleep === true;
   const rawDepsVar = pickLocalName('deps', paramNames);
   const depsVar = usesDeps ? rawDepsVar : `_${rawDepsVar.startsWith('r#') ? rawDepsVar.slice(2) : rawDepsVar}`;
@@ -308,30 +330,15 @@ function emitSingleRustWorkflow(
   }
 
   const traitLines: string[] = [`pub trait ${wfPascal}Deps {`];
-  for (const [kind, bucket] of [
-    ['action', deps.actions],
-    ['query', deps.queries],
-    ['port', deps.ports],
-  ] as const) {
-    for (const s of bucket.values()) {
-      const mName =
-        kind === 'action'
-          ? escapeRustIdent(`action_${rsSnakeName(s.area)}_${rsSnakeName(s.name)}`)
-          : kind === 'query'
-            ? escapeRustIdent(`query_${rsSnakeName(s.area)}_${rsSnakeName(s.name)}`)
-            : escapeRustIdent(`port_${rsSnakeName(s.area)}_${rsSnakeName(s.port!)}_${rsSnakeName(s.name)}`);
-      const pNames = lookupStepParamNames(program, s.area, kind, s.name, s.argTypes.length, s.port);
-      const args = s.argTypes.map((t, i) => `${pNames[i]}: ${rsWfType(t, ctx)}`).join(', ');
-      const sigArgs = args.length > 0 ? `&mut self, ${args}` : '&mut self';
-      traitLines.push(`    fn ${mName}(${sigArgs}) -> ${rsWfType(s.resultType, ctx)};`);
-    }
+  for (const m of collectRsDepsMethodSpecs(deps, program, ctx, lookupStepParamNames)) {
+    traitLines.push(`    fn ${m.methodName}(${m.sigArgs}) -> ${m.retType};`);
   }
   if (stateSnapName !== undefined) traitLines.push(`    fn state(&self) -> ${stateSnapName};`);
   if (deps.usesSleep === true) traitLines.push('    fn sleep(&mut self, ms: i64);');
   traitLines.push('    fn begin_tx(&mut self) {}', '    fn commit_tx(&mut self) {}', '    fn rollback_tx(&mut self) {}', '}');
 
   const bodyLines: string[] = [];
-  if (stateVar !== undefined) bodyLines.push(`    let ${deps.actions.size > 0 ? 'mut ' : ''}${stateVar} = ${depsVar}.state();`);
+  const stateInitIdx = bodyLines.length;
   const fnVars = new Map<string, string>();
   const fnVarTypes = new Map<string, SemType>();
   const borrowedParams = new Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>();
@@ -379,10 +386,36 @@ function emitSingleRustWorkflow(
     out.push(`${ind}return WorkflowOutcome::Ok(${resName});`);
   };
 
-  const alwaysRet = emitRsStmts(wf.body, fnCtx, '    ', depsVar, stateVar, wf.ensures, formatRefuseErr, emitReturn, bodyLines);
+  const subLookup: RsSubWorkflowLookup = {
+    callerTraitName: `${wfPascal}Deps`,
+    currentArea: ctx.defaultArea ?? ctx.rsCtx.areaName,
+    ...(program !== undefined ? { program } : {}),
+    ...(areaStateStructOverride !== undefined ? { areaStateStructOverride } : {}),
+    ...(resolveCrossAreaWorkflowsFrom !== undefined ? { resolveCrossAreaWorkflowsFrom } : {}),
+    lookupStepParamNames,
+    tmpCounter: { value: 0 },
+  };
+  const alwaysRet = emitRsStmts(wf.body, fnCtx, '    ', depsVar, stateVar, wf.ensures, formatRefuseErr, emitReturn, bodyLines, subLookup);
   if (!alwaysRet) {
     if (unwrapType(wf.returnType).kind === 'unit') emitReturn('()', fnCtx, '    ', bodyLines);
     else bodyLines.push(`    WorkflowOutcome::EnsuresViolation(${JSON.stringify(`Workflow "${wf.name}" completed without returning a value.`)}.to_string())`);
+  }
+  if (stateVar !== undefined) {
+    const refreshRe = new RegExp(`^(\\s*)${stateVar}\\s*=\\s*${depsVar}\\.state\\(\\);$`);
+    const svRe = new RegExp(`(?<!\\.)\\b${stateVar}\\b(?!\\s*\\()`);
+    const stripS = (s: string) => s.replace(/"(?:\\.|[^"\\])*"/g, '""');
+    const firstUse = bodyLines.findIndex(l => !refreshRe.test(l) && svRe.test(stripS(l)));
+    if (firstUse >= 0) {
+      const anyUse = bodyLines.findIndex(l => svRe.test(stripS(l)));
+      const firstRef = anyUse >= 0 ? bodyLines[anyUse]!.match(refreshRe) : null;
+      if (firstRef && firstRef[1] === '    ') {
+        bodyLines[anyUse] = `    let ${bodyLines.slice(anyUse + 1).some(l => refreshRe.test(l)) ? 'mut ' : ''}${stateVar} = ${depsVar}.state();`;
+      } else {
+        bodyLines.splice(stateInitIdx, 0, `    let ${bodyLines.some(l => refreshRe.test(l)) ? 'mut ' : ''}${stateVar} = ${depsVar}.state();`);
+      }
+    } else {
+      for (let i = bodyLines.length - 1; i >= 0; i--) if (refreshRe.test(bodyLines[i]!)) bodyLines.splice(i, 1);
+    }
   }
 
   const sigParams = [`${depsVar}: &mut D`, ...paramInfo.map(p => `${p.sigIdent}: ${p.rsParam}`)].join(', ');
@@ -390,44 +423,6 @@ function emitSingleRustWorkflow(
   out.push(`pub fn run_${escapeRustIdent(rsSnakeName(wf.name))}<D: ${wfPascal}Deps>(${sigParams}) -> WorkflowOutcome<${okType}, ${errType}> {`);
   out.push(...bodyLines, '}');
   return out.join('\n');
-}
-
-function emitCollectedDefs(ctx: RustWfCtx, lines: string[]): void {
-  if (ctx.importTypesFrom === undefined) {
-    if (ctx.usesDecimal || ctx.usesRoundingMode) {
-      emitStandaloneDecimalRuntime(lines, ctx.usesTimestamp, ctx.usesDuration, ctx.usesInterval, ctx.usesWireValue);
-    } else {
-      if (ctx.usesTimestamp) lines.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]', 'pub struct CanonTimestamp { pub epoch_nanos: i128 }', '');
-      if (ctx.usesDuration) lines.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]', 'pub struct CanonDuration { pub total_millis: i128 }', '');
-      if (ctx.usesInterval) lines.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]', 'pub struct CanonInterval<T: Ord> { pub lo: T, pub hi: T }', '');
-      if (ctx.usesWireValue) emitRustRuntimeBlocks(lines, new Set(['WireValue']), false);
-    }
-  }
-  for (const en of ctx.enums) {
-    lines.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]', `pub enum ${en.name} {`);
-    for (const m of en.members) lines.push(`    ${rsPascalName(m)},`);
-    lines.push('}', '');
-  }
-  const fieldTy = (ownerKey: string | undefined, t: SemType): string => {
-    const base = rsWfType(t, ctx);
-    return needsBoxForEdge(ctx.rsCtx, ownerKey, t) ? `Box<${base}>` : base;
-  };
-  for (const un of ctx.unions) {
-    lines.push('#[derive(Debug, Clone, PartialEq, Eq)]', `pub enum ${un.name} {`);
-    for (const v of un.variants) {
-      const vn = rsPascalName(v.name);
-      if (v.namedFields && v.namedFields.length > 0) {
-        lines.push(`    ${vn} { ${v.namedFields.map(nf => `${escapeRustIdent(rsSnakeName(nf.name))}: ${fieldTy(un.ownerKey, nf.type)}`).join(', ')} },`);
-      } else if (v.args.length === 0) lines.push(`    ${vn},`);
-      else lines.push(`    ${vn}(${v.args.map(a => fieldTy(un.ownerKey, a)).join(', ')}),`);
-    }
-    lines.push('}', '');
-  }
-  for (const rec of ctx.records) {
-    lines.push('#[derive(Debug, Clone, PartialEq, Eq)]', `pub struct ${rec.name} {`);
-    for (const f of rec.fields) lines.push(`    pub ${escapeRustIdent(rsSnakeName(f.name))}: ${fieldTy(rec.ownerKey, f.type)},`);
-    lines.push('}', '');
-  }
 }
 
 function makeSharedCtx(areaName: string, options: RustWorkflowEmitOptions | undefined, ruleCalls: RustWfCtx['ruleCalls']): RustWfCtx {
@@ -443,6 +438,7 @@ function makeSharedCtx(areaName: string, options: RustWorkflowEmitOptions | unde
     varTypes: new Map(),
     rsCtx,
     ...(options?.importTypesFrom !== undefined ? { importTypesFrom: options.importTypesFrom } : {}),
+    ...(options?.resolveCrossAreaModPath !== undefined ? { resolveCrossAreaModPath: options.resolveCrossAreaModPath } : {}),
     defaultArea: areaName,
     ...(ruleCalls !== undefined ? { ruleCalls } : {}),
     recordByKey: new Map(), records: [], enumByKey: new Map(), enums: [], unionByKey: new Map(), unions: [],
@@ -487,16 +483,16 @@ function emitSharedAreaStateStructs(
 /** Emits Rust Edition 2024 code for a single `IrWorkflow` (without shared `WorkflowOutcome`). */
 export function emitRustWorkflow(wf: IrWorkflow, options?: RustWorkflowEmitOptions): string {
   const areaName = options?.area?.areaName ?? '';
-  const deps = collectWorkflowDeps(wf, areaName);
+  const deps = collectWorkflowDeps(wf, areaName, options?.program);
   const rules = resolveRustWorkflowRules(areaName, [deps], options ?? {});
   const sharedCtx = makeSharedCtx(areaName, options, rules.ruleCalls);
   const sharedState = emitSharedAreaStateStructs(rules.areaRuleStateFields, [deps], sharedCtx);
   const ruleBlocks = rules.inlineRules.map(ir =>
     emitInlinedRsRule(ir.irRule, ir.ident, ir.needsState, sharedState.structByArea.get(ir.irRule.area), sharedCtx, t => rsWfType(t, sharedCtx)),
   );
-  const body = emitSingleRustWorkflow(wf, deps, sharedCtx, options?.program, sharedState.structByArea);
+  const body = emitSingleRustWorkflow(wf, deps, sharedCtx, options?.program, sharedState.structByArea, options?.resolveCrossAreaWorkflowsFrom);
   const out: string[] = [];
-  emitCollectedDefs(sharedCtx, out);
+  emitRsWfCollectedDefs(sharedCtx, out);
   out.push(...sharedState.lines);
   for (const rb of ruleBlocks) out.push(rb, '');
   out.push(body);
@@ -509,8 +505,9 @@ export function generateRustWorkflowModule(
   workflows: readonly IrWorkflow[],
   options?: RustWorkflowEmitOptions,
 ): { readonly content: string; readonly usedRuntimeHelpers: readonly string[] } {
-  const selected = options?.includePrivate ? workflows : workflows.filter(w => w.isPub);
-  const depsList = selected.map(wf => collectWorkflowDeps(wf, areaName));
+  const rootSelected = options?.includePrivate ? workflows : workflows.filter(w => w.isPub);
+  const selected = collectReachableLocalWorkflows(rootSelected, workflows, areaName);
+  const depsList = selected.map(wf => collectWorkflowDeps(wf, areaName, options?.program));
   const rules = resolveRustWorkflowRules(areaName, depsList, options ?? {});
   const sharedCtx = makeSharedCtx(areaName, options, rules.ruleCalls);
   const sharedState = emitSharedAreaStateStructs(rules.areaRuleStateFields, depsList, sharedCtx);
@@ -520,7 +517,7 @@ export function generateRustWorkflowModule(
   const bodyBlocks = selected.map((wf, idx) => {
     sharedCtx.nextRecId = 0;
     const wfCtx: RustWfCtx = { ...sharedCtx, wfPascal: rsPascalName(wf.name), vars: new Map(), varTypes: new Map() };
-    const blk = emitSingleRustWorkflow(wf, depsList[idx]!, wfCtx, options?.program, sharedState.structByArea);
+    const blk = emitSingleRustWorkflow(wf, depsList[idx]!, wfCtx, options?.program, sharedState.structByArea, options?.resolveCrossAreaWorkflowsFrom);
     syncFlags(sharedCtx, wfCtx);
     return blk;
   });
@@ -532,6 +529,8 @@ export function generateRustWorkflowModule(
   if (sharedCtx.usesDuration) usedRuntimeHelpers.push('CanonDuration');
   if (sharedCtx.usesInterval) usedRuntimeHelpers.push('CanonInterval');
   if (sharedCtx.usesWireValue) usedRuntimeHelpers.push('WireValue');
+  if (sharedCtx.rsCtx.usedRuntimeHelpers.has('canon_slice_str')) usedRuntimeHelpers.push('canon_slice_str');
+  if (sharedCtx.rsCtx.usedRuntimeHelpers.has('canon_index_of_str')) usedRuntimeHelpers.push('canon_index_of_str');
 
   const bodyLines: string[] = [
     '#[derive(Debug, Clone, PartialEq, Eq)]',
@@ -556,7 +555,7 @@ export function generateRustWorkflowModule(
     'impl<Ok: fmt::Debug, Err: fmt::Debug> std::error::Error for WorkflowOutcome<Ok, Err> {}',
     '',
   ];
-  emitCollectedDefs(sharedCtx, bodyLines);
+  emitRsWfCollectedDefs(sharedCtx, bodyLines);
   bodyLines.push(...sharedState.lines);
   for (const rb of ruleBlocks) bodyLines.push(rb, '');
   for (const blk of bodyBlocks) bodyLines.push(blk, '');
@@ -565,12 +564,16 @@ export function generateRustWorkflowModule(
   const extraUses: string[] = [];
   if (options?.importTypesFrom !== undefined) {
     const modPrefix = options.importTypesFrom;
+    const genTypeNames =
+      options.area !== undefined && options.program !== undefined
+        ? (getOrLowerArea(options.area, options.program).generatedTypes ?? []).map(g => (g.name.includes('__') ? g.name : rsPascalName(g.name)))
+        : [];
     const areaTypeNames = options.area
-      ? [...options.area.types.keys(), ...options.area.importedTypes.keys()].map(n => rsPascalName(n))
+      ? [...[...options.area.types.keys(), ...options.area.importedTypes.keys()].map(n => rsPascalName(n)), ...genTypeNames]
       : [];
     const codeOnly = bodyText.replace(/\/\/[^\n]*/g, '').replace(/"(?:\\.|[^"\\])*"/g, '""');
     const usesModType =
-      options.area === undefined || areaTypeNames.some(tn => new RegExp(`\\b${tn}\\b`).test(codeOnly));
+      options.area === undefined || areaTypeNames.some(tn => new RegExp(`(?<!::)\\b${tn}\\b`).test(codeOnly));
     if (usesModType) extraUses.push(`${modPrefix}::*`);
     if (modPrefix.startsWith('super::')) {
       const neededRt = usedRuntimeHelpers.filter(h => new RegExp(`\\b${h}\\b`).test(bodyText));

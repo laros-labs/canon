@@ -337,7 +337,7 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
       if (prevB !== undefined && ctx.borrowedParams) {
         (ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>).delete(name);
       }
-      const body = emitRustExpr(expr.body, ctx);
+      const body = stripOuterParens(emitRustExpr(expr.body, ctx));
       if (prev === undefined) ctx.vars.delete(expr.name);
       else ctx.vars.set(expr.name, prev);
       if (prevB !== undefined && ctx.borrowedParams) {
@@ -414,6 +414,11 @@ export function emitRustExpr(expr: IrExpr, ctx: RsCompileContext): string {
       if (target.isStateReader) {
         const sv = ctx.stateVar ?? '_state';
         args.unshift(ctx.stateIsRef === false ? `&${sv}` : sv);
+      }
+      if (target.kind === 'rule' && ctx.activeRecScc?.has(key)) {
+        const bareFn = fnName.startsWith('r#') ? fnName.slice(2) : fnName;
+        args.push('__canon_rec_rem - 1');
+        return `_rec_${bareFn}(${args.join(', ')})`;
       }
       return `${fnName}(${args.join(', ')})`;
     }

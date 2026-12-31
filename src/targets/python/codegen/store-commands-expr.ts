@@ -300,6 +300,14 @@ export function compileBuiltinAsync(
       return `(tuple(${c(args[0]!)}) + tuple(${c(args[1]!)}))`;
     case 'concat_str':
       return `((${c(args[0]!)}) + (${c(args[1]!)}))`;
+    case 'int_to_str':
+      return `str(${c(args[0]!)})`;
+    case 'join_str':
+      return `(${c(args[1]!)}).join(${c(args[0]!)})`;
+    case 'slice_str':
+      return `(lambda _s, _st, _en: (lambda _lo: _s[_lo:max(_lo, min(_en, len(_s)))])(max(0, min(_st, len(_s)))))(${c(args[0]!)}, ${c(args[1]!)}, ${c(args[2]!)})`;
+    case 'index_of_str':
+      return `(lambda _s, _sub, _f=0: (lambda _st: None if _st > len(_s) else (_st if _sub == "" else (lambda _i: None if _i < 0 else _i)(_s.find(_sub, _st))))(max(0, _f)))(${args.map(a => c(a)).join(', ')})`;
     case 'trim':
       return `(${c(args[0]!)}).strip()`;
     case 'lower_ascii':

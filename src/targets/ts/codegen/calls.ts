@@ -201,6 +201,9 @@ export function compileCallIrExpr(
           fullArgs.push(externPassArgExpr(ctx.activeExternVar, ctx.activeExternOwners ?? [], calleeOwners, 'ts'));
         }
       }
+      if (t.kind === 'rule' && ctx.activeRecScc?.has(fnKey)) {
+        fullArgs.push('_rem - 1');
+      }
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {

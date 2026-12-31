@@ -10,7 +10,8 @@ import type {
   SkipClause,
   WhenClause,
 } from '../ast.ts';
-import { makeSpan } from '../diagnostics.ts';
+import { makeSpan, type Position } from '../diagnostics.ts';
+import { parseRecDepthClause } from './decls-types.ts';
 import { parseExpr } from './expr.ts';
 import { parseOutcome, parsePattern } from './patterns.ts';
 import type { ParserCursor } from './state.ts';
@@ -29,7 +30,7 @@ export function parseSkipClause(p: ParserCursor): SkipClause {
   };
 }
 
-export function parseRuleDecl(p: ParserCursor): RuleDecl {
+export function parseRuleDecl(p: ParserCursor, recStart?: Position): RuleDecl {
   const start = p.expectKw('rule').span.start;
   const name = p.expectIdent('snake', 'Rule name');
   const typeParams = parseOptionalTypeParams(p);
@@ -38,6 +39,12 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
   p.expectPunct(')');
   p.expectPunct('->');
   const returnType = parseTypeExpr(p);
+  const { maxDepth, maxDepthRef } = parseRecDepthClause(p, recStart, 'rule', name);
+  const recMeta = {
+    ...(recStart !== undefined ? { isRec: true } : {}),
+    ...(maxDepth !== undefined ? { maxDepth } : {}),
+    ...(maxDepthRef !== undefined ? { maxDepthRef } : {}),
+  };
 
   let byPriority = false;
   if (p.matchKw('by')) {
@@ -51,6 +58,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
     const expr = parseExpr(p, true);
     return {
       kind: 'RuleDecl',
+      ...recMeta,
       name,
       ...(typeParams !== undefined ? { typeParams } : {}),
       params,
@@ -59,7 +67,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
       because: becauseRes.because,
       ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
       body: { kind: 'expr', expr },
-      span: makeSpan(start, expr.span.end),
+      span: makeSpan(recStart ?? start, expr.span.end),
     };
   }
 
@@ -91,6 +99,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
   const end = p.expectPunct('}').span.end;
   return {
     kind: 'RuleDecl',
+    ...recMeta,
     name,
     ...(typeParams !== undefined ? { typeParams } : {}),
     params,
@@ -99,7 +108,7 @@ export function parseRuleDecl(p: ParserCursor): RuleDecl {
     because: becauseRes.because,
     ...(becauseRes.decisions !== undefined ? { decisions: becauseRes.decisions, decisionsEnd: becauseRes.endPos } : {}),
     body: { kind: 'cases', skips, whens, ...(otherwise !== undefined ? { otherwise } : {}) },
-    span: makeSpan(start, end),
+    span: makeSpan(recStart ?? start, end),
   };
 }
 

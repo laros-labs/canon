@@ -364,7 +364,7 @@ function emitSingleRustView(
   lines.push('    }');
   const decodedAssigns: string[] = [];
   for (const fe of fEntries) {
-    const fp = `&format!("{}.${fe.wireName}", path)`;
+    const fp = `&(if path.is_empty() { ${rsStrLit(fe.wireName)}.to_string() } else { format!("{}.${fe.wireName}", path) })`;
     const dec = emitDecodeExpr(fe.fType, '_wv', fp, ctx, fe.fCodec, viewTypeKey);
     if (fe.isOmitOpt) {
       decodedAssigns.push(`        ${fe.fRs}: match ${fe.optVar} { None => None, Some(_wv) => ${dec} },`);

@@ -115,6 +115,10 @@ export function emitInlinedTsRule(
     const sfLines = stateFieldsByAreaLines(stateFields, tsType, '').map(s => s.trim()).join(' ');
     paramDecls.push(`_wf_deps_state: { ${sfLines} }`);
   }
+  const isRecRule = irRule.isRec === true && irRule.maxDepth !== undefined;
+  if (isRecRule) {
+    paramDecls.push(`_rem: number = ${irRule.maxDepth}`);
+  }
   const env: TsWfExprEnv = {
     ...codecEnv,
     vars,
@@ -127,12 +131,18 @@ export function emitInlinedTsRule(
     stateFields: buildStateFieldExprMap(stateFields, '_wf_deps_state'),
     ruleCalls,
     defaultArea: irRule.area,
+    ...(isRecRule ? { activeRecScc: new Set((irRule.recScc ?? [irRule.name]).map(m => `${irRule.area}::${m}`)) } : {}),
   };
   const retTy = tsType(irRule.returnType);
+  const recGuard = isRecRule
+    ? `if (_rem < 0) throw new RangeError(${JSON.stringify(`rec rule "${irRule.name}" exceeded depth ${irRule.maxDepth}`)});`
+    : undefined;
   if (irRule.body.kind === 'expr') {
-    return `function ${ident}(${paramDecls.join(', ')}): ${retTy} { return ${emitTsWfExpr(irRule.body.expr, env)}; }`;
+    const body = `${recGuard !== undefined ? `${recGuard} ` : ''}return ${emitTsWfExpr(irRule.body.expr, env)};`;
+    return `function ${ident}(${paramDecls.join(', ')}): ${retTy} { ${body} }`;
   }
   const lines: string[] = [`function ${ident}(${paramDecls.join(', ')}): ${retTy} {`];
+  if (recGuard !== undefined) lines.push(`  ${recGuard}`);
   for (const br of irRule.body.branches) {
     if (br.outcome.kind !== 'expr') throw new Error(`Unsupported hole outcome in rule "${irRule.name}".`);
     if (br.patterns !== undefined && br.patterns.length > 0) {

@@ -31,7 +31,7 @@ function getNestedBundle() {
   const parsed = parse(NESTED_SPEC, 'nested_wire.canon');
   const { program } = checkProgram([{ file: 'nested_wire.canon', ast: parsed.ast! }]);
   const out = compileRustFamily(program, {
-    features: ['app', 'serde'],
+    features: ['app', 'validator'],
     codec: DEFAULT_CANON_CONFIG.codec,
     defaultOutDir: 'gen',
     skipRuntimeShake: true,

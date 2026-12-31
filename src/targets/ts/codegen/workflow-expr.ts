@@ -17,6 +17,7 @@ import {
 } from '../../../core/emitter-sdk.ts';
 
 import {
+  emitTsWfStringBuiltin,
   resolveWfEnumLit,
   resolveWfEnumMemberArray,
   resolveWfFieldIdent,
@@ -77,6 +78,7 @@ export interface TsWfExprEnv extends WfCodecEnv {
   readonly stateFields?: ReadonlyMap<string, string>;
   readonly ruleCalls?: ReadonlyMap<string, TsWfRuleCallTarget>;
   readonly defaultArea?: string;
+  readonly activeRecScc?: ReadonlySet<string>;
 }
 
 const isDec = (t: SemType): boolean => unwrapType(t).kind === 'decimal';
@@ -317,6 +319,8 @@ function emitTsCombinator(expr: IrCombinatorExpr, env: TsWfExprEnv): string {
 
 function emitTsWfBuiltin(name: string, args: readonly IrExpr[], env: TsWfExprEnv): string {
   const a = args.map(x => emitTsWfExpr(x, env));
+  const strHit = emitTsWfStringBuiltin(name, a, env.intMode, env.optionMode, h => markSet(env, h));
+  if (strHit !== undefined) return strHit;
   const arg0U = args[0] ? unwrapType(args[0].type) : undefined;
   switch (name) {
     case 'is_ok': return `(${a[0]}).ok === true`;
@@ -348,12 +352,6 @@ function emitTsWfBuiltin(name: string, args: readonly IrExpr[], env: TsWfExprEnv
     case 'to_list': return `[...(${a[0]})]`;
     case 'first': return `(${a[0]}).length > 0 ? (${a[0]})[0]! : ${wfNoneLit(env.optionMode)}`;
     case 'last': return `(${a[0]}).length > 0 ? (${a[0]})[(${a[0]}).length - 1]! : ${wfNoneLit(env.optionMode)}`;
-    case 'starts_with': return `(${a[0]}).startsWith(${a[1]})`;
-    case 'ends_with': return `(${a[0]}).endsWith(${a[1]})`;
-    case 'lower_ascii': return `(${a[0]}).replace(/[A-Z]/g, _c => _c.toLowerCase())`;
-    case 'upper_ascii': return `(${a[0]}).replace(/[a-z]/g, _c => _c.toUpperCase())`;
-    case 'trim': return `(${a[0]}).trim()`;
-    case 'concat_str': return `(${a.map(x => `String(${x})`).join(' + ')})`;
     case 'min':
       if (arg0U?.kind === 'decimal') { markDec(env); return `(_decCmp(String(${a[0]}), String(${a[1]})) <= 0 ? ${a[0]} : ${a[1]})`; }
       return `(${a[0]} < ${a[1]} ? ${a[0]} : ${a[1]})`;
@@ -581,10 +579,12 @@ export function emitTsWfExpr(expr: IrExpr, env: TsWfExprEnv): string {
         return `{ ${shape.tagProp}: ${shape.wireTagLit} as const, values: [${args.join(', ')}] as const }`;
       }
       const ruleArea = t.area ?? env.defaultArea ?? '';
-      const mappedRule = env.ruleCalls?.get(`${ruleArea}::${t.name}`) ?? env.ruleCalls?.get(t.name);
+      const ruleKey = `${ruleArea}::${t.name}`;
+      const mappedRule = env.ruleCalls?.get(ruleKey) ?? env.ruleCalls?.get(t.name);
       const argList = expr.args.map(a => emitTsWfExpr(a, env));
       if (mappedRule !== undefined) {
         if (mappedRule.needsState) argList.push('_wf_deps.state');
+        if (t.kind === 'rule' && env.activeRecScc?.has(ruleKey)) argList.push('_rem - 1');
         return `${mappedRule.ident}(${argList.join(', ')})`;
       }
       return `${safeTsWfIdent(toCamelFunctionName(t.name))}(${argList.join(', ')})`;

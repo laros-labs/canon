@@ -74,11 +74,17 @@ Non-lambda arguments passed to combinator lambda slots fail with `E323`.
 
 ## Strings and time
 
-| Form                                                                 | Signature                       | Meaning                                      |
-| -------------------------------------------------------------------- | ------------------------------- | -------------------------------------------- |
-| `contains(s, sub)` / `starts_with` / `ends_with`                     | `(String, String) -> Bool`      | Substring / prefix / suffix predicates       |
-| `concat_str(a, b)` / `trim(s)` / `lower_ascii(s)` / `upper_ascii(s)` | `(String[, String]) -> String`  | Pure string transforms                       |
-| `timestamp_of(i)` / `duration_of(i)` / `ticks_of(t)`                 | `Int <-> Timestamp \| Duration` | Nominal logical time constructors & accessor |
+All `String` indexing and slicing operations use Unicode scalar values (code points), never UTF-16 code units or UTF-8 bytes.
+
+| Form                                                                 | Signature                       | Meaning                                                                                                                                      |
+| -------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contains(s, sub)` / `starts_with` / `ends_with`                     | `(String, String) -> Bool`      | Substring / prefix / suffix predicates                                                                                                       |
+| `concat_str(a, b)` / `trim(s)` / `lower_ascii(s)` / `upper_ascii(s)` | `(String[, String]) -> String`  | Pure string transforms                                                                                                                       |
+| `int_to_str(n)`                                                      | `(Int) -> String`               | Canonical base-10 decimal string with no leading zeros (`0 -> "0"`, `-42 -> "-42"`)                                                          |
+| `slice_str(s, start, end)`                                           | `(String, Int, Int) -> String`  | Clamped Unicode code-point slice `[lo, hi)` where `lo = clamp(start, 0, len(s))` and `hi = clamp(end, lo, len(s))`; never throws or panics   |
+| `join_str(parts, sep)`                                               | `(List<String>, String) -> String` | Joins `parts` with separator `sep` (`join_str([], sep) == ""`, `join_str(["a"], sep) == "a"`)                                              |
+| `index_of_str(s, sub[, from_cp])`                                    | `(String, String[, Int]) -> Int?` | First code-point index `>= max(0, from_cp)` of `sub` in `s` (`from_cp` defaults to `0`); `none` if `start > len(s)` or absent, `some(start)` when `sub == ""` |
+| `timestamp_of(i)` / `duration_of(i)` / `ticks_of(t)`                 | `Int <-> Timestamp \| Duration` | Nominal logical time constructors & accessor                                                                                                 |
 
 ## Maps and results
 

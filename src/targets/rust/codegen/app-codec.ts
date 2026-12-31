@@ -282,8 +282,8 @@ export function emitRustWireCodecs(
         lines.push(`            ${rsStrLit(wk)} => { if ${slot}.is_some() { return Err(DecodeError::new(path, "duplicate_key", format!("duplicate field {k}"))); } ${slot} = Some(v); }`);
       }
       if (u.restField !== undefined) {
-        const keyDec = emitDecodeExpr(u.restField.keyType, '&WireValue::Str(k.clone())', '&format!("{path}.{k}")', ctx, opts);
-        const valDec = emitDecodeExpr(u.restField.valueType, 'v', '&format!("{path}.{k}")', ctx, opts);
+        const keyDec = emitDecodeExpr(u.restField.keyType, '&WireValue::Str(k.clone())', '&if path.is_empty() { k.to_string() } else { format!("{path}.{k}") }', ctx, opts);
+        const valDec = emitDecodeExpr(u.restField.valueType, 'v', '&if path.is_empty() { k.to_string() } else { format!("{path}.{k}") }', ctx, opts);
         lines.push(`            _ => { let _rk = ${keyDec}; if _rest.contains_key(&_rk) { return Err(DecodeError::new(path, "duplicate_key", format!("duplicate catchall key {k}"))); } _rest.insert(_rk, ${valDec}); }`);
       } else if (strictExtra) {
         lines.push('            _ => return Err(DecodeError::new(path, "extra_key", format!("unexpected field {k}"))),');
@@ -315,7 +315,7 @@ export function emitRustWireCodecs(
         const optMode = isOpt ? resolveFieldOptionMode(fname, wk, opts) : (opts.option ?? 'null');
         const keyReq = wireKeyRequired(isOpt, toWireOptionMode(optMode), hasDefault, opts.wire_require_defaults === true);
         const rejectsNull = !isOpt || optMode === 'omit' || optMode === 'undefined';
-        const fp = `&format!("{path}.${wk}")`;
+        const fp = `&if path.is_empty() { ${rsStrLit(wk)}.to_string() } else { format!("{path}.${wk}") }`;
         const fOpts = isOpt ? { ...opts, option: optMode } : opts;
         const valDec = emitDecodeExpr(ftype, '_vw', fp, ctx, fOpts, td.key);
         const nullArm = rejectsNull

@@ -137,20 +137,24 @@ function decimalParamSuffix(te: TypeExpr, lang: DocTargetLangId): string {
   return ` ${commentPrefix} Decimal(${te.decimalParams.map(p => formatExpr(p)).join(', ')})`;
 }
 
-function renderOpaqueType(name: string, lang: DocTargetLangId): string {
-  if (lang === 'ts') return `export type ${name} = string & { readonly __brand: ${JSON.stringify(name)} };`;
-  if (lang === 'js') return `/** @typedef {string} ${name} */`;
-  if (lang === 'python') return `${name} = NewType(${JSON.stringify(name)}, str)`;
-  return `#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct ${name}(pub String);`;
+function renderOpaqueType(name: string, lang: DocTargetLangId, typeParams: readonly string[] = []): string {
+  const tp = typeParamSuffix(typeParams, lang);
+  if (lang === 'ts') return `export type ${name}${tp} = string & { readonly __brand: ${JSON.stringify(name)} };`;
+  if (lang === 'js') {
+    return typeParams.length === 0
+      ? `/** @typedef {string} ${name} */`
+      : ['/**', ...typeParams.map(t => ` * @template ${t}`), ` * @typedef {string} ${name}`, ' */'].join('\n');
+  }
+  if (lang === 'python') return typeParams.length === 0 ? `${name} = NewType(${JSON.stringify(name)}, str)` : `type ${name}${tp} = Any`;
+  const phantom = typeParams.length === 1 ? typeParams[0]! : `(${typeParams.join(', ')})`;
+  const body = typeParams.length === 0 ? '(pub String);' : `${tp}(pub String, std::marker::PhantomData<${phantom}>);`;
+  return `#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct ${name}${body}`;
 }
 
 function fnName(name: string, lang: DocTargetLangId): string {
   return lang === 'ts' || lang === 'js' ? toCamelFunctionName(name) : toSnakeCase(name);
 }
-
-function fieldName(name: string, lang: DocTargetLangId): string {
-  return lang === 'ts' || lang === 'js' ? toCamelFunctionName(name) : toSnakeCase(name);
-}
+const fieldName = fnName;
 
 function mapScalarType(raw: string, lang: DocTargetLangId): string {
   switch (raw) {
@@ -190,11 +194,7 @@ export function renderTypeExprForTarget(te: TypeExpr, lang: DocTargetLangId): st
     return wrapOpt(`(${elems.join(', ')})`);
   }
   if (te.kind === 'inline_record') {
-    const fs = te.fields.map(f =>
-      lang === 'rust'
-        ? `${fieldName(f.name.name, lang)}: ${renderTypeExprForTarget(f.type, lang)}`
-        : `${fieldName(f.name.name, lang)}: ${renderTypeExprForTarget(f.type, lang)}`,
-    );
+    const fs = te.fields.map(f => `${fieldName(f.name.name, lang)}: ${renderTypeExprForTarget(f.type, lang)}`);
     return wrapOpt(`{ ${fs.join(lang === 'ts' ? '; ' : ', ')} }`);
   }
   if (te.kind === 'inline_subset') {
@@ -406,7 +406,7 @@ export function renderTypeSurface(
         const suffix = decimalParamSuffix(decl.def.base, lang);
         code = lang === 'ts' ? `export type ${name}${tp} = ${base};${suffix}` : lang === 'js' ? `/** @typedef {${base}} ${name} */${suffix}` : lang === 'python' ? `type ${name}${tp} = ${base}` : `pub type ${name}${tp} = ${base};`;
       } else if (decl.def.kind === 'opaque') {
-        code = renderOpaqueType(name, lang);
+        code = renderOpaqueType(name, lang, tps);
       } else {
         code = renderUnionType(name, decl.def.variants, lang, tps, decl.codecOpts, sourceDecls);
       }

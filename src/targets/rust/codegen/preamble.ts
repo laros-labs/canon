@@ -31,7 +31,7 @@ export function emitRustPreamble(lines: string[], opts: PreambleOptions): void {
   if (needFmt) lines.push('use std::fmt;');
   const needRuntime =
     scan === undefined ||
-    /\b(?:DecodeError|DecodeResult|WireValue|CanonDecimal|CanonTimestamp|CanonDuration|CanonInterval|CanonRoundingMode|CanonRng|CanonInt|CanonBigInt|bytes_|decode_|encode_)/.test(
+    /\b(?:DecodeError|DecodeResult|WireValue|CanonDecimal|CanonTimestamp|CanonDuration|CanonInterval|CanonRoundingMode|CanonRng|CanonInt|CanonBigInt|canon_slice_str|canon_index_of_str|bytes_|decode_|encode_)/.test(
       scan,
     );
   if (!opts.includeRuntimeInline && opts.runtimeModPath && needRuntime) {

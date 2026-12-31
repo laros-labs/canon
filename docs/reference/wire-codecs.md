@@ -63,6 +63,13 @@ Run `canon codegen --target json-schema` (alias `jsonschema`) to emit standalone
 - Propositional boolean algebra (`and`, `or`, `not`, `implies`), `size(...)`/`len(...)` bounds, and `Option<T>` `== none`/`!= none`/`== some(<lit>)`/`!= some(<lit>)` respecting effective `option` mode (`dependentRequired` under `"omit"`/`"undefined"`, `not: { type: "null" }` under `"null"`/`"nullish"`).
 - Depth-unrolled `rec ... depth N` types (`maxItems: 0` / `{ type: "null" }` at leaf depth `0`) or cyclic `$ref` when `[codegen.json-schema]` sets `json_schema_recursion = "cyclic_ref"`.
 
+## Public decoder errors (`DecodeError` and `DecodeResult<T>`)
+
+Generated TypeScript and JavaScript modules export `DecodeError` (`{ readonly path: string; readonly message: string }`) and `DecodeResult<T>` (`{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly errors: readonly DecodeError[] }`) from `_runtime.canon.{ts,js}` and re-export them from `<area>.types.canon.{ts,js}` whenever a module exposes decoders.
+
+- **Deterministic error paths**: Root errors use `""`, record fields use `"field"` (nested `"parent.child"`), and list/set items use `"items[0]"` or `"items[0].endpoint"` consistently across TypeScript, JavaScript, Python, and Rust.
+- **No secret-value echoing**: Format checks such as `String(format: https_url)` emit only the field path and rule description (for example `"invalid https_url"` / `"Invalid HTTPS URL"`), never the rejected raw value.
+
 ## Binding example
 
 ```canon

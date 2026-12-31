@@ -28,15 +28,23 @@ export function compileRuleLines(r: RuleToEmit, baseCtx: CompileContext): string
   if (ownerAreas.length > 0) {
     paramDecls.push(`_externs: ${externsParamTypeTs(ownerAreas)}`);
   }
+  const isRecRule = ir.isRec === true && ir.maxDepth !== undefined;
+  if (isRecRule) {
+    paramDecls.push(`_rem: number = ${ir.maxDepth}`);
+  }
   const rCtx = cloneCompileCtx(baseCtx, {
     ctxVar: 'ctx',
     vars: rVars,
     varTypes: rTypes,
     activeExternVar: ownerAreas.length > 0 ? '_externs' : undefined,
     activeExternOwners: ownerAreas.length > 0 ? ownerAreas : undefined,
+    activeRecScc: isRecRule ? new Set((ir.recScc ?? [ir.name]).map(m => callableKey(ir.area, m))) : undefined,
   });
   const retTs = resolveTypeNameTS(ir.returnType, baseCtx);
   lines.push(`function ${r.fnName}(${paramDecls.join(', ')}): ${retTs} {`);
+  if (isRecRule) {
+    lines.push(`  if (_rem < 0) throw new RangeError(${JSON.stringify(`rec rule "${ir.name}" exceeded depth ${ir.maxDepth}`)});`);
+  }
 
   const retRfCheck = compileRuntimeRefinementCheck('_ret', ir.returnType, `return of ${ir.name}`, baseCtx);
   const emitReturnExpr = (exprCode: string, pad: string): string => {

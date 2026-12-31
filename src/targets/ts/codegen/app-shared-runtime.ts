@@ -29,6 +29,8 @@ export const SHARED_RUNTIME_VALUES = new Set<string>([
   'SpecChooseWitnessError',
   'SpecExecutionAbortError',
   'compareCodePoints',
+  'canonSliceStr',
+  'canonIndexOfStr',
   'compareHandles',
   'compareBigInt',
   'canonCompare',

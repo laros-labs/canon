@@ -8,8 +8,10 @@
 
 import {
   collectExternReferencedNamedTypes,
+  collectReachableLocalWorkflows,
   collectUnboundResultActionErrors,
   collectWorkflowDeps,
+  collectWorkflowDepTypes,
   collectWorkflowTypes,
   groupWorkflowItemsBy as groupBy,
   planExternNamedTypeImports,
@@ -60,6 +62,7 @@ export interface PyWorkflowEmitOptions {
   readonly includePrivate?: boolean;
   readonly importRulesFrom?: string;
   readonly resolveCrossAreaRulesFrom?: (ownerArea: string) => string | undefined;
+  readonly resolveCrossAreaWorkflowsFrom?: (ownerArea: string) => string | undefined;
   readonly isExportedFromRules?: (ownerArea: string, ruleFnName: string) => boolean;
 }
 
@@ -189,6 +192,7 @@ function emitPyMatchStmt(
   wrapReturn: (exprCode: string) => string,
   tmpCounter: { value: number },
   out: string[],
+  subWfIdent?: (area: string, name: string) => string,
 ): boolean {
   tmpCounter.value += 1;
   const scrVar = `_wf_m_${tmpCounter.value}`;
@@ -208,7 +212,7 @@ function emitPyMatchStmt(
     }
     const armRet =
       arm.stmts.length > 0
-        ? emitPyStmts(arm.stmts, { ...curEnv, vars: armVars }, `${indent}    `, wrapReturn, tmpCounter, out)
+        ? emitPyStmts(arm.stmts, { ...curEnv, vars: armVars }, `${indent}    `, wrapReturn, tmpCounter, out, subWfIdent)
         : (out.push(`${indent}    pass`), false);
     if (!armRet) allRet = false;
     if (isCatchAll) {
@@ -230,6 +234,7 @@ function emitPyStmts(
   wrapReturn: (exprCode: string) => string,
   tmpCounter: { value: number },
   out: string[],
+  subWfIdent?: (area: string, name: string) => string,
 ): boolean {
   const vars = new Map(env.vars);
   let curEnv: PyWfExprEnv = { ...env, vars };
@@ -245,12 +250,50 @@ function emitPyStmts(
     if (stmt.kind === 'wf_if') {
       out.push(`${indent}if ${emitPyWfExpr(stmt.cond, curEnv)}:`);
       const thenRet = stmt.thenStmts.length > 0
-        ? emitPyStmts(stmt.thenStmts, curEnv, `${indent}    `, wrapReturn, tmpCounter, out)
+        ? emitPyStmts(stmt.thenStmts, curEnv, `${indent}    `, wrapReturn, tmpCounter, out, subWfIdent)
         : (out.push(`${indent}    pass`), false);
       if (stmt.elseStmts.length > 0) {
         out.push(`${indent}else:`);
-        const elseRet = emitPyStmts(stmt.elseStmts, curEnv, `${indent}    `, wrapReturn, tmpCounter, out);
+        const elseRet = emitPyStmts(stmt.elseStmts, curEnv, `${indent}    `, wrapReturn, tmpCounter, out, subWfIdent);
         if (thenRet && elseRet) return true;
+      }
+      continue;
+    }
+    if (stmt.kind === 'wf_for') {
+      tmpCounter.value += 1;
+      const iterVar = `_wf_iter_${tmpCounter.value}`;
+      const rawIter = emitPyWfExpr(stmt.iter, curEnv);
+      if (stmt.isSet) {
+        curEnv.helpers.needsSetSort = true;
+        out.push(`${indent}${iterVar} = _wf_sort_set(${rawIter})`);
+      } else {
+        out.push(`${indent}${iterVar} = list(${rawIter})`);
+      }
+      out.push(`${indent}if len(${iterVar}) > ${stmt.limit}:`);
+      out.push(`${indent}    raise RuntimeError(${JSON.stringify(`E506: Workflow for-loop exceeded limit ${stmt.limit}`)})`);
+      const bName = safePyWfIdent(stmt.binder);
+      out.push(`${indent}for ${bName} in ${iterVar}:`);
+      const bodyVars = new Map(vars);
+      bodyVars.set(stmt.binder, bName);
+      if (stmt.body.length > 0) {
+        emitPyStmts(stmt.body, { ...curEnv, vars: bodyVars }, `${indent}    `, wrapReturn, tmpCounter, out, subWfIdent);
+      } else {
+        out.push(`${indent}    pass`);
+      }
+      continue;
+    }
+    if (stmt.kind === 'wf_step_workflow') {
+      tmpCounter.value += 1;
+      const rVar = `_wf_sub_${tmpCounter.value}`;
+      const fnName = subWfIdent?.(stmt.area, stmt.workflow) ?? `run_${safePyWfIdent(stmt.workflow)}`;
+      const callArgs = ['_wf_deps', ...stmt.args.map(a => emitPyWfExpr(a, curEnv))].join(', ');
+      out.push(`${indent}${rVar} = await ${fnName}(${callArgs})`);
+      out.push(`${indent}if ${rVar}.status != "ok":`);
+      out.push(`${indent}    return ${rVar}`);
+      if (stmt.bind !== undefined) {
+        const vName = safePyWfIdent(stmt.bind);
+        out.push(`${indent}${vName}: ${pyWfType(stmt.resultType)} = ${rVar}.value`);
+        bindLocal(stmt.bind, vName);
       }
       continue;
     }
@@ -261,7 +304,7 @@ function emitPyStmts(
       continue;
     }
     if (stmt.kind === 'wf_match') {
-      if (emitPyMatchStmt(stmt, curEnv, indent, wrapReturn, tmpCounter, out)) return true;
+      if (emitPyMatchStmt(stmt, curEnv, indent, wrapReturn, tmpCounter, out, subWfIdent)) return true;
       continue;
     }
     if (stmt.kind === 'wf_step_sleep') {
@@ -318,6 +361,7 @@ function emitSinglePyWorkflow(
   defaultArea: string,
   helpers: PyWfHelperFlags,
   codecEnv: { readonly areaMeta?: AppCodecMeta; readonly codec?: CodecOptions },
+  subWfIdent?: (area: string, name: string) => string,
 ): string {
   const wfPascal = snakeToPascal(wf.name);
   const okType = pyWfType(wf.returnType);
@@ -357,7 +401,7 @@ function emitSinglePyWorkflow(
     wf.ensures.length === 0 ? `WorkflowOk(value=${exprCode})` : `_check_ensures(${exprCode})`;
   emitPyEnsuresHelper(wf, okType, errType, baseEnv, lines);
 
-  const alwaysReturned = emitPyStmts(wf.body, baseEnv, '    ', wrapReturn, { value: 0 }, lines);
+  const alwaysReturned = emitPyStmts(wf.body, baseEnv, '    ', wrapReturn, { value: 0 }, lines, subWfIdent);
   if (!alwaysReturned) {
     if (unwrapType(wf.returnType).kind === 'unit') {
       lines.push(`    return ${wrapReturn('None')}`);
@@ -371,7 +415,7 @@ function emitSinglePyWorkflow(
 /** Emits Python code for a single `IrWorkflow` (without shared module header). */
 export function emitPythonWorkflow(wf: IrWorkflow, options?: PyWorkflowEmitOptions): string {
   const areaName = options?.area?.areaName ?? '';
-  const deps = collectWorkflowDeps(wf, areaName);
+  const deps = collectWorkflowDeps(wf, areaName, options?.program);
   const rules = resolvePyWorkflowRules(areaName, [deps], options ?? {});
   const helpers: PyWfHelperFlags = { needsDecimalHelpers: false };
   return emitSinglePyWorkflow(wf, deps, rules.ruleCalls, areaName, helpers, buildPyWorkflowCodecEnv(options));
@@ -383,10 +427,11 @@ export function emitPythonWorkflowModule(
   workflows: readonly IrWorkflow[],
   options?: PyWorkflowEmitOptions,
 ): string {
-  const selected = options?.includePrivate ? workflows : workflows.filter(w => w.isPub);
-  const depsPerWf = selected.map(wf => collectWorkflowDeps(wf, areaName));
+  const rootSelected = options?.includePrivate ? workflows : workflows.filter(w => w.isPub);
+  const selected = collectReachableLocalWorkflows(rootSelected, workflows, areaName);
+  const depsPerWf = selected.map(wf => collectWorkflowDeps(wf, areaName, options?.program));
   const rulePlan = resolvePyWorkflowRules(areaName, depsPerWf, options ?? {});
-  const allTypes = [...collectWorkflowTypes(selected), ...rulePlan.extraTypes];
+  const allTypes = [...collectWorkflowTypes(selected), ...rulePlan.extraTypes, ...collectWorkflowDepTypes(depsPerWf)];
   const named = collectExternReferencedNamedTypes([], allTypes);
   const { importsByModule, standalone } = planExternNamedTypeImports(
     named,
@@ -394,13 +439,25 @@ export function emitPythonWorkflowModule(
     options?.importTypesFrom,
   );
 
+  const wfImportsByMod = new Map<string, Set<string>>();
+  const subWfIdent = (targetArea: string, targetName: string): string => {
+    const fnName = `run_${safePyWfIdent(targetName)}`;
+    if (targetArea === areaName) return fnName;
+    const mod = options?.resolveCrossAreaWorkflowsFrom?.(targetArea) ?? `${toSnakeCase(targetArea)}_workflows_canon`;
+    const alias = `_wf_${safePyWfIdent(targetArea)}_${fnName}`;
+    let set = wfImportsByMod.get(mod);
+    if (set === undefined) { set = new Set(); wfImportsByMod.set(mod, set); }
+    set.add(`${fnName} as ${alias}`);
+    return alias;
+  };
+
   const codecEnv = buildPyWorkflowCodecEnv(options);
   const helpers: PyWfHelperFlags = { needsDecimalHelpers: false };
   const inlinedBlocks = rulePlan.inlineRules.map(ir =>
     emitInlinedPyRule(ir.irRule, ir.ident, ir.stateFields, helpers, rulePlan.ruleCalls, codecEnv),
   );
   const bodyBlocks = selected.map((wf, idx) =>
-    emitSinglePyWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, helpers, codecEnv),
+    emitSinglePyWorkflow(wf, depsPerWf[idx]!, rulePlan.ruleCalls, areaName, helpers, codecEnv, subWfIdent),
   );
 
   const lines: string[] = [
@@ -418,7 +475,10 @@ export function emitPythonWorkflowModule(
   for (const [mod, specs] of rulePlan.importsByModule) {
     lines.push(`from ${mod} import ${specs.join(', ')}`);
   }
-  if (importsByModule.length > 0 || rulePlan.importsByModule.size > 0) lines.push('');
+  for (const [mod, specs] of wfImportsByMod) {
+    lines.push(`from ${mod} import ${[...specs].join(', ')}`);
+  }
+  if (importsByModule.length > 0 || rulePlan.importsByModule.size > 0 || wfImportsByMod.size > 0) lines.push('');
   lines.push(...emitPyWfNamedTypeDefs(standalone, codecEnv));
   lines.push(
     '_T = TypeVar("_T")',
@@ -474,6 +534,38 @@ export function emitPythonWorkflowModule(
   );
   if (helpers.needsDecimalHelpers) {
     lines.push(...emitPyWfDecimalHelpers());
+  }
+  if (helpers.needsSetSort) {
+    lines.push(
+      'from functools import cmp_to_key as _wf_cmp_to_key',
+      'def _wf_canon_cmp(a: Any, b: Any) -> int:',
+      '    if a == b and type(a) is type(b): return 0',
+      '    if a is None: return -1',
+      '    if b is None: return 1',
+      '    if isinstance(a, bool) and isinstance(b, bool): return -1 if (not a and b) else (1 if (a and not b) else 0)',
+      '    if isinstance(a, (int, float)) and not isinstance(a, bool) and isinstance(b, (int, float)) and not isinstance(b, bool): return -1 if a < b else (1 if a > b else 0)',
+      '    if isinstance(a, str) and isinstance(b, str): return -1 if a < b else (1 if a > b else 0)',
+      '    if isinstance(a, bytes) and isinstance(b, bytes): return -1 if a < b else (1 if a > b else 0)',
+      '    if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)):',
+      '        for _x, _y in zip(a, b):',
+      '            _c = _wf_canon_cmp(_x, _y)',
+      '            if _c != 0: return _c',
+      '        return -1 if len(a) < len(b) else (1 if len(a) > len(b) else 0)',
+      '    if isinstance(a, dict) and isinstance(b, dict):',
+      '        _ka, _kb = sorted(a.keys(), key=str), sorted(b.keys(), key=str)',
+      '        if _ka != _kb: return -1 if _ka < _kb else 1',
+      '        for _k in _ka:',
+      '            _c = _wf_canon_cmp(a[_k], b[_k])',
+      '            if _c != 0: return _c',
+      '        return 0',
+      '    if hasattr(a, "__dataclass_fields__") and hasattr(b, "__dataclass_fields__"):',
+      '        return _wf_canon_cmp({k: getattr(a, k) for k in a.__dataclass_fields__}, {k: getattr(b, k) for k in b.__dataclass_fields__})',
+      '    _sa, _sb = repr(a), repr(b)',
+      '    return -1 if _sa < _sb else (1 if _sa > _sb else 0)',
+      'def _wf_sort_set(items: Any) -> list[Any]:',
+      '    return sorted(items, key=_wf_cmp_to_key(_wf_canon_cmp))',
+      '',
+    );
   }
   for (const r of inlinedBlocks) lines.push(r, '');
   for (const b of bodyBlocks) lines.push(b, '');

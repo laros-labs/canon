@@ -19,6 +19,7 @@ WorkflowDecl ::= ["pub"] "workflow" SnakeIdent "(" [ParamList] ")" "->" Type
 WorkflowStmt ::= "let" SnakeIdent [":" TypeExpr] "=" Expr
                | "step" [SnakeIdent "="] QualifiedName "(" [ArgList] ")"
                | "step" "sleep" "(" Expr ")"
+               | "for" SnakeIdent "in" Expr "limit" Expr "{" {WorkflowStmt} "}"
                | "if" Expr "{" {WorkflowStmt} "}" ["else" "{" {WorkflowStmt} "}"]
                | "match" Expr "{" { "|" Pattern "=>" ("{" {WorkflowStmt} "}" | WorkflowStmt) } "}"
                | "return" Expr
@@ -75,8 +76,8 @@ The checker (`src/core/checker/workflow-check.ts`) enforces strict transaction-g
 | Code   | Condition                                                                                                     |
 | ------ | ------------------------------------------------------------------------------------------------------------- |
 | `E822` | Direct state or entity mutation (`:=`, `create`, `destroy`) inside a `workflow`, or calling a `workflow` from an `action`, `effect`, `query`, `rule`, or `grid`. |
-| `E832` | Self-recursive or mutually recursive `workflow` call graph, missing `return` path, or unbound `port`/`query` `step` result. |
-| `E320` | A `pub workflow` reads, branches on, or depends on `ghost` state, fields, or rules.                           |
+| `E832` | Self-recursive or mutually recursive `workflow` call graph, missing `return` path, unbound non-`Unit` `port`/`query`/sub-`workflow` `step` result, stepping a sub-workflow with `refuse when` clauses, or invalid `for ... limit` bound (must be a compile-time `Int` constant in `1..10000`). |
+| `E320` | A `pub workflow` reads, branches on, or steps a private workflow depending on `ghost` state, fields, or rules. |
 
 Use `action` steps to mutate state transactionally and keep `port` calls outside transactions.
 
@@ -103,11 +104,13 @@ The pure Core simulator (`src/core/workflow/eval.ts`) also returns `error` on co
 
 `runAreaWorkflowVerification` (`src/cli/workflow-runner.ts`) wraps all three with deterministic fake port handlers and emits `E506` diagnostics for any violation discovered.
 
-## Wave 3 Workflow Ergonomics
+## Wave 3 & RC4 Workflow Expressiveness
 
+- **Bounded `for` loops (`wf_for`)**: `for item in iter_expr limit BOUND { ... }` iterates `List<T>` in sequence or `Set<T>` in canonical `<_canon` order. `BOUND` must be a compile-time `Int` constant in `1..10000` (`E832`). At runtime, `len(iter_expr) > BOUND` fails closed (`E506`, never silently truncated). Loops do not guarantee a return (`stmtsAlwaysReturn == false`) and pause after every inner `step` across every iteration during crash-stop and stale-worker verification.
+- **Acyclic sub-workflow steps (`wf_step_workflow`)**: `step r = sub_wf(...)` and cross-area `step r = other::sub_wf(...)` (requiring `reads`/`use` and `pub workflow` on cross-area callees) compose acyclic workflows on a shared execution stack. Callees must not declare `refuse when` clauses (`E832` — return `Result<Ok, Err>` instead), cycles fail with `E832`, and ghost taint propagates into `pub workflow` callers (`E320`). Generated `<Caller>Deps` merges transitive `ports`, `actions`, `queries`, and `sleep` dependencies.
 - **Statement-level `match` (`wf_match`)**: branch directly on `Result`, `Option`, `enum`, or `union` step results without intermediate dummy `let` bindings; arms may run `step` calls and `return`.
 - **Built-in `step sleep(ms)` (`wf_step_sleep`)**: records virtual elapsed time (`elapsedMs`) in Core verification and invokes optional `deps.sleep(ms)` in generated TS/JS/Python/Rust runners (only required on `<WorkflowPascal>Deps` when a workflow uses `step sleep`).
-- **`opaque type` passthrough**: `opaque type` values pass through `port` operations and `workflow` signatures/results without inspection (typed as `unknown` / generic or imported host types).
+- **Parameterized `opaque type Name<T, ...>`**: `opaque type` declarations accept optional type parameters (`E204` on arity mismatch) and pass concrete instantiations (e.g. `Handle<String>`) through `port` operations and `workflow` signatures without exposing internals.
 
 ## Multi-Target Codegen Emitters
 

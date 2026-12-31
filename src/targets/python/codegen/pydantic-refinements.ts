@@ -12,7 +12,7 @@ import { pyFieldIdent } from './context.ts';
 import { compilePydanticV09ResidualCall, emitPydanticV09HelpersBlock } from './pydantic-v09.ts';
 
 /** Exact regex patterns aligned with `src/core/string-formats.ts`. */
-export const STRING_FORMAT_PATTERNS: Readonly<Record<Exclude<StringFormat, 'iana_timezone'>, string>> = {
+export const STRING_FORMAT_PATTERNS: Readonly<Record<Exclude<StringFormat, 'iana_timezone' | 'https_url'>, string>> = {
   iso_date: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
   uuid: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   email: '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$',
@@ -235,6 +235,13 @@ export function compilePydanticResidualExpr(
       if (c.name === 'starts_with' && args.length === 2) return `(${args[0]}).startswith(${args[1]})`;
       if (c.name === 'ends_with' && args.length === 2) return `(${args[0]}).endswith(${args[1]})`;
       if (c.name === 'trim' && args.length === 1) return `(${args[0]}).strip()`;
+      if (c.name === 'int_to_str' && args.length === 1) return `str(${args[0]})`;
+      if (c.name === 'concat_str' && args.length === 2) return `((${args[0]}) + (${args[1]}))`;
+      if (c.name === 'join_str' && args.length === 2) return `(${args[1]}).join(${args[0]})`;
+      if (c.name === 'slice_str' && args.length === 3)
+        return `(lambda _s, _st, _en: (lambda _lo: _s[_lo:max(_lo, min(_en, len(_s)))])(max(0, min(_st, len(_s)))))(${args[0]}, ${args[1]}, ${args[2]})`;
+      if (c.name === 'index_of_str' && (args.length === 2 || args.length === 3))
+        return `(lambda _s, _sub, _f=0: (lambda _st: None if _st > len(_s) else (_st if _sub == "" else (lambda _i: None if _i < 0 else _i)(_s.find(_sub, _st))))(max(0, _f)))(${args.join(', ')})`;
       if ((c.name === 'min' || c.name === 'max') && args.length === 2) return `${c.name}(${args[0]}, ${args[1]})`;
       if (c.name === 'lower_ascii' && args.length === 1)
         return `"".join(chr(ord(_c) + 32) if 65 <= ord(_c) <= 90 else _c for _c in (${args[0]}))`;
@@ -354,6 +361,59 @@ export function emitPydanticHelpersBlock(lines: string[], usedHelpers: ReadonlyS
       'def _check_iso_date(v: str) -> str:',
       '    try: _date.fromisoformat(v)',
       '    except Exception as _e: raise ValueError(f"Invalid ISO date: {v!r}") from _e',
+      '    return v',
+      '',
+    );
+  }
+  if (usedHelpers.has('https_url')) {
+    lines.push(
+      'def _check_https_url(v: str) -> str:',
+      '    import re as _re',
+      '    if not v.startswith("https://") or _re.search(r"[\\s\\x00-\\x1f\\x7f]", v) is not None:',
+      '        raise ValueError("Invalid HTTPS URL")',
+      '    _rest = v[8:]',
+      '    _sep = _re.search(r"[/?#]", _rest)',
+      '    _auth = _rest if _sep is None else _rest[:_sep.start()]',
+      '    if not _auth or "@" in _auth:',
+      '        raise ValueError("Invalid HTTPS URL")',
+      '    _is_ipv4 = lambda _h: len(_h.split(".")) == 4 and all(_re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", _o) is not None and int(_o) <= 255 for _o in _h.split("."))',
+      '    _port = None',
+      '    if _auth.startswith("["):',
+      '        _close = _auth.find("]")',
+      '        if _close <= 1: raise ValueError("Invalid HTTPS URL")',
+      '        _inner = _auth[1:_close]',
+      '        _halves = _inner.split("::")',
+      '        if len(_halves) > 2: raise ValueError("Invalid HTTPS URL")',
+      '        _comp = len(_halves) == 2',
+      '        _left = [] if _halves[0] == "" else _halves[0].split(":")',
+      '        _right = [] if (not _comp or _halves[1] == "") else _halves[1].split(":")',
+      '        _all = _left + _right',
+      '        _groups = 0',
+      '        for _idx, _g in enumerate(_all):',
+      '            if "." in _g:',
+      '                if _idx != len(_all) - 1 or not _is_ipv4(_g): raise ValueError("Invalid HTTPS URL")',
+      '                _groups += 2',
+      '            else:',
+      '                if _re.fullmatch(r"[0-9A-Fa-f]{1,4}", _g) is None: raise ValueError("Invalid HTTPS URL")',
+      '                _groups += 1',
+      '        if (_groups > 7) if _comp else (_groups != 8): raise ValueError("Invalid HTTPS URL")',
+      '        _tail = _auth[_close + 1:]',
+      '        if _tail:',
+      '            if not _tail.startswith(":"): raise ValueError("Invalid HTTPS URL")',
+      '            _port = _tail[1:]',
+      '    else:',
+      '        if _auth.count(":") > 1: raise ValueError("Invalid HTTPS URL")',
+      '        _host, _sep_c, _p = _auth.partition(":")',
+      '        if _sep_c: _port = _p',
+      '        if not _host: raise ValueError("Invalid HTTPS URL")',
+      '        _labels = _host.split(".")',
+      '        if not all(_re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", _lbl) for _lbl in _labels):',
+      '            raise ValueError("Invalid HTTPS URL")',
+      '        if all(_lbl.isdigit() for _lbl in _labels) and not _is_ipv4(_host):',
+      '            raise ValueError("Invalid HTTPS URL")',
+      '    if _port is not None:',
+      '        if _re.fullmatch(r"[1-9][0-9]{0,4}", _port) is None or not (1 <= int(_port) <= 65535):',
+      '            raise ValueError("Invalid HTTPS URL")',
       '    return v',
       '',
     );

@@ -199,6 +199,11 @@ export function formatToJsonSchema(format: string): JsonSchemaObj {
       return { format: 'date' };
     case 'slug':
       return { pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' };
+    case 'https_url':
+      return {
+        format: 'uri',
+        pattern: '^https://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(:[1-9][0-9]{0,4})?([/?#][^\\s\\x00-\\x1f\\x7f]*)?$',
+      };
     default:
       return {};
   }

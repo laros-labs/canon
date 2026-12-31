@@ -156,6 +156,8 @@ export function containsTypeParam(t: SemType, visited = new Set<SemType>()): boo
       return [...t.variants.values()].some(args => args.some(a => containsTypeParam(a, visited)));
     case 'refined_alias':
       return containsTypeParam(t.base, visited);
+    case 'opaque':
+      return t.typeArgs?.some(a => containsTypeParam(a, visited)) ?? false;
     default:
       return false;
   }
@@ -254,6 +256,19 @@ export function substituteSemType(t: SemType, subst: ReadonlyMap<string, SemType
       populateSubstitutedVariants(t, variants, namedVariants, subst, cache);
       return out;
     }
+    case 'opaque': {
+      if (t.typeArgs === undefined || t.typeArgs.length === 0) return t;
+      const newArgs = t.typeArgs.map(a => substituteSemType(a, subst, cache));
+      const baseName = t.genericBaseName ?? t.name;
+      return {
+        kind: 'opaque',
+        area: t.area,
+        name: mangleGenericName(baseName, newArgs),
+        displayName: `${baseName}<${newArgs.map(a => formatSemType(a)).join(', ')}>`,
+        genericBaseName: baseName,
+        typeArgs: newArgs,
+      };
+    }
     default:
       return t;
   }
@@ -274,7 +289,7 @@ export function instantiateGenericType(
     if (diags !== undefined && span !== undefined) {
       addDiag(
         diags,
-        'E205',
+        entry.semType.kind === 'opaque' ? 'E204' : 'E205',
         fileForSpan(area, span),
         span,
         `Generic type "${entry.name}" expects ${params.length} type argument(s), got ${typeArgs.length}.`,
@@ -348,6 +363,18 @@ export function instantiateGenericType(
     cache.set(cacheKey, inst);
     const subCache = new Map<SemType, SemType>([[entry.semType, inst]]);
     populateSubstitutedVariants(entry.semType, variants, namedVariants, subst, subCache);
+    return inst;
+  }
+  if (entry.semType.kind === 'opaque') {
+    const inst: Extract<SemType, { kind: 'opaque' }> = {
+      kind: 'opaque',
+      area: entry.area,
+      name: mangleGenericName(entry.name, typeArgs),
+      displayName: `${entry.name}<${typeArgs.map(a => formatSemType(a)).join(', ')}>`,
+      genericBaseName: entry.name,
+      typeArgs,
+    };
+    cache.set(cacheKey, inst);
     return inst;
   }
   const result = substituteSemType(entry.semType, subst);

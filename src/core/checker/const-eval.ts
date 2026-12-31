@@ -9,6 +9,7 @@ import { classifyConstDecl } from '../canon_core.rules.canon.ts';
 import type { ConstDeclVerdict } from '../canon_core.types.canon.ts';
 import type { Diagnostic } from '../diagnostics.ts';
 import { addDiag, fileForSpan, type AreaEnv, type ConstInfo, type ProgramEnv } from '../env-state.ts';
+import { indexOfCodePoints, sliceCodePoints } from '../eval/codepoint.ts';
 import { bytesConcat, bytesSlice, bytesToHex, hexToBytes, isValidHexBytes } from '../expr/builtins-bytes.ts';
 import { formatSemType, isSubtype, unwrapType, type SemType } from '../types.ts';
 
@@ -243,6 +244,28 @@ function evalConstExpr(
         case 'concat_str':
           if (args.every(a => typeof a === 'string')) return { ok: true, value: args.join('') };
           return { ok: false, reason: 'concat_str requires String arguments.' };
+        case 'int_to_str':
+          if (args.length === 1 && typeof args[0] === 'bigint') return { ok: true, value: args[0].toString() };
+          return { ok: false, reason: 'int_to_str requires an Int argument.' };
+        case 'slice_str':
+          if (args.length === 3 && typeof args[0] === 'string' && typeof args[1] === 'bigint' && typeof args[2] === 'bigint') {
+            return { ok: true, value: sliceCodePoints(args[0], args[1], args[2]) };
+          }
+          return { ok: false, reason: 'slice_str requires (String, Int, Int).' };
+        case 'join_str':
+          if (args.length === 2 && Array.isArray(args[0]) && args[0].every(x => typeof x === 'string') && typeof args[1] === 'string') {
+            return { ok: true, value: args[0].join(args[1]) };
+          }
+          return { ok: false, reason: 'join_str requires (List<String>, String).' };
+        case 'index_of_str':
+          if (
+            (args.length === 2 || (args.length === 3 && typeof args[2] === 'bigint')) &&
+            typeof args[0] === 'string' &&
+            typeof args[1] === 'string'
+          ) {
+            return { ok: true, value: indexOfCodePoints(args[0], args[1], args.length === 3 ? (args[2] as bigint) : 0n) };
+          }
+          return { ok: false, reason: 'index_of_str requires (String, String[, Int]).' };
         case 'some':
           return args.length === 1 ? { ok: true, value: args[0] } : { ok: false, reason: 'some takes 1 argument.' };
         case 'decimal_from_int':

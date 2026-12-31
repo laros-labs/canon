@@ -291,6 +291,13 @@ export function evalIrOutcome(
   return evalIrExpr(outcome.expr, env, irArea, area, program, undefined, depth, stateReader, expectedHint);
 }
 
+const activeRecRuleBudgets = new Map<string, number>();
+
+function recRuleSccKey(rule: IrRule): string {
+  const members = rule.recScc !== undefined && rule.recScc.length > 0 ? [...rule.recScc].sort().join(',') : rule.name;
+  return `${rule.area}::${members}`;
+}
+
 /** Unified Core IR executor for both `RuleDecl` and `GridDecl` (`IrRule`). */
 export function evalIrRule(
   rule: IrRule,
@@ -302,6 +309,33 @@ export function evalIrRule(
   stateReader?: StateReaderHooks,
 ): CanonValue {
   if (depth > 256) throw new EvalAbortError('Maximum evaluation recursion depth exceeded.');
+  if (rule.isRec === true && rule.maxDepth !== undefined) {
+    const sccKey = recRuleSccKey(rule);
+    const prev = activeRecRuleBudgets.get(sccKey);
+    const next = prev === undefined ? rule.maxDepth : prev - 1;
+    if (next < 0) {
+      throw new EvalAbortError(`rec rule "${rule.name}" exceeded depth ${rule.maxDepth}`);
+    }
+    activeRecRuleBudgets.set(sccKey, next);
+    try {
+      return evalIrRuleBody(rule, argVals, irArea, area, program, depth, stateReader);
+    } finally {
+      if (prev === undefined) activeRecRuleBudgets.delete(sccKey);
+      else activeRecRuleBudgets.set(sccKey, prev);
+    }
+  }
+  return evalIrRuleBody(rule, argVals, irArea, area, program, depth, stateReader);
+}
+
+function evalIrRuleBody(
+  rule: IrRule,
+  argVals: readonly CanonValue[],
+  irArea: IrArea,
+  area: AreaEnv,
+  program: ProgramEnv,
+  depth: number,
+  stateReader?: StateReaderHooks,
+): CanonValue {
   const callEnv = new Map<string, CanonValue>();
   for (let i = 0; i < rule.params.length; i++) callEnv.set(rule.params[i]!.name, argVals[i]!);
   if (rule.body.kind === 'expr') {

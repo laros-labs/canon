@@ -122,6 +122,14 @@ export function compileV06BuiltinCall(
       return `${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.endsWith(${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
     case 'concat_str':
       return wrapPrec(`${compileExpr(args[0]!, ctx, PREC_ADD)} + ${compileExpr(args[1]!, ctx, PREC_ADD + 1)}`, PREC_ADD, parentPrec);
+    case 'int_to_str':
+      return `String(${compileExpr(args[0]!, ctx, PREC_LOWEST)})`;
+    case 'slice_str':
+      return `canonSliceStr(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)}, ${compileExpr(args[2]!, ctx, PREC_LOWEST)})`;
+    case 'join_str':
+      return `${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.join(${compileExpr(args[1]!, ctx, PREC_LOWEST)})`;
+    case 'index_of_str':
+      return `canonIndexOfStr(${compileExpr(args[0]!, ctx, PREC_LOWEST)}, ${compileExpr(args[1]!, ctx, PREC_LOWEST)}, ${args[2] !== undefined ? compileExpr(args[2], ctx, PREC_LOWEST) : '0n'})`;
     case 'trim':
       return `${compileExpr(args[0]!, ctx, PREC_POSTFIX)}.trim()`;
     case 'lower_ascii':

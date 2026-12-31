@@ -9,6 +9,7 @@ import { resolveWorkflowStepTarget } from '../checker/workflow-check.ts';
 import { parseAstCodecOpts } from '../config-codec-parse.ts';
 import { resolveWireFieldName } from '../config-codec.ts';
 import { resolveTypeExpr } from '../env.ts';
+import { extractConstInt } from '../env-resolve-builtins.ts';
 import { lowerExpr, lowerPattern, type LowerContext } from './lower-expr.ts';
 import type { IrConst, IrExpr, IrPat, IrView, IrViewClause, IrViewDeclassify, IrWorkflow, IrWorkflowStmt } from './types.ts';
 import { unwrapType, type SemType } from '../types.ts';
@@ -277,7 +278,31 @@ function lowerWorkflowStmts(stmts: readonly WorkflowStmt[], ctx: LowerContext, r
             resultType: resolved.resultType,
             span: stmt.span,
           });
+        } else if (resolved.kind === 'workflow') {
+          const args = stmt.args.map((a, i) => lowerExpr(a, stepCtx, resolved.params[i]?.type));
+          if (stmt.bind !== undefined) vars.set(stmt.bind.name, resolved.returnType);
+          out.push({
+            kind: 'wf_step_workflow',
+            ...(stmt.bind !== undefined ? { bind: stmt.bind.name } : {}),
+            area: resolved.area,
+            workflow: resolved.workflow,
+            args,
+            resultType: resolved.returnType,
+            span: stmt.span,
+          });
         }
+        break;
+      }
+      case 'wf_for': {
+        const iter = lowerExpr(stmt.iter, stepCtx);
+        const iterU = unwrapType(iter.type);
+        const isSet = iterU.kind === 'set';
+        const itemType: SemType = iterU.kind === 'list' || iterU.kind === 'set' ? iterU.elem : { kind: 'error' };
+        const limit = extractConstInt(stmt.limit, ctx.area.constInts, ctx.area, ctx.program) ?? 0;
+        const bodyVars = new Map(vars);
+        bodyVars.set(stmt.binder.name, itemType);
+        const body = lowerWorkflowStmts(stmt.body, { ...stepCtx, vars: bodyVars }, returnType);
+        out.push({ kind: 'wf_for', binder: stmt.binder.name, itemType, iter, isSet, limit, body, span: stmt.span });
         break;
       }
       case 'wf_if': {

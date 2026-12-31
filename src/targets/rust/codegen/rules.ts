@@ -94,6 +94,11 @@ function restoreVars(
   }
 }
 
+function rsRecHelperName(fnName: string): string {
+  const bare = fnName.startsWith('r#') ? fnName.slice(2) : fnName;
+  return `_rec_${bare}`;
+}
+
 /** Emits all pure rules and grids for the area. */
 export function emitRustRules(
   lines: string[],
@@ -110,6 +115,41 @@ export function emitRustRules(
     const fnName = ctx.ruleFnByKey.get(key) ?? escapeRustIdent(rsSnakeName(ir.name));
     const needsState = ir.purity === 'state_reader';
     const usedMask = ir.params.map((p, i) => ruleParamUsed(ir, i, p.name));
+    const retTy = rsType(ir.returnType, ctx);
+    if (ir.isRec === true && ir.maxDepth !== undefined) {
+      const helperName = rsRecHelperName(fnName);
+      const wrapScope = buildParamScope(ir.params, ctx, needsState, areaPascal, true);
+      const fwdArgs: string[] = [];
+      if (needsState) fwdArgs.push('_state');
+      for (const p of ir.params) fwdArgs.push(ctx.vars.get(p.name) ?? rsSnakeName(p.name));
+      fwdArgs.push(`${ir.maxDepth}i32`);
+      restoreVars(ctx, wrapScope.savedVars, wrapScope.savedTypes);
+      if (fnName.includes('__')) lines.push('#[allow(non_snake_case)]');
+      lines.push(`${rsVis(ctx, isPub)}fn ${fnName}(${wrapScope.sig}) -> ${retTy} {`);
+      lines.push(`    ${helperName}(${fwdArgs.join(', ')})`);
+      lines.push('}', '');
+
+      const { sig, borrowed, savedVars, savedTypes } = buildParamScope(ir.params, ctx, needsState, areaPascal, true, usedMask);
+      const helperSig = sig.length > 0 ? `${sig}, __canon_rec_rem: i32` : '__canon_rec_rem: i32';
+      const ruleCtx: RsCompileContext = {
+        ...ctx,
+        borrowedParams: borrowed,
+        activeRecScc: new Set((ir.recScc ?? [ir.name]).map(m => callableKey(ir.area, m))),
+        ...(needsState ? { stateVar: '_state', stateIsRef: true } : {}),
+      };
+      const bodyLines: string[] = [
+        '    if __canon_rec_rem < 0 {',
+        `        panic!(${rsStrLit(`rec rule "${ir.name}" exceeded depth ${ir.maxDepth}`)});`,
+        '    }',
+      ];
+      emitRustRuleBody(bodyLines, ir, ir.params, ruleCtx);
+      restoreVars(ctx, savedVars, savedTypes);
+      if (helperName.includes('__')) lines.push('#[allow(non_snake_case)]');
+      lines.push(`fn ${helperName}(${helperSig}) -> ${retTy} {`);
+      lines.push(...bodyLines);
+      lines.push('}', '');
+      continue;
+    }
     const { sig, borrowed, savedVars, savedTypes } = buildParamScope(ir.params, ctx, needsState, areaPascal, true, usedMask);
     const ruleCtx: RsCompileContext = {
       ...ctx,
@@ -119,7 +159,6 @@ export function emitRustRules(
     const bodyLines: string[] = [];
     emitRustRuleBody(bodyLines, ir, ir.params, ruleCtx);
     restoreVars(ctx, savedVars, savedTypes);
-    const retTy = rsType(ir.returnType, ctx);
     if (fnName.includes('__')) lines.push('#[allow(non_snake_case)]');
     lines.push(`${rsVis(ctx, isPub)}fn ${fnName}(${sig}) -> ${retTy} {`);
     lines.push(...bodyLines);

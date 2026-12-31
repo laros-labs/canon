@@ -38,6 +38,7 @@ export interface ZodEmitState {
   readonly oneOf?: boolean;
   usesUniqueItems: boolean;
   usesIanaTz: boolean;
+  usesHttpsUrl?: boolean;
   usesMaxDepth: boolean;
   usesDecimalBuiltin?: boolean;
   usesDecimalMetior?: boolean;
@@ -336,6 +337,7 @@ export function emitZodTypeExpr(t: SemType, state: ZodEmitState, opts: CodecOpti
     case 'refined': {
       const res = buildZodRefinedPrimitive(u, opts);
       if (res.usesIanaTz) state.usesIanaTz = true;
+      if (res.usesHttpsUrl) state.usesHttpsUrl = true;
       return res.expr;
     }
     case 'opaque':

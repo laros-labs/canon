@@ -498,6 +498,19 @@ export function verbalizeBuiltinCall(
   if (call.name === 'len' && args.length === 1) {
     return `the length of ${sub(args[0]!)}`;
   }
+  if (call.name === 'int_to_str' && args.length === 1) {
+    return `the decimal string of ${sub(args[0]!)}`;
+  }
+  if (call.name === 'slice_str' && args.length === 3) {
+    return `code points ${sub(args[1]!)} to ${sub(args[2]!)} of ${sub(args[0]!)}`;
+  }
+  if (call.name === 'join_str' && args.length === 2) {
+    return `${sub(args[0]!)} joined with ${sub(args[1]!)}`;
+  }
+  if (call.name === 'index_of_str' && (args.length === 2 || args.length === 3)) {
+    const fromSuffix = args[2] !== undefined ? ` starting at code point ${sub(args[2])}` : '';
+    return `the first code-point index of ${sub(args[1]!)} in ${sub(args[0]!)}${fromSuffix}`;
+  }
   if (call.name === 'list_take' && args.length === 2) {
     return `the first ${sub(args[1]!)} items of ${sub(args[0]!)}`;
   }

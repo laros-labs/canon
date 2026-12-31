@@ -143,7 +143,7 @@ export function parseEnumDecl(p: ParserCursor): EnumDecl {
   };
 }
 
-function parseRecDepthClause(
+export function parseRecDepthClause(
   p: ParserCursor,
   recStart: Position | undefined,
   ownerLabel: string,

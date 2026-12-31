@@ -150,6 +150,8 @@ export const PY_KEYWORDS: ReadonlySet<string> = new Set([
   'mod_int',
   'compare_int',
   'compare_code_points',
+  'canon_slice_str',
+  'canon_index_of_str',
   'compare_handles',
   'canon_compare',
   'canon_eq',
@@ -247,6 +249,7 @@ export interface PyCompileContext {
   readonly externDepPlan?: AreaExternDepPlan;
   readonly activeExternVar?: string;
   readonly activeExternOwners?: readonly string[];
+  readonly activeRecScc?: ReadonlySet<string>;
 }
 
 export function pyTypeKey(areaName: string, typeName: string): string {
@@ -291,6 +294,7 @@ export function clonePyCtx(
     selfType: SemType | undefined;
     activeExternVar: string | undefined;
     activeExternOwners: readonly string[] | undefined;
+    activeRecScc: ReadonlySet<string> | undefined;
   }>,
 ): PyCompileContext {
   const merged: PyCompileContext = {

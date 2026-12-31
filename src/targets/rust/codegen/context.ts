@@ -260,6 +260,8 @@ export interface RsCompileContext {
   readonly borrowedParams?: ReadonlyMap<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>;
   /** Per-callable parameter passing modes for emitted pure rules/queries (keyed by `callableKey`). */
   readonly ruleBorrowedParams?: ReadonlyMap<string, readonly ('val' | 'str' | 'slice' | 'bytes_slice' | 'ref')[]>;
+  /** Callable keys of the active `rec rule` SCC when emitting an internal `_rec_*` helper. */
+  readonly activeRecScc?: ReadonlySet<string>;
 }
 
 /** Allocates a fresh unique local temporary identifier. */

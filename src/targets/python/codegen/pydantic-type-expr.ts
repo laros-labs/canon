@@ -108,7 +108,7 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
         return 'Annotated[UUID, BeforeValidator(_coerce_uuid_str)]';
       }
       const basePattern =
-        u.format !== undefined && u.format !== 'iana_timezone'
+        u.format !== undefined && u.format !== 'iana_timezone' && u.format !== 'https_url'
           ? STRING_FORMAT_PATTERNS[u.format]
           : u.alphabet === 'digits'
             ? '^[0-9]*$'
@@ -140,6 +140,10 @@ export function semTypeToPydanticExpr(t: SemType, opts: CodecOptions, state: Pyd
         state.usedPydanticImports.add('AfterValidator');
         state.usedHelpers.add('iso_date');
         metas.push('AfterValidator(_check_iso_date)');
+      } else if (u.format === 'https_url') {
+        state.usedPydanticImports.add('AfterValidator');
+        state.usedHelpers.add('https_url');
+        metas.push('AfterValidator(_check_https_url)');
       }
       if (metas.length === 0) return 'str';
       state.usedTypingImports.add('Annotated');

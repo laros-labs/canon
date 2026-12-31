@@ -99,6 +99,25 @@ export type IrWorkflowStmt =
       readonly span: Span;
     }
   | {
+      readonly kind: 'wf_step_workflow';
+      readonly bind?: string;
+      readonly area: string;
+      readonly workflow: string;
+      readonly args: readonly IrExpr[];
+      readonly resultType: SemType;
+      readonly span: Span;
+    }
+  | {
+      readonly kind: 'wf_for';
+      readonly binder: string;
+      readonly itemType: SemType;
+      readonly iter: IrExpr;
+      readonly isSet: boolean;
+      readonly limit: number;
+      readonly body: readonly IrWorkflowStmt[];
+      readonly span: Span;
+    }
+  | {
       readonly kind: 'wf_if';
       readonly cond: IrExpr;
       readonly thenStmts: readonly IrWorkflowStmt[];

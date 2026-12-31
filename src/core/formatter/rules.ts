@@ -24,10 +24,13 @@ export function formatInvariantDecl(d: InvariantDecl, cc: CommentCursor): string
 
 export function formatRuleDecl(d: RuleDecl, cc: CommentCursor): string {
   const ghost = d.isGhost ? 'ghost ' : '';
+  const rec = d.isRec ? 'rec ' : '';
   const tp = d.typeParams !== undefined && d.typeParams.length > 0 ? `<${d.typeParams.map(t => t.name).join(', ')}>` : '';
+  const depth = d.maxDepthRef !== undefined ? ` depth ${d.maxDepthRef.name}` : d.maxDepth !== undefined ? ` depth ${d.maxDepth.raw}` : '';
   const prio = d.byPriority ? ' by priority' : '';
-  const head = `${ghost}rule ${d.name.name}${tp}(${formatParams(d.params)}) -> ${formatTypeExpr(d.returnType)}${prio}`;
-  const headerLines = formatBecauseHeader(head, d.returnType.span.end.line, d.because, cc, d.decisions, d.decisionsEnd);
+  const head = `${ghost}${rec}rule ${d.name.name}${tp}(${formatParams(d.params)}) -> ${formatTypeExpr(d.returnType)}${depth}${prio}`;
+  const endLine = d.maxDepthRef?.span.end.line ?? d.maxDepth?.span.end.line ?? d.returnType.span.end.line;
+  const headerLines = formatBecauseHeader(head, endLine, d.because, cc, d.decisions, d.decisionsEnd);
 
   if (d.body.kind === 'expr') {
     const lines: string[] = [...headerLines];

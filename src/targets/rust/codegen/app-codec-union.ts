@@ -87,7 +87,7 @@ function emitNamedStructDecodeExpr(
       const hasDefault = defExpr !== undefined;
       const keyReq = wireKeyRequired(isOpt, toWireOptionMode(optMode), hasDefault, vOpts.wire_require_defaults === true);
       const rejectsNull = !isOpt || optMode === 'omit' || optMode === 'undefined';
-      const fp = `&format!("{path}.${wk}")`;
+      const fp = `&if path.is_empty() { ${rsStrLit(wk)}.to_string() } else { format!("{path}.${wk}") }`;
       const fOpts = isOpt ? { ...vOpts, option: optMode } : vOpts;
       const valDec = emitDecodeExpr(f.type, '_vw', fp, ctx, fOpts, ownerKey);
       const nullArm = rejectsNull
@@ -217,7 +217,7 @@ export function emitRustUnionWireCodec(
         const extraCheck = strictExtra
           ? `if entries.iter().any(|(k, _)| k != ${rsStrLit(v.tagField)} && k != ${rsStrLit(contentField)}) { return Err(DecodeError::new(path, "extra_key", "unexpected field in union variant")); } `
           : '';
-        const ds = v.args.map((a, i) => emitDecodeExpr(a, `&_pa[${i}]`, `&format!("{path}.${contentField}[${i}]")`, ctx, v.vOpts, td.key));
+        const ds = v.args.map((a, i) => emitDecodeExpr(a, `&_pa[${i}]`, `&(if path.is_empty() { ${rsStrLit(`${contentField}[${i}]`)}.to_string() } else { format!("{path}.${contentField}[${i}]") })`, ctx, v.vOpts, td.key));
         lines.push(`    if ${tagCheck} { ${extraCheck}let _pa = entries.iter().find(|(k, _)| k == ${rsStrLit(contentField)}).and_then(|(_, v)| match v { WireValue::Array(a) if a.len() == ${v.args.length} => Some(a), _ => None }).ok_or_else(|| DecodeError::new(path, "missing_value", "missing tagged union args array"))?; _matched.push(${rsName}::${v.rv}(${ds.join(', ')})); }`);
       }
     }

@@ -21,6 +21,7 @@ import { humanizeIdent } from './english-expr.ts';
 import {
   formatCodecOptsInline,
   formatTypeCode,
+  formatTypeParams,
   joinBlocks,
   mdInlineCode,
   mdTable,
@@ -248,7 +249,7 @@ export function buildHarnessTypesTable(decls: readonly Decl[], cls: AreaClassifi
       rows.push([mdInlineCode(decl.name.name), '`record`', mdInlineCode(`{ ${fs} }`)]);
     } else if (decl.kind === 'TypeDecl') {
       if (decl.def.kind === 'alias') rows.push([mdInlineCode(decl.name.name), '`alias`', formatTypeCode(decl.def.base)]);
-      else if (decl.def.kind === 'opaque') rows.push([mdInlineCode(decl.name.name), '`opaque`', '—']);
+      else if (decl.def.kind === 'opaque') rows.push([mdInlineCode(`${decl.name.name}${formatTypeParams(decl.typeParams)}`), '`opaque`', '—']);
       else rows.push([mdInlineCode(decl.name.name), '`union`', decl.def.variants.map(v => mdInlineCode(v.name.name)).join(', ')]);
     } else if (decl.kind === 'AtomDecl') {
       rows.push([mdInlineCode(decl.name.name), '`atom`', decl.bound !== undefined ? mdInlineCode(decl.bound.raw) : 'unbounded']);

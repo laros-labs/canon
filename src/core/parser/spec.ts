@@ -20,6 +20,7 @@ import { parseProseDecl, parseSectionDecl } from './decls-prose.ts';
 import { parseConstDecl, parseMixinDecl, parseViewDecl, parseWorkflowDecl } from './decls-v010.ts';
 import { parseAreaHeader, parseUseDecl, parseVersionHeader } from './header.ts';
 import type { ParserCursor } from './state.ts';
+import { parseOptionalTypeParams } from './types.ts';
 
 const DECL_START_KEYWORDS = new Set([
   'lattice',
@@ -183,14 +184,23 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
       const start = p.advance().span.start;
       p.expectKw('type');
       const name = p.expectIdent('pascal', 'Opaque type name');
-      return { kind: 'TypeDecl', name, def: { kind: 'opaque' }, span: { start, end: name.span.end } };
+      const typeParams = parseOptionalTypeParams(p);
+      const end = typeParams !== undefined ? p.prev().span.end : name.span.end;
+      return {
+        kind: 'TypeDecl',
+        name,
+        ...(typeParams !== undefined ? { typeParams } : {}),
+        def: { kind: 'opaque' },
+        span: { start, end },
+      };
     }
     case 'rec': {
       const recStart = p.advance().span.start;
       if (p.atKw('record')) return parseRecordDecl(p, recStart);
       if (p.atKw('type')) return parseTypeDecl(p, recStart);
+      if (p.atKw('rule')) return parseRuleDecl(p, recStart);
       const next = p.peek();
-      p.errorAt('E101', next.span, `Expected "record" or "type" after "rec", got ${p.describeToken(next)}.`);
+      p.errorAt('E101', next.span, `Expected "record", "type", or "rule" after "rec", got ${p.describeToken(next)}.`);
       return null;
     }
     case 'record':
@@ -211,12 +221,17 @@ function parseDecl(p: ParserCursor, allowPub = true): Decl | null {
       return parseRuleDecl(p);
     case 'ghost': {
       const ghostStart = p.advance().span.start;
+      const recStart = p.atKw('rec') ? p.advance().span.start : undefined;
       if (!p.atKw('rule')) {
         const next = p.peek();
-        p.errorAt('E101', next.span, `Expected "rule" after "ghost", got ${p.describeToken(next)}.`);
+        p.errorAt(
+          'E101',
+          next.span,
+          `Expected ${recStart !== undefined ? '"rule" after "ghost rec"' : '"rule" or "rec rule" after "ghost"'}, got ${p.describeToken(next)}.`,
+        );
         return null;
       }
-      const rule = parseRuleDecl(p);
+      const rule = parseRuleDecl(p, recStart);
       return { ...rule, isGhost: true, span: makeSpan(ghostStart, rule.span.end) };
     }
     case 'grid':

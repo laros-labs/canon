@@ -293,6 +293,13 @@ function emitTsFamilyFeatures(
                 if (Object.hasOwn(importsCfg, ownerArea)) return `${importsCfg[ownerArea]}/${ownerFile}`;
                 return relativePosixPath(dir, ownerPath);
               },
+              resolveCrossAreaWorkflowsFrom: (ownerArea: string): string => {
+                const ownerDir = resolveTsAreaDir(ownerArea, baseDir, rawCodegen?.areas);
+                const ownerFile = `${ownerArea}.workflows${appSuffix}`;
+                if (ownerArea === area.areaName || dir === ownerDir) return `./${ownerFile}`;
+                if (Object.hasOwn(importsCfg, ownerArea)) return `${importsCfg[ownerArea]}/${ownerFile}`;
+                return relativePosixPath(dir, joinDirFile(ownerDir, ownerFile));
+              },
               isExportedFromRules: (ownerArea: string, ruleFnName: string): boolean => {
                 const content = emittedContentByPath.get(rulesPathFor(ownerArea));
                 if (content === undefined) return false;

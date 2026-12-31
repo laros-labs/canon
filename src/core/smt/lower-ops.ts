@@ -24,6 +24,7 @@ import {
   smtIte,
   smtNot,
   smtOr,
+  smtStringLit,
   sumBoolTerms,
 } from './sexpr.ts';
 import type { SmtLowerResult } from './types.ts';
@@ -264,6 +265,37 @@ export function lowerBinaryToSmt(
   }
 }
 
+export function smtIntToStrExpr(id: number, nExpr: string): string {
+  return `(let ((_ci_${id} ${nExpr})) (ite (< _ci_${id} 0) (str.++ "-" (str.from_int (- _ci_${id}))) (str.from_int _ci_${id})))`;
+}
+
+export function smtSliceStrExpr(id: number, sExpr: string, startExpr: string, endExpr: string): string {
+  return `(let ((_cs_${id} ${sExpr}) (_cst_${id} ${startExpr}) (_cen_${id} ${endExpr})) (let ((_cn_${id} (str.len _cs_${id}))) (let ((_clo_${id} (ite (< _cst_${id} 0) 0 (ite (> _cst_${id} _cn_${id}) _cn_${id} _cst_${id})))) (let ((_chi_${id} (ite (< _cen_${id} _clo_${id}) _clo_${id} (ite (> _cen_${id} _cn_${id}) _cn_${id} _cen_${id})))) (str.substr _cs_${id} _clo_${id} (- _chi_${id} _clo_${id}))))))`;
+}
+
+export function smtIndexOfRawExpr(id: number, sExpr: string, subExpr: string, fromExpr: string): string {
+  return `(let ((_is_${id} ${sExpr}) (_isub_${id} ${subExpr}) (_if_${id} ${fromExpr})) (let ((_in_${id} (str.len _is_${id})) (_ist_${id} (ite (< _if_${id} 0) 0 _if_${id}))) (ite (> _ist_${id} _in_${id}) (- 1) (ite (= _isub_${id} "") _ist_${id} (str.indexof _is_${id} _isub_${id} _ist_${id})))))`;
+}
+
+export function smtJoinLiteralExpr(id: number, elemExprs: readonly string[], sepExpr: string): string {
+  if (elemExprs.length === 0) return smtStringLit('');
+  if (elemExprs.length === 1) return elemExprs[0]!;
+  const sepVar = `_jsep_${id}`;
+  let acc = elemExprs[0]!;
+  for (let i = 1; i < elemExprs.length; i++) {
+    acc = `(str.++ ${acc} (str.++ ${sepVar} ${elemExprs[i]!}))`;
+  }
+  return `(let ((${sepVar} ${sepExpr})) ${acc})`;
+}
+
+export function unwrapIrListLit(expr: IrExpr | undefined): Extract<IrExpr, { kind: 'list_lit' }> | null {
+  let cur = expr;
+  while (cur !== undefined && (cur.kind === 'paren' || cur.kind === 'labeled')) {
+    cur = cur.kind === 'paren' ? cur.inner : cur.expr;
+  }
+  return cur?.kind === 'list_lit' ? cur : null;
+}
+
 /** Lowers a Canon builtin call into an {@link SmtTerm}. */
 export function lowerBuiltinToSmt(
   name: string,
@@ -273,6 +305,26 @@ export function lowerBuiltinToSmt(
   ctx: SmtLowerContext,
 ): SmtLowerResult<SmtTerm> {
   if (name === 'declassify' && args.length >= 1) return lowerSub(args[0]!);
+  if (name === 'join_str') {
+    if (args.length !== 2) return { supported: false, reason: 'join_str expects 2 arguments.' };
+    const lit = unwrapIrListLit(args[0]);
+    if (lit === null) {
+      return { supported: false, reason: 'join_str over open symbolic List<String> is outside the supported SMT fragment.' };
+    }
+    const sep = lowerSub(args[1]!);
+    if (!sep.supported) return sep;
+    if (sep.value.kind !== 'string') return { supported: false, reason: 'join_str separator must be String in SMT.' };
+    const elemExprs: string[] = [];
+    for (const el of lit.elements) {
+      const le = lowerSub(el);
+      if (!le.supported) return le;
+      if (le.value.kind !== 'string') return { supported: false, reason: 'join_str elements must be String in SMT.' };
+      elemExprs.push(le.value.expr);
+    }
+    ctx.usesStrings = true;
+    const id = ++ctx.nextId;
+    return { supported: true, value: { kind: 'string', expr: smtJoinLiteralExpr(id, elemExprs, sep.value.expr), type: resultType } };
+  }
   const loweredArgs: SmtTerm[] = [];
   for (const a of args) {
     const la = lowerSub(a);
@@ -281,6 +333,7 @@ export function lowerBuiltinToSmt(
   }
   const a0 = loweredArgs[0];
   const a1 = loweredArgs[1];
+  const a2 = loweredArgs[2];
 
   switch (name) {
     case 'abs':
@@ -355,6 +408,40 @@ export function lowerBuiltinToSmt(
         return { supported: true, value: { kind: 'string', expr: `(str.++ ${a0.expr} ${a1.expr})`, type: resultType } };
       }
       return { supported: false, reason: 'concat_str in SMT requires String operands.' };
+    case 'int_to_str':
+      if (a0?.kind === 'int') {
+        ctx.usesStrings = true;
+        const id = ++ctx.nextId;
+        return { supported: true, value: { kind: 'string', expr: smtIntToStrExpr(id, a0.expr), type: resultType } };
+      }
+      return { supported: false, reason: 'int_to_str in SMT requires an Int operand.' };
+    case 'slice_str':
+      if (a0?.kind === 'string' && a1?.kind === 'int' && a2?.kind === 'int') {
+        ctx.usesStrings = true;
+        const id = ++ctx.nextId;
+        return { supported: true, value: { kind: 'string', expr: smtSliceStrExpr(id, a0.expr, a1.expr, a2.expr), type: resultType } };
+      }
+      return { supported: false, reason: 'slice_str in SMT requires (String, Int, Int).' };
+    case 'index_of_str': {
+      if (a0?.kind !== 'string' || a1?.kind !== 'string' || (a2 !== undefined && a2.kind !== 'int')) {
+        return { supported: false, reason: 'index_of_str in SMT requires (String, String[, Int]).' };
+      }
+      ctx.usesStrings = true;
+      const id = ++ctx.nextId;
+      const sym = `_c_idx_${id}`;
+      const raw = smtIndexOfRawExpr(id, a0.expr, a1.expr, a2 !== undefined ? a2.expr : '0');
+      ctx.declarations.push(`(declare-const ${sym} Int)`);
+      ctx.assertions.push(`(assert (= ${sym} ${raw}))`);
+      return {
+        supported: true,
+        value: {
+          kind: 'option',
+          isSome: `(>= ${sym} 0)`,
+          value: { kind: 'int', expr: `(ite (>= ${sym} 0) ${sym} 0)`, type: { kind: 'int' } },
+          type: resultType,
+        },
+      };
+    }
     case 'subset_of':
     case 'disjoint':
       if (a0?.kind === 'finite_set' && a1?.kind === 'finite_set') {

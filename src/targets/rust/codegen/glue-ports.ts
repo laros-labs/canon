@@ -37,6 +37,7 @@ const RS_PORT_TYPES: ExternTypeTable = {
   record: n => n ?? 'String',
   union: n => n,
   enum: n => n,
+  opaque: n => n,
 };
 
 function rsCanonicalPart(expr: string, semType: SemType, depth = 0): string {

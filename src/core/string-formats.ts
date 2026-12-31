@@ -6,9 +6,16 @@
 
 import type { StringAlphabet } from './types-core.ts';
 
-export type StringFormat = 'iana_timezone' | 'iso_date' | 'uuid' | 'email' | 'slug';
+export type StringFormat = 'iana_timezone' | 'iso_date' | 'uuid' | 'email' | 'slug' | 'https_url';
 
-export const VALID_STRING_FORMATS: ReadonlySet<string> = new Set(['iana_timezone', 'iso_date', 'uuid', 'email', 'slug']);
+export const VALID_STRING_FORMATS: ReadonlySet<string> = new Set([
+  'iana_timezone',
+  'iso_date',
+  'uuid',
+  'email',
+  'slug',
+  'https_url',
+]);
 
 export function isValidStringFormat(value: string): value is StringFormat {
   return VALID_STRING_FORMATS.has(value);
@@ -36,6 +43,11 @@ export const STRING_FORMAT_SAMPLES: Readonly<Record<StringFormat, readonly strin
   ],
   email: ['alice@example.com', 'bob@example.org', 'ops@laros.test', 'user+tag@sub.example.com'],
   slug: ['default', 'alpha', 'beta-1', 'my-item'],
+  https_url: [
+    'https://api.example.com/v1/chat/completions',
+    'https://example.org:8443/messages',
+    'https://[::1]:443/embeddings',
+  ],
 };
 
 const TZ_SHAPE_RE = /^[A-Za-z_][A-Za-z0-9_+\-/]*$/;
@@ -43,6 +55,81 @@ const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const DOMAIN_LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const IPV6_GROUP_RE = /^[0-9A-Fa-f]{1,4}$/;
+const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
+const PORT_RE = /^[1-9][0-9]{0,4}$/;
+const DIGITS_ONLY_RE = /^[0-9]+$/;
+
+function isValidIpv4Literal(host: string): boolean {
+  const parts = host.split('.');
+  return parts.length === 4 && parts.every(o => IPV4_OCTET_RE.test(o) && Number(o) <= 255);
+}
+
+function isValidIpv6Literal(inner: string): boolean {
+  const halves = inner.split('::');
+  if (halves.length > 2) return false;
+  const compressed = halves.length === 2;
+  const left = halves[0] === '' ? [] : halves[0]!.split(':');
+  const right = compressed && halves[1] !== '' ? halves[1]!.split(':') : [];
+  const all = [...left, ...right];
+  let groups = 0;
+  for (let i = 0; i < all.length; i++) {
+    const g = all[i]!;
+    if (g.includes('.')) {
+      if (i !== all.length - 1 || !isValidIpv4Literal(g)) return false;
+      groups += 2;
+    } else {
+      if (!IPV6_GROUP_RE.test(g)) return false;
+      groups += 1;
+    }
+  }
+  return compressed ? groups <= 7 : groups === 8;
+}
+
+function hasWhitespaceOrControl(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return true;
+  }
+  return /\s/.test(value);
+}
+
+/** Strict pure `https://` URL validator (domain, IPv4, or bracketed IPv6; optional `:port` in `1..65535`). */
+export function isValidHttpsUrl(value: string): boolean {
+  if (!value.startsWith('https://') || hasWhitespaceOrControl(value)) return false;
+  const rest = value.slice(8);
+  const sepIdx = rest.search(/[/?#]/);
+  const authority = sepIdx === -1 ? rest : rest.slice(0, sepIdx);
+  if (authority.length === 0 || authority.includes('@')) return false;
+  let portStr: string | undefined;
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    if (close <= 1) return false;
+    const inner = authority.slice(1, close);
+    if (!isValidIpv6Literal(inner)) return false;
+    const tail = authority.slice(close + 1);
+    if (tail.length > 0) {
+      if (!tail.startsWith(':')) return false;
+      portStr = tail.slice(1);
+    }
+  } else {
+    const colon = authority.indexOf(':');
+    if (colon !== -1 && authority.indexOf(':', colon + 1) !== -1) return false;
+    const host = colon === -1 ? authority : authority.slice(0, colon);
+    portStr = colon === -1 ? undefined : authority.slice(colon + 1);
+    if (host.length === 0) return false;
+    const labels = host.split('.');
+    if (!labels.every(l => DOMAIN_LABEL_RE.test(l))) return false;
+    if (labels.every(l => DIGITS_ONLY_RE.test(l)) && !isValidIpv4Literal(host)) return false;
+  }
+  if (portStr !== undefined) {
+    if (!PORT_RE.test(portStr)) return false;
+    const p = Number(portStr);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) return false;
+  }
+  return true;
+}
 
 export function matchesAlphabet(value: string, alphabet: StringAlphabet): boolean {
   switch (alphabet) {
@@ -83,6 +170,8 @@ export function matchesStringFormat(value: string, format: StringFormat): boolea
       return EMAIL_RE.test(value);
     case 'slug':
       return SLUG_RE.test(value);
+    case 'https_url':
+      return isValidHttpsUrl(value);
   }
 }
 

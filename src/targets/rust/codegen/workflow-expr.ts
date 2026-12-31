@@ -47,6 +47,7 @@ export interface RustWfCtx {
   readonly varTypes: ReadonlyMap<string, SemType>;
   readonly rsCtx: RsCompileContext;
   readonly importTypesFrom?: string;
+  readonly resolveCrossAreaModPath?: (ownerArea: string) => string | undefined;
   readonly defaultArea?: string;
   readonly stateFields?: ReadonlyMap<string, string>;
   readonly stateVarRoot?: string;
@@ -100,13 +101,20 @@ function semTypeKey(t: SemType, seen: Set<SemType>): string {
 }
 
 export function rsWfType(t: SemType, ctx: RustWfCtx): string {
+  const qual = (area: string | undefined, name: string): string => {
+    if (ctx.importTypesFrom !== undefined && area !== undefined && area !== '' && area !== ctx.defaultArea) {
+      const mod = ctx.resolveCrossAreaModPath?.(area);
+      if (mod !== undefined) return `${mod}::${name}`;
+    }
+    return name;
+  };
   const u = unwrapType(t);
   switch (u.kind) {
     case 'bool': return 'bool';
     case 'int': return 'i64';
     case 'refined': return u.base === 'int' ? 'i64' : 'String';
     case 'refined_alias':
-      if (ctx.importTypesFrom !== undefined && u.name) return rsPascalName(u.name);
+      if (ctx.importTypesFrom !== undefined && u.name) return qual(u.area, rsPascalName(u.name));
       return rsWfType(u.base, ctx);
     case 'decimal':
       ctx.usesDecimal = true;
@@ -122,7 +130,7 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
       return `CanonInterval<${rsWfType(u.elem, ctx)}>`;
     case 'opaque':
       if (ctx.importTypesFrom !== undefined && u.name) {
-        return rsPascalName(u.name);
+        return qual(u.area, u.name.includes('__') ? u.name : rsPascalName(u.name));
       }
       ctx.usesWireValue = true;
       return 'WireValue';
@@ -149,7 +157,7 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
           ctx.enums.push(def);
         }
       }
-      return name;
+      return qual(u.area, name);
     }
     case 'union': {
       const name = rsPascalName(u.name);
@@ -171,11 +179,11 @@ export function rsWfType(t: SemType, ctx: RustWfCtx): string {
           ctx.unions.push(def);
         }
       }
-      return name;
+      return qual(u.area, name);
     }
     case 'record': {
       if (u.name !== undefined && ctx.importTypesFrom !== undefined) {
-        return rsPascalName(u.name);
+        return qual(u.area, rsPascalName(u.name));
       }
       const key = u.name !== undefined ? `named:${u.area ?? ''}::${u.name}` : `anon:${anonRecordKey(u)}`;
       let def = ctx.recordByKey.get(key);
@@ -269,8 +277,9 @@ function assertWorkflowExprSupported(expr: IrExpr, ctx: RustWfCtx): void {
   }
 }
 
-function syncRsRuntimeFlags(ctx: RustWfCtx, rsCtx: RsCompileContext): void {
+export function syncRsRuntimeFlags(ctx: RustWfCtx, rsCtx: RsCompileContext): void {
   for (const h of rsCtx.usedRuntimeHelpers) {
+    if (rsCtx !== ctx.rsCtx) ctx.rsCtx.usedRuntimeHelpers.add(h);
     if (h === 'CanonDecimal') ctx.usesDecimal = true;
     if (h === 'CanonRoundingMode') ctx.usesRoundingMode = true;
     if (h === 'CanonTimestamp') ctx.usesTimestamp = true;

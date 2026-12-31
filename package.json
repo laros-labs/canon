@@ -1,6 +1,6 @@
 {
   "name": "@laros/canon",
-  "version": "1.0.0-rc3",
+  "version": "1.0.0-rc4",
   "description": "Canon, by Laros Systems — typed, executable specifications, decision grids, and stateful property verification for TypeScript, JavaScript, Python, and Rust.",
   "author": "Martí Bravo",
   "license": "MIT",

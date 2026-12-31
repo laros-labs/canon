@@ -97,6 +97,9 @@ export type CallableEntry =
       readonly area: string;
       readonly name: string;
       readonly isGhost?: boolean;
+      readonly isRec?: boolean;
+      maxDepth?: number;
+      recScc?: readonly string[];
       readonly typeParams?: readonly string[];
       params: readonly ParamInfo[];
       returnType: SemType;

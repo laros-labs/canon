@@ -60,7 +60,11 @@ function renderBecause(because: { readonly value: string } | undefined): string 
 
 /** Compiles a `rule` declaration (expression body or priority `cases`) into readable English. */
 export function compileRuleToEnglish(decl: RuleDecl, ctx: EnglishContext): string {
-  const blocks: (string | undefined)[] = [renderBecause(decl.because)];
+  const depthNote =
+    decl.isRec === true
+      ? `Recursive rule bounded to depth \`${decl.maxDepthRef?.name ?? decl.maxDepth?.raw ?? '?'}\`.`
+      : undefined;
+  const blocks: (string | undefined)[] = [renderBecause(decl.because), depthNote];
   if (decl.body.kind === 'expr') {
     blocks.push(verbalizeRuleBody(decl.body.expr, ctx));
     return joinBlocks(blocks);

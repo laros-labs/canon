@@ -308,6 +308,10 @@ function compileRustFromBundle(
           const info = emittedAppByArea.get(ownerArea);
           return info !== undefined ? `super::${info.stem}` : undefined;
         },
+        resolveCrossAreaWorkflowsFrom: ownerArea => {
+          const info = emittedAppByArea.get(ownerArea);
+          return `super::${info !== undefined ? info.stem : ownerArea}_workflows`;
+        },
         isExportedFromArea: (ownerArea, ruleFnName) => {
           const info = emittedAppByArea.get(ownerArea);
           if (info === undefined) return false;

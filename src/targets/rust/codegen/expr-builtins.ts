@@ -124,6 +124,25 @@ export function emitRustBuiltinCall(
     }
     case 'concat_str':
       return `format!("{}{}", ${stripOuterParens(a(0))}, ${stripOuterParens(a(1))})`;
+    case 'int_to_str':
+      return `format!("{}", ${stripOuterParens(a(0))})`;
+    case 'slice_str': {
+      useRuntime(ctx, 'canon_slice_str');
+      return `canon_slice_str(AsRef::<str>::as_ref(${emitRefRustExpr(args[0]!, emit, ctx)}), (${stripOuterParens(a(1))}) as i128, (${stripOuterParens(a(2))}) as i128)`;
+    }
+    case 'join_str': {
+      const sepRef = `AsRef::<str>::as_ref(${emitRefRustExpr(args[1]!, emit, ctx)})`;
+      if (isUnconstrainedEmptyCollection(args[0]!) === 'vec') {
+        return `Vec::<String>::new().join(${sepRef})`;
+      }
+      return `${wrapReceiver(a(0))}.join(${sepRef})`;
+    }
+    case 'index_of_str': {
+      useRuntime(ctx, 'canon_index_of_str');
+      const fromExpr = args[2] !== undefined ? `(${stripOuterParens(a(2))}) as i128` : '0_i128';
+      const call = `canon_index_of_str(AsRef::<str>::as_ref(${emitRefRustExpr(args[0]!, emit, ctx)}), AsRef::<str>::as_ref(${emitRefRustExpr(args[1]!, emit, ctx)}), ${fromExpr})`;
+      return ctx.intType === 'i128' ? call : `${call}.map(|_i| _i as ${ctx.intType})`;
+    }
     case 'to_string':
       return `format!("{}", ${stripOuterParens(a(0))})`;
     case 'some':

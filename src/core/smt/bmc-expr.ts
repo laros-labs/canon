@@ -24,7 +24,16 @@ import {
   type Res,
   type StepEnv,
 } from "./bmc-layout.ts";
-import { isIntConstantExpr, truncDivSmtExpr, truncModSmtExpr } from "./lower-ops.ts";
+import {
+  isIntConstantExpr,
+  smtIndexOfRawExpr,
+  smtIntToStrExpr,
+  smtJoinLiteralExpr,
+  smtSliceStrExpr,
+  truncDivSmtExpr,
+  truncModSmtExpr,
+  unwrapIrListLit,
+} from "./lower-ops.ts";
 import { sumBoolTerms } from "./sexpr.ts";
 import { encodeEnumIntValueExpr, encodeLatticeCompare } from "./term-ops.ts";
 
@@ -355,6 +364,12 @@ export function lowerExpr(expr: IrExpr, env: StepEnv, ctx: BmcCtx, question: Rea
         const tIr = getOrLowerArea(tArea, ctx.program);
         const r = tIr.rulesByName.get(expr.target.name);
         if (!r || r.body.kind !== 'expr') return { ok: false, reason: `Rule "${expr.target.name}" unsupported for BMC inlining.` };
+        if (r.isRec === true) {
+          return {
+            ok: false,
+            reason: `Recursive rule "${r.name}" (depth ${r.maxDepth ?? '?'}) is unsupported for unbounded BMC inlining.`,
+          };
+        }
         const nextLocals = new Map<string, BmcSymVal>();
         for (let i = 0; i < r.params.length; i++) {
           const av = lowerExpr(expr.args[i]!, env, ctx, question, depth + 1);
@@ -442,6 +457,72 @@ function lowerBuiltin(
       if (!a0.ok || !a1.ok || a0.value.kind !== 'scalar' || a1.value.kind !== 'scalar') return { ok: false, reason: 'concat_str expects strings.' };
       ctx.usesStrings = true;
       return { ok: true, value: { kind: 'scalar', sort: 'String', expr: `(str.++ ${a0.value.expr} ${a1.value.expr})`, layout: { kind: 'string', semType: resType } } };
+    }
+    case 'int_to_str': {
+      const a0 = lowerExpr(args[0]!, env, ctx, question, depth + 1);
+      if (!a0.ok || a0.value.kind !== 'scalar' || a0.value.sort !== 'Int') return { ok: false, reason: 'int_to_str expects Int.' };
+      ctx.usesStrings = true;
+      const id = ++ctx.tmpSeq;
+      return { ok: true, value: { kind: 'scalar', sort: 'String', expr: smtIntToStrExpr(id, a0.value.expr), layout: { kind: 'string', semType: resType } } };
+    }
+    case 'slice_str': {
+      const a0 = lowerExpr(args[0]!, env, ctx, question, depth + 1);
+      const a1 = lowerExpr(args[1]!, env, ctx, question, depth + 1);
+      const a2 = lowerExpr(args[2]!, env, ctx, question, depth + 1);
+      if (!a0.ok || !a1.ok || !a2.ok || a0.value.kind !== 'scalar' || a0.value.sort !== 'String' || a1.value.kind !== 'scalar' || a1.value.sort !== 'Int' || a2.value.kind !== 'scalar' || a2.value.sort !== 'Int') {
+        return { ok: false, reason: 'slice_str expects (String, Int, Int).' };
+      }
+      ctx.usesStrings = true;
+      const id = ++ctx.tmpSeq;
+      return { ok: true, value: { kind: 'scalar', sort: 'String', expr: smtSliceStrExpr(id, a0.value.expr, a1.value.expr, a2.value.expr), layout: { kind: 'string', semType: resType } } };
+    }
+    case 'join_str': {
+      const lit = unwrapIrListLit(args[0]);
+      if (lit === null) return { ok: false, reason: 'join_str over open symbolic List<String> is outside the supported BMC fragment.' };
+      const sep = lowerExpr(args[1]!, env, ctx, question, depth + 1);
+      if (!sep.ok || sep.value.kind !== 'scalar' || sep.value.sort !== 'String') return { ok: false, reason: 'join_str separator must be String.' };
+      const elemExprs: string[] = [];
+      for (const el of lit.elements) {
+        const le = lowerExpr(el, env, ctx, question, depth + 1);
+        if (!le.ok) return le;
+        if (le.value.kind !== 'scalar' || le.value.sort !== 'String') return { ok: false, reason: 'join_str elements must be String.' };
+        elemExprs.push(le.value.expr);
+      }
+      ctx.usesStrings = true;
+      const id = ++ctx.tmpSeq;
+      return { ok: true, value: { kind: 'scalar', sort: 'String', expr: smtJoinLiteralExpr(id, elemExprs, sep.value.expr), layout: { kind: 'string', semType: resType } } };
+    }
+    case 'index_of_str': {
+      const a0 = lowerExpr(args[0]!, env, ctx, question, depth + 1);
+      const a1 = lowerExpr(args[1]!, env, ctx, question, depth + 1);
+      const a2 = args[2] !== undefined ? lowerExpr(args[2], env, ctx, question, depth + 1) : undefined;
+      let fromExpr = '0';
+      if (a2 !== undefined) {
+        if (!a2.ok) return a2;
+        if (a2.value.kind !== 'scalar' || a2.value.sort !== 'Int') return { ok: false, reason: 'index_of_str expects (String, String[, Int]).' };
+        fromExpr = a2.value.expr;
+      }
+      if (!a0.ok || !a1.ok) return { ok: false, reason: 'index_of_str argument unsupported in BMC.' };
+      if (a0.value.kind !== 'scalar' || a0.value.sort !== 'String' || a1.value.kind !== 'scalar' || a1.value.sort !== 'String') {
+        return { ok: false, reason: 'index_of_str expects (String, String[, Int]).' };
+      }
+      const l = lowerTypeLayout(resType, ctx, question);
+      if (!l.ok || l.value.kind !== 'option') return { ok: false, reason: 'index_of_str return type unsupported.' };
+      ctx.usesStrings = true;
+      const id = ++ctx.tmpSeq;
+      const sym = `_bmc_idx_${id}`;
+      const raw = smtIndexOfRawExpr(id, a0.value.expr, a1.value.expr, fromExpr);
+      ctx.decls.push(`(declare-const ${sym} Int)`);
+      ctx.asserts.push(`(assert (= ${sym} ${raw}))`);
+      return {
+        ok: true,
+        value: {
+          kind: 'option',
+          isSome: `(>= ${sym} 0)`,
+          elem: { kind: 'scalar', sort: 'Int', expr: `(ite (>= ${sym} 0) ${sym} 0)`, layout: l.value.elem },
+          layout: l.value,
+        },
+      };
     }
     case 'len': {
       const a0 = lowerExpr(args[0]!, env, ctx, question, depth + 1);

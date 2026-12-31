@@ -25,6 +25,7 @@ const SIMPLE_BUILTINS: Record<
   starts_with: ['string', 'bool'],
   ends_with: ['string', 'bool'],
   concat_str: ['string', 'string'],
+  int_to_str: ['int', 'string'],
   trim: ['string', 'string'],
   lower_ascii: ['string', 'string'],
   upper_ascii: ['string', 'string'],
@@ -150,6 +151,26 @@ export function lowerBuiltinCall<C>(
       if (rawArgs[2] !== undefined) args.push(lowerExpr(rawArgs[2], ctx, { kind: 'int' }));
       const u = a0 !== undefined ? unwrapType(a0.type) : undefined;
       return { args, type: { kind: 'list', elem: u?.kind === 'list' ? u.elem : { kind: 'never' } } };
+    }
+    case 'slice_str': {
+      const args: IrExpr[] = [];
+      if (rawArgs[0] !== undefined) args.push(lowerExpr(rawArgs[0], ctx, { kind: 'string' }));
+      if (rawArgs[1] !== undefined) args.push(lowerExpr(rawArgs[1], ctx, { kind: 'int' }));
+      if (rawArgs[2] !== undefined) args.push(lowerExpr(rawArgs[2], ctx, { kind: 'int' }));
+      return { args, type: { kind: 'string' } };
+    }
+    case 'join_str': {
+      const args: IrExpr[] = [];
+      if (rawArgs[0] !== undefined) args.push(lowerExpr(rawArgs[0], ctx, { kind: 'list', elem: { kind: 'string' } }));
+      if (rawArgs[1] !== undefined) args.push(lowerExpr(rawArgs[1], ctx, { kind: 'string' }));
+      return { args, type: { kind: 'string' } };
+    }
+    case 'index_of_str': {
+      const args: IrExpr[] = [];
+      if (rawArgs[0] !== undefined) args.push(lowerExpr(rawArgs[0], ctx, { kind: 'string' }));
+      if (rawArgs[1] !== undefined) args.push(lowerExpr(rawArgs[1], ctx, { kind: 'string' }));
+      if (rawArgs[2] !== undefined) args.push(lowerExpr(rawArgs[2], ctx, { kind: 'int' }));
+      return { args, type: { kind: 'option', elem: { kind: 'int' } } };
     }
     case 'flatten': {
       const argHint = hintU?.kind === 'list' ? ({ kind: 'list', elem: hintU } satisfies SemType) : undefined;

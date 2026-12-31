@@ -179,7 +179,9 @@ export {
 } from './glue/extern-types.ts';
 export { formatDecimal } from './eval/decimal.ts';
 export {
+  collectReachableLocalWorkflows,
   collectWorkflowDeps,
+  collectWorkflowDepTypes,
   collectWorkflowExprDeps,
   collectWorkflowTypes,
   groupWorkflowItemsBy,
@@ -187,6 +189,7 @@ export {
   type WorkflowRuleRef,
   type WorkflowStateFieldRef,
   type WorkflowStepSig,
+  type WorkflowSubCallRef,
 } from './workflow/types.ts';
 export {
   collectRuleBodyDeps,

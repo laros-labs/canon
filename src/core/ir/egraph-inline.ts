@@ -511,7 +511,8 @@ function inlineInner(
       if (depth > 0 && budget.n > 0 && (t.kind === 'rule' || t.kind === 'grid') && !t.isStateReader && t.area === irArea.areaName) {
         const key = `${t.area}::${t.name}`;
         const callee = irArea.rulesByName.get(t.name);
-        if (callee !== undefined && callee.purity === 'pure' && !visiting.has(key) && callee.params.length === args.length) {
+        const effDepth = callee?.isRec === true ? Math.min(depth, callee.maxDepth ?? 0) : depth;
+        if (callee !== undefined && callee.purity === 'pure' && effDepth > 0 && !visiting.has(key) && callee.params.length === args.length) {
           const bodyExpr = ruleBodyToExpr(callee);
           if (bodyExpr !== null) {
             return inlineSubstitutedCall(
@@ -520,7 +521,7 @@ function inlineInner(
               args,
               key,
               irArea,
-              depth,
+              effDepth,
               visiting,
               budget,
               unrollBudget,

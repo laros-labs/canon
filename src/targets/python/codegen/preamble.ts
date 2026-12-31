@@ -88,6 +88,22 @@ def compare_int(a: int, b: int) -> int:
 def compare_code_points(a: str, b: str) -> int:
     return -1 if a < b else (1 if a > b else 0)
 
+def canon_slice_str(s: str, start: int, end: int) -> str:
+    n = len(s)
+    lo = 0 if start < 0 else (n if start > n else start)
+    hi = lo if end < lo else (n if end > n else end)
+    return s[lo:hi]
+
+def canon_index_of_str(s: str, sub: str, from_cp: int = 0) -> int | None:
+    n = len(s)
+    start = 0 if from_cp < 0 else from_cp
+    if start > n:
+        return None
+    if sub == "":
+        return start
+    idx = s.find(sub, start)
+    return None if idx < 0 else idx
+
 def compare_handles(a: str, b: str) -> int:
     ma = _HANDLE_RE.match(a)
     mb = _HANDLE_RE.match(b)
@@ -361,6 +377,48 @@ def _check_string_format(s: str, fmt: str) -> bool:
         return re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}', s) is not None
     if fmt == 'slug':
         return re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', s) is not None
+    if fmt == 'https_url':
+        if not s.startswith('https://') or re.search(r'[\\s\\x00-\\x1f\\x7f]', s) is not None: return False
+        _rest = s[8:]
+        _sep = re.search(r'[/?#]', _rest)
+        _auth = _rest if _sep is None else _rest[:_sep.start()]
+        if not _auth or '@' in _auth: return False
+        _is_ipv4 = lambda _h: len(_h.split('.')) == 4 and all(re.fullmatch(r'(?:0|[1-9][0-9]{0,2})', _o) is not None and int(_o) <= 255 for _o in _h.split('.'))
+        _port = None
+        if _auth.startswith('['):
+            _close = _auth.find(']')
+            if _close <= 1: return False
+            _inner = _auth[1:_close]
+            _halves = _inner.split('::')
+            if len(_halves) > 2: return False
+            _comp = len(_halves) == 2
+            _left = [] if _halves[0] == '' else _halves[0].split(':')
+            _right = [] if (not _comp or _halves[1] == '') else _halves[1].split(':')
+            _all = _left + _right
+            _groups = 0
+            for _idx, _g in enumerate(_all):
+                if '.' in _g:
+                    if _idx != len(_all) - 1 or not _is_ipv4(_g): return False
+                    _groups += 2
+                else:
+                    if re.fullmatch(r'[0-9A-Fa-f]{1,4}', _g) is None: return False
+                    _groups += 1
+            if (_groups > 7) if _comp else (_groups != 8): return False
+            _tail = _auth[_close + 1:]
+            if _tail:
+                if not _tail.startswith(':'): return False
+                _port = _tail[1:]
+        else:
+            if _auth.count(':') > 1: return False
+            _host, _sc, _p = _auth.partition(':')
+            if _sc: _port = _p
+            if not _host: return False
+            _labels = _host.split('.')
+            if not all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', _l) for _l in _labels): return False
+            if all(_l.isdigit() for _l in _labels) and not _is_ipv4(_host): return False
+        if _port is not None:
+            if re.fullmatch(r'[1-9][0-9]{0,4}', _port) is None or not (1 <= int(_port) <= 65535): return False
+        return True
     return True
 
 def check_refinement(val: _T, pred: bool | Callable[[_T], bool], msg: str) -> _T:

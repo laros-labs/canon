@@ -36,3 +36,49 @@ export function topoSortDag<K>(
   }
   return order;
 }
+
+/**
+ * Computes strongly connected components using Tarjan's algorithm, returned in
+ * reverse topological order (dependencies before dependents).
+ */
+export function computeSccs<K>(nodes: Iterable<K>, getDeps: (node: K) => Iterable<K>): K[][] {
+  const index = new Map<K, number>();
+  const lowlink = new Map<K, number>();
+  const onStack = new Set<K>();
+  const stack: K[] = [];
+  const sccs: K[][] = [];
+  let nextIdx = 0;
+
+  const strongConnect = (v: K): void => {
+    const vIdx = nextIdx++;
+    index.set(v, vIdx);
+    lowlink.set(v, vIdx);
+    stack.push(v);
+    onStack.add(v);
+
+    for (const w of getDeps(v)) {
+      if (!index.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v)!, index.get(w)!));
+      }
+    }
+
+    if (lowlink.get(v) === index.get(v)) {
+      const comp: K[] = [];
+      for (;;) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        comp.push(w);
+        if (w === v) break;
+      }
+      sccs.push(comp);
+    }
+  };
+
+  for (const node of nodes) {
+    if (!index.has(node)) strongConnect(node);
+  }
+  return sccs;
+}

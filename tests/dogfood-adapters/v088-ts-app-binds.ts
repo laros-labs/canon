@@ -71,7 +71,7 @@ const checkExitProbe = memoProbe((key: string): bigint => {
     reg.register(tsFamilyEmitter);
     const baseArgs = parseCodegenArgs(['--target', 'ts', '--features', 'app'], 'src/gen', 'ts', ws, ws, () => ['specs/leaf.canon'], true)!;
     executeCodegen({ ...baseArgs, specsDir: 'specs' }, reg, [], { ts: { codec: cfg.codec, features: ['app'], codegen: cfg.codegen.ts } });
-    const typesPath = join(ws, 'src/gen/leaf.types.gen.ts');
+    const typesPath = join(ws, 'src/gen/leaf.types.canon.ts');
     if (missingStr === '1' && existsSync(typesPath)) unlinkSync(typesPath);
     else if (staleStr === '1' && existsSync(typesPath)) writeFileSync(typesPath, `${readFileSync(typesPath, 'utf8')}\n// stale\n`, 'utf8');
     const chkArgs = parseCodegenArgs(

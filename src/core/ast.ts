@@ -326,6 +326,9 @@ export interface RuleDecl {
   readonly kind: 'RuleDecl';
   readonly isPub?: boolean;
   readonly isGhost?: boolean;
+  readonly isRec?: boolean;
+  readonly maxDepth?: IntNode;
+  readonly maxDepthRef?: IdentNode;
   readonly name: IdentNode;
   readonly typeParams?: readonly IdentNode[];
   readonly params: readonly Param[];
@@ -548,6 +551,14 @@ export type WorkflowStmt =
       readonly span: Span;
     }
   | { readonly kind: 'wf_step_sleep'; readonly duration: Expr; readonly span: Span }
+  | {
+      readonly kind: 'wf_for';
+      readonly binder: IdentNode;
+      readonly iter: Expr;
+      readonly limit: Expr;
+      readonly body: readonly WorkflowStmt[];
+      readonly span: Span;
+    }
   | { readonly kind: 'wf_return'; readonly value: Expr; readonly span: Span }
   | { readonly kind: 'wf_invalid_mutation'; readonly detail: string; readonly span: Span };
 

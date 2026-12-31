@@ -1,6 +1,7 @@
 import type { AreaEnv, ProgramEnv } from '../env.ts';
 import type { IrArea, IrExpr } from '../ir/types.ts';
 import { unwrapType, type SemType } from '../types.ts';
+import { indexOfCodePoints, sliceCodePoints } from './codepoint.ts';
 import { sumDecimals, type CanonDecimal } from './decimal.ts';
 import { evalIrBalancedPair, type EvalIrExprFn } from './hints.ts';
 import {
@@ -252,6 +253,43 @@ export function evalV06Builtin(
         b = ev(args[1]!);
       if (a.kind !== 'string' || b.kind !== 'string') throw new EvalAbortError('concat_str expects two Strings.');
       return { kind: 'string', value: a.value + b.value };
+    }
+    case 'int_to_str': {
+      const n = ev(args[0]!);
+      if (n.kind !== 'int') throw new EvalAbortError('int_to_str expects Int.');
+      return { kind: 'string', value: n.value.toString() };
+    }
+    case 'slice_str': {
+      const s = ev(args[0]!),
+        st = ev(args[1]!),
+        en = ev(args[2]!);
+      if (s.kind !== 'string' || st.kind !== 'int' || en.kind !== 'int') {
+        throw new EvalAbortError('slice_str expects (String, Int, Int).');
+      }
+      return { kind: 'string', value: sliceCodePoints(s.value, st.value, en.value) };
+    }
+    case 'join_str': {
+      const parts = ev(args[0]!),
+        sep = ev(args[1]!);
+      if (parts.kind !== 'list' || sep.kind !== 'string') {
+        throw new EvalAbortError('join_str expects (List<String>, String).');
+      }
+      const strs: string[] = [];
+      for (const el of parts.elements) {
+        if (el.kind !== 'string') throw new EvalAbortError(`join_str element must be String, got ${el.kind}.`);
+        strs.push(el.value);
+      }
+      return { kind: 'string', value: strs.join(sep.value) };
+    }
+    case 'index_of_str': {
+      const s = ev(args[0]!),
+        sub = ev(args[1]!);
+      const fromV = args[2] !== undefined ? ev(args[2]) : undefined;
+      if (s.kind !== 'string' || sub.kind !== 'string' || (fromV !== undefined && fromV.kind !== 'int')) {
+        throw new EvalAbortError('index_of_str expects (String, String[, Int]).');
+      }
+      const idx = indexOfCodePoints(s.value, sub.value, fromV !== undefined ? fromV.value : 0n);
+      return idx === null ? { kind: 'option', value: null } : { kind: 'option', value: { kind: 'int', value: idx } };
     }
     case 'trim':
     case 'lower_ascii':

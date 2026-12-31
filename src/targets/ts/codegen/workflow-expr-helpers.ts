@@ -159,14 +159,22 @@ export function emitTsWfSetHelpers(used: ReadonlySet<string>): string[] {
   const lines: string[] = [];
   if (used.has('_wfCmp')) {
     lines.push(
+      'function _wfCmpStr(a: string, b: string): number {',
+      '  let i = 0; let j = 0;',
+      '  while (i < a.length && j < b.length) {',
+      '    const ca = a.codePointAt(i)!; const cb = b.codePointAt(j)!;',
+      '    if (ca !== cb) return ca < cb ? -1 : 1;',
+      '    i += ca > 0xffff ? 2 : 1; j += cb > 0xffff ? 2 : 1;',
+      '  }',
+      '  return a.length - b.length;',
+      '}',
       'function _wfCmp(a: unknown, b: unknown): number {',
       '  if (a === b) return 0;',
       '  if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : 1;',
       '  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : 1;',
-      '  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : 1;',
+      '  if (typeof a === "string" && typeof b === "string") return _wfCmpStr(a, b);',
       '  if (typeof a === "boolean" && typeof b === "boolean") return a ? 1 : -1;',
-      '  const sa = String(a); const sb = String(b);',
-      '  return sa < sb ? -1 : sa > sb ? 1 : 0;',
+      '  return _wfCmpStr(String(a), String(b));',
       '}',
     );
   }
@@ -191,5 +199,100 @@ export function emitTsWfSetHelpers(used: ReadonlySet<string>): string[] {
   if (used.has('_wfSetDiff')) {
     lines.push('function _wfSetDiff<T>(a: readonly T[], b: readonly T[]): readonly T[] { return a.filter(x => !_wfSetHas(b, x)); }');
   }
+  if (used.has('_wfSliceStr')) {
+    lines.push(
+      'function _wfSliceStr(s: string, start: number | bigint, end: number | bigint): string {',
+      '  const cps = Array.from(s);',
+      '  const n = BigInt(cps.length);',
+      '  const sb = typeof start === "bigint" ? start : BigInt(Math.trunc(start));',
+      '  const eb = typeof end === "bigint" ? end : BigInt(Math.trunc(end));',
+      '  const lo = sb < 0n ? 0n : sb > n ? n : sb;',
+      '  const hi = eb < lo ? lo : eb > n ? n : eb;',
+      '  return cps.slice(Number(lo), Number(hi)).join("");',
+      '}',
+    );
+  }
+  if (used.has('_wfIndexOfStr')) {
+    lines.push(
+      'function _wfIndexOfStr(s: string, sub: string, fromCp: number | bigint): number {',
+      '  const cps = Array.from(s);',
+      '  const n = BigInt(cps.length);',
+      '  const fb = typeof fromCp === "bigint" ? fromCp : BigInt(Math.trunc(fromCp));',
+      '  const start = fb < 0n ? 0n : fb;',
+      '  if (start > n) return -1;',
+      '  if (sub.length === 0) return Number(start);',
+      '  const subCps = Array.from(sub);',
+      '  const m = subCps.length;',
+      '  const limit = cps.length - m;',
+      '  for (let i = Number(start); i <= limit; i++) {',
+      '    let ok = true;',
+      '    for (let j = 0; j < m; j++) { if (cps[i + j] !== subCps[j]) { ok = false; break; } }',
+      '    if (ok) return i;',
+      '  }',
+      '  return -1;',
+      '}',
+    );
+  }
   return lines;
+}
+
+export function emitTsWfSleepHelpers(intMode: 'bigint' | 'number', needsDurToMs: boolean): string[] {
+  const msTy = intMode === 'bigint' ? 'bigint' : 'number';
+  const lines: string[] = [];
+  if (needsDurToMs) {
+    const convNum = intMode === 'bigint' ? 'BigInt(Math.trunc(n))' : 'n';
+    const convBig = intMode === 'bigint' ? 'b' : 'Number(b)';
+    lines.push(
+      `function _wfDurToMs(raw: unknown): ${msTy} {`,
+      `  if (typeof raw === 'number') { const n = raw; return ${convNum}; }`,
+      `  if (typeof raw === 'bigint') { const b = raw; return ${convBig}; }`,
+      `  if (raw !== null && typeof raw === 'object' && 'ticks' in raw) return _wfDurToMs((raw as { readonly ticks: unknown }).ticks);`,
+      `  if (typeof raw === 'string') {`,
+      `    const m = /^(-)?P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+(?:\\.\\d+)?)S)?)?$/i.exec(raw.trim());`,
+      `    if (m) {`,
+      `      const sign = m[1] ? -1 : 1;`,
+      `      const ms = sign * (((Number(m[2] ?? 0) * 86400) + (Number(m[3] ?? 0) * 3600) + (Number(m[4] ?? 0) * 60) + Number(m[5] ?? 0)) * 1000);`,
+      `      const n = ms; return ${convNum};`,
+      `    }`,
+      `    const n = Number(raw); return Number.isFinite(n) ? ${convNum} : ${intMode === 'bigint' ? '0n' : '0'};`,
+      `  }`,
+      `  return ${intMode === 'bigint' ? '0n' : '0'};`,
+      `}`,
+      '',
+    );
+  }
+  lines.push(
+    `async function _wfSleep(fn: ((ms: ${msTy}) => Promise<void> | void) | undefined, ms: ${msTy}): Promise<void> {`,
+    `  if (fn !== undefined) { await fn(ms); return; }`,
+    `  await new Promise<void>(resolve => setTimeout(resolve, Number(ms)));`,
+    `}`,
+    '',
+  );
+  return lines;
+}
+
+export function emitTsWfStringBuiltin(
+  name: string,
+  a: readonly string[],
+  intMode: 'bigint' | 'number',
+  optionMode: 'null' | 'undefined' | 'omit' | 'nullish' | undefined,
+  markHelper: (h: string) => string,
+): string | undefined {
+  switch (name) {
+    case 'starts_with': return `(${a[0]}).startsWith(${a[1]})`;
+    case 'ends_with': return `(${a[0]}).endsWith(${a[1]})`;
+    case 'lower_ascii': return `(${a[0]}).replace(/[A-Z]/g, _c => _c.toLowerCase())`;
+    case 'upper_ascii': return `(${a[0]}).replace(/[a-z]/g, _c => _c.toUpperCase())`;
+    case 'trim': return `(${a[0]}).trim()`;
+    case 'concat_str': return `(${a.map(x => `String(${x})`).join(' + ')})`;
+    case 'int_to_str': return `String(${a[0]})`;
+    case 'join_str': return `(${a[0]}).join(${a[1]})`;
+    case 'slice_str': return `${markHelper('_wfSliceStr')}(${a[0]}, ${a[1]}, ${a[2]})`;
+    case 'index_of_str': {
+      const fromArg = a[2] ?? (intMode === 'bigint' ? '0n' : '0');
+      const found = intMode === 'bigint' ? 'BigInt(_i)' : '_i';
+      return `((_i) => _i < 0 ? ${wfNoneLit(optionMode)} : ${found})(${markHelper('_wfIndexOfStr')}(${a[0]}, ${a[1]}, ${fromArg}))`;
+    }
+    default: return undefined;
+  }
 }

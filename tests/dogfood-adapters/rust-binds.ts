@@ -121,9 +121,9 @@ export function liveRsCodeSurfaceDelta(): boolean {
 /** Exercises live `compileRustFamily` emission planning across feature combinations. */
 export function liveRsFeatureIsolation(hasApp: boolean, hasSerde: boolean, hasStore: boolean, hasOracle: boolean, hasAdapter: boolean) {
   const program = getIsoProgram();
-  const feats: Array<'app' | 'serde' | 'store' | 'oracle' | 'adapter'> = [];
+  const feats: Array<'app' | 'validator' | 'store' | 'oracle' | 'adapter'> = [];
   if (hasApp) feats.push('app');
-  if (hasSerde) feats.push('serde');
+  if (hasSerde) feats.push('validator');
   if (hasStore) feats.push('store');
   if (hasOracle) feats.push('oracle');
   if (hasAdapter) feats.push('adapter');
@@ -159,8 +159,8 @@ export function liveRsAppByteInvariance(extraSerde: boolean, extraStore: boolean
   if (hit !== undefined) return hit;
   const program = getIsoProgram();
   const base = compileRustFamily(program, { features: ['app'], defaultOutDir: 'gen' });
-  const features: Array<'app' | 'serde' | 'store'> = ['app'];
-  if (extraSerde) features.push('serde');
+  const features: Array<'app' | 'validator' | 'store'> = ['app'];
+  if (extraSerde) features.push('validator');
   if (extraStore) features.push('store');
   if (reversedFeatureOrder) features.reverse();
   const next = compileRustFamily(program, { features, defaultOutDir: 'gen' });

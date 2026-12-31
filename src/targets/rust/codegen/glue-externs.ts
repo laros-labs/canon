@@ -32,6 +32,7 @@ const RS_TYPE_TABLE: ExternTypeTable = {
   record: name => name ?? 'String',
   union: name => name,
   enum: name => name,
+  opaque: name => name,
 };
 
 const rsTypeFor = (t: SemType): string => formatExternTargetType(t, RS_TYPE_TABLE);
@@ -49,6 +50,10 @@ export function emitRsNamedTypeDefs(named: CollectedNamedTypes): readonly string
   for (const s of named.subsets) {
     out.push('#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]');
     out.push(`pub enum ${s.name} {`, ...s.members.map(m => `    ${toPascal(m)},`), '}', '');
+  }
+  for (const op of named.opaques ?? []) {
+    if (op.name.includes('_')) out.push('#[allow(non_camel_case_types)]');
+    out.push(`pub type ${op.name} = String;`, '');
   }
   for (const r of named.records) {
     if (r.name === undefined) continue;

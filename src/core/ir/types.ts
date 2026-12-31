@@ -324,6 +324,9 @@ export interface IrRule {
   readonly name: string;
   readonly area: string;
   readonly isGhost?: boolean;
+  readonly isRec?: boolean;
+  readonly maxDepth?: number;
+  readonly recScc?: readonly string[];
   readonly params: readonly ParamInfo[];
   readonly returnType: SemType;
   readonly purity: 'pure' | 'state_reader';

@@ -7,6 +7,7 @@
  * Pure module — zero `node:*`, `bun:*`, or `typescript` imports.
  */
 
+import { evalIrExpr } from '../eval/ir-exec.ts';
 import type { CanonValue } from '../eval/values.ts';
 import type { IrLaw } from '../ir/types.ts';
 import {
@@ -26,6 +27,14 @@ export interface EncodedLawSmtQuery {
   readonly smtLib2: string;
   readonly varTerms: ReadonlyMap<string, SmtTerm>;
   readonly unsatDetail: string;
+  readonly recTruncated?: { readonly maxDepth: number; readonly rules: readonly string[] };
+  /** Validates a `sat` witness in Core when `recTruncated` is present to reject truncation-fabricated models. */
+  readonly validateTruncatedWitness?: (witness: IrBindingWitness) => boolean;
+}
+
+function extractRecTruncated(ctx: SmtLowerContext): EncodedLawSmtQuery['recTruncated'] {
+  if (ctx.recTruncatedDepth === undefined) return undefined;
+  return { maxDepth: ctx.recTruncatedDepth, rules: [...ctx.recTruncatedRuleNames].sort() };
 }
 
 function declareLawQuantifiers(
@@ -67,12 +76,30 @@ export function encodeSolveGuardSmt(
     guardAssertions.push(lc.value.expr);
   }
 
+  const recTruncated = extractRecTruncated(ctx);
+  const validateTruncatedWitness =
+    recTruncated !== undefined
+      ? (witness: IrBindingWitness): boolean => {
+          try {
+            const localEnv = new Map<string, CanonValue>(Object.entries(witness.bindings));
+            for (const conj of question.obligation.conjuncts) {
+              const v = evalIrExpr(conj.expr, localEnv, question.irArea, question.area, question.program, undefined, 0);
+              if (v.kind !== 'bool' || !v.value) return false;
+            }
+            return true;
+          } catch {
+            return false;
+          }
+        }
+      : undefined;
   return {
     supported: true,
     value: {
       smtLib2: buildSmtScript(ctx, guardAssertions),
       varTerms: vars.value,
       unsatDetail: `Guard for law "${question.law.name}" is unsatisfiable (SMT UNSAT).`,
+      ...(recTruncated !== undefined ? { recTruncated } : {}),
+      ...(validateTruncatedWitness !== undefined ? { validateTruncatedWitness } : {}),
     },
   };
 }
@@ -102,12 +129,31 @@ export function encodeProvePureSmt(
   if (lb.value.kind !== 'bool') return { supported: false, reason: 'Law body did not lower to Bool.' };
   assertions.push(smtNot(lb.value.expr));
 
+  const recTruncated = extractRecTruncated(ctx);
+  const validateTruncatedWitness =
+    recTruncated !== undefined
+      ? (witness: IrBindingWitness): boolean => {
+          try {
+            const localEnv = new Map<string, CanonValue>(Object.entries(witness.bindings));
+            if (question.law.where !== undefined) {
+              const w = evalIrExpr(question.law.where, localEnv, question.irArea, question.area, question.program, undefined, 0);
+              if (w.kind !== 'bool' || !w.value) return false;
+            }
+            const b = evalIrExpr(question.law.body, localEnv, question.irArea, question.area, question.program, undefined, 0);
+            return b.kind === 'bool' && !b.value;
+          } catch {
+            return false;
+          }
+        }
+      : undefined;
   return {
     supported: true,
     value: {
       smtLib2: buildSmtScript(ctx, assertions),
       varTerms: vars.value,
       unsatDetail: `Pure law "${question.law.name}" proved valid for all inputs (SMT UNSAT).`,
+      ...(recTruncated !== undefined ? { recTruncated } : {}),
+      ...(validateTruncatedWitness !== undefined ? { validateTruncatedWitness } : {}),
     },
   };
 }
@@ -134,13 +180,28 @@ export function interpretLawSmtResult(
   raw: SmtRawResult,
 ): SolverVerdict {
   if (raw.status === 'sat') {
-    const witness = raw.modelText !== undefined ? decodeLawSmtWitness(query, raw.modelText) : null;
+    const witness =
+      raw.modelText !== undefined
+        ? decodeLawSmtWitness(query, raw.modelText)
+        : query.varTerms.size === 0
+          ? ({ kind: 'ir_binding', bindings: {} } as const)
+          : null;
     if (witness === null) {
       return makeUnknownVerdict(backendId, 'budget_exhausted', {
         detail: 'SMT solver returned sat, but model extraction into CanonValue bindings failed.',
       });
     }
+    if (query.recTruncated !== undefined && query.validateTruncatedWitness !== undefined && !query.validateTruncatedWitness(witness)) {
+      return makeUnknownVerdict(backendId, 'unsupported_fragment', {
+        detail: `SMT sat model depended on depth-truncated recursive rule(s) (${query.recTruncated.rules.join(', ')}) past depth ${query.recTruncated.maxDepth} and was rejected.`,
+      });
+    }
     return makeWitnessVerdict(backendId, witness);
+  }
+  if (raw.status === 'unsat' && query.recTruncated !== undefined) {
+    return makeUnknownVerdict(backendId, 'unsupported_fragment', {
+      detail: `Depth-bounded recursive rule(s) (${query.recTruncated.rules.join(', ')}) reached truncation depth ${query.recTruncated.maxDepth} in SMT; cannot emit unbounded smt_unsat proof.`,
+    });
   }
   return smtNonSatResultToVerdict(backendId, raw, { unsatDetail: query.unsatDetail });
 }

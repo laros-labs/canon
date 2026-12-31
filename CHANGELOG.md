@@ -4,6 +4,21 @@ All notable changes to `@laros/canon` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc4] - 2026-12-31
+
+### Added
+
+- **Track 1 — Deterministic Unicode Code-Point `String` Built-ins**: Added `int_to_str(n)`, `slice_str(s, start, end)`, `join_str(parts, sep)`, and `index_of_str(s, sub[, from_cp])` with strict Unicode scalar-value semantics across Core, Z3 SMT (guarded negative `int_to_str`, clamped `slice_str`/`index_of_str`, literal-unrolled `join_str`, open symbolic lists stay non-`proved`), TS, JS (`checkJs`), Python 3.12+, Rust Edition 2024 (`-D warnings`), and Markdown verbalization.
+- **Track 2 — Workflow Expressiveness**: Added bounded workflow loops (`for item in iter limit BOUND { ... }`, `1..=10_000`, canonical `Set` order, fail-closed bound check, loop-aware crash-stop/stale-worker frame continuation), acyclic sub-workflow composition (`step r = sub_wf(...)` / `area::sub_wf(...)`, transitive `<Caller>Deps` merging, `refuse`-free enforcement, ghost taint propagation, shared call-frame stack for interleaving verifiers), and parameterized `opaque type Name<T, ...>` (`E204` arity check, concrete instantiations across `port` + `workflow`).
+- **Track 3 — Depth-Bounded Structural Recursion (`rec rule ... depth N`)**: Added `["pub"] ["ghost"] rec rule ... depth N` (`1 <= N <= 64`, `E101`/`E227`/`E212`/`E210`, Tarjan SCC mutual recursion when every member is `rec rule`, `_rem` depth budget in Core & all 4 targets with unchanged public wrapper signatures, capped e-graph inlining, and conservative Z3 SMT truncation sentinel preventing unbounded `proved` verdicts).
+- **Track 4 — `String(format: https_url)` & Public `DecodeError`/`DecodeResult<T>` Contract**: Added pure `https_url` format validation across Core, TS/JS/Zod, Python/Pydantic, Rust, and Draft 2020-12 JSON Schema (conservative SMT handling), verified public `DecodeError`/`DecodeResult<T>` exports and no-secret-value-leak behavior, and documented the contract in `docs/reference/wire-codecs.md`.
+
+### Fixed
+
+- Fixed Rust `DecodeError` path formatting to omit the leading dot on root-level fields (`"endpoint"`, `"items[0].endpoint"`), matching TS, JS, and Python deterministically.
+- Fixed `interpretLawSmtResult` in `src/core/smt/law.ts` to treat a zero-quantifier `sat` verdict with omitted `modelText` as a valid empty-binding witness instead of `unknown` (`budget_exhausted`).
+- Fixed all Neon High review findings on `rc4`: inlined private `rec rule` `_rem` guards across TS/JS/Python/Rust workflows, `__canon_rec_rem` param collision fix in Rust, unbound refusing action rejection on stepped sub-workflows (`E832`), strict `https_url` IPv6 hextets / non-leading-zero ports / `U+FEFF` BOM parity across all targets + JSON Schema, code-point `_wfCmp` and `_wf_sort_set` canonical `Set` ordering in `wf_for`, `validateTruncatedWitness` for depth-truncated Z3 `sat` models + explicit BMC `rec rule` handling, `_SubDepsN::state()` snapshot structs and caller unused `state` cleanup in Rust, cross-area nominal type qualification in Rust workflow traits, remaining leading-dot `DecodeError` paths in Rust, cross-area `appSuffix`/`importsCfg` in TS `resolveCrossAreaWorkflowsFrom`, cross-area `wf_step_port` owner state in Core, generic `opaque type<T>` Markdown target surfaces, and 5 stale Canon 1.0 dogfood adapter fixtures.
+
 ## [1.0.0-rc3] - 2026-12-30
 
 ### Added

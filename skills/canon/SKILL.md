@@ -5,7 +5,7 @@ description: |
   Use when authoring `.canon` files, implementing TypeScript, JavaScript, Python, or Rust (Edition 2024) `SpecAdapter` bindings, running `canon check`/`test`/`codegen`, or working under `canon hook pre-tool`.
 license: MIT
 metadata:
-  version: '1.0.0-rc3'
+  version: '1.0.0-rc4'
 ---
 
 # Working with Canon (`@laros/canon`)
@@ -45,7 +45,8 @@ Follow these rules closely — they eliminate almost every agent parse/check err
   - **Literate specs & Markdown (`--target markdown`, alias `md`)**: top-level `#`/`##`/`###` headings plus `prose {}` (dev) and `pub prose {}` (user) blocks with checked `@[Symbol]` / `@embed(...)` references (`E201`, `E320`, `E343`); `--audience <dev|user|both>`, `--doc-lang <auto|ts|js|python|rust>`, `[codegen.markdown]` workspace routing (`docs/reference/literate-and-markdown.md`).
   - **JavaScript target (`--target js`, aliases `javascript`, `jsdoc`)**: zero-build ESM + JSDoc with full 6-feature TS parity, `for js` bindings, and `tsc --allowJs --checkJs --strict` verification.
   - **Z3 SMT & Z3-BMC (`--solver native|z3|auto`)**: pluggable `VerificationBackend` with native `z3` or optional `z3-solver` WASM; proves pure laws, oversized grids, and `view` 2-safety (`E352`), runs bounded multi-step reachability, and replays every SAT witness (`W308` timeout, `W409` int bitwidth saturation; `docs/reference/solvers-and-z3.md`).
-  - **Bounded `workflow` declarations**: contextual `[pub] workflow` orchestrating `action`/`query`/`Port.op` with statement-level `match` (`wf_match`), built-in `step sleep(ms)` (`wf_step_sleep`, virtual `elapsedMs` in Core and optional `deps.sleep` when used), `opaque type` passthrough, `field_case = "camel"` on TS/JS workflow inputs, `E822` tx-gap isolation, `E832` acyclicity, `E320` ghost taint, automatic crash-stop and stale-worker verification in `canon test` and `canon task verify`, and automatic `.workflows.canon.{ts,js,rs}` / `_workflows_canon.py` emission under `app` only for areas declaring workflows (`docs/reference/workflows.md`).
+  - **Bounded `workflow` declarations**: contextual `[pub] workflow` orchestrating `action`/`query`/`Port.op`/sub-workflows with statement-level `match` (`wf_match`), bounded `for ... limit BOUND` loops (`1..=10_000`), acyclic sub-workflow steps (`step r = sub_wf(...)`), built-in `step sleep(ms)` (`wf_step_sleep`, virtual `elapsedMs` in Core and optional `deps.sleep` when used), parameterized `opaque type Name<T>` passthrough, `field_case = "camel"` on TS/JS workflow inputs, `E822` tx-gap isolation, `E832` acyclicity, `E320` ghost taint, automatic crash-stop and stale-worker verification in `canon test` and `canon task verify`, and automatic `.workflows.canon.{ts,js,rs}` / `_workflows_canon.py` emission under `app` only for areas declaring workflows (`docs/reference/workflows.md`).
+  - **Depth-bounded `rec rule ... depth N` & `String` built-ins**: `rec rule` (`1 <= N <= 64`, `Pure` only, mutual SCCs allowed, conservative SMT truncation), code-point `int_to_str`/`slice_str`/`join_str`/`index_of_str`, and `String(format: https_url)`.
   - **`[pub] const` (`E231`)**, **`Bytes` scalar**, **canonical `mixin`**, and **policy-gated `[pub] view` + `declassify(...)`** (`E341`–`E343`, `E352`).
 - **Core language features**:
   - **Mixins & catchall records**: `...MixIn` spreads on records and named union variants (conjoined `where`, `..rest` propagation, `E331`–`E333`); mixed fixed-keys + `..extra: Map<K, V>(len: 1..)` catchall records.

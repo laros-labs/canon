@@ -76,6 +76,9 @@ function compilePyCallExpr(expr: Extract<IrExpr, { kind: 'call' }>, ctx: PyCompi
           fullArgs.push(externPassArgExpr(ctx.activeExternVar, ctx.activeExternOwners ?? [], calleeOwners, 'python'));
         }
       }
+      if (t.kind === 'rule' && ctx.activeRecScc?.has(fnKey)) {
+        fullArgs.push('_rem - 1');
+      }
       return `${fnName}(${fullArgs.join(', ')})`;
     }
     case 'union_variant': {

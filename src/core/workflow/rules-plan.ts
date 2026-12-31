@@ -70,6 +70,8 @@ export function collectUnboundResultActionErrors(stmts: readonly IrWorkflowStmt[
       collectUnboundResultActionErrors(s.elseStmts, out);
     } else if (s.kind === 'wf_match') {
       for (const arm of s.arms) collectUnboundResultActionErrors(arm.stmts, out);
+    } else if (s.kind === 'wf_for') {
+      collectUnboundResultActionErrors(s.body, out);
     }
   }
 }

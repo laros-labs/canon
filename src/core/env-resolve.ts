@@ -113,14 +113,16 @@ export function resolveTypeExpr(
   const resolvedBase = resolveEntrySemType(targetEntry, area, program, diags, seenAliasSet);
   if (te.typeArgs.length > 0) {
     if (targetEntry.typeParams === undefined || targetEntry.typeParams.length === 0) {
-      areaDiag(diags, area, 'E205', te.span, `Type "${name}" does not take type arguments.`);
+      const code = targetEntry.semType.kind === 'opaque' ? 'E204' : 'E205';
+      areaDiag(diags, area, code, te.span, `Type "${name}" does not take type arguments.`);
       return wrapOptional(resolvedBase, te.optional);
     }
     const resolvedArgs = te.typeArgs.map(arg => resolveTypeExpr(area, program, arg, diags, seenAliasSet));
     return wrapOptional(instantiateGenericType(targetEntry, resolvedArgs, area, program, te.span, diags), te.optional);
   }
   if (targetEntry.typeParams !== undefined && targetEntry.typeParams.length > 0) {
-    areaDiag(diags, area, 'E205', te.span, `Generic type "${name}" requires ${targetEntry.typeParams.length} type argument(s).`);
+    const code = targetEntry.semType.kind === 'opaque' ? 'E204' : 'E205';
+    areaDiag(diags, area, code, te.span, `Generic type "${name}" requires ${targetEntry.typeParams.length} type argument(s).`);
   }
   return wrapOptional(resolvedBase, te.optional);
 }

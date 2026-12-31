@@ -387,17 +387,17 @@ export function emitOwnedRustExpr(
       return `${wrapReceiver(code)}.clone()`;
     }
     case 'if':
-      return `if ${stripOuterParens(emit(expr.cond, ctx))} { ${emitOwnedRustExpr(expr.thenExpr, emit, ctx)} } else { ${emitOwnedRustExpr(expr.elseExpr, emit, ctx)} }`;
+      return `if ${stripOuterParens(emit(expr.cond, ctx))} { ${stripOuterParens(emitOwnedRustExpr(expr.thenExpr, emit, ctx))} } else { ${stripOuterParens(emitOwnedRustExpr(expr.elseExpr, emit, ctx))} }`;
     case 'let': {
       const name = escapeRustIdent(expr.name);
-      const val = emitOwnedRustExpr(expr.value, emit, ctx);
+      const val = stripOuterParens(emitOwnedRustExpr(expr.value, emit, ctx));
       const prev = ctx.vars.get(expr.name);
       const prevB = ctx.borrowedParams?.get(name);
       ctx.vars.set(expr.name, name);
       if (prevB !== undefined && ctx.borrowedParams) {
         (ctx.borrowedParams as Map<string, 'str' | 'slice' | 'bytes_slice' | 'ref'>).delete(name);
       }
-      const body = emitOwnedRustExpr(expr.body, emit, ctx);
+      const body = stripOuterParens(emitOwnedRustExpr(expr.body, emit, ctx));
       if (prev === undefined) ctx.vars.delete(expr.name);
       else ctx.vars.set(expr.name, prev);
       if (prevB !== undefined && ctx.borrowedParams) {

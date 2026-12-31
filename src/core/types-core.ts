@@ -39,7 +39,14 @@ export type SemType =
   | { readonly kind: 'state' }
   | { readonly kind: 'any_result' }
   | { readonly kind: 'type_param'; readonly name: string }
-  | { readonly kind: 'opaque'; readonly area: string; readonly name: string }
+  | {
+      readonly kind: 'opaque';
+      readonly area: string;
+      readonly name: string;
+      readonly displayName?: string;
+      readonly genericBaseName?: string;
+      readonly typeArgs?: readonly SemType[];
+    }
   | { readonly kind: 'tuple'; readonly elems: readonly SemType[] }
   | {
       readonly kind: 'enum';
@@ -226,6 +233,10 @@ export const BUILTIN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
   'ends_with',
   'concat',
   'concat_str',
+  'int_to_str',
+  'slice_str',
+  'join_str',
+  'index_of_str',
   'trim',
   'lower_ascii',
   'upper_ascii',

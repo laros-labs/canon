@@ -237,6 +237,35 @@ export function checkV06Builtin(
       ops.checkExpr(args[1]!, { kind: 'string' }, ctx);
       return { kind: 'string' };
     }
+    case 'int_to_str': {
+      if (!requireArity(1)) return { kind: 'string' };
+      ops.checkExpr(args[0]!, { kind: 'int' }, ctx);
+      return { kind: 'string' };
+    }
+    case 'slice_str': {
+      if (!requireArity(3)) return { kind: 'string' };
+      ops.checkExpr(args[0]!, { kind: 'string' }, ctx);
+      ops.checkExpr(args[1]!, { kind: 'int' }, ctx);
+      ops.checkExpr(args[2]!, { kind: 'int' }, ctx);
+      return { kind: 'string' };
+    }
+    case 'join_str': {
+      if (!requireArity(2)) return { kind: 'string' };
+      ops.checkExpr(args[0]!, { kind: 'list', elem: { kind: 'string' } }, ctx);
+      ops.checkExpr(args[1]!, { kind: 'string' }, ctx);
+      return { kind: 'string' };
+    }
+    case 'index_of_str': {
+      if (args.length !== 2 && args.length !== 3) {
+        diag(ctx, 'E205', span, `"index_of_str" expects 2 or 3 arguments, got ${args.length}.`);
+        for (const a of args) ops.synthExpr(a, ctx);
+        return { kind: 'option', elem: { kind: 'int' } };
+      }
+      ops.checkExpr(args[0]!, { kind: 'string' }, ctx);
+      ops.checkExpr(args[1]!, { kind: 'string' }, ctx);
+      if (args[2] !== undefined) ops.checkExpr(args[2], { kind: 'int' }, ctx);
+      return { kind: 'option', elem: { kind: 'int' } };
+    }
     case 'trim':
     case 'lower_ascii':
     case 'upper_ascii': {

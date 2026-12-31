@@ -464,7 +464,11 @@ export function renderTypeCardBlock(
   ctx: MdRenderContext,
   level: number,
 ): string {
-  const title = declDisplayTitle(decl, ctx.audience);
+  const baseTitle = declDisplayTitle(decl, ctx.audience);
+  const title =
+    ctx.audience === 'dev' && decl.kind === 'TypeDecl' && decl.def.kind === 'opaque' && decl.typeParams !== undefined && decl.typeParams.length > 0
+      ? `${baseTitle}<${decl.typeParams.map(t => t.name).join(', ')}>`
+      : baseTitle;
 
   if (ctx.audience === 'user') {
     if (decl.kind === 'RecordDecl') {

@@ -56,12 +56,18 @@ function lowerRuleDecl(
   const returnType = resolveTypeInCtx(entry.returnType, baseCtx.typeSubst, baseCtx.monoState);
   const ctx = subLowerContext(baseCtx, new Map(params.map(p => [p.name, p.type] as const)));
   const rName = nameOverride ?? entry.name;
+  const recMeta = {
+    ...(entry.isRec ? { isRec: true } : {}),
+    ...(entry.maxDepth !== undefined ? { maxDepth: entry.maxDepth } : {}),
+    ...(entry.recScc !== undefined ? { recScc: nameOverride !== undefined ? [rName] : entry.recScc } : {}),
+  };
   if (decl.body.kind === 'expr') {
     return {
       sourceKind: 'rule',
       name: rName,
       area: entry.area,
       ...(decl.isGhost ? { isGhost: true } : {}),
+      ...recMeta,
       params,
       returnType,
       purity: entry.purity,
@@ -81,6 +87,7 @@ function lowerRuleDecl(
     name: rName,
     area: entry.area,
     ...(decl.isGhost ? { isGhost: true } : {}),
+    ...recMeta,
     params,
     returnType,
     purity: entry.purity,
